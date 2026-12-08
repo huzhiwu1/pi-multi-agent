@@ -9,7 +9,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { createMemory, MEMORY_CONTEXT_CHARS } from "./memory.js";
 import { appendLedger, ledgerPath, readLedger } from "./ledger.js";
-import { makePatch } from "./runs.js";
+import { makePatch, readRepositoryFacts } from "../bridge/git.js";
 import { buildBriefing } from "../ui/brief.js";
 import { createExtensionState } from "../app/state.js";
 import { createOrchestrator } from "../run/orchestrator.js";
@@ -40,7 +40,7 @@ function fixture(t: TestContext) {
 	init(repo);
 	mkdirSync(runs);
 	t.after(() => rmSync(root, { recursive: true, force: true }));
-	return { root, repo, runs, memoryRoot, memory: createMemory({ root: memoryRoot, runsRoot: runs }) };
+	return { root, repo, runs, memoryRoot, memory: createMemory(readRepositoryFacts, { root: memoryRoot, runsRoot: runs }) };
 }
 function result(runs: string, id: string = randomUUID(), summary = "observed repository fact"): RunResult {
 	const runDir = join(runs, id);
@@ -165,8 +165,9 @@ test("real processes serialize atomic read-modify-write without losing records",
 				"-e",
 				`
 			import {createMemory} from ${JSON.stringify(new URL("./memory.js", import.meta.url).href)};
+			import {readRepositoryFacts} from ${JSON.stringify(new URL("../bridge/git.js", import.meta.url).href)};
 			import {mkdirSync} from 'node:fs'; import {join} from 'node:path';
-			const memory=createMemory({root:${JSON.stringify(f.memoryRoot)},runsRoot:${JSON.stringify(f.runs)},lockTimeoutMs:10000});
+			const memory=createMemory(readRepositoryFacts, {root:${JSON.stringify(f.memoryRoot)},runsRoot:${JSON.stringify(f.runs)},lockTimeoutMs:10000});
 			for(let i=0;i<4;i++) {
 				const id='worker-${worker}-'+i, runDir=join(${JSON.stringify(f.runs)},id); mkdirSync(runDir);
 				const ok=await memory.record(${JSON.stringify(f.repo)}, {id,runDir,status:'completed',name:id,commands:[],structured:{status:'completed',summary:id,changedFiles:[]}});
@@ -201,7 +202,7 @@ test("live/unknown locks time out safely, killed owners are reclaimed and old sn
 		lock = join(dir, ".write-lock");
 	mkdirSync(lock);
 	writeFileSync(join(lock, "live.json"), JSON.stringify({ pid: process.pid, processStart: "", hostname: hostname() }));
-	const shortWait = createMemory({ root: f.memoryRoot, runsRoot: f.runs, lockTimeoutMs: 20 });
+	const shortWait = createMemory(readRepositoryFacts, { root: f.memoryRoot, runsRoot: f.runs, lockTimeoutMs: 20 });
 	assert.equal(await shortWait.record(f.repo, result(f.runs, "blocked")), false);
 	assert.equal(readFileSync(path, "utf8"), original);
 	rmSync(lock, { recursive: true });
@@ -237,7 +238,7 @@ test("live/unknown locks time out safely, killed owners are reclaimed and old sn
 test("TTL, changed files, source tampering and invalid entity indexes invalidate recall with bounded legacy fallback", async (t) => {
 	const f = fixture(t);
 	let now = Date.now();
-	const memory = createMemory({ root: f.memoryRoot, runsRoot: f.runs, now: () => now }),
+	const memory = createMemory(readRepositoryFacts, { root: f.memoryRoot, runsRoot: f.runs, now: () => now }),
 		r = result(f.runs, "ttl-run", "traceable fact");
 	await appendLedger(f.repo, r, memory);
 	const { path } = index(f.memoryRoot),
@@ -299,7 +300,7 @@ test("only accepted and actually applied patches become verified through codex-m
 	const patch = makePatch(worktree, r.runDir)!;
 	r.worktree = worktree;
 	r.patchPath = patch.patchPath;
-	const memory = createMemory({ root: f.memoryRoot, runsRoot: RUNS_DIR });
+	const memory = createMemory(readRepositoryFacts, { root: f.memoryRoot, runsRoot: RUNS_DIR });
 	assert.equal(await memory.record(f.repo, r), true);
 	assert.ok(index(f.memoryRoot).data.records.every((r: any) => r.status === "provisional"));
 	assert.equal(await memory.merge(f.repo, id, r.patchPath!, "true", 0), false); // Target has not received the patch.
@@ -400,7 +401,7 @@ test("orchestrator records final run evidence and injects memory only when state
 	flags(t, "1");
 	const state = createExtensionState();
 	assert.ok(state.memory);
-	const memory = createMemory({ root: f.memoryRoot, runsRoot: RUNS_DIR });
+	const memory = createMemory(readRepositoryFacts, { root: f.memoryRoot, runsRoot: RUNS_DIR });
 	state.memory = memory;
 	const bin = join(f.root, "fake-codex"),
 		report = { status: "completed", summary: "CLI conclusion", report: "done", changedFiles: [], tests: "", blocker: "", nextStep: "" };

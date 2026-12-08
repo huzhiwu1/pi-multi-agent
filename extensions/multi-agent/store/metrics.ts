@@ -1,8 +1,13 @@
+/**
+ * Rebuilds the delivery metrics from retained run evidence so the snapshot
+ * stays useful across Pi restarts and reflects pruning without a session cache.
+ * Diagnostics travel with the metrics because missing evidence changes how the
+ * resulting counts can be interpreted.
+ */
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { RUNS_DIR } from "../core/config.js";
-import { readMergeReceipt } from "./runs.js";
+import { readMergeReceipt } from "./merge-receipt.js";
 
 type RecordData = Record<string, any>;
 const object = (v: unknown): v is RecordData => !!v && typeof v === "object" && !Array.isArray(v);
@@ -128,6 +133,7 @@ export function rebuildCostMetrics(root = RUNS_DIR, limit = 10) {
 				diagnostics.corruptFiles++;
 			}
 		}
+		// Feed both evidence sources into the same attempt map to avoid counting a settlement twice.
 		const ledger = read(join(dir, "attempts.json"));
 		if (ledger) {
 			if (ledger.schemaVersion === 1 && ledger.runId === id && Array.isArray(ledger.attempts)) ledger.attempts.forEach(acceptEvent);
@@ -229,24 +235,4 @@ export function formatCostMetrics(m: CostMetricsSnapshot): string {
 				`${r.runId} · ${r.agent} · ${(r.durationMs / 1000).toFixed(1)}s · 新 input=${r.newInput} · output=${r.output} · 文件=${r.fileCount} · verify=${r.verifyCommand}`,
 		),
 	].join("\n");
-}
-
-export function registerCostCommand(pi: ExtensionAPI, metrics?: CostMetrics) {
-	if (!metrics) return;
-	pi.registerCommand("codex-cost", {
-		description: "磁盘重建交付成本：/codex-cost [--json] [--limit N]（默认最近 10 次 merged）",
-		handler: async (args, ctx) => {
-			const parts = (args ?? "").trim().split(/\s+/).filter(Boolean);
-			let json = false,
-				limit = 10;
-			for (let i = 0; i < parts.length; i++) {
-				if (parts[i] === "--json") json = true;
-				else if (parts[i] === "--limit" && /^\d+$/.test(parts[i + 1] ?? "")) limit = Number(parts[++i]);
-				else return ctx.ui.notify("用法：/codex-cost [--json] [--limit N]（N=1..100）", "warning");
-			}
-			if (limit < 1 || limit > 100) return ctx.ui.notify("用法：/codex-cost [--json] [--limit N]（N=1..100）", "warning");
-			const snapshot = metrics.snapshot(limit);
-			ctx.ui.notify(json ? JSON.stringify(snapshot, null, 2) : formatCostMetrics(snapshot), "info");
-		},
-	});
 }

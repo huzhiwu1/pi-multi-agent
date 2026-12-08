@@ -15,6 +15,7 @@ import { createOrchestrator } from "../run/orchestrator.js";
 import { dirSize, sh, slug } from "../core/shell.js";
 import { basename, join, resolve } from "node:path";
 import { summarize } from "./report.js";
+import { pruneWorktrees, readMergePatchFacts } from "../bridge/git.js";
 import { latestRunDir, loadThreads, pruneRuns, prepareMergeReceipt, writeMergeReceipt } from "../store/runs.js";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { mergeRefusal } from "../core/merge-gate.js";
@@ -29,7 +30,7 @@ import {
 } from "../core/config.js";
 import { spawnSync } from "node:child_process";
 import { registerAgentCommands, registerTransportCommand } from "./agent-commands.js";
-import { registerCostCommand } from "../store/metrics.js";
+import { registerCostCommand } from "./cost-command.js";
 import { jobSnapshotWriteFailures, loadJobSnapshots } from "../store/job-snapshots.js";
 import { findRunsByJobId, matchSnapshot, orderAndLimitJobSnapshots } from "../store/job-query.js";
 
@@ -80,7 +81,7 @@ export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
 			`${[state.questions?.claimNotifications(results), summarize(results)].filter(Boolean).join("\n")}\n(${((Date.now() - started) / 1000).toFixed(0)}s)`,
 			results.every((r) => r.status === "completed" || r.status === "awaiting") ? "info" : "error",
 		);
-		pruneRuns();
+		pruneRuns(pruneWorktrees);
 	};
 
 	pi.registerCommand("codex", {
@@ -99,7 +100,6 @@ export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
 	registerBudgetCommand(pi, state);
 
 	registerOpenCommand(pi);
-
 	registerMergeCommand(pi, state);
 
 	registerAgentCommands(pi, state);
@@ -173,7 +173,7 @@ function registerRunsCommand(pi: ExtensionAPI) {
 		description: "查看 codex 运行目录占用；/codex-runs prune 立即清理",
 		handler: async (args, ctx) => {
 			if ((args ?? "").trim() === "prune") {
-				const r = pruneRuns();
+				const r = pruneRuns(pruneWorktrees);
 				return ctx.ui.notify(`codex: 清理 ${r.removed} 个 run，剩余 ${(r.bytes / 1024 / 1024).toFixed(1)} MB`, "info");
 			}
 			let dirs: string[] = [];
@@ -448,7 +448,7 @@ async function applyMergePatch(
 	let receipt: MergeReceipt | undefined;
 	if (state.metrics && verifyCmd && memoryVerifyExit === 0) {
 		try {
-			receipt = prepareMergeReceipt(dir, meta.patch, meta.worktree, verifyCmd, memoryVerifyExit);
+			receipt = prepareMergeReceipt(dir, meta.patch, verifyCmd, memoryVerifyExit, () => readMergePatchFacts(meta.worktree, meta.patch));
 		} catch {
 			ctx.ui.notify("无法采集合并凭据；本次即使应用成功也不计入 merged", "warning");
 		}

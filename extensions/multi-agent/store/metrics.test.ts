@@ -10,7 +10,8 @@ import { createCostMetrics, formatCostMetrics, rebuildCostMetrics } from "./metr
 import { createExtensionState } from "../app/state.js";
 import { registerCommands } from "../ui/commands.js";
 import { createOrchestrator } from "../run/orchestrator.js";
-import { makePatch, readMergeReceipt, writeMergeReceipt } from "./runs.js";
+import { makePatch } from "../bridge/git.js";
+import { readMergeReceipt, writeMergeReceipt } from "./runs.js";
 import { RUNS_DIR } from "../core/config.js";
 
 function temp(t: TestContext) {

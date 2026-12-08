@@ -14,6 +14,7 @@ import { createCostLedger } from "../store/cost.js";
 import { MAX_PARALLEL } from "../core/config.js";
 import { createSharedLeases, type SharedLeases } from "../run/leases.js";
 import { createRunRecovery } from "../store/runs.js";
+import { readRepositoryFacts } from "../bridge/git.js";
 import { createMemory } from "../store/memory.js";
 import { createCostMetrics } from "../store/metrics.js";
 
@@ -22,7 +23,7 @@ export function createExtensionState(leaseService?: SharedLeases): ExtensionStat
 	const state: ExtensionState & { runnerHooks: RunnerHooks } = {
 		runnerHooks: createRunnerSettlement(),
 		...(process.env.PI_CODEX_COST === "1" ? { metrics: createCostMetrics() } : {}),
-		...(process.env.PI_CODEX_MEMORY_V2 === "1" ? { memory: createMemory() } : {}),
+		...(process.env.PI_CODEX_MEMORY_V2 === "1" ? { memory: createMemory(readRepositoryFacts) } : {}),
 		...(leases ? { leases, runRecovery: createRunRecovery(undefined, undefined, leases, process.cwd()) } : {}),
 		delegations: 0,
 		questions: process.env.PI_CODEX_QUESTIONS === "1" ? createQuestions() : undefined,

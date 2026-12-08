@@ -1,0 +1,75 @@
+/**
+ * Owns Git execution and the worktree operations used by dispatch and retention.
+ * Memory and merge receipts consume repository facts through caller-supplied contracts.
+ * Keep patch export beside the Git index operations so their ordering stays intact.
+ */
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { WORKTREE_DIR } from "../core/config.js";
+import { isGitRepo, sh } from "../core/shell.js";
+import { repositoryKey } from "../core/sys.js";
+
+function readGitRevision(cwd: string, args: string[]): string {
+	const result = spawnSync("git", args, { cwd, encoding: "utf8", timeout: 3000 });
+	return result.status === 0 ? result.stdout.trim() : "";
+}
+export function readRepositoryFacts(cwd: string): { key: string; root: string; head: string } {
+	// Linked worktrees share memory under the common directory while paths resolve against each checkout.
+	const key = repositoryKey(cwd);
+	const root = realpathSync(readGitRevision(cwd, ["rev-parse", "--show-toplevel"]) || cwd);
+	return { key, root, head: readGitRevision(cwd, ["rev-parse", "HEAD"]) };
+}
+
+export function readMergePatchFacts(worktree: string, patch: string): { baseCommit: string; files: string[] } {
+	const base = spawnSync("git", ["rev-parse", "HEAD"], { cwd: worktree, encoding: "utf8" });
+	const stat = spawnSync("git", ["apply", "--numstat", "-z", patch], { cwd: worktree, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+	if (base.status !== 0 || stat.status !== 0) throw new Error("cannot capture merge base/files");
+	// NUL delimiters preserve paths containing whitespace or newlines.
+	const parts = stat.stdout.split("\0"),
+		files: string[] = [];
+	for (let i = 0; i < parts.length; i++) {
+		if (!parts[i]) continue;
+		const path = parts[i].replace(/^[^\t]*\t[^\t]*\t/, "");
+		if (path) files.push(path);
+		else files.push(parts[++i], parts[++i]); // rename with separate old/new paths
+	}
+	if (!files.length || files.some((f) => !f)) throw new Error("merge patch has no files");
+	return { baseCommit: base.stdout.trim(), files: [...new Set(files)].sort() };
+}
+
+export function pruneWorktrees(cwd: string, worktree: string): void {
+	// Retention can still remove the run directory if Git no longer knows about this worktree.
+	sh("git", ["worktree", "remove", "--force", worktree], cwd, 20000);
+}
+
+/** 并行写隔离：在 HEAD 上开一棵独立 worktree */
+export function createWorktree(repoCwd: string, runId: string): { path?: string; error?: string } {
+	if (!isGitRepo(repoCwd)) return { error: "worktree 隔离需要 git 仓库（当前 cwd 不是）" };
+	const path = join(WORKTREE_DIR, runId);
+	try {
+		mkdirSync(WORKTREE_DIR, { recursive: true });
+		const out = sh("git", ["worktree", "add", "--detach", path, "HEAD"], repoCwd, 20000);
+		if (!existsSync(path)) return { error: `git worktree add 失败：${out.slice(-300)}` };
+		return { path };
+	} catch (e) {
+		return { error: `worktree 创建失败：${e instanceof Error ? e.message : String(e)}` };
+	}
+}
+
+/** 把 worktree 里的改动导出成补丁（不 commit，不 push） */
+export function makePatch(wt: string, runDir: string): { patchPath: string; stat: string } | undefined {
+	try {
+		sh("git", ["add", "-A"], wt, 20000);
+		const r = spawnSync("git", ["diff", "--cached", "--binary"], { cwd: wt, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+		// Preserve legacy trimming and empty-patch handling even if Git exits nonzero.
+		const patch = (r.stdout || "").trim();
+		if (!patch) return { patchPath: "", stat: "（无改动）" };
+		const patchPath = join(runDir, "changes.patch");
+		writeFileSync(patchPath, `${patch}\n`);
+		const stat = sh("git", ["diff", "--cached", "--stat"], wt, 20000).split("\n").slice(0, 20).join("\n");
+		return { patchPath, stat };
+	} catch {
+		return undefined;
+	}
+}

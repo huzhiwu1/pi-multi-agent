@@ -4,6 +4,7 @@ import { AGENT_DIR } from "../core/config.js";
 import { join } from "node:path";
 import { slug } from "../core/shell.js";
 import { persistJobSnapshot } from "../store/job-snapshots.js";
+import { pruneWorktrees } from "../bridge/git.js";
 import { pruneRuns } from "../store/runs.js";
 import { renderReports } from "./report.js";
 
@@ -158,7 +159,7 @@ export function startDetachedJob({
 			}
 		})
 		.finally(() => {
-			pruneRuns();
+			pruneRuns(pruneWorktrees);
 		});
 
 	return {

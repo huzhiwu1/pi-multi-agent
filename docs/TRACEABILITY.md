@@ -17,7 +17,7 @@
 | G8 | **跨 agent 只传结论 + 证据指针** | SPEC-016 | M2.21 | `core/handoff.ts`、`delegate.handoff` | ✅ | `core/handoff.test.ts`；实测 verified 无证据被拒、超 2000 token 被拒、不传时 brief 字节不变 |
 | G9 | 文档**人能读**（Mermaid 内嵌）+ AI 能读（可检索） | — | M4.2/M4.3 | `docs/TECHNICAL-DESIGN.md`（19 图）、`docs/PRODUCTION-CASES.md` | ✅ | mmdc 全量渲染通过 |
 
-| G10 | **架构边界**：依赖单向、装配根独立、可扩展 | — | R1/R2 | `app/state.ts`、`core/{report,steering,sys}.ts`、`run/brief.ts`、`run/runner-settlement.ts` | ✅ 反向依赖 10→**0**、目录环 9→**0**、runner 470→263 | `docs/ARCH-MAP.md`（脚本生成，0/0） |
+| G10 | **架构边界**：依赖单向、装配根独立、可扩展 | — | R1/R2 | `app/state.ts`、`core/{report,steering,sys}.ts`、`run/brief.ts`、`run/runner-settlement.ts` | ✅ 反向依赖 10→**0**、目录环 9→**0**；runner 470→263、runs 501→227；store 内零 spawn | `docs/ARCH-MAP.md`（87 文件 / 0 / 0） |
 
 ## B. 每轮都要回答的三个问题
 

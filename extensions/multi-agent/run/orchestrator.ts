@@ -8,7 +8,8 @@ import type { Lease } from "./leases.js";
 import type { AgentName, Board, ExtensionState, PrepOk, RunResult, TaskSpec, ThreadRecord } from "../core/types.js";
 import { AdmissionError } from "./scheduler.js";
 import { createSettledRunner } from "./runner-settlement.js";
-import { createWorktree, loadThreads, saveThreads, updateMeta } from "../store/runs.js";
+import { createWorktree } from "../bridge/git.js";
+import { loadThreads, saveThreads, updateMeta } from "../store/runs.js";
 import { AGENT_DIR, BRIEF_INLINE_CHARS, CODEX_EFFORT, CODEX_MODEL, DEFAULT_TIMEOUT_SEC, MAX_PARALLEL, QODER_EFFORT, QODER_MAX_SEC, QODER_MAX_TOOLS, QODER_MODEL, RETRY_TRANSPORT, RUNS_DIR, SANDBOX, STRUCTURED, UUID_RE} from "../core/config.js";
 import { join, resolve } from "node:path";
 import { isGitRepo, slug } from "../core/shell.js";
@@ -98,8 +99,7 @@ export function createOrchestrator(
 		outputSchema: string | undefined;
 	};
 	const prepareWorkspace = (
-		spec: TaskSpec,
-		p: PrepOk,
+		spec: TaskSpec, p: PrepOk,
 	): { error: string } | { wt: string | undefined; runCwd: string; validationContext: PreparedSpawnPhaseOk["validationContext"]; budget: PreparedSpawnPhaseOk["budget"] } => {
 		let wt: string | undefined = questions ? spec.answer?.worktree : undefined;
 		let runCwd = wt ?? p.cwd;

@@ -1,5 +1,4 @@
 import { createHash, randomUUID } from "node:crypto";
-import { spawnSync } from "node:child_process";
 import {
 	existsSync,
 	lstatSync,
@@ -15,8 +14,8 @@ import {
 import { hostname } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { AGENT_DIR, RUNS_DIR } from "../core/config.js";
-import { atomicJson, identityAlive, processStart, repositoryKey } from "../core/sys.js";
-import { archiveMemoryReceipt, memoryReceipt, writeMemoryReceipt } from "./runs.js";
+import { atomicJson, identityAlive, processStart } from "../core/sys.js";
+import { archiveMemoryReceipt, memoryReceipt, writeMemoryReceipt } from "./merge-receipt.js";
 import type { RunResult } from "../core/types.js";
 
 export const MEMORY_CONTEXT_CHARS = 4000;
@@ -67,14 +66,6 @@ const digest = (value: unknown) => hash(JSON.stringify(value));
 const oneLine = (value: string) => value.replace(/\s+/g, " ").trim();
 const validRunId = (value: unknown): value is string =>
 	typeof value === "string" && !!value && value !== "." && value !== ".." && !/[\\/\0\r\n]/.test(value);
-function git(cwd: string, args: string[]): string {
-	const result = spawnSync("git", args, { cwd, encoding: "utf8", timeout: 3000 });
-	return result.status === 0 ? result.stdout.trim() : "";
-}
-function repo(cwd: string) {
-	/* Worktrees of the same repository need access to the same memory history. */ const key = repositoryKey(cwd);
-	return { id: hash(key), root: realpathSync(git(cwd, ["rev-parse", "--show-toplevel"]) || cwd), head: git(cwd, ["rev-parse", "HEAD"]) };
-}
 function fingerprint(root: string, path: string): string {
 	if (!path || isAbsolute(path) || path.includes("\\") || path.split("/").includes("..")) throw new Error("Unsafe memory path");
 	const abs = resolve(root, path);
@@ -127,7 +118,11 @@ function snapshot(path: string, repoId: string): Snapshot {
 	return data;
 }
 
-export function createMemory(opts: { root?: string; runsRoot?: string; now?: () => number; lockTimeoutMs?: number } = {}) {
+export function createMemory(readRepositoryFacts: (cwd: string) => { key: string; root: string; head: string }, opts: { root?: string; runsRoot?: string; now?: () => number; lockTimeoutMs?: number } = {}) {
+	const repo = (cwd: string) => {
+		const { key, root, head } = readRepositoryFacts(cwd);
+		return { id: hash(key), root, head };
+	};
 	const root = opts.root ?? join(AGENT_DIR, "memory-v2"),
 		runsRoot = opts.runsRoot ?? RUNS_DIR;
 	const now = opts.now ?? Date.now;

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createExtensionState } from "../app/state.js";
 import { createOrchestrator } from "./orchestrator.js";
-import { createWorktree } from "../store/runs.js";
+import { createWorktree } from "../bridge/git.js";
 import type { TaskSpec } from "../core/types.js";
 
 /**

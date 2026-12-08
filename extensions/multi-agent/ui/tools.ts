@@ -28,6 +28,7 @@ import { loadAgentsConfig } from "../core/agents-config.js";
 import { summarize } from "./report.js";
 import { renderDelegateReceipts, type ReceiptDetail } from "./receipt-view.js";
 import { recordSkippedReceipt } from "../store/receipt.js";
+import { pruneWorktrees } from "../bridge/git.js";
 import { pruneRuns } from "../store/runs.js";
 import { recentRuns } from "../store/recent-runs.js";
 import { duplicateRunWarning } from "../core/dispatch-guard.js";
@@ -332,7 +333,7 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 		}
 		const detail = p.detail ?? (p.maxOutputChars === undefined ? "brief" : "full");
 		const results = (await runBatch(opts)).map((result) => detail === "full" ? result : recordSkippedReceipt(result, RUNS_DIR));
-		pruneRuns();
+		pruneRuns(pruneWorktrees);
 		return withWarnings(delegateResult(results, state, { detail, maxOutputChars: p.maxOutputChars }, guardNote, serialize));
 	};
 	return execute;

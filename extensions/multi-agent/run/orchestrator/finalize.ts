@@ -1,6 +1,7 @@
 import type { ExtensionState, PrepOk, RunResult, TaskSpec } from "../../core/types.js";
 import { appendLedger } from "../../store/ledger.js";
-import { makePatch, updateMeta } from "../../store/runs.js";
+import { makePatch } from "../../bridge/git.js";
+import { updateMeta } from "../../store/runs.js";
 import { buildReceipt, writeReceipt } from "../../store/receipt.js";
 
 /** Attach task accounting, ledger, and worktree patch details after an attempt finishes. */

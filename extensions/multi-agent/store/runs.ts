@@ -1,237 +1,21 @@
-import { recoveredJob } from "./job-record.js";
-import {
-	closeSync,
-	constants,
-	existsSync,
-	lstatSync,
-	mkdirSync,
-	openSync,
-	readFileSync,
-	readdirSync,
-	realpathSync,
-	renameSync,
-	rmSync,
-	statSync,
-	writeFileSync,
-} from "node:fs";
-import { AGENT_DIR, KEEP_DAYS, KEEP_RUNS, MAX_TOTAL_BYTES, RUNS_DIR, THREADS_FILE, WORKTREE_DIR } from "../core/config.js";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { dirSize, isGitRepo, sh } from "../core/shell.js";
-import type { Job, ReportArtifact, RunResult, SpawnArgs, ThreadRecord } from "../core/types.js";
-import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { hostname } from "node:os";
-import { createHash, randomUUID } from "node:crypto";
-import type { Lease, MergeReceipt, SharedLeases } from "../core/types.js";
+import { join } from "node:path";
+import { AGENT_DIR, KEEP_DAYS, KEEP_RUNS, MAX_TOTAL_BYTES, RUNS_DIR } from "../core/config.js";
+import { dirSize } from "../core/shell.js";
 import { atomicJson, identityAlive, processAlive, processStart, type ProcessIdentity } from "../core/sys.js";
+import type { Job, RunResult, SharedLeases } from "../core/types.js";
+import { recoveredJob } from "./job-record.js";
 
-function reportPath(runDir: string, reference: string): string {
-	if (!runDir || !reference) throw new Error("Missing report directory/reference");
-	const root = resolve(runDir),
-		path = resolve(root, reference),
-		within = relative(root, path);
-	if (lstatSync(root).isSymbolicLink()) throw new Error("Run directory is a symbolic link");
-	if (!within || within === ".." || within.startsWith(`..${sep}`) || isAbsolute(within))
-		throw new Error("Report path escapes run directory");
-	let parent = root;
-	for (const component of within.split(sep)) {
-		parent = join(parent, component);
-		try {
-			if (lstatSync(parent).isSymbolicLink()) throw new Error("Report path contains a symbolic link");
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-		}
-	}
-	return path;
-}
-
-function readReportBytes(runDir: string, reference: string): Buffer {
-	const path = reportPath(runDir, reference);
-	const within = relative(realpathSync(runDir), realpathSync(path));
-	if (!within || within === ".." || within.startsWith(`..${sep}`) || isAbsolute(within) || !statSync(path).isFile())
-		throw new Error("Invalid report file");
-	const descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-	try {
-		return readFileSync(descriptor);
-	} finally {
-		closeSync(descriptor);
-	}
-}
-
-/** Explicit corrupt references fail closed rather than falling back to a different report. */
-export function readReportArtifact(result: RunResult): string | undefined {
-	try {
-		const artifact = result.integrity?.artifacts.find((entry) => entry.kind === "report");
-		if (artifact) return readVerifiedArtifact(result.runDir, artifact);
-		return readReportBytes(result.runDir, result.reportRef || "last.md").toString("utf8");
-	} catch {}
-}
-
-/** Verify any registered artifact before advertising its local reference. */
-export function readVerifiedArtifact(runDir: string, artifact: ReportArtifact): string | undefined {
-	try {
-		if (!isAbsolute(artifact.path)) return undefined;
-		const bytes = readReportBytes(runDir, artifact.path);
-		if (bytes.length !== artifact.bytes || createHash("sha256").update(bytes).digest("hex") !== artifact.sha256) return undefined;
-		return bytes.toString("utf8");
-	} catch {}
-}
-
-/** Publish only a byte-for-byte verified file; callers register it after this returns. */
-export function writeReportArtifact(
-	runDir: string,
-	kind: ReportArtifact["kind"],
-	file: string,
-	text: string,
-	complete: boolean,
-	preserveExisting = false,
-): ReportArtifact {
-	const path = reportPath(runDir, file),
-		staging = `${path}.${randomUUID()}.tmp`;
-	const bytes = Buffer.from(text, "utf8");
-	try {
-		if (!preserveExisting) {
-			writeFileSync(staging, bytes, { flag: "wx", mode: 0o600, flush: true });
-			renameSync(staging, path);
-		}
-		if (!readReportBytes(runDir, path).equals(bytes)) throw new Error("Report artifact verification failed");
-		return {
-			kind,
-			path,
-			mediaType: file.endsWith(".json") ? "application/json" : "text/markdown",
-			bytes: bytes.length,
-			sha256: createHash("sha256").update(bytes).digest("hex"),
-			complete,
-		};
-	} finally {
-		rmSync(staging, { force: true });
-	}
-}
-
-/** A receipt is evidence of a verified apply, never inferred from runner success. */
-export function readMergeReceipt(runDir: string): MergeReceipt | undefined {
-	try {
-		const r = JSON.parse(readFileSync(join(runDir, "merge.json"), "utf8"));
-		if (
-			r?.schemaVersion === 1 &&
-			r.runId === runDir.split(/[\\/]/).pop() &&
-			typeof r.patchHash === "string" &&
-			/^[a-f0-9]{64}$/.test(r.patchHash) &&
-			typeof r.verifyCommand === "string" &&
-			r.verifyCommand.trim() &&
-			r.verifyExitCode === 0 &&
-			typeof r.mergedAt === "string" &&
-			Number.isFinite(Date.parse(r.mergedAt)) &&
-			typeof r.baseCommit === "string" &&
-			/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(r.baseCommit) &&
-			Array.isArray(r.files) &&
-			r.files.length &&
-			r.files.every((f: unknown) => typeof f === "string" && f.length > 0) &&
-			new Set(r.files).size === r.files.length
-		)
-			return r as MergeReceipt;
-	} catch {}
-	return undefined;
-}
-
-/** Capture patch identity and affected paths before apply/worktree removal. Does not write. */
-export function prepareMergeReceipt(
-	runDir: string,
-	patch: string,
-	worktree: string,
-	verifyCommand: string,
-	verifyExitCode: number | null,
-): MergeReceipt {
-	if (!verifyCommand.trim() || verifyExitCode !== 0) throw new Error("merge receipt requires successful verification");
-	const base = spawnSync("git", ["rev-parse", "HEAD"], { cwd: worktree, encoding: "utf8" });
-	const stat = spawnSync("git", ["apply", "--numstat", "-z", patch], { cwd: worktree, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-	if (base.status !== 0 || stat.status !== 0) throw new Error("cannot capture merge base/files");
-	const parts = stat.stdout.split("\0"),
-		files: string[] = [];
-	for (let i = 0; i < parts.length; i++) {
-		if (!parts[i]) continue;
-		const path = parts[i].replace(/^[^\t]*\t[^\t]*\t/, "");
-		if (path) files.push(path);
-		else files.push(parts[++i], parts[++i]); // rename with separate old/new paths
-	}
-	if (!files.length || files.some((f) => !f)) throw new Error("merge patch has no files");
-	return {
-		schemaVersion: 1,
-		runId: runDir.split(/[\\/]/).pop()!,
-		patchHash: createHash("sha256").update(readFileSync(patch)).digest("hex"),
-		verifyCommand,
-		verifyExitCode: 0,
-		mergedAt: new Date().toISOString(),
-		baseCommit: base.stdout.trim(),
-		files: [...new Set(files)].sort(),
-	};
-}
-
-export function writeMergeReceipt(runDir: string, receipt: MergeReceipt): void {
-	// One denominator entry per run; repeated merges retain the first verified receipt.
-	if (!readMergeReceipt(runDir)) atomicJson(join(runDir, "merge.json"), { ...receipt, mergedAt: new Date().toISOString() });
-}
-
-export type MemoryReceiptFile = "memory.json" | "memory-merge.json";
-
-/**
- * 回执双写：run 目录（可追溯 + 人工 cat）与记忆自有目录（抗 run 清理）。
- * run 目录受 KEEP_RUNS/KEEP_DAYS 裁剪，若只存 run 目录，记忆会在第 7 天/第 21 次 run 后集体失效。
- */
-export function archiveMemoryReceipt(memoryDir: string, runId: string, file: MemoryReceiptFile, value: unknown) {
-	const dir = join(memoryDir, "sources");
-	mkdirSync(dir, { recursive: true });
-	atomicJson(join(dir, `${runId}-${file}`), value);
-}
-export function readArchivedMemoryReceipt(memoryDir: string, runId: string, file: MemoryReceiptFile): unknown {
-	try {
-		return JSON.parse(readFileSync(join(memoryDir, "sources", `${runId}-${file}`), "utf8"));
-	} catch {
-		return undefined;
-	}
-}
-// 归档优先（run 目录可能已被 prune）；都没有才算缺失。
-export function memoryReceipt(memoryDir: string, runDir: string, runId: string, file: MemoryReceiptFile): unknown {
-	const archived = readArchivedMemoryReceipt(memoryDir, runId, file);
-	if (archived !== undefined) return archived;
-	return readMemoryReceipt(runDir, file);
-}
-
-export function writeMemoryReceipt(runDir: string, file: MemoryReceiptFile, receipt: unknown): void {
-	atomicJson(join(runDir, file), receipt);
-}
-export function readMemoryReceipt(runDir: string, file: "memory.json" | "memory-merge.json"): unknown {
-	try {
-		return JSON.parse(readFileSync(join(runDir, file), "utf8"));
-	} catch {
-		return undefined;
-	}
-}
-
-export function leaseMeta(lease?: Lease, startedAt?: number): Record<string, unknown> {
-	return lease
-		? { ownerPid: lease.owner.pid, ownerStart: lease.owner.processStart, hostname: lease.hostname, leaseId: lease.id, startedAt }
-		: {};
-}
-export function writeRunningMeta(a: SpawnArgs, id: string, questions: boolean): void {
-	const meta = {
-		id,
-		name: a.label,
-		agent: a.agent,
-		profile: a.profileName,
-		jobId: a.jobId,
-		planOnly: Boolean(a.planOnly),
-		configDir: a.configDir,
-		status: "running",
-		...(questions ? { ownerPid: process.pid, threadId: a.questionTask?.resume } : {}),
-		...leaseMeta(a.lease),
-		startedAt: Date.now(),
-		cwd: a.cwd,
-		argv: a.argv.map((x: string) => (x.length > 200 ? `${x.slice(0, 200)}…` : x)),
-	};
-	const path = join(a.runDir, "meta.json");
-	if (a.lease) atomicJson(path, meta);
-	else writeFileSync(path, JSON.stringify(meta, null, 2));
-}
+// Existing disk readers keep their import paths while each persisted format has one owner.
+export { readReportArtifact, readVerifiedArtifact, writeReportArtifact } from "./report-artifact.js";
+export {
+	archiveMemoryReceipt, memoryReceipt, prepareMergeReceipt, readArchivedMemoryReceipt,
+	readMemoryReceipt, readMergeReceipt, writeMemoryReceipt, writeMergeReceipt,
+} from "./merge-receipt.js";
+export type { MemoryReceiptFile } from "./merge-receipt.js";
+export { leaseMeta, updateMeta, writeRunningMeta } from "./run-meta.js";
+export { loadThreads, saveThreads } from "./threads.js";
 
 type RecoveredRun = { meta: Record<string, any>; result: RunResult };
 function recoveredJobStatus(
@@ -380,7 +164,7 @@ export function latestRunDir(): string | undefined {
 	}
 }
 
-export function pruneRuns(log?: (msg: string) => void): { removed: number; bytes: number } {
+export function pruneRuns(pruneWorktrees: (cwd: string, worktree: string) => void, log?: (msg: string) => void): { removed: number; bytes: number } {
 	if (!existsSync(RUNS_DIR)) return { removed: 0, bytes: 0 };
 	let dirs: { path: string; mtime: number; size: number }[] = [];
 	try {
@@ -428,7 +212,7 @@ export function pruneRuns(log?: (msg: string) => void): { removed: number; bytes
 		// 先拆掉可能存在的隔离 worktree（否则 git 侧留孤儿条目）
 		try {
 			const meta = JSON.parse(readFileSync(join(p, "meta.json"), "utf8"));
-			if (meta?.worktree && meta?.cwd) sh("git", ["worktree", "remove", "--force", meta.worktree], meta.cwd, 20000);
+			if (meta?.worktree && meta?.cwd) pruneWorktrees(meta.cwd, meta.worktree);
 		} catch {
 			/* ignore */
 		}
@@ -440,62 +224,4 @@ export function pruneRuns(log?: (msg: string) => void): { removed: number; bytes
 	}
 	if (removed && log) log(`清理了 ${removed} 个旧 run（剩余 ${dirs.length - removed} 个）`);
 	return { removed, bytes: total };
-}
-
-export function loadThreads(): Record<string, ThreadRecord> {
-	try {
-		const d = JSON.parse(readFileSync(THREADS_FILE, "utf8"));
-		return d && typeof d === "object" ? d : {};
-	} catch {
-		return {};
-	}
-}
-
-export function saveThreads(t: Record<string, ThreadRecord>): void {
-	try {
-		mkdirSync(AGENT_DIR, { recursive: true });
-		writeFileSync(THREADS_FILE, JSON.stringify(t, null, 2));
-	} catch {
-		/* 索引写失败不影响派发 */
-	}
-}
-
-/** 并行写隔离：在 HEAD 上开一棵独立 worktree */
-export function createWorktree(repoCwd: string, runId: string): { path?: string; error?: string } {
-	if (!isGitRepo(repoCwd)) return { error: "worktree 隔离需要 git 仓库（当前 cwd 不是）" };
-	const path = join(WORKTREE_DIR, runId);
-	try {
-		mkdirSync(WORKTREE_DIR, { recursive: true });
-		const out = sh("git", ["worktree", "add", "--detach", path, "HEAD"], repoCwd, 20000);
-		if (!existsSync(path)) return { error: `git worktree add 失败：${out.slice(-300)}` };
-		return { path };
-	} catch (e) {
-		return { error: `worktree 创建失败：${e instanceof Error ? e.message : String(e)}` };
-	}
-}
-
-/** 把 worktree 里的改动导出成补丁（不 commit，不 push） */
-export function makePatch(wt: string, runDir: string): { patchPath: string; stat: string } | undefined {
-	try {
-		sh("git", ["add", "-A"], wt, 20000);
-		const r = spawnSync("git", ["diff", "--cached", "--binary"], { cwd: wt, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-		const patch = (r.stdout || "").trim();
-		if (!patch) return { patchPath: "", stat: "（无改动）" };
-		const patchPath = join(runDir, "changes.patch");
-		writeFileSync(patchPath, `${patch}\n`);
-		const stat = sh("git", ["diff", "--cached", "--stat"], wt, 20000).split("\n").slice(0, 20).join("\n");
-		return { patchPath, stat };
-	} catch {
-		return undefined;
-	}
-}
-
-export function updateMeta(runDir: string, extra: Record<string, unknown>): void {
-	try {
-		const p = join(runDir, "meta.json");
-		const cur = JSON.parse(readFileSync(p, "utf8"));
-		writeFileSync(p, JSON.stringify({ ...cur, ...extra }, null, 2));
-	} catch {
-		/* ignore */
-	}
 }
