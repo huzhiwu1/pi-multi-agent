@@ -1,0 +1,154 @@
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { RunResult, Status, TaskSpec } from "../core/types.js";
+
+/**
+ * 调用契约（SPEC-001）：每次派发都必须落到一条回执。
+ *
+ * 与 tool_call ↔ tool_result 同构：**失败也有回执**。
+ * 回执是唯一真相，`result.json` / `report.md` / `validation.json` 都只是它的附件。
+ */
+export type ReceiptStatus = "done" | "blocked" | "failed" | "stalled" | "cancelled";
+
+export interface ReceiptArtifact {
+	path: string;
+	bytes?: number;
+	kind?: "file" | "json" | "report" | "patch";
+}
+
+export interface ReceiptCommand {
+	command: string;
+	exitCode: number | null;
+	timedOut?: boolean;
+	signal?: string | null;
+}
+
+export interface Receipt {
+	schemaVersion: 1;
+	callId: string;
+	runId: string;
+	status: ReceiptStatus;
+	startedAt?: string;
+	endedAt: string;
+	durationMs: number;
+	agent?: string;
+	profile?: string;
+	sandbox?: string;
+	model?: string;
+	effort?: string;
+	resumedFrom?: string;
+	artifacts: ReceiptArtifact[];
+	artifactsEmptyReason: string | null;
+	noArtifactByDesign: boolean;
+	checks: { name: string; command: string; exitCode: number | null }[];
+	commands: ReceiptCommand[];
+	reason: string;
+	next: string | null;
+	sourceStatus: Status;
+}
+
+/** 内部状态 → 契约里的五种终态；非终态返回 undefined（不写回执） */
+export function receiptStatusOf(status: Status): ReceiptStatus | undefined {
+	switch (status) {
+		case "completed":
+			return "done";
+		case "failed":
+		case "capped":
+		case "orphaned":
+			return "failed";
+		case "timeout":
+		case "stalled":
+			return "stalled";
+		case "aborted":
+			return "cancelled";
+		case "skipped":
+			return "blocked";
+		default:
+			return undefined;
+	}
+}
+
+const REASON_BY_STATUS: Record<ReceiptStatus, string> = {
+	done: "完成",
+	blocked: "前置条件不满足（未启动或提前停止）",
+	failed: "失败",
+	stalled: "停滞/超时（可续）",
+	cancelled: "被取消",
+};
+
+const NEXT_BY_STATUS: Record<ReceiptStatus, string | null> = {
+	done: null,
+	blocked: "检查 brief / sandbox / 能力探测结果后重派",
+	failed: "看 /codex-log <run> 的 report 与 commands，定位后重派",
+	stalled: "确认进程已结束；resume 同一 thread 或带 handoff 摘要重派",
+	cancelled: "如需继续：resume 同一 thread，或新派发并附上已完成部分",
+};
+
+/** 由一次 attempt 的结果构造回执；非终态返回 undefined */
+export function buildReceipt(runId: string, result: RunResult, spec?: TaskSpec): Receipt | undefined {
+	const status = receiptStatusOf(result.status);
+	if (!status) return undefined;
+	const artifacts: ReceiptArtifact[] = [];
+	if (result.patchPath) artifacts.push({ path: result.patchPath, kind: "patch" });
+	if (result.reportRef) artifacts.push({ path: result.reportRef, kind: "report" });
+	const emptyReason =
+		artifacts.length === 0
+			? status === "done"
+				? "该任务按设计不需要产出文件"
+				: result.error || result.bridgeError || result.lastMessage?.slice(0, 200) || `终态 ${result.status} 无产物`
+			: null;
+	return {
+		schemaVersion: 1,
+		callId: `c-${runId}`,
+		runId,
+		status,
+		endedAt: new Date().toISOString(),
+		durationMs: result.durationMs,
+		agent: result.agent,
+		resumedFrom: spec?.resume,
+		sandbox: spec?.sandbox,
+		model: spec?.model,
+		effort: spec?.effort,
+		artifacts,
+		artifactsEmptyReason: emptyReason,
+		noArtifactByDesign: status === "done" && artifacts.length === 0,
+		checks: result.validation?.verify
+			? [{ name: "verify", command: result.validation.verify.command ?? "verify", exitCode: result.validation.verify.exitCode ?? null }]
+			: [],
+		commands: (result.commands ?? []).map((c) => ({ command: c.command, exitCode: c.exitCode })),
+		reason: result.error || result.bridgeError || REASON_BY_STATUS[status],
+		next: NEXT_BY_STATUS[status],
+		sourceStatus: result.status,
+	};
+}
+
+/** 原子写：先写 .tmp 再 rename，避免崩溃留下半个回执 */
+export function writeReceipt(runDir: string, receipt: Receipt): string {
+	const target = join(runDir, "receipt.json");
+	const tmp = `${target}.tmp`;
+	writeFileSync(tmp, `${JSON.stringify(receipt, null, 2)}\n`);
+	renameSync(tmp, target);
+	return target;
+}
+
+export function readReceipt(runDir: string): Receipt | undefined {
+	try {
+		return JSON.parse(readFileSync(join(runDir, "receipt.json"), "utf8")) as Receipt;
+	} catch {
+		return undefined;
+	}
+}
+
+/** 不变量检查：返回错误列表（空 = 合法）。用于测试与 reconciler。 */
+export function validateReceipt(r: Receipt): string[] {
+	const errors: string[] = [];
+	if (r.callId !== `c-${r.runId}`) errors.push("callId 与 runId 不匹配");
+	if (!["done", "blocked", "failed", "stalled", "cancelled"].includes(r.status)) errors.push(`非法终态 ${r.status}`);
+	if (!Array.isArray(r.artifacts)) errors.push("artifacts 必须是数组（可以为空）");
+	if (r.status === "done" && r.artifacts.length === 0 && !r.noArtifactByDesign)
+		errors.push("done 但没有产物，且未声明 noArtifactByDesign");
+	if (r.artifacts.length === 0 && !r.artifactsEmptyReason) errors.push("产物为空但没写 artifactsEmptyReason");
+	for (const c of r.commands) if (c.exitCode === undefined) errors.push(`命令缺少结局：${c.command}`);
+	if (!r.reason) errors.push("缺少 reason");
+	return errors;
+}

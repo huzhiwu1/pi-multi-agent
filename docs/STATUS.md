@@ -30,6 +30,7 @@
 | SPEC-006 增加**主 agent 自身 token 预算**（回执 ≤250 token、记忆块条件注入） | `docs/specs/SPEC-006-*` | 长报告不再进主会话上下文 |
 | 缺口评审并入计划：14 条场景缺口 / 6 条永久不做 / 10 篇文档缺口 | `docs/PLAN.md` §1、M5 | — |
 | brief byte-for-byte 基线快照（ADR-013 前置） | `extensions/multi-agent/ui/brief.baseline.test.ts` | verify-by-name 0 新增失败 |
+| **回执落盘**：每次 attempt 终态写 `receipt.json`（失败/阻塞/取消都有回执） | `store/receipt.ts` + `run/orchestrator/finalize.ts` | 6 条用例：状态映射/无产物声明/命令必带结局/原子写 |
 | 修正 `pi-plan-cost` 中「resume 不带 -C/-s」过期断言 | 旧仓 `802af16` | — |
 
 ## 进行中

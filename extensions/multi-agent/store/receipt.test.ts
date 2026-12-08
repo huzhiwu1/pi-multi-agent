@@ -1,0 +1,85 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { RunResult, Status } from "../core/types.js";
+import { buildReceipt, readReceipt, receiptStatusOf, validateReceipt, writeReceipt } from "./receipt.js";
+
+function run(status: Status, extra: Partial<RunResult> = {}): RunResult {
+	return {
+		id: "run-1",
+		name: "demo",
+		status,
+		exitCode: 0,
+		durationMs: 1234,
+		usage: { input: 10, cached: 0, output: 5, reasoning: 0 },
+		commands: [{ command: "codex exec ...", exitCode: 0 }],
+		messages: [],
+		lastMessage: "done",
+		runDir: "/tmp/run-1",
+		truncated: false,
+		agent: "codex",
+		...extra,
+	};
+}
+
+test("终态映射：completed→done，failed→failed，timeout/stalled→stalled，aborted→cancelled，skipped→blocked", () => {
+	assert.equal(receiptStatusOf("completed"), "done");
+	assert.equal(receiptStatusOf("failed"), "failed");
+	assert.equal(receiptStatusOf("capped"), "failed");
+	assert.equal(receiptStatusOf("timeout"), "stalled");
+	assert.equal(receiptStatusOf("stalled"), "stalled");
+	assert.equal(receiptStatusOf("aborted"), "cancelled");
+	assert.equal(receiptStatusOf("skipped"), "blocked");
+	// 非终态不写回执
+	assert.equal(receiptStatusOf("running"), undefined);
+	assert.equal(receiptStatusOf("awaiting"), undefined);
+});
+
+test("成功且无文件产物：必须显式声明 noArtifactByDesign，否则校验不过", () => {
+	const r = buildReceipt("run-1", run("completed"));
+	assert.ok(r);
+	assert.equal(r.status, "done");
+	assert.equal(r.noArtifactByDesign, true);
+	assert.deepEqual(validateReceipt(r), []);
+});
+
+test("失败也有回执：reason 与 artifactsEmptyReason 必须填", () => {
+	const r = buildReceipt("run-1", run("failed", { error: "子进程退出码 1" }));
+	assert.ok(r);
+	assert.equal(r.status, "failed");
+	assert.equal(r.reason, "子进程退出码 1");
+	assert.ok(r.artifactsEmptyReason);
+	assert.deepEqual(validateReceipt(r), []);
+});
+
+test("有产物时 artifacts 落到回执里（patch / report）", () => {
+	const r = buildReceipt("run-1", run("completed", { patchPath: "/tmp/run-1/patch.diff", reportRef: "/tmp/run-1/report.md" }));
+	assert.ok(r);
+	assert.deepEqual(
+		r.artifacts.map((a) => a.kind),
+		["patch", "report"],
+	);
+	assert.equal(r.artifactsEmptyReason, null);
+	assert.deepEqual(validateReceipt(r), []);
+});
+
+test("命令必须带结局：缺 exitCode 会被校验拦下", () => {
+	const r = buildReceipt("run-1", run("failed"));
+	assert.ok(r);
+	const broken = { ...r, commands: [{ command: "x", exitCode: undefined as unknown as null }] };
+	assert.ok(validateReceipt(broken).some((e) => e.includes("缺少结局")));
+});
+
+test("原子写 + 可读回；不残留 .tmp", (context) => {
+	const dir = mkdtempSync(join(tmpdir(), "receipt-"));
+	context.after(() => rmSync(dir, { recursive: true, force: true }));
+	const r = buildReceipt("run-1", run("completed"))!;
+	writeReceipt(dir, r);
+	const back = readReceipt(dir);
+	assert.equal(back?.callId, "c-run-1");
+	assert.equal(back?.status, "done");
+	assert.equal(readdirSync(dir).filter((f) => f.endsWith(".tmp")).length, 0);
+	assert.ok(existsSync(join(dir, "receipt.json")));
+});

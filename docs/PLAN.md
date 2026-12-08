@@ -84,6 +84,7 @@ Pi (宿主)
 | M2.11 | **接管等级与去重注入**：L1/L2/L3 探测、native skills/MCP 对齐、不重复注入（SPEC-009） | `core/control.ts`、`capabilities/probe.ts` | qoder 有 native skill 时不注入；codex 走 L3（本地 marketplace）；L3 四段安全块缺失 → 拒绝启动 | ⏳ |
 | M2.12 | **回执瘦身**：`delegate` 默认 ≤250 token，全文走 `/codex-log` 或 `detail:"full"`；记忆块条件注入（SPEC-006） | `ui/tools.ts`、`ui/memory.ts` | 默认回执 token 实测 ≤250；正常会话无记忆块；报告只在显式请求时进上下文 | ⏳ |
 | M2.13 | **统一 provider + 归一化事件流**：`AgentProvider` 接口、`AgentEvent` 映射（codex `--json` / qoder `stream-json`）、事件驱动状态机（SPEC-010） | `bridge/provider.ts`、`bridge/stream.ts`、`bridge/state-machine.ts` | fixture 回放两个方言均到 `done`；未知事件计数不崩 | ⏳ |
+| M2.15 | **回执落盘**：`finalizeSpawnPhase` 强制写 `receipt.json`（五种终态，失败也有回执）（SPEC-001） | `store/receipt.ts`、`run/orchestrator/finalize.ts` | 已完成落盘路径；异常早于 RunResult 的路径待 M2.13 状态机兜底 | 🔨 |
 | M2.14 | **footer 实时投影**：订阅状态类事件，500ms 节流，一行"在干什么"（`ctx.ui.setStatus`） | `ui/footer.ts` | 快照：tool.call → 一行文本；结束清空；detach 带 `[后台]` | ⏳ |
 
 ### M3 Session loop：取消 / steering / 热改策略
