@@ -119,3 +119,26 @@ node scripts/verify-by-name.mjs
 - app-server 的握手/鉴权细节（`--print-startup-config` 能验证配置但不等于协议握手）→ 实现时读生成的 schema
 ~~qoder 没有 app-server~~ → 已实测确认：`-i` 禁止管道输入、无本地 RPC；qoder 一律走 exec 档（`-p` + `-r`），steering 只在 turn 边界生效
 - `thread/goal/set` 是否比"追加一段话"更适合表达 steer → 待实测行为差异
+
+## 握手已实测成功（2026-12-09）
+
+之前判断"服务端起得来但没回 JSON"是**探针写法的问题**，不是协议问题。实测：
+
+```js
+spawn("codex", ["app-server"])          // stdio 常驻
+stdin.write(JSON.stringify({ id: 1, method: "initialize",
+  params: { clientInfo: { name, version }, capabilities: {} } }) + "\n")
+```
+
+立刻收到响应：
+
+```json
+{"id":1,"result":{"userAgent":"...","codexHome":"/Users/huzhiwu/.codex","platformFamily":"unix","platformOs":"macos"}}
+```
+
+**结论**：
+- 信封就是 `{id, method, params}`（**没有 `jsonrpc` 字段**，与 `ClientRequest.json` 的 oneOf 变体一致）
+- 响应是 `{id, result}`；通知是 `{method, params}`（无 id，如 `configWarning`、`remoteControl/status/changed`）
+- 之前的失败原因是"用 `printf | codex app-server` 把 stdin 立刻关掉"，进程还没来得及回写
+
+所以 app-server 传输**可行**，之前记的"信封未对上"应更正。
