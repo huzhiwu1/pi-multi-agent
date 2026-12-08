@@ -876,6 +876,54 @@ flowchart LR
 | 报告是否完整 | `integrity` 检查（产物 + 渲染完整性） | 短回执显示"⚠ 报告不完整"，不隐藏 |
 | 结论与事实是否一致 | 回执五态 + verify 结果 | 以回执为准，报告只是附件 |
 
+#### ⑤ 先重试，再宽容（M2.13c）
+
+"宽容解析"是兜底，不是第一选择。结构与事实不对时，**先让 agent 重报**——一两次总结的时间远小于
+"误判后下游重跑一遍任务"的代价。
+
+```mermaid
+sequenceDiagram
+  participant O as 编排层
+  participant A as 外部 agent
+  participant V as 校验器
+  O->>A: 任务
+  A-->>O: 答复（可能是散文/缺字段）
+  O->>V: 按 schema + 业务规则校验
+  alt 通过
+    V-->>O: ok
+  else 结构或字段不合格，且 attempts < 3
+    O->>A: resume："不要调用任何工具，只输出符合 schema 的 JSON"
+    A-->>O: 重报
+    O->>V: 再校验
+  else 3 次仍不合格
+    V-->>O: 退回宽容解析 + 标记 report-not-completed
+  end
+```
+
+**重试消息模板**（固定，不自由发挥）：
+
+```text
+你上一条最终答复不满足契约：<具体原因，例如 missing field "firstError"；invalid JSON at char 37>。
+不要调用任何工具、不要重做任务、不要解释。只输出一个符合 §7.1 schema 的 JSON 对象。
+```
+
+三条边界：
+
+| 情形 | 是否重试 | 理由 |
+|---|---|---|
+| 非法 JSON / 缺必填字段 / 类型错 | ✅ 重试 | 纯格式问题，重报成本 ≈ 一次短输出 |
+| 语义规则不满足（`status≠completed` 无 `firstError`、无 `evidence`） | ✅ 重试一次 | 可能只是漏写，问一句比我们猜便宜 |
+| 已取消 / 超时 / 传输失败 / 没有可用会话（thread） | ❌ 不重试 | 没有下一轮可发，重试只会加深失败 |
+
+**代价与记录**：
+
+- 一次重试的输出通常在 0.3–1k token（只回 JSON），而误判一次的代价是**重跑整个任务**
+- 回执记录 `reportRepairs: { attempts, lastError }`；`attempts > 0` 时短回执多一行 `重报：1 次（缺 firstError）`
+- 重试次数进 `meta.json`，用于后面分析"哪个 agent 总是不守契约"
+
+**为什么上限是 3**：第一次大概率是漏字段，第二次是它真的不理解契约，第三次基本是模型能力问题；
+再多就是在给同一个错误付费。三次不过就走宽容解析 + 完整性标记，让人看到"这条结论不是干净得来的"。
+
 #### ⑤ 加新字段（M2.13b）时的规矩
 
 新字段（`firstError` / `evidence` / `changedFiles[{path,summary,lines}]`）按同一套路加：
