@@ -24,6 +24,7 @@
 | SPEC-006 落盘与上下文分界（六类信息 + 预算 + 反模式） | `docs/specs/SPEC-006-*` | ADR-010 |
 | SPEC-007 权限模型（仓库内自由 + 逃逸/受保护两点硬拦 + 白名单只审计） | `docs/specs/SPEC-007-*` | 与现有 `run/sandbox-guard.ts` 对齐；ADR-014 |
 | SPEC-008 worktree 隔离与合并三门（verify/protected/drift） | `docs/specs/SPEC-008-*` | 现有 3way 合并 + worktree，缺三门与清理策略；ADR-015 |
+| SPEC-010 统一 provider + 归一化事件流 + footer 投影（事件驱动状态机，resume 只读持久化状态） | `docs/specs/SPEC-010-*` | ADR-018；footer 用 `ctx.ui.setStatus` |
 | SPEC-009 接管等级 + **skill 走原生打包**（不注入 prompt） | `docs/specs/SPEC-009-*` | 实测：codex 插件内含 `skills/<name>/SKILL.md`（与 Pi 格式一致）→ 本地 marketplace + 软链；`CODEX_HOME` + `auth.json` 软链可用；隔离 AGENTS.md 生效（PONG-42）。qoder=L3，codex=L3（除 base prompt）；ADR-016 |
 | SPEC-007 权限改为**默认给满** + `allowProtected` 单路径放行（`.env` 场景） | `docs/specs/SPEC-007-*` | 默认 workspace + audit；`.git`/凭据不可放行；ADR-017 |
 | SPEC-006 增加**主 agent 自身 token 预算**（回执 ≤250 token、记忆块条件注入） | `docs/specs/SPEC-006-*` | 长报告不再进主会话上下文 |
