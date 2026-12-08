@@ -656,7 +656,7 @@
           "severity": "medium",
           "line": 212,
           "issue": "警告与格式错误并存时，同一份报告会失去可修复资格（需先在契约层确认）",
-          "status": "pending"
+          "status": "fixed"
         },
         {
           "severity": "low",

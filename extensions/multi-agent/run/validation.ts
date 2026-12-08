@@ -210,9 +210,12 @@ export function validateReport(
 	// concurrent-change* 是「留痕不判死」的观察项（见 validateChangedFiles 的归因说明），
 	// 不能把它们算成失败，否则豁免等于没做。
 	validation.ok = validation.errors.every((e) => e.code.startsWith("concurrent-change") || e.code === "scope-drift");
+	// 可修复性只看"能被重报修好"的错误：观察项（concurrent-change*/scope-drift）既不判失败，
+	// 也不该剥夺修复资格——否则"格式错 + 并发改动留痕"这种最常见组合会被判成不可修复。
+	const blocking = validation.errors.filter((e) => !e.code.startsWith("concurrent-change") && e.code !== "scope-drift");
 	validation.repairable =
 		!validation.ok &&
-		validation.errors.every((e) =>
+		blocking.every((e) =>
 			["invalid-json", "missing-field", "invalid-field", "unexpected-field", "report-rule", "changed-files-mismatch"].includes(e.code),
 		);
 	return { report, validation };
