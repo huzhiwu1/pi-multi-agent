@@ -99,6 +99,12 @@ node scripts/verify-by-name.mjs
 #  - policy.jsonl 重放后 policy 与内存一致
 ```
 
+## 当前交付
+
+`TaskSpec.steer` 接收最多 8 条文本，首轮结束后经已有线程续跑路径投递，最多 4 轮。
+未传或传空数组时沿用单次派发路径。启用时回执记录投递结局，`meta.json` 记录轮数。
+运行中的公开插话入口与独立策略变更接口仍在计划中。
+
 ## 回滚
 
 `PI_MULTI_AGENT_SESSION=0` → 退化为一次性调用；steering/mutate 返回"当前模式不支持"。

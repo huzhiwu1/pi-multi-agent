@@ -10,12 +10,12 @@ import { AdmissionError } from "./scheduler.js";
 import { createSettledRunner } from "./runner-settlement.js";
 import { createWorktree } from "../bridge/git.js";
 import { loadThreads, saveThreads, updateMeta } from "../store/runs.js";
-import { AGENT_DIR, BRIEF_INLINE_CHARS, CODEX_EFFORT, CODEX_MODEL, DEFAULT_TIMEOUT_SEC, MAX_PARALLEL, QODER_EFFORT, QODER_MAX_SEC, QODER_MAX_TOOLS, QODER_MODEL, RETRY_TRANSPORT, RUNS_DIR, SANDBOX, STRUCTURED, UUID_RE} from "../core/config.js";
+import { AGENT_DIR, BRIEF_INLINE_CHARS, CODEX_EFFORT, CODEX_MODEL, DEFAULT_TIMEOUT_SEC, MAX_PARALLEL, QODER_EFFORT, QODER_MAX_SEC, QODER_MAX_TOOLS, QODER_MODEL, RETRY_TRANSPORT, RUNS_DIR, SANDBOX, STRUCTURED } from "../core/config.js";
 import { join, resolve } from "node:path";
 import { isGitRepo, slug } from "../core/shell.js";
 import { RESULT_SCHEMA, parseAgentReport, reportContractViolations } from "../core/report.js";
 import { pool, skipResult } from "./report.js";
-import { recordSkippedReceipt, writeHandoff } from "../store/receipt.js";
+import { ensureSessionMetadata, recordSkippedReceipt, writeHandoff } from "../store/receipt.js";
 import { readLedger } from "../store/ledger.js";
 import { buildBriefing, compileBriefing } from "./brief.js";
 import { resolveDelegationRole, type LoadedRole } from "../prompt/role-loader.js";
@@ -32,6 +32,7 @@ import { finalizeSpawnPhase } from "./orchestrator/finalize.js";
 import { recoverTransportAndReport } from "./orchestrator/recovery.js";
 import { resolveDispatchIntent, type SandboxKey } from "../core/sandbox.js";
 import { findThreadCheckpoint, prepareCheckpointPrompts } from "../store/checkpoint.js";
+import { MAX_STEERING_MESSAGES, resolveSessionThread, runTaskSession } from "./session-loop.js";
 export function createOrchestrator(
 	board: Board,
 	services?: Pick<ExtensionState, "scheduler" | "bridgeEvents" | "costs" | "questions" | "memory"> & { runnerHooks?: import("../bridge/runner-hooks.js").RunnerHooks },
@@ -41,16 +42,6 @@ export function createOrchestrator(
 	const POLICY = { validationEnabled, retryTransport: RETRY_TRANSPORT, schedulerEnabled: !!scheduler };
 	const dagEnabled = process.env.PI_CODEX_DAG === "1";
 	const { runCodex } = createSettledRunner(board, bridgeEvents, questions, services?.runnerHooks);
-	const resolveThread = (ref: string): { threadId?: string; record?: ThreadRecord; error?: string } => {
-		const registry = loadThreads();
-		if (UUID_RE.test(ref)) return { threadId: ref };
-		const rec = registry[ref];
-		if (!rec?.threadId) {
-			const known = Object.keys(registry).slice(0, 8);
-			return { error: `未找到会话「${ref}」。已登记：${known.length ? known.join("、") : "（无）"}` };
-		}
-		return { threadId: rec.threadId, record: rec };
-	};
 	const prepareSpec = (spec: TaskSpec, baseCwd: string): PrepOk | { error: string } => {
 		const cwd = resolve(baseCwd, spec.cwd ?? ".");
 		/* Reject unsupported permissions before allocating run metadata. */ const dispatchIntent = resolveDispatchIntent(spec.sandbox, Boolean(spec.planOnly));
@@ -67,7 +58,7 @@ export function createOrchestrator(
 		/* Answers carry the continuation thread assigned by the question flow. */ if (questions && spec.answer && spec.resume) {
 			resumeThread = spec.resume;
 		} else if (spec.resume) {
-			const r = resolveThread(spec.resume);
+			const r = resolveSessionThread(spec.resume);
 			if (!r.threadId) return { error: r.error ?? "会话解析失败" };
 			resumeThread = r.threadId;
 			resumeRecord = r.record;
@@ -239,6 +230,7 @@ export function createOrchestrator(
 		onStarted?: () => void,
 		batchId?: string,
 	) => {
+		if (spec.steer && spec.steer.length > MAX_STEERING_MESSAGES) return skipResult(spec.name ?? "run", `steer accepts at most ${MAX_STEERING_MESSAGES} messages`);
 		if (bridgeEvents && !bridgeEvents.healthy()) return skipResult(spec.name ?? "run", "bridge persistence failed; admission stopped");
 		const injected = resolveInjection(spec.inject);
 		const requested: TaskSpec & DelegationPreflightOptions = spec;
@@ -250,9 +242,9 @@ export function createOrchestrator(
 			const skipped = skipResult(p.name, phase.error);
 			return spec.role === undefined && spec.inject === undefined && spec.handoff === undefined ? skipped : recordSkippedReceipt(skipped, RUNS_DIR, spec);
 		}
-		const { wt, runCwd, validationContext, budget, prof, agent, configDir, sandboxMode, maxTools, outputSchema, model, effort } = phase;
-		let prompt = phase.prompt;
-		let didStart = false, attemptCount = 0;
+		const { wt, runCwd, validationContext, prof, agent, configDir, sandboxMode, maxTools, outputSchema, model, effort } = phase;
+		let budget = phase.budget;
+		let prompt = phase.prompt, didStart = false, attemptCount = 0;
 		const quotaGroup = prof.profile.quotaGroup?.trim() || "default";
 		const runOnce = async (resumeThread: string | undefined, forkFrom?: string, kind: AttemptKind = "initial", repair?: { prompt: string; attempt: number }) => {
 			const repairing = !!repair;
@@ -350,12 +342,20 @@ export function createOrchestrator(
 				};
 			}
 		};
-		const firstResult = await runOnce(p.resumeThread, p.forkFrom);
-		const res = await retryAndValidatePhase(firstResult, p, phase, signal, (value) => (prompt = value), runOnce, () => attemptCount);
+		const res = await runTaskSession(spec.steer, { run: p, signal, attempt: async ({ turn, prompt: delta, resume, forkFrom }) => {
+			if (delta !== undefined) {
+				prompt = delta;
+				// Existing retry budgets count attempts within a turn, so a continuation needs its own.
+				if (budget) budget = createAttemptBudget();
+			}
+			const firstResult = await runOnce(resume, forkFrom);
+			return retryAndValidatePhase(firstResult, turn === 1 ? p : { ...p, resumeThread: resume }, phase, signal, (value) => (prompt = value), runOnce, () => attemptCount);
+		} });
+		if (res.turns !== undefined) ensureSessionMetadata(res);
 		res.injected = injected;
 		if (phase.handoffId) res.handoffId = phase.handoffId;
 		updateMeta(p.runDir, {
-			injected, reportRepairs: res.reportRepairs, structured: res.structured,
+			injected, reportRepairs: res.reportRepairs, structured: res.structured, ...(res.turns === undefined ? {} : { turns: res.turns }),
 			integrity: res.integrity, reportRef: res.reportRef, status: res.status, error: res.error,
 		});
 		/* The caller needs the receipt on disk when it receives the final result. */ return finalizeSpawnPhase(spec.role === undefined ? spec : { ...spec, sandbox: p.sandboxKey }, p, res, wt, { bridgeEvents, costs, questions, memory });

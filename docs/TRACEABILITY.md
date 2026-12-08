@@ -8,7 +8,7 @@
 | # | 目标（原话提炼） | 对应 SPEC | PLAN 条目 | 代码位置 | 状态 | 验证证据 |
 |---|---|---|---|---|---|---|
 | G1 | 派发必须**调用↔回执成对闭环**，失败也有回执 | SPEC-001 | M2.15 / M3.5 | `store/receipt.ts`、`run/orchestrator/finalize.ts` | ✅ | `store/receipt.test.ts`；失败派发仍有 `receipt.json` |
-| G2 | **可会话化**：可取消、可 steering、可热改策略 | SPEC-002 | M3.1/M3.3/M3.4 | `run/session.ts`、`bridge/agent-spawn.ts`、`run/orchestrator/sdk-attempt.ts` | 🔨 队列+取消已实现；**session-loop 进程编排未接** | `run/session.test.ts`、`sdk-cancellation.test.ts`、`process-group.test.ts` |
+| G2 | **可会话化**：取消 / steering / 多轮 | SPEC-002 | M3.1/M3.3/M3.4 | `run/session-loop.ts`、`run/session.ts`、`bridge/agent-spawn.ts` | ✅ 文本 steering 多轮（≤8 条/≤4 轮）；`mutate(策略)` 仍属计划 | `run/session-loop.test.ts` 6/6；`sdk-cancellation.test.ts`；`process-group.test.ts` |
 | G3 | **账户 × 模型二维解耦**（单账户多模型、多账户各持目录） | SPEC-011 | M2.19 前置 | `core/agents-config.ts` `resolveModelSpec` | ✅ | `core/agents-config` 单测；本机 `agents.json` 别名实跑 |
 | G4 | **skills/MCP 单一真源** | SPEC-015 | M2.20 | `core/mount.ts`、`ui/mount-command.ts`、`core/argv.ts`、`bridge/sdk-qoder.ts` | ✅ | `core/mount.test.ts` 8/8；`/agent-mount --dry-run` 四类输出 |
 | G5 | 传输：**SDK 优先 → app-server → exec 兜底**，降级可见 | SPEC-012/014 | M2.17/M2.18/M3.9 | `bridge/transport.ts`、`sdk-codex.ts`、`sdk-qoder.ts` | 🔨 SDK 完成；**app-server 未写** | `bridge/transport.test.ts`；实测 codex/qoder argv 守卫通过 |

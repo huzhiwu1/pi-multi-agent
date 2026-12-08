@@ -3,6 +3,7 @@
  * corrected before the runner spends a slot or creates a worktree.
  * Foreground and detached calls share this boundary so they accept the same brief.
  */
+import { MAX_STEERING_MESSAGES } from "../run/session-loop.js";
 import { lintDelegateTasks, type DelegationPreflightOptions } from "../core/brief-lint.js";
 import { questionJobStatus } from "./questions.js";
 import { startDetachedJob } from "../run/detach-job.js";
@@ -62,6 +63,7 @@ function profileHint(): string {
 }
 // Shared options let a batch set a default handoff and individual tasks override it.
 const preflightParameters = {
+	steer: Type.Optional(Type.Array(Type.String(), { maxItems: MAX_STEERING_MESSAGES, description: "Text delivered after the initial turn settles" })),
 	handoff: Type.Optional(Type.Object({
 		from: Type.String(),
 		kind: Type.Union([Type.Literal("bug"), Type.Literal("contract"), Type.Literal("decision"), Type.Literal("repro")]),
@@ -90,7 +92,7 @@ const preflightParameters = {
 	mcp: Type.Optional(Type.Array(Type.String())),
 	requiredFlags: Type.Optional(Type.Array(Type.String())),
 };
-type DelegateDispatchOptions = DelegationPreflightOptions & Pick<TaskSpec, "inject" | "handoff">;
+type DelegateDispatchOptions = DelegationPreflightOptions & Pick<TaskSpec, "inject" | "handoff" | "steer">;
 function preflightOptions(params: DelegateDispatchOptions): DelegateDispatchOptions {
 	return Object.fromEntries(Object.keys(preflightParameters).flatMap((key) => {
 		const value = params[key as keyof DelegateDispatchOptions];
@@ -124,9 +126,7 @@ function delegateDefinition() {
 			role: Type.Optional(Type.String({ description: "Named delegation role" })),
 			detail: Type.Optional(Type.Union([Type.Literal("brief"), Type.Literal("full")], { description: "Receipt detail (default brief)" })),
 			task: Type.Optional(Type.String({ description: "Single task to delegate (the goal, not the method)" })),
-			acceptance: Type.Optional(
-				Type.Array(Type.String(), { description: "How the result will be verified (commands / expected diff)" }),
-			),
+			acceptance: Type.Optional(Type.Array(Type.String(), { description: "How the result will be verified (commands / expected diff)" })),
 			constraints: Type.Optional(Type.Array(Type.String(), { description: "Extra rules for codex (e.g. do not touch migrations)" })),
 			context: Type.Optional(Type.String({ description: "What you already discovered (saves codex an exploration pass)" })),
 			files: Type.Optional(

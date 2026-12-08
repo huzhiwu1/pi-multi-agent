@@ -224,6 +224,18 @@ export function recordSkippedReceipt(result: RunResult, runsDirectory: string, s
 	}
 }
 
+/** A cancelled or unadmitted session can settle before the runner creates metadata. */
+export function ensureSessionMetadata(result: RunResult): void {
+	try {
+		mkdirSync(result.runDir, { recursive: true });
+		writeFileSync(join(result.runDir, "meta.json"), JSON.stringify({
+			id: result.id, name: result.name, status: result.status, error: result.error, turns: result.turns,
+		}), { flag: "wx" });
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+	}
+}
+
 /** Keep the pointer valid across retries and question continuation of the same run. */
 export function writeHandoff(runDir: string, runId: string, to: string, input: HandoffInput): { id: string } | { error: string } {
 	const handoff: Handoff = { ...input, id: `h-${runId}-1`, to };

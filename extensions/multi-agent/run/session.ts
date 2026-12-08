@@ -30,7 +30,7 @@ export interface SteeringQueue {
 	/** 取走「尚未送达」的消息（不移除，等 markDelivered 决定结局） */
 	drainUndelivered(): SteeringMessage[];
 	/** 给一批消息落结局；sessionFinished=true 时未送达的标 dropped */
-	markDelivered(batch: SteeringMessage[], turn: number, sessionFinished?: boolean): void;
+	markDelivered(batch: SteeringMessage[], turn: number, sessionFinished?: boolean, reason?: string): void;
 	pending(): number;
 	all(): SteeringMessage[];
 	receiptEntries(): SteeringReceiptEntry[];
@@ -54,12 +54,12 @@ export function createSteeringQueue(now: () => string = () => new Date().toISOSt
 		drainUndelivered() {
 			return items.filter((m) => !m.outcome);
 		},
-		markDelivered(batch, turn, sessionFinished = false) {
+		markDelivered(batch, turn, sessionFinished = false, reason = "session finished before delivery") {
 			for (const m of batch) {
 				if (m.outcome) continue;
 				if (sessionFinished) {
 					m.outcome = "dropped";
-					m.droppedReason = "session finished before delivery";
+					m.droppedReason = reason;
 				} else {
 					m.outcome = "applied";
 					m.deliveredAtTurn = turn;

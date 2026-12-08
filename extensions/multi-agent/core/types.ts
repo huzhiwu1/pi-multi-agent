@@ -188,6 +188,8 @@ export interface UpstreamReport {
 }
 
 export interface TaskSpec {
+	/** Defer text until the first turn settles, so the initial brief stays intact. */
+	steer?: string[];
 	/** 指定的角色名（roles/*.md）；不填则按自动路由 */
 	role?: string;
 	inject?: InjectionPolicy;
@@ -238,6 +240,8 @@ export interface TaskSpec {
 }
 
 export interface RunResult {
+	/** Optional so single-attempt runs retain their serialized shape. */
+	turns?: number;
 	handoffId?: string;
 	reportRepairs?: ReportRepairs;
 	injected?: ResolvedInjection;
