@@ -28,7 +28,7 @@
 4) 登录（默认必经，不是可选）：
                把两条路都摆出来，让用户当场选一条完成：
                ① 本地登录：`codex login` / `qoderclicn --config-dir <dir> login`（OAuth，浏览器）
-               ② PAT：`https://qoder.com/account/integrations` 生成 → `export QODER_PERSONAL_ACCESS_TOKEN=…`
+               ② PAT：**国内版** `https://qoder.cn/account/integrations` → `export QODERCN_PERSONAL_ACCESS_TOKEN=…`（国际版才是 qoder.com / QODER_PERSONAL_ACCESS_TOKEN）
                   （写 shell rc 或 secret manager，**我们不落盘**）
                登录成功后立刻跑一次最小调用验证；**验证没过不算成功**
                用户明确拒绝登录 → 记 profile.transport="exec" + loginSkipped=true，
@@ -120,7 +120,7 @@ qoder-agent-sdk 的 daemon **不接受匿名**：没有凭据时会返回
 
 | 方式 | 适用 | 我们要做的 |
 |---|---|---|
-| **PAT** | 个人账户，自动化 | 引导用户开 `https://qoder.com/account/integrations` 生成 → 写进 `QODER_PERSONAL_ACCESS_TOKEN` |
+| **PAT** | 个人账户，自动化 | **国内版**：`https://qoder.cn/account/integrations` → 环境变量 **`QODERCN_PERSONAL_ACCESS_TOKEN`**（官方 CN 文档原文）；国际版才是 qoder.com + `QODER_PERSONAL_ACCESS_TOKEN` |
 | Service Account | 组织工作负载 | 只支持显式传入（secret manager），不做默认 |
 | 本地 `qodercli` 登录态 | 开发机交互 | 目前 CN 版未接上；继续作为待验证项 |
 
@@ -130,5 +130,5 @@ UI 上必须把这条写成**可选步骤**：只想要 exec 传输（够用）�
 ## 未决
 
 - codex 的"登录状态"怎么可靠探测（`codex login status` 是否存在？待查；退路是跑一次最小调用）
-- qoder 国际版 `qodercli` 与国内版是否同一套 flag（未确证）
+- qoder 国际版 `qodercli` 与国内版 flag 差异（官方 CN 文档用 `QODERCN_` 前缀，说明两套构建有差异）
 - 是否提供 `pi-multi-agent setup --list` 之外的可编程 API（供其他扩展调用）

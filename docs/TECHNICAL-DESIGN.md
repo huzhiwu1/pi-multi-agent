@@ -462,7 +462,7 @@ codex exec -C "$workspace" -s workspace-write --add-dir "$workspace" \
   **2026-12-08 实测（两次）**：SDK 可装可 import；`qodercliAuth()` + `pathToQoderCLIExecutable` + `env` 都试过，
   最终返回 `result subtype=error_during_execution`，`errors: ["Authentication required. Log in with qodercli login or provide valid SDK credentials."]`，
   `terminal_reason: "auth_required"`。也就是说：**daemon 起得来，但没拿到凭据**；`qodercliAuth()` 没有接上本机 CN 版的登录态。
-  官方 README 给出的三条路是：PAT（`https://qoder.com/account/integrations` → `QODER_PERSONAL_ACCESS_TOKEN`）、
+  官方 README 给出的三条路是：PAT（CN：`https://qoder.cn/account/integrations` → `QODERCN_PERSONAL_ACCESS_TOKEN`）、
   Service Account、或本地 `qodercli` 登录态。前两条要用户去网页拿 token——这正是注册流程要引导的（SPEC-013）。
 - **qoder 控制面【SDK 类型已核对】**。 `dist/types/control.d.ts` 暴露 `interrupt`、`setPermissionMode`、`setModel`、`setGoal`（含 `goalMaxTurns`）、`addDirectories`、`reloadSkills`、`reloadPlugins`、`mcpSetServers`、`mcpStatus`、`mcpReconnect`、`getUsageInfo`、`getContextUsage`、`sideQuestion`、`endSession` 和 `rewind`。daemon Query 的 `permissionMode` 接受 `default`、`acceptEdits`、`auto`、`bypassPermissions`，传入 `dont_ask` 会抛错。
 - **首次 qoder 探针【已实测失败】**。以 `qodercliAuth()`、模型 `DeepSeek-Flash`、权限 `acceptEdits` 发起多轮调用，首次返回 `result subtype=error_during_execution`。鉴权是否需要指定 config-dir、是否卡在 daemon 初始化均未确证。
@@ -753,7 +753,7 @@ flowchart LR
 1. **登录是默认路径，不是可选项**：注册流程把登录摆在必经步骤（本地 OAuth 或 PAT），登录后立刻跑一次最小调用验证；
    验证没过不算成功。**先登录，再谈能力。**
 2. **codex 侧先接 SDK**：已经能跑（类型化事件 + `resumeThread`），登录态就是 `codex login`。
-3. **qoder 侧先解决凭据**：SDK 跑得通的前提是 PAT（`https://qoder.com/account/integrations` → `QODER_PERSONAL_ACCESS_TOKEN`）
+3. **qoder 侧先解决凭据**：SDK 跑得通的前提是 PAT（CN：`https://qoder.cn/account/integrations` → `QODERCN_PERSONAL_ACCESS_TOKEN`）
    或 Service Account；`qodercliAuth()` 目前接不上 CN 版本地登录态（实测 `auth_required`）。
 4. **exec 按条件兜底**：只有用户明确拒绝登录、或登录后 SDK 验证失败时才用它；
    【计划】回执长期记录 `transport:"exec"` 和能力限制。仅明确拒绝登录时置 `loginSkipped`，并提供补登录入口。Qoder PAT 通过 `QODER_PERSONAL_ACCESS_TOKEN` 注入，框架不落盘。
