@@ -65,6 +65,8 @@ flowchart TB
 
 ## 4. 一次派发的生命周期
 
+时序图含【计划】中的终态发布顺序，当前落盘顺序见 §4.1。
+
 ```mermaid
 sequenceDiagram
   participant P as Pi(主 agent)
@@ -102,8 +104,8 @@ sequenceDiagram
 | 6 | 拼 argv 并 spawn | `core/argv.ts` → `bridge/agent-spawn.ts` | 【已实现】`-C/-s` 在子命令之前（879eac6） | 写 `meta.json`（含 argv） | spawn 抛错 → 目前**没有回执**（M2.13 兜底） |
 | 7 | 读事件、写心跳 | `bridge/runner.ts` | 【已实现】 | `events.jsonl`、`heartbeat.json`、`commands.json` | 超阈值判 `stalled`，保留原始事件 |
 | 8 | 收尾校验 | `run/validation.ts` | 【已实现】 | `validation.json`（基线/白名单/verify） | 越界或 verify 红灯 → `blocked` |
-| 9 | 写回执 | `store/receipt.ts` | 【已实现】今天新增 | `receipt.json`（**先写回执**） | 写失败不推进终态 |
-| 10 | 推进终态 + 记账 | `run/orchestrator/finalize.ts` | 【已实现】 | `meta.json.status`、ledger | reconciler 补 orphan（【计划】） |
+| 9 | 写回执 | `store/receipt.ts` | 【部分】常规收尾已实现，早期异常待兜底 | `receipt.json` 在编排结果返回前写入 | runner 快照可能已存在，编排层回执仍缺失 |
+| 10 | 记账与终态收敛 | `bridge/runner.ts`、`run/orchestrator/finalize.ts` | 【部分】 | runner 先写 `meta.json` / `result.json`，编排层记账、写回执后才返回 | 唯一终态转换与 orphan 修复【计划】 |
 
 ### 4.2 一次真实派发长什么样（2026-12-08 实测）
 
@@ -117,7 +119,7 @@ argv  exec -C ~/workspace/pi-multi-agent -s read-only --json …
 
 ### 4.3 三条一致性规则
 
-1. **先回执后终态**：`receipt.json` 落盘成功才改 `meta.status`；反过来算竞态 bug。
+1. **终态收敛【计划】**应先落回执再发布编排终态。当前 runner 快照早于最终验证与回执，现场判读应分别检查。
 2. **JSON 原子写**（`.tmp` + rename），**JSONL 只追加**；持久化失败不许伪报成功。
 3. **每个终态都可被机器消费**：`done|blocked|failed|stalled|cancelled` + `reason` + `next`，禁止只留一句人话。
 
@@ -148,8 +150,8 @@ Session 要解决的就是：**同一个任务能接着说，而不是重新说�
 
 | 时机 | 什么时候能做到 | 代价 |
 |---|---|---|
-| **本轮立即生效** | CLI 支持运行中注入（qoder 的 `-i` 待验证、codex 的 `app-server` 待探测） | 最省，但依赖上游 |
-| **下一轮生效**（默认） | 任何 CLI，靠 `resume` 同一 thread | 多一次 exec，但前缀缓存不丢 |
+| **本轮立即生效** | codex app-server 协议已确证，qoder SDK daemon 运行未确证，桥接均待接入 | 最省，但依赖上游 |
+| **下一轮生效**（默认） | exec 结束后用 `resume` 继续同一 thread | 多一次进程启动，缓存命中取决于账户、模型与前缀 |
 
 规矩：**拿不到能力证据就按"下一轮"**，并在回执里写 `deliveredAtTurn`。**不许假装送到了。**
 
@@ -293,16 +295,13 @@ codex exec -C <cwd> -s workspace-write --json --skip-git-repo-check \
 | `resume <id>` 能带着上下文接新 prompt | 2026-12-08 实测：先建会话，再 `exec … resume <id> -` 给新 prompt，成功按新指令创建文件 |
 | 首轮能拿到 `thread_id` | 同一次实测，`thread.started` 事件首行就有 |
 
-### 5.5.4 想要"真·中途干预"，只有三条路
+### 5.5.4 本轮干预的上游证据
 
-| 路 | 可行性 | 代价 |
-|---|---|---|
-| **cancel + resume 带增量**（急停重来） | ✅ 现在就能做 | 丢掉本轮未完成的推理；worktree 保留 |
-| **CLI 的交互/服务模式**：codex `app-server`（JSON-RPC）、qoder `-i/--prompt-interactive` | ❓ 未确证 | 要探测协议与能力，可能不稳定 |
-| **改上游** | ❌ 不做 | 不替上游造功能 |
-
-所以对外口径必须是：**默认 turn 边界生效；能即时注入才叫"本轮生效"，且必须在回执里写 `deliveredAtTurn`**。
-拿不到能力证据就说"下一轮生效"，不许假装实时。
+- **codex app-server【计划接入，协议已实测】**。本机 codex 0.172 的 `generate-json-schema` 导出 331 个 schema，包含 `turn/start`、`turn/steer`（`threadId`、`expectedTurnId`、`input[]`）、`turn/interrupt`、`thread/start`、`thread/resume`、`thread/fork`、`thread/injectItems`、`thread/goal/set`、`Command/exec/write` 与 `Command/exec/terminate`。schema 确认接口，桥接握手及送达验收仍属【计划】。
+- **qoder SDK daemon【计划接入，运行未确证】**。Pi 已实测官方 npm 包 `@qoder-ai/qoder-agent-sdk` v1.0.61 可安装、可 import，包依赖 `@modelcontextprotocol/sdk`。该版本 README 描述 qodercli daemon 上的双向 JSONL，`query()` 流式返回消息并支持交互会话、工具、权限、cwd、MCP 和 hooks。 `query({prompt})` 接受 async iterable，协议形态允许持续送入消息，本轮 steering 的实际送达仍待验证。
+- **qoder 控制面【SDK 类型已核对】**。 `dist/types/control.d.ts` 暴露 `interrupt`、`setPermissionMode`、`setModel`、`setGoal`（含 `goalMaxTurns`）、`addDirectories`、`reloadSkills`、`reloadPlugins`、`mcpSetServers`、`mcpStatus`、`mcpReconnect`、`getUsageInfo`、`getContextUsage`、`sideQuestion`、`endSession` 和 `rewind`。daemon Query 的 `permissionMode` 接受 `default`、`acceptEdits`、`auto`、`bypassPermissions`，传入 `dont_ask` 会抛错。
+- **首次 qoder 探针【已实测失败】**。以 `qodercliAuth()`、模型 `DeepSeek-Flash`、权限 `acceptEdits` 发起多轮调用，首次返回 `result subtype=error_during_execution`。鉴权是否需要指定 config-dir、是否卡在 daemon 初始化均未确证。
+- **当前桥接【已实现／部分】**。仍走 exec 的 turn 边界，用户可以等待本轮结束后显式 resume。紧急纠偏可先取消并核对已写产物，再按有效策略续跑或重派。自动投递、持久化策略和本轮注入的接入进度见 §5.7。
 
 ### 5.6 状态机（代码里的真实五态）
 
@@ -325,16 +324,16 @@ stateDiagram-v2
 
 终态**不可变**：已经 `done` 的会话再 `steer`，只会得到 `outcome:"dropped"` + 原因。
 
-### 5.7 现在到底能跑什么（别被上面的故事骗了）
+### 5.7 当前实现范围
 
 | 能力 | 状态 |
 |---|---|
-| 单轮派发 + `resume` 同一 thread | ✅ 已有 |
-| 取消（`/codex-jobs cancel`） | ✅ 已有 |
-| 多轮自动循环（Turn 1 结束自动组 Turn 2） | ⏳ M3.1 |
-| steering 入队、送达、回执 `steering[]` | ⏳ M3.3 |
-| `mutate` 热改 + `policy.jsonl` | ⏳ M3.2 |
-| 本轮立即注入 | ❓ 待探测（codex `app-server` / qoder `-i`） |
+| 单轮派发 + `resume` 同一 thread | 【已实现】 |
+| 取消（`/codex-jobs cancel`） | 【已实现】后台 job 入口 |
+| 多轮自动循环（Turn 1 结束自动组 Turn 2） | 【部分】组 prompt 与续轮判定已有，派发生命周期待接入（M3.1） |
+| steering 入队、送达、回执 `steering[]` | 【部分】队列与结局标记已有，运行入口和回执待接入（M3.3） |
+| `mutate` 热改 + `policy.jsonl` | 【计划】M3.2 |
+| 本轮立即注入 | 【计划】codex app-server 协议已确证，qoder SDK daemon 实际送达未确证 |
 
 ### 5.8 三条边界
 
@@ -460,6 +459,7 @@ flowchart LR
 | TypeScript + Node 子进程 | Pi 扩展与本机 CLI bridge | 与现有仓库栈一致；argv、进程组、流式输出可直接控制 |
 | JSON 文件 + 原子 rename | call、receipt、meta、checkpoint | 小规模本机状态可读、易恢复；无需引入数据库 |
 | JSONL append | events、policy、ledger | 追加事实自然表达顺序；损坏时可定位尾部 |
+| 三种传输按能力选用 | 【已实现】exec 适合默认派发、批量与后台任务，逐轮启动且只能在轮边界纠偏；【计划】codex app-server 适合即时纠偏与交互审批，需要维护实验性协议、连接及子进程；【计划】qoder SDK daemon 适合验证 qoder 双向输入及控制面，需要先解决鉴权、启动和版本兼容，实际送达未确证 | 会话固定传输，预检应报告实际能力与降级代价 |
 | Markdown 契约 | SDD、SPEC、技术方案 | 人可评审，验收语义与实现边界可追溯 |
 | 原生 skills 打包 | Codex 插件 marketplace、qoder link | 复用上游机制，不重复消耗 prompt，也减少语义漂移 |
 
@@ -508,6 +508,15 @@ flowchart LR
 
 已知事故证据来自仓库记录：resume 丢 `-s`；`meta.status=failed` 与 `result.json=completed` 矛盾；qoder 约 800 秒后 SIGTERM；`events.jsonl` 约 512KB 截断。其根因解释及复现细节以原始 SPEC/历史 run 为准。
 
+### 11.1 真实失败案例
+
+| 症状 | 根因 | 现在的防线 | 还缺什么 |
+|---|---|---|---|
+| 实现轮沿用了计划轮的只读权限，事故记录约消耗 1.5M token | resume argv 漏传 `-s`，使上游沿用会话策略 | 【已实现】`core/argv.ts` 显式构造 cwd 与 sandbox，全局参数位于 resume 前，并有 argv 回归 | 【计划】M2.5／M2.6，用持久化策略重建、在 spawn 前核对策略与 argv，再做跨进程回归 |
+| 同一 run 的 `meta.status=failed` 与 `result.json.status=completed` 冲突 | 多份状态快照可独立写入，模型字段、runner 退出与编排验证的语义分离，事故的具体写入顺序未确证 | 【部分】runner 从同一个结果写两份快照，随后编排层据收尾结果生成五态 `receipt.json`，验证有独立证据 | 【计划】M2.13／M2.15／M3.5，把启动异常与半写入纳入唯一终态转换，并让合并消费者核对同一回执 |
+| 主 agent 在两个写 run 期间提交，两份成果均被判失败 | 写任务依赖启动基线，主仓 HEAD 前移触发漂移校验 | 【已实现】只读任务豁免该检查，写任务仍按基线校验且可保留隔离产物供复核 | 【计划】M4.4／M4.5，区分可在新基线重验的补丁与真实冲突，保留原基线及复验链 |
+| chain 第 2 步只出计划，指定的顶层 cwd 未生效 | 顶层 `plan` 是未覆盖步骤的默认值。顶层 cwd 只装进单任务默认参数，chain 没有收到它 | 【部分】`withPlanFirst` 单独插入计划步，步骤可显式声明 `planOnly:false` 和 `sandbox:"workspace"`。跨目录 chain 可在目标 Pi cwd 发起 | 【计划】明确顶层 cwd 与步骤 cwd 的可用范围，派发前显示每步解析后的 cwd 与权限，并回归两步真实入口 |
+
 ## 12. 演进：pi-plan-cost 内置桥到独立仓
 
 | 阶段 | 变化 | 验收目标 |
@@ -521,7 +530,7 @@ flowchart LR
 
 ### 三起真实事故如何改变设计
 
-1. **resume 丢 `-s`：**只读 plan 的 sandbox 没带入实现轮，证明 resume 必须显式重建 sandbox/model；对应 SPEC-004 与 Session policy。
+1. **resume 丢 `-s`：**实现轮漏传 sandbox，沿用了只读 plan 的权限，证明 resume 必须显式重建 sandbox/model；对应 SPEC-004 与 Session policy。
 2. **meta/result 状态冲突：**同一 run 同时出现 failed 与 completed，验证层无法确定真相；改为 call/receipt 成对契约、单一五态和原子终态。
 3. **qoder 约 800 秒 SIGTERM、events 约 512KB 截断：**长任务终止与事件持久化缺乏清晰边界；促成心跳、命令结局、stalled 判据、receipt 先落盘和事件与摘要分层。因果细节未确证的部分不外推。
 
