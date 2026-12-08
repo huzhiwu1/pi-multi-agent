@@ -89,7 +89,10 @@ function finishRun(context: RunnerLifecycle, exit: AgentExit, log: (text: string
 	} catch {
 		/* ignore */
 	}
-	if (!["completed", "awaiting"].includes(result.status) && (!questions || !result.error))
+	// 已经有更具体的原因（例如 lease persistence failed）时不要被通用文案覆盖：
+	// 覆盖会让"租约写盘失败"和"CLI 退出非零"在回执里长得一模一样。
+	const specificReason = result.error !== undefined;
+	if (!["completed", "awaiting"].includes(result.status) && !specificReason && (!questions || !result.error))
 		result.error = runError(result.status, a, exit);
 	if (a.trackAdmission) result.feedback = failureFeedback([...context.upstreamErrors, exit.stderrTail]);
 	if (attempt && !attempt.end(result)) {

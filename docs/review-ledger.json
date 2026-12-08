@@ -547,6 +547,94 @@
       "status": "reviewed",
       "reviewedAt": "2026-12-09T00:00:00Z",
       "findings": []
+    },
+    "extensions/multi-agent/run/runner-settlement.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "medium",
+          "line": 92,
+          "issue": "租约持久化失败原因会被通用 runError 覆盖",
+          "status": "fixed"
+        },
+        {
+          "severity": "medium",
+          "line": 82,
+          "issue": "boardDone 在 attempt.end 结算前发布，面板状态可能早于终态",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/run/leases.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "medium",
+          "line": 62,
+          "issue": "磁盘租约 JSON 可能是 null/畸形，直接赋给 LeaseRecord 会 TypeError 并停掉准入",
+          "status": "fixed"
+        }
+      ]
+    },
+    "extensions/multi-agent/run/report.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "medium",
+          "line": 178,
+          "issue": "正文与 envelope 各读一次报告来源，竞争下可能不一致",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/run/sandbox-guard.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "low",
+          "line": 4,
+          "issue": "模块头把 checkWriteScope 说成执行边界，实际只做路径分类",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/run/scheduler.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "low",
+          "line": 127,
+          "issue": "共享租约模式下队列只剩被封锁组时仍每 100ms 轮询",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/run/orchestrator/recovery.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "low",
+          "line": 52,
+          "issue": "shouldRepairReport 只返回 boolean，调用方非空断言访问 errors",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/run/orchestrator/finalize.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": []
+    },
+    "extensions/multi-agent/run/orchestrator/policies.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": []
     }
   }
 }

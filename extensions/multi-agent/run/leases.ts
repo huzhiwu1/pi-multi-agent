@@ -59,11 +59,21 @@ export function createSharedLeases(root = join(AGENT_DIR, "leases"), probe = pro
 		if (names.length !== 1 || !/^[a-f0-9-]+\.json$/.test(names[0])) return;
 		const path = join(dir, names[0]);
 		try {
-			let record: LeaseRecord = JSON.parse(readFileSync(path, "utf8"));
-			if (record.hostname !== host || identityAlive(record, probe) !== false) return;
+			// 边界校验：租约文件是磁盘来的，可能是 null、被截断或被别的版本写成别的形状。
+			// 这里不能假设类型——`JSON.parse` 返回 null 时下一行就会 TypeError，而它会被 catch 重新抛出，
+			// 结果是"一条坏租约文件把整个准入停掉"。
+			const parse = (): LeaseRecord | undefined => {
+				const value: unknown = JSON.parse(readFileSync(path, "utf8"));
+				if (!value || typeof value !== "object") return undefined;
+				const candidate = value as Partial<LeaseRecord>;
+				if (typeof candidate.hostname !== "string" || typeof candidate.leaseId !== "string") return undefined;
+				return candidate as LeaseRecord;
+			};
+			let record = parse();
+			if (!record || record.hostname !== host || identityAlive(record, probe) !== false) return;
 			// Re-read after proving the writer dead: it may have published a child since our first read.
-			record = JSON.parse(readFileSync(path, "utf8"));
-			if (record.hostname !== host || identityAlive(record, probe) !== false || record.phase === "launching") return;
+			record = parse();
+			if (!record || record.hostname !== host || identityAlive(record, probe) !== false || record.phase === "launching") return;
 			if (record.phase !== "acquired" && record.phase !== "running") return;
 			if (record.phase === "running" && (!record.child || identityAlive(record.child, probe) !== false)) return;
 			if (`${record.leaseId}.json` === names[0]) remove(dir, record.leaseId);
