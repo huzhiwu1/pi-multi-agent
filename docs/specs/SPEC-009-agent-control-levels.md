@@ -21,14 +21,37 @@
 
 | 能力 | codex 0.172 | qoder（qoderclicn） |
 |---|---|---|
-| 替换 system prompt | ❌ 无对应 flag | ✅ `--system-prompt <text>`（另可 `--append-system-prompt`） |
+| 替换 system prompt | ❌ 无对应 flag（base prompt 内置） | ✅ `--system-prompt <text>`（另可 `--append-system-prompt`） |
 | 指令层（全局 AGENTS.md） | ✅ 受 `CODEX_HOME` 控制（本机 `~/.codex/AGENTS.md` 1,089B） | ✅ 受 `--config-dir` 控制 |
-| 原生 skills | ❌ 无 `skills` 子命令；有能力包 → `plugin` + `[plugins."x@marketplace"]` | ✅ `skills list/enable/disable/install/link/inherit` |
+| 原生 skills | ✅ **插件即技能包**：`plugins/<pkg>/.codex-plugin/plugin.json` + `plugins/<pkg>/skills/<name>/SKILL.md`，由 `[plugins."x@marketplace"]` 启用；`codex plugin list` 可验证 | ✅ `skills list/enable/disable/install/link/inherit` |
 | MCP | ✅ `codex mcp add/list/get/remove`（另有 `-c mcp_servers.*` 覆盖，键名待版本探测） | ✅ `mcp add/add-json/remove/get/list/enable` + `--mcp-config` + `--strict-mcp-config` |
 | 账户/配置隔离 | ✅ `CODEX_HOME` | ✅ `--config-dir` |
-| 综合等级 | **L2（可加插件 → 接近 L3）** | **L3** |
+| 综合等级 | **L3（除 base prompt）** | **L3** |
 
-caveat：codex 的 base prompt 由 CLI 内置，**无法替换**；我们能完全控制的只有"指令层 + MCP + 插件 + 模型/沙箱"。
+实测补充（2026-12-08）：
+- `CODEX_HOME=/tmp/xx` + `auth.json` **symlink** → 能正常调用（不复制凭据）
+- 隔离 CODEX_HOME 里写自定义 `AGENTS.md` → 指令生效（实测按自定义指令回 `PONG-42`）
+- `browser` 插件的实际结构：`.codex-plugin/plugin.json` + `skills/control-in-app-browser/SKILL.md` —— **和 Pi 的 SKILL.md 格式一致**
+
+## skill 注入 = 原生打包，不是往 prompt 里塞
+
+用户的直觉是对的：codex 没有 `skills` 子命令，但它**有技能目录**，只是藏在插件里。
+所以我们不做"提示词注入"，而是**在隔离的 CODEX_HOME 里建一个本地 marketplace**：
+
+```
+$CODEX_HOME/                                  # 每个 run/profile 一份
+  AGENTS.md                                    # 指令层（我们写）
+  auth.json -> ~/.codex/auth.json              # 登录态只软链，不复制
+  .agents/plugins/marketplace.json             # 本地市场，列出本 profile 允许的能力包
+  plugins/pi-bundle/
+    .codex-plugin/plugin.json                  # {name, version}
+    skills/<skill> -> ~/.pi/agent/skills/<skill>   # ← 软链，改一处两处都生效
+```
+
+qoder 同理，而且更简单：`--config-dir <run 目录>` + `skills link <path>` 原生挂载。
+
+**收益**：外部 agent 看到的是它自己熟悉的技能机制，我们零 prompt 注入；
+skills 更新只改仓库一处，所有 profile 自动跟随（软链）。
 
 ## 不重复注入（核心规则）
 
@@ -85,7 +108,7 @@ node scripts/verify-by-name.mjs
 
 ## 未决
 
-- codex plugin 能否当 skill 用（marketplace 插件是否等价于技能包）——需实测一个插件的行为
-- 隔离 `CODEX_HOME` 的登录态：倾向 symlink `auth.json`（不复制凭据），需验证 codex 是否接受
-- native skill 版本号从哪读（qoder `skills list` 是否给版本）
+- ~~codex plugin 能否当 skill 用~~ → **已确认**：插件内含 `skills/<name>/SKILL.md`，与 Pi 格式一致，可直接软链
+- ~~隔离 CODEX_HOME 的登录态~~ → **已确认**：`auth.json` 软链可用
+- 本地 marketplace 的 `policy.installation` 取值与自动启用行为（需实测 `codex plugin add <local>`）
 - MCP 去重的粒度：按 server 名还是按 tool 名

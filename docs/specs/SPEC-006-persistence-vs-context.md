@@ -35,6 +35,23 @@
 | 每轮 prompt 里带时间戳/runId | "方便定位" | 前缀缓存 100% 失效 | 变的放 `runtime` 层或只落盘 |
 | 把 secrets 放进 `task`/`context` | 图省事直接贴 key | 进 brief → 进 events → 进外部 agent | `${ENV}` 引用；写入前 pattern 拦截 |
 
+## 主 agent 自己的 token：回执要瘦，细节按需
+
+这是之前没算的账：`delegate` 的**返回值会进 Pi 的上下文，而且每一轮都重读**。
+一个 5k 字的报告返回给主 agent，等于把这个成本乘以之后的轮数。
+
+| 规则 | 值 |
+|---|---|
+| `delegate` 默认回执 | **≤250 token**：`status / runId / 一行摘要 / artifacts 路径 / verify exitCode / next` |
+| 全文报告 | 只在 `/codex-log <run>` 或 `delegate({ detail:"full" })` 时读 |
+| 派发记忆块 | **条件注入**：只有未结算/失败的 run 才注入（≤200 token）；一切正常时 **0 token** |
+| 能力/插件探测结果 | 只落 `capabilities.json`，不进上下文 |
+| 长任务 | 默认 `detach`，主会话不等待、不重读过程日志 |
+| steering | 只发 delta（≤2k），不重发历史 |
+
+反例：把 `events.jsonl` 或整份 `report.md` 当工具返回值——那是一次性把几千 token 写进上下文，
+后面每一轮都要重付一次。
+
 ## 预算表（每轮硬上限，超了先删"可从磁盘重算"的）
 
 | 段落 | 上限 | 超限策略 |

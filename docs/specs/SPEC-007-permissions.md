@@ -32,18 +32,35 @@
 ## 配置
 
 ```jsonc
-// agents.json → permissions（缺省即用下列默认值）
+// agents.json → permissions（缺省 = 能力给满）
 {
   "permissions": {
     "roots": [],                                  // 额外合法根（多仓库开发在这里声明）
-    "protected": [                                // 追加到默认清单
-      "**/migrations/**", "docs/approved/**"
-    ],
-    "protectedAllow": [],                         // 显式例外（需人确认，写 policy.jsonl）
-    "onDrift": "audit"                            // audit | warn | block
+    "protected": ["**/migrations/**"],             // 追加到默认清单
+    "protectedAllow": [],                         // 逐路径例外（主 agent 可当场授权，写 policy.jsonl）
+    "onDrift": "audit",                           // audit | warn | block（默认最宽）
+    "sandbox": "workspace"                        // 默认能写，不是 read
   }
 }
 ```
+
+**默认取向：能力给满，只保留不可逆的两道硬拦。**
+- 默认 `sandbox=workspace`（能写就写）；写任务再加 worktree 隔离（SPEC-008）
+- 默认 `onDrift=audit`：不在 `files/creates` 里**不算错**，只记录
+- 默认 `roots=[cwd]`；跨仓库显式声明，**不算提权**
+- 默认受保护只剩真的不能碰的：`.git`、凭据、密钥、`node_modules`
+
+### 需要写 `.env` 时：主 agent 当场放开
+
+```ts
+delegate({ task:"把新变量写进 .env.local 并同步 .env.example",
+           allowProtected:[".env.local"], reason:"用户要求新增环境变量" })
+```
+
+1. 只能**逐个路径**放行，不支持 `*`
+2. 放行后仍写 `policy.jsonl` + 回执 `relaxed[]` 单列 + 合并前人必看见
+3. `.git/**` 与私钥/凭据类**不可放行**（只能人手工做）
+4. 同一路径反复放行 → 建议写成仓库级 `permissions.protectedAllow`（仍留痕）
 
 默认 `protected`：
 `.git/**`、`node_modules/**`、`.env`、`.env.*`（`.env.example` 除外）、`**/id_rsa*`、`**/id_ed25519*`、
@@ -57,12 +74,12 @@
 
 ## 不变量（替换掉旧的"白名单只能变小"）
 
-1. **仓库内自由**：root 内的改动不作为失败依据（只审计）
-2. **只有两类硬拦**：逃出 roots、命中 protected
-3. **放宽要留痕**：新增 root 或 `protectedAllow` 例外必须显式声明，并写 `policy.jsonl`；
-   `sandbox` 升到 `full` 需要人工确认，其余情况**不强制新 run**
-4. **`.git` 保护是双向的**：不许写 `.git/`，也不许由 agent 执行 commit/push（桥自己也不做）
-5. **例外可见**：`protectedAllow` 命中的改动在回执里单独列出，合并前必须人能看见
+1. **默认给满**：`workspace` + `audit`，不把"不在白名单"当失败
+2. **只有两类硬拦**：逃出 roots、命中 protected（`.git`/密钥/凭据不可放行）
+3. **放宽要留痕**：`roots` / `protectedAllow` / `full` 都要显式声明并写 `policy.jsonl`；
+   `.env` 类单路径放行**不要求重派**，但回执必须单列
+4. **`.git` 双向保护**：不许写 `.git/`，也不许 agent 执行 commit/push（桥自身也不做）
+5. **例外可见**：`protectedAllow` 命中的改动在回执 `relaxed[]` 里单列，合并前必须人能看见
 
 ## 与跨仓库开发
 

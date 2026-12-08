@@ -81,7 +81,8 @@ Pi (宿主)
 | M2.8 | **role 定义与路由**：`roles/*.md` frontmatter + `resolveRoleForTask`（歧义报错） | `roles/*.md`、`prompt/role.ts` | role 放宽 sandbox 被拒；歧义用例报错 | ⏳ |
 | M2.9 | **skills 索引 + MCP profile 透传**：namespace、默认 disabled、unreviewed 拒、`${ENV}` 引用 | `capabilities/{skills,mcp-profiles}.json` | 探不到能力时明确报"不支持透传"且在报告列未启用项 | ⏳ |
 | M2.10 | **权限模型**：`roots` 多仓库、`protected` 可配置、`protectedAllow` 例外留痕、`.git` 双向保护（SPEC-007） | `core/permissions.ts` + 配置 schema | 仓库内自由不判失败；写 `.env`/`.git` 被拦；跨 root 通过；例外单列 | ⏳ |
-| M2.11 | **接管等级与去重注入**：L1/L2/L3 探测、native skills/MCP 对齐、不重复注入（SPEC-009） | `core/control.ts`、`capabilities/probe.ts` | qoder 有 native skill 时不注入；codex 走 L2；L3 四段安全块缺失 → 拒绝启动 | ⏳ |
+| M2.11 | **接管等级与去重注入**：L1/L2/L3 探测、native skills/MCP 对齐、不重复注入（SPEC-009） | `core/control.ts`、`capabilities/probe.ts` | qoder 有 native skill 时不注入；codex 走 L3（本地 marketplace）；L3 四段安全块缺失 → 拒绝启动 | ⏳ |
+| M2.12 | **回执瘦身**：`delegate` 默认 ≤250 token，全文走 `/codex-log` 或 `detail:"full"`；记忆块条件注入（SPEC-006） | `ui/tools.ts`、`ui/memory.ts` | 默认回执 token 实测 ≤250；正常会话无记忆块；报告只在显式请求时进上下文 | ⏳ |
 
 ### M3 Session loop：取消 / steering / 热改策略
 
@@ -138,6 +139,7 @@ Pi (宿主)
 | ADR-014 | 权限模型改为**仓库内自由 + 两点硬拦（逃逸/受保护）+ 白名单只审计**，受保护清单可配置（SPEC-007） | 逐文件白名单会让正常重构判定为越界；仓库现有 `sandbox-guard.ts` 已是此模型，文档口径对齐即可 |
 | ADR-015 | 写任务**默认 worktree 隔离**，合并只落工作区（不代 commit/push），且必须过 verify/protected/drift 三门（SPEC-008） | 并行写不隔离必报错；代提交等于替人承担风险；三门是“能不能合”的最小判据 |
 | ADR-016 | 接管分 L1/L2/L3，**先探测再决定注入**；native 已有的一律不重复注入（SPEC-009） | 双份 skill/MCP = 双倍 token + 语义漂移；接管层级必须可降级、可回滚 |
+| ADR-017 | **默认最大权限**（workspace + audit，`.git`/凭据除外）+ **回执瘦身**（默认 ≤250 token） | 权限收紧会逼人绕过框架；把长报告返回主会话会让成本随轮数倍增 |
 
 ## 5. 里程碑验收
 
