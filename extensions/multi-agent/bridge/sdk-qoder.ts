@@ -92,9 +92,11 @@ export function buildQoderQueryOptions(
 		if (options.fork) queryOptions.forkSession = true;
 	}
 	if (options.configDir || options.envExtra) {
+		// configDir 是显式声明的隔离根，优先级最高：先铺 envExtra，再用它覆盖。
+		// 反过来写会让调用方传一个同名环境变量就悄悄换掉隔离目录（测试抓不到，事后极难查）。
 		queryOptions.env = {
-			...(options.configDir ? { QODERCN_CONFIG_DIR: options.configDir } : {}),
 			...options.envExtra,
+			...(options.configDir ? { QODERCN_CONFIG_DIR: options.configDir } : {}),
 		};
 	}
 	if (options.effort) queryOptions.extraArgs = { "reasoning-effort": options.effort };

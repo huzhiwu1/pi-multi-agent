@@ -89,9 +89,15 @@ export async function runTransport(
 		return { selection: resolved.selection, events: runCodexSdk(resolved.codex, spec) };
 	}
 	if (resolved.qoder && spec.qoder) {
-		const session = await runQoderSdk(resolved.qoder, spec, spec.qoder).catch(() => undefined);
+		let initError: unknown;
+		const session = await runQoderSdk(resolved.qoder, spec, spec.qoder).catch((error) => {
+			initError = error;
+			return undefined;
+		});
 		if (session) return { selection: resolved.selection, ...session };
-		return runExec(runner, spawn, "sdk-qoder failed to initialize");
+		// 回退原因要带上真实异常：只写"initialized failed"会让"daemon 起不来"和"凭据过期"看起来一样。
+		const detail = initError instanceof Error ? initError.message : String(initError);
+		return runExec(runner, spawn, `sdk-qoder failed to initialize: ${detail}`);
 	}
 	return runExec(runner, spawn, resolved.qoder ? "sdk-qoder requires a profile and CN CLI path" : resolved.selection.reason);
 }

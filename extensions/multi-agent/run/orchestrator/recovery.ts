@@ -1,6 +1,7 @@
 import type { RunResult } from "../../core/types.js";
 import type { AgentName } from "../../core/types.js";
-import { appendRetryDetail, applyTransportRetryNotice, reportRepairPrompt, retryTransportFailures, waitForTransportRetry } from "../../bridge/termination.js";
+import { applyTransportRetryNotice, reportRepairPrompt, retryTransportFailures, waitForTransportRetry } from "../../bridge/termination.js";
+import { appendRetryDetail } from "../../store/logs.js";
 import { shouldRepairReport, shouldRetryTransport } from "./policies.js";
 
 export interface RecoveryContext {

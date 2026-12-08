@@ -3,7 +3,6 @@ import type { AgentExit } from "./agent-spawn.js";
 import { IDLE_STALL_SEC } from "../core/config.js";
 import type { RunHeartbeat } from "../store/heartbeat.js";
 import type { Writable } from "node:stream";
-import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 
 export type AttemptKind = "initial" | "transport" | "repair";
@@ -53,14 +52,6 @@ export function logPrivateTransportDetail(stream: Writable | undefined, text: st
 		stream?.write(`[${new Date().toTimeString().slice(0, 8)}] [transport detail] ${text.slice(-1000).replace(/\r/g, " ")}\n`);
 	} catch {
 		/* Preserve runner behavior when progress logging is unavailable. */
-	}
-}
-
-export function appendRetryDetail(runDir: string, attempt: number, detail: string): void {
-	try {
-		appendFileSync(join(runDir, "progress.log"), `[${new Date().toTimeString().slice(0, 8)}] [automatic retry ${attempt}] ${detail.slice(-1000).replace(/\r/g, " ")}\n`);
-	} catch {
-		/* Retry remains available if diagnostic logging fails. */
 	}
 }
 

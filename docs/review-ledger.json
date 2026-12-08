@@ -105,7 +105,7 @@
           "severity": "medium",
           "line": 97,
           "issue": "envExtra 后展开会覆盖注释承诺保留的 QODERCN_CONFIG_DIR",
-          "status": "accepted"
+          "status": "fixed"
         }
       ]
     },
@@ -117,7 +117,7 @@
           "severity": "medium",
           "line": 61,
           "issue": "appendRetryDetail 在 bridge 直接写 progress.log，越过存储边界",
-          "status": "pending"
+          "status": "fixed"
         }
       ]
     },
@@ -129,7 +129,7 @@
           "severity": "medium",
           "line": 92,
           "issue": "runTransport 丢弃 Qoder 初始化异常，回退原因只剩通用文案",
-          "status": "pending"
+          "status": "fixed"
         }
       ]
     },

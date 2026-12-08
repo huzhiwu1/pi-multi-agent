@@ -3,6 +3,13 @@
 > 每条：意图 → 改了什么 → 验证 → 偏离/裁决 → 下一步。
 > 判定标准只有一个：**说的和代码一致**。
 
+## 2026-12-09 · 修 c2 的三条中危（评审→实现闭环）
+
+- `bridge/sdk-qoder.ts:97`：`envExtra` 后展开会覆盖 `QODERCN_CONFIG_DIR` → 改为 configDir 最后展开，显式隔离根优先。
+- `bridge/termination.ts:59`：bridge 直接 `appendFileSync(progress.log)`，越过存储边界 → 移到 `store/logs.ts`，recovery 改引用。
+- `bridge/transport.ts:92`：Qoder 初始化异常被 `.catch(() => undefined)` 吞掉，回退原因只剩通用文案 → 保留真实异常并写进 reason。
+- 验证：tsc 通过；verify-by-name 7 个 knownFlaky、0 新增；check-comments 通过；arch-map 仍 3 条反向依赖（全部 runner.ts）。
+
 ## 2026-12-09 · 重构 R1：契约下沉 + 装配根独立
 
 - **意图**：消掉架构地图里的反向依赖（run→ui、store→run、core→上层）。

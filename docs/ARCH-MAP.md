@@ -14,24 +14,24 @@ flowchart LR
   run["run"]
   store["store"]
   ui["ui"]
-  bridge --> core
-  bridge --> run
-  bridge --> ui
-  bridge --> store
-  prompt --> core
-  run --> core
-  run --> store
-  run --> prompt
-  run --> bridge
-  store --> core
-  ui --> core
-  ui --> run
-  ui --> store
   app --> ui
   app --> run
   app --> bridge
   app --> store
   app --> core
+  bridge --> core
+  bridge --> run
+  bridge --> ui
+  bridge --> store
+  prompt --> core
+  run --> prompt
+  run --> core
+  run --> store
+  run --> bridge
+  store --> core
+  ui --> core
+  ui --> run
+  ui --> store
 ```
 
 允许方向：`ui → run → {core, bridge, store, prompt}`；`bridge → core`；`store → core`；`core` 不依赖上层。
@@ -79,5 +79,5 @@ flowchart LR
 
 ## 文件数 / 总行数
 
-- 文件 75 个，总行数 10708
-- 目录分布：app 1 · bridge 12 · core 17 · prompt 7 · run 14 · store 12 · ui 12
+- 文件 76 个，总行数 10728
+- 目录分布：app 1 · bridge 12 · core 17 · prompt 7 · run 14 · store 13 · ui 12
