@@ -1,5 +1,6 @@
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { isAbsolute, join, resolve } from "node:path";
 import type { RunResult, Status, TaskSpec } from "../core/types.js";
 
 /**
@@ -13,6 +14,8 @@ export type ReceiptStatus = "done" | "blocked" | "failed" | "stalled" | "cancell
 export interface ReceiptArtifact {
 	path: string;
 	bytes?: number;
+	sha256?: string;
+	description?: string;
 	kind?: "file" | "json" | "report" | "patch";
 }
 
@@ -84,13 +87,34 @@ const NEXT_BY_STATUS: Record<ReceiptStatus, string | null> = {
 	cancelled: "如需继续：resume 同一 thread，或新派发并附上已完成部分",
 };
 
+/** 索引项要有“要不要读全文”的决策信息：大小 + 指纹 + 一行描述。超过 4MB 不哈希（IO 不划算）。 */
+const HASH_MAX_BYTES = 4 * 1024 * 1024;
+const MAX_CHANGED_FILES = 20;
+
+function describeArtifact(path: string, kind: ReceiptArtifact["kind"], baseDir: string): ReceiptArtifact {
+	const abs = isAbsolute(path) ? path : resolve(baseDir, path);
+	try {
+		const st = statSync(abs);
+		if (!st.isFile()) return { path, kind, description: `${kind ?? "artifact"}（非文件）` };
+		const bytes = st.size;
+		const sha256 = bytes <= HASH_MAX_BYTES ? createHash("sha256").update(readFileSync(abs)).digest("hex") : undefined;
+		const label = kind === "patch" ? "diff 补丁" : kind === "report" ? "最终报告" : "改动文件";
+		return { path, kind, bytes, sha256, description: `${label}·${bytes}B${sha256 ? "" : "（太大未哈希）"}` };
+	} catch {
+		return { path, kind, description: `${kind ?? "artifact"}（文件不存在）` };
+	}
+}
+
 /** 由一次 attempt 的结果构造回执；非终态返回 undefined */
 export function buildReceipt(runId: string, result: RunResult, spec?: TaskSpec): Receipt | undefined {
 	const status = receiptStatusOf(result.status);
 	if (!status) return undefined;
+	const baseDir = result.runDir;
 	const artifacts: ReceiptArtifact[] = [];
-	if (result.patchPath) artifacts.push({ path: result.patchPath, kind: "patch" });
-	if (result.reportRef) artifacts.push({ path: result.reportRef, kind: "report" });
+	if (result.patchPath) artifacts.push(describeArtifact(result.patchPath, "patch", baseDir));
+	if (result.reportRef) artifacts.push(describeArtifact(result.reportRef, "report", baseDir));
+	// L1 索引：改动的实际文件（最多 20 个），让模型自己判断要不要读某个文件
+	for (const f of (result.validation?.actualFiles ?? []).slice(0, MAX_CHANGED_FILES)) artifacts.push(describeArtifact(f, "file", baseDir));
 	const emptyReason =
 		artifacts.length === 0
 			? status === "done"

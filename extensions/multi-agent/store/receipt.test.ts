@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RunResult, Status } from "../core/types.js";
@@ -54,15 +54,41 @@ test("失败也有回执：reason 与 artifactsEmptyReason 必须填", () => {
 	assert.deepEqual(validateReceipt(r), []);
 });
 
-test("有产物时 artifacts 落到回执里（patch / report）", () => {
-	const r = buildReceipt("run-1", run("completed", { patchPath: "/tmp/run-1/patch.diff", reportRef: "/tmp/run-1/report.md" }));
+test("有产物时 artifacts 落到回执里（patch / report / 改动文件）", (context) => {
+	const dir = mkdtempSync(join(tmpdir(), "receipt-art-"));
+	context.after(() => rmSync(dir, { recursive: true, force: true }));
+	writeFileSync(join(dir, "patch.diff"), "diff --git a/x b/x\n");
+	writeFileSync(join(dir, "report.md"), "# report\n");
+	writeFileSync(join(dir, "a.txt"), "hello\n");
+	const r = buildReceipt(
+		"run-1",
+		run("completed", {
+			runDir: dir,
+			patchPath: join(dir, "patch.diff"),
+			reportRef: join(dir, "report.md"),
+			validation: { schemaVersion: 1, ok: true, repairable: false, errors: [], actualFiles: [join(dir, "a.txt")] },
+		}),
+	);
 	assert.ok(r);
 	assert.deepEqual(
 		r.artifacts.map((a) => a.kind),
-		["patch", "report"],
+		["patch", "report", "file"],
 	);
+	// L1 索引必须带决策信息：大小 + 指纹 + 一行描述
+	for (const a of r.artifacts) {
+		assert.equal(typeof a.bytes, "number");
+		assert.match(a.sha256 ?? "", /^[0-9a-f]{64}$/);
+		assert.ok(a.description && a.description.length > 0);
+	}
 	assert.equal(r.artifactsEmptyReason, null);
 	assert.deepEqual(validateReceipt(r), []);
+});
+
+test("产物文件不存在时仍写索引项，并标出原因", () => {
+	const r = buildReceipt("run-1", run("failed", { patchPath: "/tmp/definitely-missing.diff" }));
+	assert.ok(r);
+	assert.equal(r.artifacts[0].bytes, undefined);
+	assert.match(r.artifacts[0].description ?? "", /不存在/);
 });
 
 test("命令必须带结局：缺 exitCode 会被校验拦下", () => {
