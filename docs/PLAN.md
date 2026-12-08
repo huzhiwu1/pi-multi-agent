@@ -92,9 +92,9 @@ Pi (宿主)
 
 | # | 任务 | 产物 | 验收 | 状态 |
 |---|---|---|---|---|
-| M3.1 | `Session` 模型（policy + queue + turns），turn 边界应用策略变更 | `run/session.ts` | 单元测试：变更在下轮生效 | ⏳ |
+| M3.1 | `Session` 模型（policy + queue + turns），turn 边界应用策略变更 | `run/session.ts` | 队列 + `compileTurnPrompt` + `needsAnotherTurn` 已落地并有 5 条用例；进程编排（session-loop）待做 | 🔨 |
 | M3.2 | `policy.jsonl`（append-only，单调收紧校验） | `store/policy.ts` | 放宽必须显式确认 | ⏳ |
-| M3.3 | steering 队列 + delivery receipt（applied/dropped+原因） | `run/steering.ts` | 每条 steering 必有结论 | ⏳ |
+| M3.3 | steering 队列 + delivery receipt（applied/dropped+原因） | `run/session.ts` | 队列与结局标记已落地并有单测；接入回执 `steering[]` 待做 | 🔨 |
 | M3.4 | cancel：AbortSignal → SIGTERM 进程组 → SIGKILL，终态 `cancelled` | `bridge/agent-spawn.ts` | 测试：取消后无孤儿进程 | ⏳ |
 | M3.5 | 事件信封 + 五态状态机 + 回执校验（SPEC-001） | `bridge/events.ts`、`run/finalize.ts` | 重复/乱序/缺字段事件 | ⏳ |
 | M3.6 | 心跳 phase 分档 + reconciler 扫 orphan | `run/heartbeat.ts`、`store/reconcile.ts` | 长 finalizing 不误杀 | ⏳ |

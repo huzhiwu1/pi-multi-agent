@@ -105,23 +105,7 @@ sequenceDiagram
 | 9 | 写回执 | `store/receipt.ts` | 【已实现】今天新增 | `receipt.json`（**先写回执**） | 写失败不推进终态 |
 | 10 | 推进终态 + 记账 | `run/orchestrator/finalize.ts` | 【已实现】 | `meta.json.status`、ledger | reconciler 补 orphan（【计划】） |
 
-### 4.2 文本等价流程（给 AI 与无图环境）
-
-```text
-delegate(spec)
-  ├─ 1 preflight ........... 失败 → 直接返回，不 spawn
-  ├─ 2 resolve session/thread
-  ├─ 3 sandbox + roots + protected
-  ├─ 4 write call.json                       [计划]
-  ├─ 5 worktree(baseSha)                     [写任务]
-  ├─ 6 spawn(argv: exec -C <cwd> -s <mode> …)
-  ├─ 7 events.jsonl + heartbeat.json          ← 可 steer/mutate/cancel（[计划] / cancel 已实现）
-  ├─ 8 validation（verify / 白名单 / 基线漂移）
-  ├─ 9 receipt.json（先写回执：artifacts + checks + commands + reason + next）
-  └─10 meta.status = done|blocked|failed|stalled|cancelled
-```
-
-### 4.3 一次真实派发长什么样（2026-12-08 实测）
+### 4.2 一次真实派发长什么样（2026-12-08 实测）
 
 ```text
 run mxeqf3ip-smoke-after-reload  23.1s  ↑37k(cached 18k) ↓357
@@ -131,7 +115,7 @@ argv  exec -C ~/workspace/pi-multi-agent -s read-only --json …
 回执  status=done · artifacts=[report·…] · commands=[{git rev-parse…, exitCode:0}]
 ```
 
-### 4.4 三条一致性规则
+### 4.3 三条一致性规则
 
 1. **先回执后终态**：`receipt.json` 落盘成功才改 `meta.status`；反过来算竞态 bug。
 2. **JSON 原子写**（`.tmp` + rename），**JSONL 只追加**；持久化失败不许伪报成功。
@@ -205,7 +189,122 @@ cancel()
   → receipt: status=cancelled, next="resume 同一 thread，或带 handoff 摘要重派"
 ```
 
-### 5.5 状态机（代码里的真实五态）
+### 5.5 机制：steer 在非交互 CLI 上怎么可能是真的
+
+### 5.5.1 先承认事实：`codex exec` 不是交互终端
+
+我们的调用方式是**非交互**的：
+
+```bash
+codex exec -C <cwd> -s workspace-write --json --skip-git-repo-check -m gpt-6.2-sol -  < turn1.md
+                                                                                      ↑
+                                                        prompt 一次性从 stdin 读完，然后 **关闭 stdin**
+```
+
+进程启动时把 stdin 读到 EOF 就定格了。**之后你往 stdin 再写任何东西都不会被读到**——
+所以"像微信一样在它跑的时候插一句话"在 `exec` 里做不到，这不是实现偷懒。
+
+同理，往文件里写消息让它轮询也不行：`exec` 不轮询任何文件。
+
+### 5.5.2 那 steer 到底怎么实现：turn 边界接力
+
+关键事实：**codex 的会话（thread）是持久化的**，`resume <threadId>` 会带着完整上下文继续。
+所以 steer 不是"插话"，而是"**这一轮结束后，用 resume 说下一句**"。
+
+```mermaid
+sequenceDiagram
+  participant U as 你
+  participant O as run/session（我们的循环）
+  participant Q as steering.jsonl
+  participant C as codex 进程
+
+  U->>O: delegate(task, sandbox=workspace)
+  O->>C: Turn 1：exec ... -  < turn1.md（stdin 关闭）
+  C-->>O: 事件流首行 thread.started{thread_id}
+  O->>O: 记下 threadId（后续 resume 用）
+
+  U->>O: steer("只新增 docs/changes/，别改 current-architecture.md")
+  O->>Q: 追加 {ts, text, applyAt:"next-turn", deliveredAtTurn:null}
+  Note over C: 仍在跑，**这句话现在送不进去**
+
+  C-->>O: Turn 1 退出（写了 6 个文件）
+  O->>Q: 取出未送达的 steering
+  O->>O: 组 Turn 2 prompt = 固定头 + steering 增量 + 未完成目标
+  O->>C: Turn 2：exec ... resume <threadId> -  < turn2.md
+  Note over C: 上下文延续（thread），前缀缓存继续命中
+  C-->>O: Turn 2 退出
+  O->>Q: 标 {deliveredAtTurn:2, outcome:"applied"}
+  O-->>U: receipt：steering[] 两条都在，status=done
+```
+
+实现的伪代码（对应已落地的 `run/session.ts`：队列 + 组 prompt + 是否需要下一轮；进程编排在 M3.1）：
+
+```ts
+async function runSession(spec: TaskSpec, policy: Policy) {
+  let threadId = spec.resume ? registry[spec.resume]?.threadId : undefined;
+  for (let turn = 1; turn <= policy.budget.maxTurns; turn++) {
+    const deltas = steering.drainUndelivered();          // 上一轮期间攒下的消息
+    const prompt = compileTurnPrompt({ spec, policy, deltas, turn });  // 固定头 + 增量
+    const run = spawnAgent(buildArgv(spec.agent, { cwd, sandbox, model, resumeThread: threadId }), prompt);
+
+    for await (const ev of run.events) {
+      if (ev.kind === "thread.started") threadId = ev.threadId;   // 首轮捕获
+      state.apply(ev);                                            // 事件驱动状态机
+    }
+
+    steering.markDelivered(deltas, turn);                 // applied / dropped 写回执
+    if (!needsAnotherTurn(run, steering)) break;           // 没新指令且目标达成 → 结束
+    policy = applyPolicyChanges(policy, turn + 1);          // mutate 在这里生效
+  }
+}
+```
+
+两轮的 argv 真实形状（第 2 轮的 `resume` 已实测可用）：
+
+```bash
+# Turn 1
+codex exec -C <cwd> -s workspace-write --json --skip-git-repo-check \
+      --output-schema <schema> -o <run>/last-1.md -m gpt-6.2-sol -  < turn1.md
+
+# Turn 2（thread 来自 Turn 1 的 thread.started 事件）
+codex exec -C <cwd> -s workspace-write --json --skip-git-repo-check \
+      --output-schema <schema> -o <run>/last-2.md -m gpt-6.2-sol resume <threadId> -  < turn2.md
+```
+
+`turn2.md` 长这样（小、只含增量，所以便宜）：
+
+```markdown
+继续上一轮，不要重述已完成的部分。
+
+## 期间新增的指令（按顺序执行）
+1. 只新增 docs/changes/ 下的文件；不许修改 docs/current-architecture.md。
+
+## 仍未完成
+- 03-feishu-and-intraday.md（未开始）
+```
+
+**为什么这样也算真 steer**：模型下一轮看到的就是新指令，而且**上下文没丢**（thread 延续）。
+要验证它真的生效，只需要看 Turn 2 的 `last-2.md` 里是否遵守了新约束。
+
+### 5.5.3 已经验证过的两个事实
+
+| 事实 | 验证方式 |
+|---|---|
+| `resume <id>` 能带着上下文接新 prompt | 2026-12-08 实测：先建会话，再 `exec … resume <id> -` 给新 prompt，成功按新指令创建文件 |
+| 首轮能拿到 `thread_id` | 同一次实测，`thread.started` 事件首行就有 |
+
+### 5.5.4 想要"真·中途干预"，只有三条路
+
+| 路 | 可行性 | 代价 |
+|---|---|---|
+| **cancel + resume 带增量**（急停重来） | ✅ 现在就能做 | 丢掉本轮未完成的推理；worktree 保留 |
+| **CLI 的交互/服务模式**：codex `app-server`（JSON-RPC）、qoder `-i/--prompt-interactive` | ❓ 未确证 | 要探测协议与能力，可能不稳定 |
+| **改上游** | ❌ 不做 | 不替上游造功能 |
+
+所以对外口径必须是：**默认 turn 边界生效；能即时注入才叫"本轮生效"，且必须在回执里写 `deliveredAtTurn`**。
+拿不到能力证据就说"下一轮生效"，不许假装实时。
+
+### 5.6 状态机（代码里的真实五态）
 
 ```mermaid
 stateDiagram-v2
@@ -226,7 +325,7 @@ stateDiagram-v2
 
 终态**不可变**：已经 `done` 的会话再 `steer`，只会得到 `outcome:"dropped"` + 原因。
 
-### 5.6 现在到底能跑什么（别被上面的故事骗了）
+### 5.7 现在到底能跑什么（别被上面的故事骗了）
 
 | 能力 | 状态 |
 |---|---|
@@ -237,7 +336,7 @@ stateDiagram-v2
 | `mutate` 热改 + `policy.jsonl` | ⏳ M3.2 |
 | 本轮立即注入 | ❓ 待探测（codex `app-server` / qoder `-i`） |
 
-### 5.7 三条边界
+### 5.8 三条边界
 
 1. **只能收紧**：sandbox 变严、skills/MCP 列表变小、预算减少；放宽要人确认（ADR-002）
 2. **不许静默丢**：已结束的会话再 `steer` → `dropped` + 明确原因

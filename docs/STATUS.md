@@ -31,6 +31,7 @@
 | 缺口评审并入计划：14 条场景缺口 / 6 条永久不做 / 10 篇文档缺口 | `docs/PLAN.md` §1、M5 | — |
 | brief byte-for-byte 基线快照（ADR-013 前置） | `extensions/multi-agent/ui/brief.baseline.test.ts` | verify-by-name 0 新增失败 |
 | **回执落盘**：每次 attempt 终态写 `receipt.json`（失败/阻塞/取消都有回执） | `store/receipt.ts` + `run/orchestrator/finalize.ts` | 6 条用例：状态映射/无产物声明/命令必带结局/原子写 |
+| **steering 机制落地（纯函数层）**：`createSteeringQueue` / `compileTurnPrompt` / `needsAnotherTurn`，5 条用例（未送达不重复、结束后 dropped、固定头字节稳定） | `run/session.ts` | verify-by-name 0 新增失败 |
 | **账户×模型解耦**（单账户多模型 / 多账户） | `core/agents-config.ts`、`core/types.ts`、`docs/specs/SPEC-011-*` | `model-catalog.test.ts` 6 条用例全过；`maxParallel` 接入待 M3.1 |
 | 修正 `pi-plan-cost` 中「resume 不带 -C/-s」过期断言 | 旧仓 `802af16` | — |
 
