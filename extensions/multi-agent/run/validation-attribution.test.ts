@@ -24,6 +24,9 @@ const report = {
 	changedFiles: [] as string[],
 	tests: "",
 	blocker: "",
+	firstError: null,
+	evidence: [],
+	commands: [],
 	nextStep: "",
 };
 

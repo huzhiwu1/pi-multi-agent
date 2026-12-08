@@ -16,6 +16,9 @@ test("default delegate receipt fits 1000 characters and retains the path, status
 			changedFiles: [],
 			tests: "",
 			blocker: "",
+			firstError: null,
+			evidence: [],
+			commands: [],
 			nextStep: "Select a read role.",
 		},
 	};

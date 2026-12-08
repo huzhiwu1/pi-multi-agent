@@ -50,7 +50,7 @@ export function createOrchestrator(
 	};
 	const prepareSpec = (spec: TaskSpec, baseCwd: string): PrepOk | { error: string } => {
 		const cwd = resolve(baseCwd, spec.cwd ?? ".");
-		const dispatchIntent = resolveDispatchIntent(spec.sandbox, Boolean(spec.planOnly));
+		/* Reject unsupported permissions before allocating run metadata. */ const dispatchIntent = resolveDispatchIntent(spec.sandbox, Boolean(spec.planOnly));
 		if (!dispatchIntent.ok) return { error: dispatchIntent.error };
 		const runId =
 			(questions && spec.answer?.runId) ||
@@ -61,7 +61,7 @@ export function createOrchestrator(
 		let resumeRecord: ThreadRecord | undefined;
 		let forkFrom: string | undefined;
 		let note = "";
-		if (questions && spec.answer && spec.resume) {
+		/* Answers carry the continuation thread assigned by the question flow. */ if (questions && spec.answer && spec.resume) {
 			resumeThread = spec.resume;
 		} else if (spec.resume) {
 			const r = resolveThread(spec.resume);
@@ -107,7 +107,7 @@ export function createOrchestrator(
 			wt = w.path;
 			runCwd = w.path as string;
 		}
-		const validationContext = validationEnabled ? { spec, cwd: runCwd, baseline: captureWorkspace(runCwd) } : undefined;
+		/* Capture the baseline in the checkout the agent actually uses. */ const validationContext = validationEnabled ? { spec, cwd: runCwd, baseline: captureWorkspace(runCwd) } : undefined;
 		return { wt, runCwd, validationContext, budget: validationEnabled ? createAttemptBudget() : undefined };
 	};
 	const preparePrompts = (
@@ -118,9 +118,9 @@ export function createOrchestrator(
 		agent: AgentName,
 		role?: LoadedRole,
 	): { prompt: string; continuePrompt: string; promptHash?: string } => {
-		const eff: TaskSpec = memory || spec.context?.trim() ? spec : { ...spec, context: readLedger(p.cwd) || spec.context };
-		const memoryContext = memory && !spec.context?.trim() ? readLedger(p.cwd, 30, memory, p.runId) : undefined;
-		const { brief, promptHash } = spec.answer && questions ? { brief: "" } :
+		/* Explicit context takes priority because historical notes may be stale. */ const eff: TaskSpec = memory || spec.context?.trim() ? spec : { ...spec, context: readLedger(p.cwd) || spec.context };
+		/* Keep recall separate so the brief identifies it as historical material. */ const memoryContext = memory && !spec.context?.trim() ? readLedger(p.cwd, 30, memory, p.runId) : undefined;
+		/* An interactive answer already carries the continuation prompt. */ const { brief, promptHash } = spec.answer && questions ? { brief: "" } :
 			compileBriefing(buildBriefing({ ...eff, agent }, runCwd, p.resumeThread, wt, memoryContext), role, resolveInjection(spec.inject));
 		const briefPath = join(p.runDir, "briefing.md");
 		try {
@@ -129,7 +129,7 @@ export function createOrchestrator(
 		} catch {
 			/* 落盘失败仍可派发：退化为 inline */
 		}
-		const small = brief.length <= BRIEF_INLINE_CHARS && spec.inlineBriefing !== false;
+		/* Short briefs can travel inline even if their disk copy could not be written. */ const small = brief.length <= BRIEF_INLINE_CHARS && spec.inlineBriefing !== false;
 		const rel = join(RUNS_DIR, p.runId, "briefing.md");
 		const pointer = resolveInjection(spec.inject).prompt !== "full" ? `Read the delegation brief at ${rel} and follow it exactly. (run ${p.runId})` :
 			`Read the delegation brief at ${rel} and follow it exactly. Only touch paths listed under section 3. Report in the section 7 / 7.1 format at the end. If the brief and the repository disagree, trust the repository and say so. (run ${p.runId})`;
@@ -203,17 +203,17 @@ export function createOrchestrator(
 			updateMeta: (patch) => updateMeta(p.runDir, patch as Parameters<typeof updateMeta>[1]),
 		});
 		const useV2 = STRUCTURED && phase.repairReports;
-		if ((useV2 || current.validation?.repairable) && !current.validation?.errors.some(({ code }) => ["escape-repo", "protected-path", "base-drift"].includes(code)))
+		/* A report rewrite cannot restore a shifted comparison baseline or undo a path violation. */ if ((useV2 || current.validation?.repairable) && !current.validation?.errors.some(({ code }) => ["escape-repo", "protected-path", "base-drift"].includes(code)))
 			current = await repairReport(current, (candidate) => [
-				...(useV2 ? reportContractViolations(candidate.lastMessage, candidate === current) : []),
+				...(useV2 ? reportContractViolations(candidate.lastMessage) : []),
 				...(candidate.validation?.repairable ? candidate.validation.errors.map(({ message }) => message) : []),
 			], (threadId, prompt, attempt) => runOnce(threadId, undefined, "repair", { prompt, attempt }), parseAgentReport, signal, useV2 ? undefined : 1);
 		if (phase.validationContext) {
-			await verifyResult(current, phase.validationContext, signal);
+			/* Recovery may replace the initial attempt, so verify the selected result. */ await verifyResult(current, phase.validationContext, signal);
 			if (!writeValidation(current, getAttemptCount(), current.reportRepairs ? "repair" : "initial")) scheduler?.stop();
 			current.attempts = getAttemptCount();
 			if (current.status === "completed" && !accepted(current)) {
-				current.status = "failed";
+				/* Agent completion alone cannot establish that the delegation passed acceptance. */ current.status = "failed";
 				current.error =
 					current.validation?.errors.map((error: { code: string; message: string }) => `${error.code}: ${error.message}`).join("; ") ||
 					current.bridgeError ||
@@ -260,14 +260,14 @@ export function createOrchestrator(
 			const repairing = !!repair;
 			const attemptPrompt = repair?.prompt ?? (STRUCTURED && phase.repairReports ?
 				`${prompt}\n\n${REPORT_INDEX_INSTRUCTIONS}` : prompt);
-			const attemptDir = repair ? join(p.runDir, `report-repair-${repair.attempt}`) : p.runDir;
+			/* Separate repair artifacts preserve the original attempt’s evidence. */ const attemptDir = repair ? join(p.runDir, `report-repair-${repair.attempt}`) : p.runDir;
 			const built = buildArgv(agent, {
 				cwd: runCwd,
 				sandboxKey: repairing ? "read" : sandboxMode === "read-only" ? "read" : wt ? "workspace" : p.sandboxKey,
 				sandboxMode: repairing ? SANDBOX.read : sandboxMode,
 				resumeThread,
-				forkFrom: repairing ? undefined : forkFrom,
-				planOnly: repairing ? false : p.planOnly,
+				/* Repair needs the completed attempt’s conversation to rewrite its report. */ forkFrom: repairing ? undefined : forkFrom,
+				/* Codex forks plan-only continuations to keep planning out of the source thread’s history. */ planOnly: repairing ? false : p.planOnly,
 				model, effort,
 				runDir: attemptDir, prompt: attemptPrompt,
 				worktree: repairing ? false : !!wt,
@@ -276,7 +276,7 @@ export function createOrchestrator(
 			});
 			const execute = async (lease?: Lease) => {
 				if (!repairing && budget && !budget.take(kind)) return skipResult(p.name, "attempt-cap");
-				const repairBaseline = repairing ? captureWorkspace(runCwd) : undefined;
+				/* A fresh baseline attributes workspace changes specifically to the report rewrite. */ const repairBaseline = repairing ? captureWorkspace(runCwd) : undefined;
 				if (validationContext || (questions && spec.answer)) resetFinalMessage(attemptDir);
 				attemptCount++;
 				if (!didStart) {
@@ -357,7 +357,7 @@ export function createOrchestrator(
 			injected, reportRepairs: res.reportRepairs, structured: res.structured,
 			integrity: res.integrity, reportRef: res.reportRef, status: res.status, error: res.error,
 		});
-		return finalizeSpawnPhase(spec.role === undefined ? spec : { ...spec, sandbox: p.sandboxKey }, p, res, wt, { bridgeEvents, costs, questions, memory });
+		/* The caller needs the receipt on disk when it receives the final result. */ return finalizeSpawnPhase(spec.role === undefined ? spec : { ...spec, sandbox: p.sandboxKey }, p, res, wt, { bridgeEvents, costs, questions, memory });
 	};
 	const runBatch = async (opts: {
 		task?: TaskSpec;

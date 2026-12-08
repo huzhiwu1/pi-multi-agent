@@ -140,7 +140,7 @@ test("100 long commands and long auxiliary evidence yield to the complete report
 	const result = savedReport(context, body);
 	result.commands = Array.from({ length: 100 }, (_, index) => ({ command: `command-${index} ${"argument ".repeat(1000)}`, exitCode: 0 }));
 	result.structured!.tests = "verification details ".repeat(2000);
-	result.structured!.changedFiles = Array.from({ length: 100 }, (_, index) => `source/${index}.ts`);
+	result.structured!.changedFiles = Array.from({ length: 100 }, (_, index) => ({ path: `source/${index}.ts`, summary: "" }));
 	const commands = writeReportArtifact(result.runDir, "commands", "commands.json", JSON.stringify(result.commands), true);
 	result.integrity!.artifacts.push(commands);
 	const rendered = renderReports([result], { maxOutputChars: 80 });

@@ -128,7 +128,7 @@ function validateChangedFiles(
 				(existsSync(resolve(context.cwd, p)) && lstatSync(resolve(context.cwd, p)).isDirectory() && path.startsWith(`${p}/`)),
 		) ||
 		(path.endsWith(".test.ts") && allowed.some((p) => dirname(p) === dirname(path)));
-	const declared = (report?.changedFiles ?? []).map((file) => typeof file === "string" ? file : file.path);
+	const declared = (report?.changedFiles ?? []).map((file) => file.path);
 	const safe = declared.map((p) => normalized(p, context.cwd));
 	for (const [i, path] of safe.entries()) if (!path || !permitted(path)) error("outside-whitelist", declared[i]);
 	// 归因：diff 里出现、但**报告没自报**的路径，不能一律算成这次 run 干的。

@@ -23,6 +23,9 @@ const blocked = {
 	changedFiles: [],
 	tests: "",
 	blocker: "Which option?",
+	firstError: null,
+	evidence: [],
+	commands: [],
 	nextStep: "Continue with the selected option",
 };
 const threadId = "11111111-1111-4111-8111-111111111111";

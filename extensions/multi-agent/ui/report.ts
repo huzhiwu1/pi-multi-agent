@@ -47,6 +47,16 @@ export const RESULT_SCHEMA = {
 	},
 };
 
+// Codex 严格输出用 null 表示没有行号。本地报告来自不同传输，也接受省略该定位字段。
+const changedFilesSchema = RESULT_SCHEMA.properties.changedFiles;
+const localReportSchema = {
+	...RESULT_SCHEMA,
+	properties: {
+		...RESULT_SCHEMA.properties,
+		changedFiles: { ...changedFilesSchema, items: { ...changedFilesSchema.items, required: ["path", "summary"] } },
+	},
+};
+
 /** 契约字段的类型收敛：模型偶尔用别的类型回同一个 key（qoder 实测会回 `"tests": []`），
  * 下游是 `tests.replace()` / `changedFiles.join()`，类型一飘就抛 TypeError，
  * 把一次**已经成功的派发**整条打掉（报告不显示、台账不落盘）。这里收敛，不做严格拒绝。 */
@@ -61,7 +71,6 @@ function toFileList(value: unknown): ReportFile[] | undefined {
 	if (typeof value === "string") return [{ path: value, summary: "" }];
 	if (!Array.isArray(value)) return undefined;
 	return value.flatMap((file) => {
-		if (typeof file === "string") return [{ path: file, summary: "" }];
 		if (!file || typeof file.path !== "string") return [];
 		const entry: ReportFile = { path: file.path, summary: typeof file.summary === "string" ? file.summary : "" };
 		if (file.lines === null || (Array.isArray(file.lines) && file.lines.length === 2 && file.lines.every(Number.isInteger)))
@@ -107,25 +116,12 @@ function schemaIssue(value: unknown, schema: ReportSchema, path: string): string
 }
 
 export function validateReportSchema(value: unknown): string | undefined {
-	return schemaIssue(value, RESULT_SCHEMA, "report");
+	return schemaIssue(value, localReportSchema, "report");
 }
 
-function isLegacyReport(value: unknown): boolean {
-	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-	const fields = value as Record<string, unknown>;
-	const strings = ["summary", "report", "tests", "blocker", "nextStep"];
-	return Object.keys(fields).length === strings.length + 2 &&
-		RESULT_SCHEMA.properties.status.enum.includes(fields.status as string) &&
-		strings.every((key) => typeof fields[key] === "string") &&
-		Array.isArray(fields.changedFiles) && fields.changedFiles.every((path) => typeof path === "string");
-}
-
-export function reportContractViolations(text: string, acceptLegacy = false): string[] {
+export function reportContractViolations(text: string): string[] {
 	try {
 		const report = JSON.parse(text);
-		// Older transports can still emit a complete v1 report even after the CLI schema advances.
-		// Partial v1 objects must enter repair, or missing fields would be silently accepted.
-		if (acceptLegacy && isLegacyReport(report)) return [];
 		const issue = validateReportSchema(report);
 		return issue ? [`字段不符合 schema v2：${issue}`] : validateReportRules(report);
 	} catch {
@@ -135,8 +131,12 @@ export function reportContractViolations(text: string, acceptLegacy = false): st
 
 export function validateReportRules(report: AgentReport): string[] {
 	const violations: string[] = [];
-	if (report.status !== "completed" && report.firstError == null) violations.push("未完成的报告必须填写 firstError");
-	const failed = report.status !== "completed" || report.firstError ||
+	// blocked 是"人要做决定"，它需要的是 blocker 文案，不是错误行号——把人工升级判成违约，
+	// 会让每个正常的提问都被逼着重报三次。firstError 只在"确实有命令失败"时强制。
+	if (report.status === "blocked" && !report.blocker?.trim()) violations.push("blocked 报告必须填写 blocker");
+	const failedCommand = report.commands?.some((command) => command?.exit != null && command.exit !== 0) === true;
+	if (failedCommand && report.firstError == null) violations.push("有失败命令时必须填写 firstError");
+	const failed = report.status !== "completed" || report.firstError || failedCommand ||
 		report.commands?.some((command) => command?.exit != null && command.exit !== 0) ||
 		/^(?:\s*(?:[\w.]*Error:|FAIL(?:ED)?\b)|.*\bexit(?: code)?\s*[:=]?\s*-?[1-9]\d*\b)/mi.test(`${report.tests ?? ""}\n${report.report ?? ""}`);
 	if (failed && !report.evidence?.length) violations.push("失败报告必须提供 evidence");
@@ -303,7 +303,7 @@ function reportWarnings(result: RunResult, envelope: ReportEnvelope, source: Ret
 function renderEvidence(result: RunResult, envelope: ReportEnvelope, budget: number): string {
 	const evidence = [
 		result.structured?.tests ? `验证：${result.structured.tests}` : "",
-		result.structured?.changedFiles?.length ? `改动：${result.structured.changedFiles.map((file) => typeof file === "string" ? file : file.path).join(", ")}` : "",
+		result.structured?.changedFiles?.length ? `改动：${result.structured.changedFiles.map((file) => file.path).join(", ")}` : "",
 		result.worktree ? `worktree ${result.worktree}` : "",
 		result.patchPath ? `patch ${result.patchPath}` : "",
 		result.patchStat ?? "",

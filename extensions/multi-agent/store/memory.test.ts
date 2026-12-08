@@ -56,9 +56,12 @@ function result(runs: string, id: string = randomUUID(), summary = "observed rep
 			status: "completed",
 			summary,
 			report: "evidence",
-			changedFiles: ["source.txt"],
+			changedFiles: [{ path: "source.txt", summary: "" }],
 			tests: "node --test exit 0",
 			blocker: "",
+			firstError: null,
+			evidence: [],
+			commands: [],
 			nextStep: "",
 		},
 		validation: {

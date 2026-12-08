@@ -62,6 +62,9 @@ async function delegateFixture(context: TestContext, body: string, commandCount 
 		changedFiles: [],
 		tests: "local verification",
 		blocker: "",
+		firstError: null,
+		evidence: [],
+		commands: [],
 		nextStep: "",
 	};
 	writeFileSync(
