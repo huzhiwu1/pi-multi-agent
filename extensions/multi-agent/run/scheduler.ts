@@ -1,3 +1,13 @@
+/**
+ * 派发准入调度：控制并发、排队、按 quotaGroup 冷却与退避。
+ *
+ * 三条不变量（改动前先读）：
+ * 1. **并发是"自适应"的**：连续干净完成才升，出现限流/传输失败就减半——目标是压住 429，而不是跑满。
+ * 2. **冷却与封锁都带时限**：`blocked` 曾经是永久 true，一次额度耗尽就会让本进程再也派发不出去
+ *    （实测只能重启 Pi），所以现在一律用 `until` 表达冷却，到点自动解封。
+ * 3. **排队超时是显式的**：等了 `queueTimeoutMs` 还没轮上就抛 `AdmissionError("queue-timeout")`，
+ *    让上层能回显"为什么没跑"，而不是静静挂着。
+ */
 import type { RunResult } from "../core/types.js";
 import type { Lease, SharedLeases } from "./leases.js";
 
@@ -210,6 +220,8 @@ export function createScheduler(opts: { maxParallel?: number; now?: () => number
 			pump();
 		});
 	}
-	return { run, observe, stop, snapshot: () => ({ active, queued: queue.length, effective, ceiling, stopped }) };
+	// 供页脚显示"还要等多久"：所有被额度封锁的组里最长的剩余冷却时间。
+	const cooling = () => Math.max(0, ...[...groups.values()].filter((g) => g.blocked).map((g) => g.until - now()));
+	return { run, observe, stop, cooling, snapshot: () => ({ active, queued: queue.length, effective, ceiling, stopped }) };
 }
 export type Scheduler = ReturnType<typeof createScheduler>;

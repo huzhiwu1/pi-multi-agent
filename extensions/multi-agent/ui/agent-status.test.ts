@@ -1,26 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { idleFooter } from "./agent-status.js";
+import { attentionFooter } from "./agent-status.js";
 import type { ExtensionState } from "../core/types.js";
 
-const state = {} as ExtensionState;
-const cfg = {
-	profiles: {
-		codex: { agent: "codex", model: "gpt-6.2-sol", effort: "low", transport: "sdk" },
-		plain: { agent: "codex" },
-		skipped: { agent: "codex", transport: "exec", loginSkipped: true },
-	},
-} as never;
+const cfg = { profiles: { codex: { agent: "codex" }, skipped: { agent: "codex", loginSkipped: true } } } as never;
 
-test("空闲页脚显示 agent·档位·传输，换 profile 会显示登录被跳过", () => {
-	const sdk = idleFooter(state, { PI_MULTI_AGENT_SDK: "0" } as never, cfg);
-	assert.match(sdk!, /codex/);
-	assert.match(sdk!, /sdk/);
-	// 环境变量说不走 sdk，但 profile 显式写了 sdk：profile 优先
-	assert.doesNotMatch(sdk!, /exec/);
+function state(over: Partial<ExtensionState> = {}): ExtensionState {
+	return { questions: { open: () => [] }, scheduler: { cooling: () => 0 }, ...over } as never;
+}
+
+test("footer 在无事发生时保持空——不摆永远不变的配置行", () => {
+	assert.equal(attentionFooter(state(), {} as never, cfg), undefined);
 });
 
-test("loginSkipped 的 profile 在页脚明确标出来", () => {
-	const line = idleFooter(state, {} as never, { profiles: { codex: { agent: "codex", transport: "exec", loginSkipped: true } } } as never);
-	assert.match(line!, /未登录/);
+test("待回答 / 未登录 / 冷却 三类需要注意的状态都会被显示", () => {
+	assert.equal(attentionFooter(state({ questions: { open: () => [1, 2] } as never }), {} as never, cfg), "?2 待回答");
+	assert.match(attentionFooter(state(), {} as never, { profiles: { codex: { agent: "codex", loginSkipped: true } } } as never)!, /未登录/);
+	assert.match(attentionFooter(state({ scheduler: { cooling: () => 90_000 } as never }), {} as never, cfg)!, /冷却 2m/);
 });

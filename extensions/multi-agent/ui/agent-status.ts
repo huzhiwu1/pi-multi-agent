@@ -42,35 +42,46 @@ export function describeRunTarget(
 }
 
 /**
- * 空闲时的页脚文案。
+ * 空闲页脚：**只在"需要你注意"时才出现**。
  *
- * 为什么要有：只有派发期间才显示"谁在跑"的话，footer 在 99% 的时间里是空的——
- * 用户看不出当前用的是哪个 agent、哪个模型、走的哪条传输，也不知道登录是不是被跳过了。
- * 这三件事都是"配错了不会报错、但会一直亏"的东西，值得常驻一行。
+ * 设计取舍（这版之前显示的是常驻配置行 `codex · 模型 · effort · exec`，实测意义不大——
+ * 这些值一天也不变，看久了就是噪音）。footer 只留给三类会变、且会让人吃亏的信息：
+ *   1. 待回答的问题（不处理就会一直卡着）
+ *   2. 未登录导致的能力受限（不处理就一直走降级路径）
+ *   3. 额度冷却中（这时候派发只会排队，得知道为什么）
+ * 三条都没有 → 清空。宁可空着，也不要摆一排永远不变的字。
  */
-export function idleFooter(
+export function attentionFooter(
 	state: ExtensionState,
 	env: NodeJS.ProcessEnv = process.env,
 	cfg?: AgentsConfig,
 ): string | undefined {
-	const agent: AgentName = "codex";
-	const picked = pickProfile(agent, cfg);
-	if (picked.error) return undefined;
-	const target = describeRunTarget(agent, picked.name, {}, cfg);
-	const transport = (picked.profile as { transport?: string }).transport ?? (env.PI_MULTI_AGENT_SDK === "1" ? "sdk" : "exec");
-	const skipped = (picked.profile as { loginSkipped?: boolean }).loginSkipped ? " · ⚠未登录" : "";
-	return `${target} · ${transport}${skipped}`;
+	const pending = state.questions?.open?.().length ?? 0;
+	const picked = pickProfile("codex", cfg);
+	const skipped = (picked.profile as { loginSkipped?: boolean } | undefined)?.loginSkipped === true;
+	const cooling = (state.scheduler as { cooling?: () => number } | undefined)?.cooling?.() ?? 0;
+	const parts = [
+		pending ? `?${pending} 待回答` : "",
+		skipped ? "⚠未登录" : "",
+		cooling ? `⏳冷却 ${Math.ceil(cooling / 60_000)}m` : "",
+	].filter(Boolean);
+	return parts.length ? parts.join(" · ") : undefined;
 }
 
 export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
-	const activeTools = new Map<string, string>();
+	const activeTools = new Map<string, { label: string; startedAt: number }>();
+	let ticker: ReturnType<typeof setInterval> | undefined;
 
 	const render = (ctx: any) => {
 		// 只数「状态是 running 且进程还活着」的：状态是文件里写死的，Pi 被 kill -9 后会永远停在 running
 		const runningJobs = [...state.jobs.values()].filter(
 			(job) => job.status === "running" && processAlive(job.ownerPid) !== false,
 		);
-		const labels = [...activeTools.values()];
+		// 运行中：`▶ codex · sol · 12s`——只显示"谁在跑、跑多久"，模型档位只在真的分叉时才值得占位。
+		const labels = [...activeTools.values()].map(({ label, startedAt }) => {
+			const secs = Math.max(0, Math.round((Date.now() - startedAt) / 1000));
+			return `▶ ${label.split(" · ").slice(0, 2).join(" · ")} · ${secs}s`;
+		});
 		// 后台任务数量交给统一状态栏（status-bar），这里只保留「谁在跑」的简短标签，
 		// 避免 footer 出现两处意思相同的话。
 		if (runningJobs.length) {
@@ -89,9 +100,23 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 			: `agent:${entry?.input?.agent === "qoder" ? "qoder" : "codex"}`;
 
 	// 会话开始就把"当前配置"写进 footer；之后每次工具起止都会覆盖它，跑完再落回这一行。
+	const startTicker = (ctx: any) => {
+		if (ticker) return;
+		ticker = setInterval(() => {
+			if (activeTools.size) render(ctx);
+			else stopTicker();
+		}, 1000);
+		// 不要让一个纯展示用的定时器把进程钉住
+		(ticker as unknown as { unref?: () => void }).unref?.();
+	};
+	const stopTicker = () => {
+		if (ticker) clearInterval(ticker);
+		ticker = undefined;
+	};
+
 	pi.on("session_start", async (_event, ctx) => {
-		const idle = idleFooter(state);
-		if (idle) ctx.ui.setStatus(AGENT_RUN_STATUS_KEY, idle);
+		const attention = attentionFooter(state);
+		if (attention) ctx.ui.setStatus(AGENT_RUN_STATUS_KEY, attention);
 	});
 
 	pi.on("tool_execution_start", async (event, ctx) => {
@@ -101,7 +126,11 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 		const agent: AgentName = input.agent === "qoder" ? "qoder" : "codex";
 		// 用同一个 key 登记与删除：start 用 `toolCallId ?? agent`、end 用 `toolCallId ?? ""`，
 		// 缺 ID 时两边 key 不一致 → 页脚标签会一直挂着不消失。
-		activeTools.set(toolKey(entry), describeRunTarget(agent, input.profile, { model: input.model, effort: input.effort }));
+		activeTools.set(toolKey(entry), {
+			label: describeRunTarget(agent, input.profile, { model: input.model, effort: input.effort }),
+			startedAt: Date.now(),
+		});
+		startTicker(ctx);
 		render(ctx);
 	});
 
@@ -111,8 +140,9 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 		activeTools.delete(toolKey(entry));
 		render(ctx);
 		if (!activeTools.size) {
-			const idle = idleFooter(state);
-			if (idle) ctx.ui.setStatus(AGENT_RUN_STATUS_KEY, idle);
+			stopTicker();
+			const attention = attentionFooter(state);
+			ctx.ui.setStatus(AGENT_RUN_STATUS_KEY, attention);
 		}
 	});
 }
