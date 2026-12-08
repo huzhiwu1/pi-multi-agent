@@ -84,6 +84,7 @@ Pi (宿主)
 | M2.11 | **接管等级与去重注入**：L1/L2/L3 探测、native skills/MCP 对齐、不重复注入（SPEC-009） | `core/control.ts`、`capabilities/probe.ts` | qoder 有 native skill 时不注入；codex 走 L3（本地 marketplace）；L3 四段安全块缺失 → 拒绝启动 | ⏳ |
 | M2.12 | **回执瘦身**：`delegate` 默认 ≤250 token，全文走 `/codex-log` 或 `detail:"full"`；记忆块条件注入（SPEC-006） | `ui/tools.ts`、`ui/memory.ts` | 默认回执 token 实测 ≤250；正常会话无记忆块；报告只在显式请求时进上下文 | ⏳ |
 | M2.13 | **统一 provider + 归一化事件流**：`AgentProvider` 接口、`AgentEvent` 映射（codex `--json` / qoder `stream-json`）、事件驱动状态机（SPEC-010） | `bridge/provider.ts`、`bridge/stream.ts`、`bridge/state-machine.ts` | fixture 回放两个方言均到 `done`；未知事件计数不崩 | ⏳ |
+| M2.17 | **传输抽象**：`Transport = exec | app-server`，能力探测（`app-server generate-json-schema` 是否可用）、不可用自动回退 exec，回执写 `transport`（SPEC-012） | `bridge/transport.ts` | 握手失败回退用例；回执含 transport 字段 | ⏳ |
 | M2.16 | **账户×模型二维**：profile 内 `models` 别名目录、strictModels、按账户算并发（SPEC-011） | `core/agents-config.ts`、`core/types.ts` | 别名展开/覆盖/透传/多账户隔离 6 条用例已过；maxParallel 接入留待 M3.1 | ✅ |
 | M2.15 | **回执落盘**：`finalizeSpawnPhase` 强制写 `receipt.json`（五种终态，失败也有回执）（SPEC-001） | `store/receipt.ts`、`run/orchestrator/finalize.ts` | 已完成落盘路径；异常早于 RunResult 的路径待 M2.13 状态机兜底 | 🔨 |
 | M2.14 | **footer 实时投影**：订阅状态类事件，500ms 节流，一行"在干什么"（`ctx.ui.setStatus`） | `ui/footer.ts` | 快照：tool.call → 一行文本；结束清空；detach 带 `[后台]` | ⏳ |
@@ -98,6 +99,7 @@ Pi (宿主)
 | M3.4 | cancel：AbortSignal → SIGTERM 进程组 → SIGKILL，终态 `cancelled` | `bridge/agent-spawn.ts` | 测试：取消后无孤儿进程 | ⏳ |
 | M3.5 | 事件信封 + 五态状态机 + 回执校验（SPEC-001） | `bridge/events.ts`、`run/finalize.ts` | 重复/乱序/缺字段事件 | ⏳ |
 | M3.6 | 心跳 phase 分档 + reconciler 扫 orphan | `run/heartbeat.ts`、`store/reconcile.ts` | 长 finalizing 不误杀 | ⏳ |
+| M3.9 | **app-server 适配器**：`turn/start`、`turn/steer`（带 expectedTurnId）、`turn/interrupt`、进程收割与握手（SPEC-012） | `bridge/app-server.ts` | 桩回放：steer → applied；turn 不匹配 → 降级 next-turn；进程泄漏检测 | ⏳ |
 
 ### M5 运营与合规（由缺口评审新增）
 
@@ -144,6 +146,7 @@ Pi (宿主)
 | ADR-015 | 写任务**默认 worktree 隔离**，合并只落工作区（不代 commit/push），且必须过 verify/protected/drift 三门（SPEC-008） | 并行写不隔离必报错；代提交等于替人承担风险；三门是“能不能合”的最小判据 |
 | ADR-016 | 接管分 L1/L2/L3，**先探测再决定注入**；native 已有的一律不重复注入（SPEC-009） | 双份 skill/MCP = 双倍 token + 语义漂移；接管层级必须可降级、可回滚 |
 | ADR-017 | **默认最大权限**（workspace + audit，`.git`/凭据除外）+ **回执瘦身**（默认 ≤250 token） | 权限收紧会逼人绕过框架；把长报告返回主会话会让成本随轮数倍增 |
+| ADR-020 | **双传输**：默认 `exec`（简单可续），需要中途干预时用 `app-server`（`turn/steer`/`turn/interrupt`），传输是实现细节（SPEC-012） | exec 没有中途注入；app-server 虽 experimental 但上游确实提供 `turn/steer`，比解析 TUI 稳得多 |
 | ADR-019 | **账户与模型解耦**：账户决定预算与并发，模型是任务级选择，别名在 profile 内定义（SPEC-011） | 绑死会让"一个账户多个模型"和"多个账户"互相打架；换模型=冷缓存，必须显式 |
 | ADR-018 | 每个厂商一个 `AgentProvider`，事件归一化成 `AgentEvent`，状态机只由事件推进；resume 只读持久化状态（SPEC-010） | "靠模型记住怎么调"是事故源头；footer 只能读投影，不能写状态 |
 

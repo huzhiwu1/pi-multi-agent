@@ -31,6 +31,7 @@
 | 缺口评审并入计划：14 条场景缺口 / 6 条永久不做 / 10 篇文档缺口 | `docs/PLAN.md` §1、M5 | — |
 | brief byte-for-byte 基线快照（ADR-013 前置） | `extensions/multi-agent/ui/brief.baseline.test.ts` | verify-by-name 0 新增失败 |
 | **回执落盘**：每次 attempt 终态写 `receipt.json`（失败/阻塞/取消都有回执） | `store/receipt.ts` + `run/orchestrator/finalize.ts` | 6 条用例：状态映射/无产物声明/命令必带结局/原子写 |
+| **传输选型取证**：`codex app-server generate-json-schema` 导出 331 schema，确认存在 `turn/start`、`turn/steer`、`turn/interrupt`、`thread/injectItems` | `docs/specs/SPEC-012-*` | 方法名与参数从 schema definitions 提取 |
 | **steering 机制落地（纯函数层）**：`createSteeringQueue` / `compileTurnPrompt` / `needsAnotherTurn`，5 条用例（未送达不重复、结束后 dropped、固定头字节稳定） | `run/session.ts` | verify-by-name 0 新增失败 |
 | **账户×模型解耦**（单账户多模型 / 多账户） | `core/agents-config.ts`、`core/types.ts`、`docs/specs/SPEC-011-*` | `model-catalog.test.ts` 6 条用例全过；`maxParallel` 接入待 M3.1 |
 | 修正 `pi-plan-cost` 中「resume 不带 -C/-s」过期断言 | 旧仓 `802af16` | — |
@@ -64,6 +65,8 @@
 | 外部 CLI 行为未探测（codex app-server 能否即时注入） | SPEC-002/004 未决 |
 
 ## 未决问题（等研究结果或实测）
+
+- ~~codex 能否支持本轮 steering~~ → **已确认**：`codex app-server` 协议有 `turn/steer`（带 `expectedTurnId`）与 `turn/interrupt`；`generate-json-schema` 实测导出 331 个 schema。落地见 SPEC-012 / M2.17 / M3.9
 
 1. codex `-c` 可覆盖键集合 / qoder `skills` 子命令语义 → 由 SPEC-004 能力探测在本机版本实测补齐
 2. codex `app-server` / `remote-control` 能否支持**本轮** steering（决定 SPEC-002 的"即时注入"分支）
