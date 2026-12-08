@@ -729,6 +729,89 @@
       "status": "reviewed",
       "reviewedAt": "2026-12-09T00:00:00Z",
       "findings": []
+    },
+    "extensions/multi-agent/store/recent-runs.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "medium",
+          "line": 31,
+          "issue": "按目录名截断后再读 meta，无 meta 的目录白占 limit",
+          "status": "fixed"
+        },
+        {
+          "severity": "low",
+          "line": 25,
+          "issue": "Dirent 被降级成 any",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/store/ledger.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "low",
+          "line": 34,
+          "issue": "兼容台账与 memory 双写各自读时钟，跨分钟会不一致",
+          "status": "fixed"
+        }
+      ]
+    },
+    "extensions/multi-agent/store/memory.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "medium",
+          "line": 273,
+          "issue": "来源回执先于 index 发布，写失败会让旧条目不可召回",
+          "status": "pending"
+        },
+        {
+          "severity": "architecture",
+          "line": 71,
+          "issue": "store 内 spawn git，违反 store 不启动子进程",
+          "status": "pending-r3"
+        },
+        {
+          "severity": "architecture",
+          "line": 130,
+          "issue": "createMemory 闭包同时管锁/归档/发布/召回/渲染",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/store/metrics.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "medium",
+          "line": 148,
+          "issue": "重试完整性判定未复用已算出的尝试数",
+          "status": "pending"
+        },
+        {
+          "severity": "architecture",
+          "line": 234,
+          "issue": "存储模块内注册 Pi 命令并 notify",
+          "status": "pending"
+        },
+        {
+          "severity": "low",
+          "line": 40,
+          "issue": "同一函数内枚举/解码/合并/计算/诊断",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/store/logs.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": []
     }
   }
 }

@@ -33,12 +33,19 @@ export function readLedger(cwd: string, maxLines = 30, memory?: FileMemory, runI
 
 export function appendLedger(cwd: string, r: RunResult, memory?: FileMemory): void | Promise<void> {
 	if (memory) {
-		appendLedger(cwd, r);
-		return memory.record(cwd, r, legacyEntry(r)).then(() => {});
+		// 两处台账共用同一个条目对象：legacyEntry 里读的是当前时钟，
+		// 分两次构造会在跨分钟时让 markdown 与 memory 显示不同时间（排查时会以为是两条记录）。
+		const entry = legacyEntry(r);
+		appendLedgerEntry(cwd, entry);
+		return memory.record(cwd, r, entry).then(() => {});
 	}
 	if (r.status !== "completed" || !r.structured) return;
+	appendLedgerEntry(cwd, legacyEntry(r));
+}
+
+/** 兼容台账的写入本体：与 memory 双写共用同一条已渲染的文本。 */
+function appendLedgerEntry(cwd: string, line: string): void {
 	const p = ledgerPath(cwd);
-	const line = legacyEntry(r);
 	try {
 		mkdirSync(dirname(p), { recursive: true });
 		let body = "";

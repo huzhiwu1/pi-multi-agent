@@ -25,10 +25,11 @@ export function recentRuns(withinMs: number, limit = 40): RecentRunSummary[] {
 		dirs = (readdirSync(RUNS_DIR, { withFileTypes: true }) as any[])
 			.filter((entry: any) => entry.isDirectory())
 			.map((entry: any) => entry.name)
-			// run id 是时间前缀，倒序即最近的在前；只需看前若干个。
+			// run id 是时间前缀，倒序即最近的在前。
+			// **不能在这里截断**：没有 meta.json 的目录也会占用 limit，
+			// 结果窗口内本来有效的记录根本没被读到（实测：清理过一半的目录会让 /codex-runs 少显示几条）。
 			.sort()
-			.reverse()
-			.slice(0, limit);
+			.reverse();
 	} catch {
 		return out;
 	}
@@ -44,6 +45,7 @@ export function recentRuns(withinMs: number, limit = 40): RecentRunSummary[] {
 		const name = String(meta?.name ?? "").trim();
 		if (!name || !Number.isFinite(startedAt) || startedAt < since) continue;
 		out.push({ name, runDir, startedAt, status: meta?.status ? String(meta.status) : undefined });
+		if (out.length >= limit) break;
 	}
 	return out.sort((a, b) => b.startedAt - a.startedAt);
 }
