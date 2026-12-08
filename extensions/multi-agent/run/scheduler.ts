@@ -73,6 +73,10 @@ function selectQueuedEntry(
 	for (const key of ordered) {
 		const head = queue.find((e) => e.request.quotaGroup === key)!;
 		const group = groupFor(key);
+		if (group.blocked && group.until <= now()) {
+			// 冷却期结束：解封，让这次尝试重新去探一次额度。
+			group.blocked = false;
+		}
 		if (!group.blocked && group.until <= now() && (!head.request.threadKey || !threads.has(head.request.threadKey))) {
 			if (opts.leases) {
 				try {
@@ -101,6 +105,7 @@ export function createScheduler(opts: { maxParallel?: number; now?: () => number
 	const groups = new Map<string, Group>();
 	const threads = new Set<string>();
 	let timer: NodeJS.Timeout | undefined;
+	const QUOTA_COOLDOWN_MS = 15 * 60_000;
 	const groupFor = (key: string) => {
 		if (!groups.has(key)) groups.set(key, { until: 0, failures: 0, backoffs: 0, blocked: false });
 		return groups.get(key)!;
@@ -139,7 +144,13 @@ export function createScheduler(opts: { maxParallel?: number; now?: () => number
 	function observe(key: string, result: Pick<RunResult, "status">, feedback: Feedback = {}) {
 		const group = groupFor(key);
 		group.failures = feedback.transport ? group.failures + 1 : 0;
-		if (feedback.quotaExhausted) group.blocked = true;
+		if (feedback.quotaExhausted) {
+			// 额度耗尽不能是永久封锁：否则这个进程里该账户再也派发不出去，
+			// 每次都要等 300s 才报 queue-timeout（实测踩过，只能重启 Pi）。
+			// 用冷却期表达：到点自动解封，期间新增请求仍会排队。
+			group.blocked = true;
+			group.until = Math.max(group.until, now() + (feedback.retryAfterMs ?? QUOTA_COOLDOWN_MS));
+		}
 		if (feedback.rateLimited || group.failures >= 2) {
 			effective = Math.max(1, Math.floor(effective / 2));
 			const delay = feedback.retryAfterMs ?? Math.min(20_000, 5000 * 2 ** Math.min(group.backoffs, 2)) * (1 + random() * 0.2);

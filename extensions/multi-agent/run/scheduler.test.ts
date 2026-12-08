@@ -213,3 +213,21 @@ test("queue-full returns retryable skipped result without a started callback", a
 	hold.release();
 	await Promise.all(busy);
 });
+
+test("额度耗尽只封锁到冷却期结束，不会永久卡死这个进程", async () => {
+	let clock = 0;
+	const scheduler = createScheduler({ now: () => clock, maxParallel: 1 });
+	const first = await scheduler.run({ quotaGroup: "codex", cwd: "/tmp" }, async () => {
+		scheduler.observe("codex", { status: "failed" }, { quotaExhausted: true, retryAfterMs: 1000 });
+		return "done";
+	});
+	assert.equal(first, "done");
+	// 冷却中：排队直到超时
+	await assert.rejects(
+		scheduler.run({ quotaGroup: "codex", cwd: "/tmp", queueTimeoutMs: 20 }, async () => "never"),
+		(error) => (error as AdmissionError).code === "queue-timeout",
+	);
+	// 过了冷却期：必须能重新派发（旧实现会永久 blocked，只能重启）
+	clock = 2000;
+	assert.equal(await scheduler.run({ quotaGroup: "codex", cwd: "/tmp", queueTimeoutMs: 50 }, async () => "recovered"), "recovered");
+});
