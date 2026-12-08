@@ -96,3 +96,14 @@
 - 中途要改白名单/放宽沙箱 → 停旧 run、建关联新 run（ADR-006）
 - 审计身份来源 → 本机 `user@host` + profile + git email（ADR-007）
 - 跨机共享 profile / 复制凭据 → 不做（M5.5 文档说清可迁移与不可迁移）
+
+## 2026-12-09 · 收尾状态（可交付）
+
+- **已公开**：github.com/huzhiwu1/pi-multi-agent（MIT）。README 面向新用户，命令表由 `scripts/check-readme.mjs` 守着。
+- **10 个目标**：G1 G2 G3 G4 G6 G7 G8 G9 G10 ✅；**G5 传输**：exec ✅ / sdk ✅（codex per-run、qoder 常驻）/ **app-server ⏳ 未实现**。
+- **未实现原因**：本机 ChatGPT 额度当日耗尽（4:52 重置），三次派发两次 `queue-timeout`（已修调度器永久封锁 bug）、一次额度报错；qoder 替补那次同样是 admission 超时，未真正开工。
+- **明日待办**：
+  1. 公司机装一遍：`curl -fsSL .../install.sh | bash` → `install.sh --check` → `scripts/smoke.sh`（应见 2 tools + 15 commands）
+  2. 公司机 3 个 qoder 账户各建 profile → `PI_AGENT_FORBID_FULL=1` → `/agent-mount --apply`
+  3. codex 额度恢复后重派 app-server（协议已实测，见 SPEC-012「握手已实测成功」）
+  4. `/reload` 后看 footer 新行为：空闲应为空，只有 待回答/未登录/冷却 才出现
