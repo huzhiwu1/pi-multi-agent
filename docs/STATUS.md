@@ -29,17 +29,18 @@
 | SPEC-007 权限改为**默认给满** + `allowProtected` 单路径放行（`.env` 场景） | `docs/specs/SPEC-007-*` | 默认 workspace + audit；`.git`/凭据不可放行；ADR-017 |
 | SPEC-006 增加**主 agent 自身 token 预算**（回执 ≤250 token、记忆块条件注入） | `docs/specs/SPEC-006-*` | 长报告不再进主会话上下文 |
 | 缺口评审并入计划：14 条场景缺口 / 6 条永久不做 / 10 篇文档缺口 | `docs/PLAN.md` §1、M5 | — |
+| brief byte-for-byte 基线快照（ADR-013 前置） | `extensions/multi-agent/ui/brief.baseline.test.ts` | verify-by-name 0 新增失败 |
 | 修正 `pi-plan-cost` 中「resume 不带 -C/-s」过期断言 | 旧仓 `802af16` | — |
 
 ## 进行中
 
-- 无（本轮仅落盘文档 + 脚手架）
+- `maf-design-2`：docs/TECHNICAL-DESIGN.md + 6 张图（后台 codex，任务书已核对 cwd/沙箱）
 
 ## 下一步（最多 3 条）
 
-1. **M1.7 `install.sh`**：`curl|bash` 幂等安装 + `--check` 只读模式 + 失败回滚
-2. **M5.1/M5.2 诊断与状态判读**（P0，成本最低、直接降"失败后 5 分钟定位"）：`docs/DIAGNOSTICS.md`
-3. **M2.7–M2.9 prompt 编译器 + role 路由 + skills/MCP 透传**（SPEC-003）：先做现有 brief 的 byte-for-byte 基线快照
+1. **M2.7 prompt 编译器**（五层 + stablePrefix hash + 预算裁切）；基线快照已就位（`ui/brief.baseline.test.ts`）
+2. **M2.13/M2.14 provider + 事件流 + footer**（SPEC-010）
+3. **M5.8/M5.9 持久化 + 分界落地**（ledger 双写、secret 拦截）
 
 > M5.8/M5.9（持久化 + 分界）紧随其后。
 

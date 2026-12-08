@@ -99,7 +99,7 @@ installed && ok "Pi 已加载本包" || die "install 后 pi list 仍看不到 $D
 
 # 与 pi-plan-cost 的旧桥冲突提醒（M1.8 未完成前两个包都会注册 delegate）
 if pi list 2>/dev/null | grep -Fq "pi-plan-cost"; then
-	warn "检测到 pi-plan-cost 仍装着：新旧两包可能同时注册 delegate（M1.8 兼容窗口）"
+	warn "pi-plan-cost 仍在 pi list 里：只要它的 package.json 不再登记 codex.ts，就不会重名注册 delegate"
 fi
 
 if [ "$WITH_DEV" = 1 ]; then

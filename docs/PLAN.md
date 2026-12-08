@@ -62,8 +62,8 @@ Pi (宿主)
 | M1.4 | 迁移 run 层 | `run/**` | 同上 | ✅ |
 | M1.5 | 迁移 ui 层 + `status-bar` 依赖 | `ui/**`、`extensions/status-bar.ts` | `pnpm run test` | ✅ |
 | M1.6 | 新仓库工程骨架（package.json / tsconfig×3 / eslint / prettier / LICENSE / 测试脚本） | 根目录 | `pnpm run verify` | ✅ |
-| M1.7 | `install.sh`：`curl\|bash` 幂等安装、自检、失败回滚 | `install.sh` | 临时 HOME 两次安装；缺 node/pi/网络失败回滚 | ⏳ |
-| M1.8 | 旧仓兼容：`pi-plan-cost` 的 `codex.ts` 入口保留转发，迁移窗口后移除 | 两边各一处 | 两个包同时装上不重名冲突 | ⏳ |
+| M1.7 | `install.sh`：`curl\|bash` 幂等安装、自检、失败回滚 | `install.sh` | 实跑：install / `--check` / `--dry-run` / `--uninstall` 均正常 | ✅ |
+| M1.8 | 旧仓兼容：`pi-plan-cost` 的 `codex.ts` 退出 `pi.extensions`（保留文件+说明，可一键回滚） | 两边各一处 | 已推送；smoke 校验新包 2 tools + 12 commands；两边同装不重名 | ✅ |
 | M1.9 | `agents-config.schema.json` + 校验器（含 prompt/skills/mcp 字段） | `core/schema/*` | 正反例 fixture | ⏳ |
 | M1.10 | 文档骨架：README / ARCHITECTURE / MIGRATION / STATUS / SDD | `docs/**` | 链接可达 | 🔨 |
 
