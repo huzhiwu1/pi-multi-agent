@@ -1,0 +1,39 @@
+# 目标 → 规格 → 代码 → 验证（对齐表）
+
+> 用途：每轮开发前后各看一遍。**任何一行"状态"与代码不符，就是偏离**；先判断是文档错还是代码错，再动手。
+> 状态：✅ 已实现且有验证 ｜ 🔨 部分 ｜ ⏳ 未实现 ｜ ❓ 与目标冲突待裁决
+
+## A. 最初定下的目标（用户口径）
+
+| # | 目标（原话提炼） | 对应 SPEC | PLAN 条目 | 代码位置 | 状态 | 验证证据 |
+|---|---|---|---|---|---|---|
+| G1 | 派发必须**调用↔回执成对闭环**，失败也有回执 | SPEC-001 | M2.15 / M3.5 | `store/receipt.ts`、`run/orchestrator/finalize.ts` | ✅ | `store/receipt.test.ts`；失败派发仍有 `receipt.json` |
+| G2 | **可会话化**：可取消、可 steering、可热改策略 | SPEC-002 | M3.1/M3.3/M3.4 | `run/session.ts`、`bridge/agent-spawn.ts`、`run/orchestrator/sdk-attempt.ts` | 🔨 队列+取消已实现；**session-loop 进程编排未接** | `run/session.test.ts`、`sdk-cancellation.test.ts`、`process-group.test.ts` |
+| G3 | **账户 × 模型二维解耦**（单账户多模型、多账户各持目录） | SPEC-011 | M2.19 前置 | `core/agents-config.ts` `resolveModelSpec` | ✅ | `core/agents-config` 单测；本机 `agents.json` 别名实跑 |
+| G4 | **skills/MCP 单一真源**（Pi 装一次，软链/生成到各 CLI） | SPEC-015 | M2.20 | 未实现 | ⏳ | — |
+| G5 | 传输：**SDK 优先 → app-server → exec 兜底**，降级可见 | SPEC-012/014 | M2.17/M2.18/M3.9 | `bridge/transport.ts`、`sdk-codex.ts`、`sdk-qoder.ts` | 🔨 SDK 完成；**app-server 未写** | `bridge/transport.test.ts`；实测 codex/qoder argv 守卫通过 |
+| G6 | **登录必经**：注册 provider 引导登录，验证通过才算成功；拒绝才降级 exec 并留痕 | SPEC-013 | M2.19 | 未实现 | ⏳ | — |
+| G7 | 回执/报告要**可机器判读**：结构化 schema + 稳定字段 | SPEC-001/010 | M2.13b/M2.13c | `ui/report.ts`（v2）、`core/report-repair.ts` | ✅ | `report.schema-v2.test.ts`、`report-repair.test.ts` |
+| G8 | **跨 agent 只传结论 + 证据指针**，禁止全量转贴 | SPEC-016 | M2.21 | `docs/specs/SPEC-016-handoff.md`（设计）；代码未实现 | 🔨 | 文档已入库；无实现 |
+| G9 | 文档**人能读**（Mermaid 内嵌）+ AI 能读（可检索） | — | M4.2/M4.3 | `docs/TECHNICAL-DESIGN.md`（19 图）、`docs/PRODUCTION-CASES.md` | ✅ | mmdc 全量渲染通过 |
+
+## B. 每轮都要回答的三个问题
+
+1. **这一轮改动让哪一行从 🔨 变 ✅？** 若没有，为什么要做？
+2. **有没有新增"文档承诺但代码没有"的条目？** 有 → 立即在 B 节登记，不允许潜伏。
+3. **有没有为了赶进度削弱验证？**（删断言、跳过 baseline、把失败塞进 knownFlaky）有 → 回滚。
+
+## C. 已知偏离（需裁决）
+
+| # | 现象 | 判断 | 处理 |
+|---|---|---|---|
+| D1 | TECHNICAL-DESIGN §8.5 曾写"缓存键含 mtime"但实现还每次跑 `--version` | **代码没跟上文档** | 已修（M2.2 缓存命中零子进程） |
+| D2 | 文档写"能力未知则拒绝启动"，实现按"依赖才拒绝" | **文档过粗** | 已改 SPEC-004 为分情况 |
+| D3 | `bridge/event-log.ts` 曾被判"不存在" | **审查脚本误报** | 已更正，勿再当缺失 |
+| D4 | v1 报告兼容（`acceptLegacy`）与"新能力不背包袱"冲突 | **方向反复** | 已裁决：严格 v2，无兼容层；迁的是测试不是契约 |
+
+## D. 维护节奏
+
+- 每批实现完成 → 更新本表状态 + `docs/DEVLOG.md` 一条记录
+- 每轮 review → 优先挑"表里写 ✅ 但代码没有"的条目
+- 目标本身变了 → 先改 A 表，再改 SPEC，最后改代码（顺序不许反）

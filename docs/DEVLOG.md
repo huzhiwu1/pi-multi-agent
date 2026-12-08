@@ -1,0 +1,41 @@
+# 开发日志（按批次倒序）
+
+> 每条：意图 → 改了什么 → 验证 → 偏离/裁决 → 下一步。
+> 判定标准只有一个：**说的和代码一致**。
+
+## 2026-12-09 · 严格 v2 报告契约（无兼容层）
+
+- **意图**：按用户裁决，v2 是全新能力，不留 v1 兼容；迁移的是测试数据，不是契约。
+- **改动**：`ui/report.ts` 全量 required；`changedFiles` 只接受对象；`lines` 可选但对象必带 `path/summary`；删除 `acceptLegacy`/`isLegacyReport`/字符串升格；`AgentReport.changedFiles` 收成 `ReportFile[]`；消费点（validation/memory/ledger/receipt）只取 `.path`；7 个测试文件的 fixture 迁到 v2。
+- **验证**：`tsc` 通过；`node scripts/verify-by-name.mjs` → 见当次输出（knownFlaky 之外必须为 0）。
+- **偏离**：D4 已裁决。
+- **下一步**：修完剩余失败 → 派 reviewer → 安装验证。
+
+## 2026-12-09 · 批次 4（取消 / 状态机 / steering 回执）
+
+- **意图**：取消要真的杀进程组；事件要有独立状态机；插话结果要能被人看到。
+- **改动**：`agent-spawn.ts` 进程组 + TERM/KILL；`bridge/state-machine.ts`（六类输入）；`store/receipt.ts` 增 `cancelReason`/`steering`；`session.ts` 提供 `receiptEntries/compact`；`sdk-attempt.ts` SDK 取消顺序（interrupt 失败也不改终态）。
+- **验证**：孤儿检测用 `sleep` 孙进程 PID，取消后必须 `ESRCH`；SDK 假流验证 drain 顺序；旧回执逐字节不变。
+- **偏离**：无。
+- **风险**：生产 session 还没有 steering 队列调用方（M3.1 未接）。
+
+## 2026-12-09 · 批次 3（schema v2 / 重报 / 注入）
+
+- **意图**：让回执带索引；结构不合格先重报；注入按任务可选。
+- **改动**：`RESULT_SCHEMA` v2；`core/report-repair.ts`（同 thread、只读、跳过 verify、≤3 次）；`prompt/injection.ts`（auto/minimal/review/code/browser，auto 字节不变）；`meta.injected`、`reportRepairs` 落盘。
+- **验证**：9 条新用例；`inject:auto` 与 HEAD 字节相等（Buffer 断言）。
+- **偏离**：曾保留 v1 兼容 → 用户否决 → 已删（见 D4）。
+
+## 2026-12-09 · 批次 2（schema/探测/预检）
+
+- **意图**：把"spawn 前拒绝"建起来。
+- **改动**：`core/schema/*`（无依赖校验器）、`core/capabilities.ts`（缓存键=路径+mtime+size）、`core/argv-guard.ts`、`core/brief-lint.ts`；四条派发入口 + 命令/答复续跑全接。
+- **验证**：真实 codex/qoder argv 守卫 `ok:true`；null argv 返回错误不抛；孤儿/预算用例。
+- **偏离**：D1（文档说零子进程，实现没做到）→ 已修。
+
+## 2026-12-09 · 批次 1（编译器接线 / role / 短回执）
+
+- **意图**：已有实现只差接线，先变现。
+- **改动**：`compileBriefing` 接入 orchestrator（无 role 时逐字节不变）、`role-loader.ts` + `delegate.role`、`ui/receipt-view.ts`（≤1000 字符，必保字段）。
+- **验证**：brief baseline 加逐字节 + SHA-256 断言；人工问题块不被截断。
+- **偏离**：reviewer 发现"问题被当摘要截掉却已标 notifiedAt" → 已修。
