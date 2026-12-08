@@ -1,0 +1,19 @@
+sequenceDiagram
+  participant P as Pi(主 agent)
+  participant O as run/orchestrator
+  participant S as store
+  participant C as 外部 CLI
+  P->>O: delegate(spec)
+  O->>O: 1 preflight（能力/路径/brief）
+  alt preflight 失败
+    O-->>P: 返回错误，不 spawn
+  end
+  O->>S: 4 写 call.json（计划）
+  O->>O: 5 worktree(baseSha)（写任务）
+  O->>C: 6 spawn(exec -C cwd -s mode …)
+  C-->>O: 7 events.jsonl / heartbeat.json
+  O-->>P: 可 steer / mutate / cancel
+  O->>O: 8 validation(verify/白名单/漂移)
+  O->>S: 9 写 receipt.json（先写回执）
+  O->>S: 10 meta.status = 五态之一
+  O-->>P: 瘦回执（status/reason/next）

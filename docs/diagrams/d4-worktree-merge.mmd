@@ -1,0 +1,12 @@
+flowchart LR
+  T[写任务] --> W[createWorktree<br/>baseSha=HEAD]
+  W --> A[agent 在 worktree 改]
+  A --> V{verify 通过?}
+  V -- 否 --> K[保留现场 receipt=blocked]
+  V -- 是 --> P{protected / 逃逸?}
+  P -- 命中 --> K
+  P -- 干净 --> D{主仓 HEAD 移动?}
+  D -- 是 --> K2[base-drift 停止]
+  D -- 否 --> M[生成 patch → 人触发 merge]
+  M --> H[人执行 commit + push]
+  H --> L[ledger 记 merged]

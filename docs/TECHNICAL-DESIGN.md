@@ -60,38 +60,123 @@
 
 ![派发时序](diagrams/d2-dispatch-sequence.svg)
 
-<sub>交互版：[d2-dispatch-sequence.html](diagrams/d2-dispatch-sequence.html)</sub>
+<sub>交互版：[d2-dispatch-sequence.html](diagrams/d2-dispatch-sequence.html) · 文本等价物：[d2-dispatch-sequence.mmd](diagrams/d2-dispatch-sequence.mmd)</sub>
 
-图注：派发在 preflight 之后创建隔离环境并运行，receipt 原子落盘后才更新终态。
+> **状态标注**：【已实现】当前代码就有；【部分】有一半，副作用/边界待补；【计划】尚在 SPEC 里。
+> 不标状态的段落一律按【计划】读，避免把方案当成现状。
 
-| 阶段 | 动作 | 失败结果 |
-|---|---|---|
-| preflight | 校验输入、CLI 能力、路径 roots/protected、预算、配置与必要透传 | 明确拒绝，不 spawn |
-| call 落盘 | 在 run 目录写 `call.json`，绑定 session/turn、argv 方言、能力指纹 | 未写成功不启动子进程 |
-| worktree/隔离配置 | 写任务创建 worktree；按 agent 建隔离 config 根、skills/MCP 挂载 | 创建失败写 failed receipt |
-| spawn | 以 argv 数组启动子进程，登记 pid、命令和起始时间 | spawn 错误进入 failed 收尾 |
-| 事件/心跳 | 事件 JSONL 追加；心跳记录进展与最后活动时间 | 超过判据转 stalled；保留原始证据 |
-| 可干预 | 排队 steering、策略 mutate 或 cancel；记录 delivery/policy 结果 | 已结束会话的 steering 标 dropped |
-| 三门 | verify 通过、无 protected、无逃逸/drift 后才生成可合并 patch | 任一失败保留 worktree 并 blocked |
-| receipt | 汇总 artifacts/checks/commands/reason/next；原子写入后才推进终态 | reconciler 补 orphan 或失败终态 |
+### 4.1 十步，每步都能回答"磁盘上多了什么"
 
-**一致性原则：**先写 receipt，再将 run 标记为终态。JSON 写临时文件后 rename；JSONL 用 append 记录事件和策略变更。持久化失败不可伪报成功。
+| # | 步骤 | 谁做 | 状态 | 磁盘后果 | 失败会怎样 |
+|---|---|---|---|---|---|
+| 1 | 收参数、判可派发 | `ui/tools.ts` | 【部分】有重名/目录重叠守卫；能力探测与 brief lint 待做 | 无 | 直接返回错误，**不 spawn、不烧 token** |
+| 2 | 解析 session/thread | `run/orchestrator.ts` | 【部分】resume 查 registry；session 未做 | 读 `codex-threads.json` | 找不到会话 → 报错并列出已登记名 |
+| 3 | 决定 sandbox 与隔离 | `core/sandbox.ts` + `run/sandbox-guard.ts` | 【已实现】 | 无 | 写任务未声明 roots 时按 cwd 判定 |
+| 4 | 写 `call.json` | 计划（SPEC-001） | 【计划】 | `codex-runs/<run>/call.json` | 写失败不启动 |
+| 5 | 建 worktree（写任务） | `run/worktree` | 【已实现】 | `.worktrees/<runId>`，meta 记 `baseSha` | 建失败 → 按 failed 收尾 |
+| 6 | 拼 argv 并 spawn | `core/argv.ts` → `bridge/agent-spawn.ts` | 【已实现】`-C/-s` 在子命令之前（879eac6） | 写 `meta.json`（含 argv） | spawn 抛错 → 目前**没有回执**（M2.13 兜底） |
+| 7 | 读事件、写心跳 | `bridge/runner.ts` | 【已实现】 | `events.jsonl`、`heartbeat.json`、`commands.json` | 超阈值判 `stalled`，保留原始事件 |
+| 8 | 收尾校验 | `run/validation.ts` | 【已实现】 | `validation.json`（基线/白名单/verify） | 越界或 verify 红灯 → `blocked` |
+| 9 | 写回执 | `store/receipt.ts` | 【已实现】今天新增 | `receipt.json`（**先写回执**） | 写失败不推进终态 |
+| 10 | 推进终态 + 记账 | `run/orchestrator/finalize.ts` | 【已实现】 | `meta.json.status`、ledger | reconciler 补 orphan（【计划】） |
+
+### 4.2 文本等价流程（给 AI 与无图环境）
+
+```text
+delegate(spec)
+  ├─ 1 preflight ........... 失败 → 直接返回，不 spawn
+  ├─ 2 resolve session/thread
+  ├─ 3 sandbox + roots + protected
+  ├─ 4 write call.json                       [计划]
+  ├─ 5 worktree(baseSha)                     [写任务]
+  ├─ 6 spawn(argv: exec -C <cwd> -s <mode> …)
+  ├─ 7 events.jsonl + heartbeat.json          ← 可 steer/mutate/cancel（[计划] / cancel 已实现）
+  ├─ 8 validation（verify / 白名单 / 基线漂移）
+  ├─ 9 receipt.json（先写回执：artifacts + checks + commands + reason + next）
+  └─10 meta.status = done|blocked|failed|stalled|cancelled
+```
+
+### 4.3 一次真实派发长什么样（2026-12-08 实测）
+
+```text
+run mxeqf3ip-smoke-after-reload  23.1s  ↑37k(cached 18k) ↓357
+argv  exec -C ~/workspace/pi-multi-agent -s read-only --json …
+磁盘  meta.json  events.jsonl  heartbeat.json  commands.json
+      validation.json  report.md  receipt.json   ← 回执今天开始有
+回执  status=done · artifacts=[report·…] · commands=[{git rev-parse…, exitCode:0}]
+```
+
+### 4.4 三条一致性规则
+
+1. **先回执后终态**：`receipt.json` 落盘成功才改 `meta.status`；反过来算竞态 bug。
+2. **JSON 原子写**（`.tmp` + rename），**JSONL 只追加**；持久化失败不许伪报成功。
+3. **每个终态都可被机器消费**：`done|blocked|failed|stalled|cancelled` + `reason` + `next`，禁止只留一句人话。
 
 ## 5. 会话与 steering
 
 ![Session 状态机](diagrams/d3-session-state.svg)
 
-<sub>交互版：[d3-session-state.html](diagrams/d3-session-state.html)</sub>
+<sub>交互版：[d3-session-state.html](diagrams/d3-session-state.html) · 文本等价物：[d3-session-state.mmd](diagrams/d3-session-state.mmd)</sub>
 
-图注：steering 与策略变更在 turn 边界生效，cancel 会阻止新 turn 并保留现场。
+> 先分清四个词，否则这段永远看不懂：
+> **Session**（一次委托，跨多轮）→ **Turn**（一次 `exec`/`resume` 子进程）→ **Policy**（这一轮用的提示词/模型/边界）→ **Steering**（中途插的话）。
 
-- `Session` 绑定稳定 sessionId、可选 threadId、当前 Policy、steering FIFO 和 turn 列表。
-- 一轮是一次 `exec` 或 `resume`。首轮之后是否复用 thread 由 adapter 能力决定。
-- steering 优先尝试即时投递；上游能力未确证时，落到下一 turn 边界。每条消息必须记录 applied 或 dropped。
-- `mutate(policyΔ)` 在 turn 边界生效并写 `policy.jsonl`，字段包含 actor、from、to、reason、effectiveAtTurn。
-- 默认只允许单向收紧：sandbox 更严、skills/MCP allowlist 更小、预算减少。显式放宽要授权并留痕。
-- `cancel()` 阻止新 turn，向进程组发 SIGTERM，2 秒后仍未退出则 SIGKILL；run 收尾为 cancelled，保留现场。
-- stable prompt 段保持不变；steering 追加到不稳定尾部，避免破坏缓存前缀。
+### 5.1 状态机（当前实现 = 只有单轮 + 取消）
+
+| 当前 | 事件 | 下一状态 | 状态 |
+|---|---|---|---|
+| queued | 拿到并发槽 | running | 【已实现】 |
+| running | 子进程退出 | finalizing（校验中） | 【已实现】 |
+| running | `cancel()` | cancelled（SIGTERM→2s→SIGKILL） | 【已实现】 |
+| running | 心跳停滞 | stalled | 【已实现】 |
+| finalizing | 校验通过 | done | 【已实现】 |
+| finalizing | verify 红 / 越界 | blocked | 【已实现】 |
+| finalizing | 报告不完整且不满足契约 | failed | 【已实现】 |
+| done/failed/blocked/stalled/cancelled | 任何事件 | 拒绝（终态不可变） | 【已实现】 |
+| done | `steer(text)` | 不变，`dropped` + reason | 【计划】 |
+| running | `steer(text)` | 本轮送达或排到 turn 边界 | 【计划】 |
+| 任意 | `mutate(policyΔ)` | 下一个 turn 生效 + `policy.jsonl` | 【计划】 |
+| running（多轮） | turn 结束且还有预算 | 新 turn（resume 同一 thread） | 【部分】resume 已实现，循环未做 |
+
+### 5.2 两种生效时机（这是最容易搞混的地方）
+
+| 时机 | 前提 | 代价 | 例子 |
+|---|---|---|---|
+| **本轮立即生效** | CLI 支持运行中注入（codex 未确证、qoder 有 `-i`） | 最省，但依赖上游 | "别动 migrations" 立刻送达 |
+| **turn 边界生效**（默认） | 任何 CLI | 多一次 exec，但前缀缓存不丢 | 换模型、加 skill、改 sandbox |
+
+规则：**拿不到能力证据就按 turn 边界**，并在回执里写 `deliveredAtTurn`，不许假装送达。
+
+### 5.3 一条 steering 的完整生命周期
+
+```text
+steer("不要改 docs/current-architecture.md")
+  ├─ 入队（FIFO），写 policy 日志（source=user, applyAt=next-turn）
+  ├─ 当前 turn 结束 → 组下一轮 argv：追加 steering 到 prompt 尾部（不重写 stable 前缀）
+  ├─ 送达 → 回执 steering[] = {ts, text, applyAt, deliveredAtTurn:2, outcome:"applied"}
+  └─ 会话已结束 → outcome:"dropped" + droppedReason:"session finished"
+```
+
+### 5.4 单向收紧（防"写错想补救"变成提权）
+
+| 字段 | 允许 | 必须人工确认 |
+|---|---|---|
+| sandbox | workspace → read | read → workspace、任何 → full |
+| skills / MCP 允许列表 | 变小 | 变大 |
+| 预算（剩余轮次/token） | 减少 | 增加 |
+| protectedAllow（如 `.env.local`） | — | 每次逐路径授权，写 `policy.jsonl` + 回执 `relaxed[]` |
+
+`.git/**`、私钥、凭据**永不可放行**。
+
+### 5.5 取消的精确语义
+
+```text
+cancel()
+  ├─ 置标志：不再启动新 turn（即使队列里还有）
+  ├─ SIGTERM 进程组 → 等 2s → SIGKILL
+  ├─ 保留现场：worktree、events.jsonl、已产出的 artifacts
+  └─ 回执 status=cancelled · next="resume 同一 thread 或带 handoff 重派"
+```
 
 ## 6. Worktree 与合并三门
 

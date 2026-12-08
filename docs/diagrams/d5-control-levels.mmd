@@ -1,0 +1,9 @@
+flowchart TB
+  Probe[探测 CLI 能力<br/>--help/version/plugin list] --> L3{能替换 system prompt<br/>且原生 skills/MCP?}
+  L3 -- 是 --> Q[L3 全接管<br/>qoder: --system-prompt + skills link + --mcp-config]
+  L3 -- 否 --> L2{能自定义配置根?}
+  L2 -- 是 --> C[L2 隔离接管<br/>codex: CODEX_HOME + AGENTS.md + plugins + mcp]
+  L2 -- 否 --> L1[L1 仅注入<br/>brief 里放角色与 skills 索引]
+  Q --> R[回执写明 level 与未启用能力]
+  C --> R
+  L1 --> R

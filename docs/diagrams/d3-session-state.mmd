@@ -1,0 +1,18 @@
+stateDiagram-v2
+  [*] --> queued
+  queued --> running: 拿到并发槽
+  running --> finalizing: 子进程退出
+  running --> cancelled: cancel() SIGTERM→2s→SIGKILL
+  running --> stalled: 心跳停滞
+  finalizing --> done: 校验通过
+  finalizing --> blocked: verify 红 / 越界 / 受保护
+  finalizing --> failed: 回执不完整 / 进程失败
+  done --> [*]
+  blocked --> [*]
+  failed --> [*]
+  stalled --> [*]
+  cancelled --> [*]
+  note right of running
+    steer / mutate 在这里排队
+    送达时机：本轮（能力支持）或下一 turn
+  end note
