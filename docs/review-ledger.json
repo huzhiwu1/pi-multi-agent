@@ -182,7 +182,7 @@
           "severity": "medium",
           "line": 22,
           "issue": "meta 读取/解析失败被当成无计划标记，可能放行合门",
-          "status": "pending"
+          "status": "fixed"
         }
       ]
     },
@@ -212,7 +212,7 @@
           "severity": "medium",
           "line": 118,
           "issue": "缓存条目结构校验不全，缺 version/resolvedBin 仍可 supported:true",
-          "status": "pending"
+          "status": "fixed"
         }
       ]
     },
@@ -386,7 +386,8 @@
           "severity": "medium",
           "line": 16,
           "issue": "sh 只读 stdout，非零退出/超时/缓冲上限时部分输出可能被当成功",
-          "status": "pending"
+          "status": "rejected",
+          "reason": "唯一调用点是 worktree remove（fire-and-forget），没有消费输出的场景；等真出现消费方再改返回契约"
         },
         {
           "severity": "low",

@@ -15,12 +15,18 @@ export function mergeRefusal(input: {
 	planOnly?: boolean;
 	force?: boolean;
 }): string | undefined {
-	let planOnly = input.planOnly;
-	if (!planOnly) {
+	// 读不到 meta 时**不能**默认"这是实现任务"：那等于把"无法确认"当成"可以合并"。
+	// 真实场景：run 目录被清、meta 写了一半、或人指错了 runDir。
+	if (input.planOnly === undefined) {
+		let meta: { planOnly?: boolean };
 		try {
-			planOnly = Boolean(JSON.parse(readFileSync(`${input.runDir}/meta.json`, "utf8")).planOnly);
-		} catch {}
+			meta = JSON.parse(readFileSync(`${input.runDir}/meta.json`, "utf8"));
+		} catch (error) {
+			return `不合并：无法读取 ${input.runDir}/meta.json（${error instanceof Error ? error.message : error}），先确认这次 run 是计划还是实现。`;
+		}
+		input = { ...input, planOnly: Boolean(meta.planOnly) };
 	}
+	const planOnly = input.planOnly;
 	if (planOnly) return "不合并：这是计划；去合实现那一步，或用 resume 继续实现。";
 	if (input.force) return undefined;
 	const declared = String(input.declared ?? "").trim();

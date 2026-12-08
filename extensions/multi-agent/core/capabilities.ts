@@ -115,7 +115,8 @@ export async function probeAgentCapabilities({
 		// 先查缓存再执行 --version，否则每次命中也会启动子进程。
 		const key = JSON.stringify([2, agent, resolvedBin, mtimeMs, size, versionArgs]);
 		const cached = (await readCached(cachePath))[key];
-		if (cached?.supported === true && validScope(cached.root) && cached.subcommands &&
+		if (cached?.supported === true && typeof cached.version === "string" && cached.version &&
+			cached.resolvedBin === resolvedBin && validScope(cached.root) && cached.subcommands &&
 			Object.values(cached.subcommands).every(validScope) && (!cached.exec || validScope(cached.exec))) return cached;
 		const invoke = async (args: readonly string[]) => {
 			const { stdout, stderr } = await run(resolvedBin, [...args], { cwd: tmpdir(), timeout: timeoutMs, killSignal: "SIGKILL" });
