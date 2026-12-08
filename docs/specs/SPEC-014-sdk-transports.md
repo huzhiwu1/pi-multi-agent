@@ -24,6 +24,24 @@
 **结论**：codex 侧"常驻 + JSON-RPC"这条路要走 `app-server`，`codex-sdk` 只是"更干净的 exec"。
 不要把两者混为一谈——这是本节最重要的区分。
 
+## 官方文档核对后的用法（2026-12-08，docs.qoder.cn）
+
+对照官方《工作原理》：SDK 与 qoderclicn 通过 **JSONL 双向通信**，"使用字符串调用 `query()` 时通常在最终结果后关闭会话；
+**多轮 API 会保持进程运行**，等待应用继续发送输入"——我们实测的 **async iterable 就是这条多轮 API**，用法正确。
+文档还明确："应用应使用带类型的 SDK 消息，**不要直接解析进程输出**"——这正是我们选 SDK 而不是解析 `--json` 的依据。
+
+| 官方要点 | 我们的用法 | 结论 |
+|---|---|---|
+| 显式 CLI 路径优先（`pathToQoderCLIExecutable`，其次随包运行时/环境运行时） | 显式传 CN CLI 路径 | ✅ 正确，且是 CN 能跑通的关键 |
+| 认证走"一次性认证载荷"，不写进消息流；`QODERCN_PERSONAL_ACCESS_TOKEN` **优先于** `/login` 本地凭据 | 用 PAT + `accessTokenFromEnv("QODERCN_...")`；只在 query options 传 auth 会被拒 | ✅ 但必须 `startDaemon` 时给 auth |
+| 启动时先 `initialize` 控制请求握手，注册 Hooks/Agent/Skills/MCP | 我们没显式调，SDK 内部完成 | ✅ 无需自己实现 |
+| 多轮 API 保持进程存活 | async iterable 喂第二条消息，实测得了 `R1` → `42` | ✅ 已验证 |
+
+**额外发现（比 SDK 更底层的入口）**：Qoder CLI CN 实现了 **ACP**（Agent Client Protocol）标准协议，
+`qodercn --acp` 即以 stdio JSON-RPC 的 Agent Server 形式运行，支持内置工具、Subagent、MCP（stdio/SSE/Streamable HTTP）、
+权限、上下文压缩、多模态。它面向编辑器集成（例如 Zed），协议是**公开标准**，比 SDK 私有控制面更稳。
+→ 决策：**SDK 为主（官方程序化 API），ACP 作为待验证备选**（M3.10 之后评估），不并行走两条。
+
 ## 为什么 SDK 更好（不是图时髦）
 
 | 维度 | 手拼 argv（现状） | 用 SDK |

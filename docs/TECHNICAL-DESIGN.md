@@ -748,6 +748,11 @@ flowchart LR
 | qoder `qodercliAuth()`（复用本地登录态） | ❌ 未接上 CN 版登录态 | 加 `pathToQoderCLIExecutable` 与 `env.QODERCN_CONFIG_DIR` 仍报同一个鉴权错误 |
 | qoder CLI 中途注入 | ❌ 不支持 | `-i/--prompt-interactive` 明确禁止 stdin 管道；`--input-format stream-json` 需与 output 配对，实测无输出（未确证格式） |
 
+**官方文档核对（docs.qoder.cn/cli/sdk/working...）**：多轮 API 会保持进程运行，字符串 prompt 才在结果后关闭；
+SDK 与 CLI 用 JSONL 双向通信、认证走一次性载荷、启动先 `initialize` 握手；并明确"不要自己解析进程输出"。
+另发现 Qoder CLI CN 实现 **ACP 标准协议**（`qodercn --acp`，stdio JSON-RPC，支持工具/Subagent/MCP/权限/压缩），
+可作为比 SDK 私有控制面更稳的备选入口。
+
 **结论（决定实现顺序）**：
 
 1. **登录是默认路径，不是可选项**：注册流程把登录摆在必经步骤（本地 OAuth 或 PAT），登录后立刻跑一次最小调用验证；
