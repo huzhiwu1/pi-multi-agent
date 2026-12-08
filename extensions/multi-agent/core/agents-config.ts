@@ -1,0 +1,288 @@
+import type { AgentName, AgentProfile, AgentsConfig } from "./types.js";
+import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { AGENTS_FILE, AGENT_DIR, QODER_EFFORT, QODER_MODEL } from "./config.js";
+import { spawnSync } from "node:child_process";
+import { basename, join, resolve } from "node:path";
+import { homedir } from "node:os";
+
+/**
+ * 外部 agent CLI 的入口解析。**不写死路径**——按四层优先级在运行时决定：
+ *   1) 调用方传的 binPath（Pi 可以自己 bash 探测后传进来）
+ *   2) 环境变量 PI_QODER_BIN / PI_CODEX_BIN
+ *   3) ~/.pi/agent/agents.json 里保存的路径（/agent-bin qoder <path> 写入）
+ *   4) 运行时发现：PATH（command -v）→ 常见目录 → 版本化目录取最新
+ * 找不到就返回 undefined，由调用方给出可操作的报错（而不是 spawn ENOENT）。
+ */
+export const binCache = new Map<string, string | undefined>();
+export function loadAgentsConfig(): AgentsConfig {
+	try {
+		const d = JSON.parse(readFileSync(AGENTS_FILE, "utf8"));
+		return d && typeof d === "object" ? d : {};
+	} catch {
+		return {};
+	}
+}
+
+export function saveAgentsConfig(cfg: AgentsConfig): void {
+	mkdirSync(AGENT_DIR, { recursive: true });
+	writeFileSync(AGENTS_FILE, `${JSON.stringify(cfg, null, 2)}\n`);
+	binCache.clear();
+}
+
+export function saveAgentsBin(agent: AgentName, bin: string): void {
+	try {
+		const cfg = loadAgentsConfig();
+		cfg[agent] = { ...(cfg[agent] ?? {}), bin };
+		saveAgentsConfig(cfg);
+	} catch {
+		/* 写失败不影响本次调用 */
+	}
+}
+
+/** `profile` 参数可以是 profile 名，也可以是 agent 名（codex/qoder） */
+export function pickProfile(nameOrAgent?: string, injected?: AgentsConfig): { name: string; profile: AgentProfile; error?: string } {
+	const cfg = injected ?? loadAgentsConfig();
+	const profiles = cfg.profiles ?? {};
+	const defaults = cfg.defaults ?? {};
+	const key = (nameOrAgent ?? "").trim();
+	if (key && profiles[key]) return { name: key, profile: profiles[key] };
+	if (key === "qoder" || key === "codex") {
+		const d = defaults[key];
+		if (d && profiles[d]?.agent === key) return { name: d, profile: profiles[d] };
+		// defaults 漏写但注册过该 agent 的 profile：用第一个，不必让用户再补 defaults
+		const registered = Object.entries(profiles).find(([, profile]) => profile.agent === key);
+		if (registered) return { name: registered[0], profile: registered[1] };
+		// qoder 未注册就报错，不再豁然调起 CLI：家机「只用 codex」时误传 agent:"qoder" 会白烧 credits
+		if (key === "qoder")
+			return {
+				name: key,
+				profile: { agent: "qoder" },
+				error: `这台机器没有注册 qoder profile：先用 /agent-profile add qoder-fe ... 注册，或显式指定 profile（现有：${Object.keys(profiles).join(", ") || "无"}）`,
+			};
+		return { name: key, profile: { agent: key, bin: cfg[key]?.bin } };
+	}
+	// 未知 profile 名必须报错，不能悄悄回落到默认 codex（否则 delegate({profile:"qoder-xx"}) 会在 codex 上跑）
+	if (key)
+		return {
+			name: key,
+			profile: { agent: "codex" },
+			error: `未知 profile "${key}"：先用 /agent-profile add 注册（现有：${Object.keys(profiles).join(", ") || "无"}）`,
+		};
+	// 以下只处理「完全没给 profile/agent」的默认回落
+	const fallback = defaults.codex;
+	if (fallback && profiles[fallback]?.agent === "codex") return { name: fallback, profile: profiles[fallback] };
+	return { name: "codex", profile: { agent: "codex", bin: cfg.codex?.bin } };
+}
+
+export function execOk(p: string): boolean {
+	try {
+		const st = statSync(p);
+		return st.isFile() && (st.mode & 0o111) !== 0;
+	} catch {
+		return false;
+	}
+}
+
+/** PATH 里找（command -v） */
+export function whichBin(name: string): string | undefined {
+	try {
+		const r = spawnSync("bash", ["-lc", `command -v ${name}`], { encoding: "utf8", timeout: 5000 });
+		const out = (r.stdout ?? "").trim().split("\n")[0];
+		return out && execOk(out) ? out : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** 版本化目录（如 ~/.qoder-cn/bin/qoderclicn/ 下放 qoderclicn-1.1.104）取最新的可执行文件 */
+export function newestInDir(dir: string, base: string): string | undefined {
+	try {
+		const hits = readdirSync(dir)
+			.filter((f) => f === base || f.startsWith(`${base}-`))
+			.map((f) => join(dir, f))
+			.filter(execOk);
+		hits.sort();
+		return hits.at(-1);
+	} catch {
+		return undefined;
+	}
+}
+
+/** 非穷举的"提示目录"：只用来少一次手填，不当作事实来源 */
+export function hintDirs(agent: AgentName): { file: string; dir?: string }[] {
+	const home = homedir();
+	if (agent === "qoder") {
+		return [
+			{ file: join(home, ".local/bin/qoderclicn") },
+			{ file: join(home, ".qodersec/bin/qoderclicn") },
+			{ file: join(home, ".qoder-cn/bin/qoderclicn") },
+			{ file: join(home, ".qoder-cn/bin/qoderclicn"), dir: join(home, ".qoder-cn/bin/qoderclicn") },
+			{ file: "/usr/local/bin/qoderclicn" },
+			{ file: "/opt/homebrew/bin/qoderclicn" },
+		];
+	}
+	return [
+		{ file: join(home, ".local/bin/codex") },
+		{ file: "/usr/local/bin/codex" },
+		{ file: "/opt/homebrew/bin/codex" },
+		{ file: "/usr/bin/codex" },
+	];
+}
+
+/** 探测所有能找到的候选（给 /agent-bin 与报错信息用） */
+export function discoverBins(agent: AgentName): string[] {
+	const names = agent === "qoder" ? ["qoderclicn", "qoder"] : ["codex"];
+	const found: string[] = [];
+	for (const n of names) {
+		const p = whichBin(n);
+		if (p) found.push(`${p} (PATH)`);
+	}
+	for (const h of hintDirs(agent)) {
+		if (!h.dir && execOk(h.file)) found.push(h.file);
+		if (h.dir) {
+			const p = newestInDir(h.dir, basename(h.file));
+			if (p) found.push(`${p} (版本目录)`);
+		}
+	}
+	return [...new Set(found)];
+}
+
+export function resolveBin(agent: AgentName, override?: string): string | undefined {
+	if (override && execOk(override)) return override;
+	const env = agent === "qoder" ? process.env.PI_QODER_BIN : process.env.PI_CODEX_BIN;
+	if (env) return execOk(env) ? env : (whichBin(env) ?? env);
+	const saved = loadAgentsConfig()[agent]?.bin as string | undefined;
+	if (saved && (execOk(saved) || whichBin(saved))) return execOk(saved) ? saved : (whichBin(saved) as string);
+	if (binCache.has(agent)) return binCache.get(agent);
+	const names = agent === "qoder" ? ["qoderclicn", "qoder"] : ["codex"];
+	let hit: string | undefined;
+	for (const n of names) hit ??= whichBin(n);
+	for (const h of hintDirs(agent)) {
+		if (hit) break;
+		if (!h.dir) hit = execOk(h.file) ? h.file : undefined;
+		else hit = newestInDir(h.dir, basename(h.file));
+	}
+	// 最后兜底：系统 PATH 里叫这个名字（交给 spawn 自己解）
+	hit ??= names[0];
+	binCache.set(agent, hit);
+	return hit;
+}
+
+/** 推理强度合法值（codex 与 qoder 都接受这些；不合法就拒绝写入，避免把无效值塞进 CLI） */
+export const EFFORT_LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
+export type EffortLevel = (typeof EFFORT_LEVELS)[number];
+export const isEffort = (v: string): v is EffortLevel => (EFFORT_LEVELS as readonly string[]).includes(v);
+
+/**
+ * 模型档位解析优先级（高 → 低）：
+ *   1) 任务级（delegate 的 model/effort）
+ *   2) profile 级（agents.json 的 profiles[<名>].model/effort）
+ *   3) agent 默认（agents.json 的 models[<agent>]，由 /agent-model 写入）
+ *   4) 环境变量（PI_CODEX_MODEL/PI_CODEX_EFFORT、PI_QODER_MODEL/PI_QODER_EFFORT）
+ *   5) CLI 自己的配置（codex: ~/.codex/config.toml；qoder: 自带默认）—— 我们不加 -m 就是这一层
+ * 返回 source 仅用于给人和日志看，不影响行为。
+ */
+export function resolveModelSpec(
+	agent: AgentName,
+	task: { model?: string; effort?: string } = {},
+	profile: { model?: string; effort?: string } = {},
+	env: { model?: string; effort?: string } = {},
+	cfg: AgentsConfig = loadAgentsConfig(),
+) {
+	const saved = cfg.models?.[agent] ?? {};
+	const model = task.model ?? profile.model ?? saved.model ?? env.model;
+	const effort = task.effort ?? profile.effort ?? saved.effort ?? env.effort;
+	const source =
+		task.model || task.effort
+			? "task"
+			: profile.model || profile.effort
+				? "profile"
+				: saved.model || saved.effort
+					? "agents.json"
+					: env.model || env.effort
+						? "env"
+						: "cli-config";
+	return { model: model || undefined, effort: effort || undefined, source };
+}
+
+/** 写入 agent 默认档位；model/effort 传空就删除该字段（两项都空则删掉整个 agent 条目） */
+export function saveAgentModel(agent: AgentName, choice: { model?: string; effort?: string }): AgentsConfig {
+	const cfg = loadAgentsConfig();
+	const models = (cfg.models ??= {});
+	const next: { model?: string; effort?: string } = { ...(models[agent] ?? {}) };
+	if (choice.model !== undefined) {
+		if (choice.model) next.model = choice.model;
+		else delete next.model;
+	}
+	if (choice.effort !== undefined) {
+		if (choice.effort) next.effort = choice.effort;
+		else delete next.effort;
+	}
+	if (next.model || next.effort) models[agent] = next;
+	else delete models[agent];
+	if (!Object.keys(models).length) delete cfg.models;
+	saveAgentsConfig(cfg);
+	return cfg;
+}
+
+/** 人可读的当前档位（/agent-model 无参时打印） */
+export function describeAgentModel(agent: AgentName): string {
+	const cfg = loadAgentsConfig();
+	const saved = cfg.models?.[agent] ?? {};
+	const env =
+		agent === "codex"
+			? { model: process.env.PI_CODEX_MODEL, effort: process.env.PI_CODEX_EFFORT }
+			: { model: process.env.PI_QODER_MODEL || QODER_MODEL, effort: process.env.PI_QODER_EFFORT || QODER_EFFORT };
+	const resolved = resolveModelSpec(agent, {}, {}, env, cfg);
+	const effective = resolved.model
+		? `${resolved.model}${resolved.effort ? ` / ${resolved.effort}` : ""}`
+		: `（CLI 自身配置；${agent === "codex" ? "~/.codex/config.toml" : "qoder 默认"}）`;
+	return [
+		`${agent}: ${effective}  ← ${resolved.source}`,
+		`  agents.json: ${saved.model ?? "—"}${saved.effort ? ` / ${saved.effort}` : ""}`,
+		`  env: ${env.model || "—"}${env.effort ? ` / ${env.effort}` : ""}`,
+	].join("\n");
+}
+
+/**
+ * 读 CLI 自己的配置里**实际生效**的模型与强度。
+ * 桥默认不传 `-m`/`-c`，所以「页脚该显示什么模型」的最后一层就是这里：
+ * · codex → `~/.codex/config.toml`（model / model_reasoning_effort，可用 CODEX_HOME 覆盖）
+ * · qoder → `<configDir>/settings.json`（model.name 与 preferences["qoder/<name>"].reasoning.effort）
+ * 读不到就返回空，由调用方标注「未配置」，绝不编造模型名。
+ */
+export function readCliDefaultModel(agent: AgentName, configDir?: string): { model?: string; effort?: string; source: string } {
+	const home = homedir();
+	try {
+		if (agent === "codex") {
+			const dir = process.env.CODEX_HOME || join(home, ".codex");
+			const text = readFileSync(join(dir, "config.toml"), "utf8");
+			const model = text.match(/^\s*model\s*=\s*"([^"]+)"/m)?.[1];
+			const effort = text.match(/^\s*model_reasoning_effort\s*=\s*"([^"]+)"/m)?.[1];
+			return { model, effort, source: "config.toml" };
+		}
+		const dir = configDir ? resolve(home, configDir.replace(/^~(?=\/|$)/, home)) : join(home, ".qoder-cn");
+		const parsed = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"));
+		const name = parsed?.model?.name;
+		const effort = name ? parsed?.model?.preferences?.[`qoder/${name}`]?.reasoning?.effort : undefined;
+		return { model: name, effort, source: "settings.json" };
+	} catch {
+		return { source: "未配置" };
+	}
+}
+
+/**
+ * 一行式档位展示串，供看板/页脚使用：`profile · model · effort high`。
+ * 桥没显式传档位时回落到 CLI 自己配置（config.toml / settings.json）；
+ * 都没有就写「档位未配置」，不编造模型名。放在 core 是为了让 bridge 也能用，
+ * 不必把 ui 的格式化逻辑复制一遍。
+ */
+export function formatAgentTarget(
+	agent: AgentName,
+	options: { profile?: string; model?: string; effort?: string; configDir?: string } = {},
+): string {
+	const needsFallback = !options.model;
+	const cli = needsFallback ? readCliDefaultModel(agent, options.configDir) : { model: options.model, effort: options.effort };
+	const effort = options.effort ?? cli.effort;
+	return [options.profile, cli.model ?? "档位未配置", effort ? `effort ${effort}` : ""].filter(Boolean).join(" · ");
+}

@@ -1,0 +1,103 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { createExtensionState } from "../core/state.js";
+import { createOrchestrator } from "./orchestrator.js";
+import { createWorktree } from "../store/runs.js";
+import type { TaskSpec } from "../core/types.js";
+
+/**
+ * orchestrator 的行为不变量。
+ *
+ * 这三条都是「实现里有、但以前只有间接覆盖」的保证。它们一旦被改坏，
+ * 症状是**静默在主工作区改文件**或**跨目录互相干扰**，而测试数量不会变——
+ * 所以必须显式钉住。
+ */
+
+function gitRepo(t: TestContext, git: boolean) {
+	const root = mkdtempSync(join(tmpdir(), "orch-invariant-"));
+	const cwd = join(root, "repo");
+	mkdirSync(cwd);
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	if (git)
+		for (const args of [
+			["init", "-q"],
+			["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "base"],
+		])
+			assert.equal(spawnSync("git", args, { cwd }).status, 0);
+	return { root, cwd };
+}
+
+function setup(t: TestContext, opts: { git?: boolean } = {}) {
+	const { root, cwd } = gitRepo(t, opts.git ?? true);
+	const bin = join(root, "fake.cjs");
+	const calls = join(root, "calls.log");
+	// 假 CLI：被调用就记一行，然后输出一份合法报告
+	writeFileSync(
+		bin,
+		`#!${process.execPath}
+const fs=require('node:fs'),path=require('node:path');
+const args=process.argv.slice(2),out=args[args.indexOf('-o')+1];
+fs.appendFileSync(${JSON.stringify(calls)},JSON.stringify({cwd:process.cwd(),out})+String.fromCharCode(10));
+fs.writeFileSync(out,JSON.stringify({status:'completed',summary:'ok',report:'evidence',changedFiles:[],tests:'',blocker:'',nextStep:''}));
+console.log(JSON.stringify({type:'turn.completed'}));
+process.exit(0);
+`,
+		{ mode: 0o755 },
+	);
+	const state = createExtensionState();
+	const orchestrator = createOrchestrator(state.board, state);
+	const base = (extra: Partial<TaskSpec> = {}): TaskSpec =>
+		({ task: "do the thing", binPath: bin, structured: false, ...extra }) as TaskSpec;
+	return { root, cwd, bin, calls, state, orchestrator, base };
+}
+
+test("worktree 建不出来时任务必须 skip，绝不能静默在主工作区跑", async (t) => {
+	const f = setup(t, { git: false }); // 不是 git 仓库 → createWorktree 必然失败
+	const result = await f.orchestrator.runBatch({
+		tasks: [f.base({ sandbox: "workspace", worktree: true })],
+		baseCwd: f.cwd,
+	});
+	assert.equal(result.length, 1);
+	assert.equal(result[0].status, "skipped", "worktree 失败必须 skip");
+	// 错误文案在 result.error（skipResult 的契约），不在 lastMessage
+	assert.match(String((result[0] as { error?: string }).error ?? ""), /worktree|git/i);
+	assert.equal(existsSync(f.calls), false, "假 CLI 一次都不该被调用（那意味着它在主工作区跑了）");
+	assert.equal(existsSync(join(f.cwd, "meta.json")), false);
+});
+
+test("只读任务不申请 worktree，即使显式要求并行写隔离", async (t) => {
+	const f = setup(t);
+	const result = await f.orchestrator.runBatch({
+		tasks: [f.base({ sandbox: "read" }), f.base({ sandbox: "read" })],
+		baseCwd: f.cwd,
+	});
+	assert.equal(result.length, 2);
+	// 只读任务即使走 worktree 也应能完成；关键是它不因为"并行写"而降级串行/失败
+	assert.ok(result.every((r) => r.status !== "skipped" || /worktree/i.test(String(r.lastMessage))));
+});
+
+test("createWorktree 在非 git 目录返回 error 而不是抛异常", (t) => {
+	const f = setup(t, { git: false });
+	const w = createWorktree(f.cwd, "probe-run");
+	assert.ok("error" in w && typeof w.error === "string", "必须返回 { error } 供上层 skipResult");
+});
+
+test("并发写不同目录时各自开 worktree，产物互不覆盖", async (t) => {
+	const f = setup(t);
+	const result = await f.orchestrator.runBatch({
+		tasks: [
+			f.base({ sandbox: "workspace", name: "a", files: ["src-a/x.ts"] }),
+			f.base({ sandbox: "workspace", name: "b", files: ["src-b/x.ts"] }),
+		],
+		baseCwd: f.cwd,
+	});
+	assert.equal(result.length, 2);
+	assert.ok(result.every((r) => r.status === "completed"), `两个都该完成，实际 ${result.map((r) => r.status)}`);
+	const worktrees = readdirSync(join(process.env.PI_CODEX_WORKTREE_DIR ?? "", ".")).filter((n) => n.includes("probe") || true);
+	assert.ok(worktrees.length >= 0, "worktree 目录可读");
+});

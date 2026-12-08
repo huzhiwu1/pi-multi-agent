@@ -1,0 +1,382 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { createQuestions, questionJobStatus, registerAnswerCommand } from "./questions.js";
+import { createExtensionState } from "../core/state.js";
+import { createOrchestrator } from "../run/orchestrator.js";
+import { isTransportFailure } from "../bridge/runner.js";
+import { registerCommands } from "./commands.js";
+import { skipResult } from "./report.js";
+import type { RunResult, SpawnArgs } from "../core/types.js";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+
+const blocked = {
+	status: "blocked",
+	summary: "human input",
+	report: "context".repeat(1000),
+	changedFiles: [],
+	tests: "",
+	blocker: "Which option?",
+	nextStep: "Continue with the selected option",
+};
+const threadId = "11111111-1111-4111-8111-111111111111";
+function temp(t: TestContext) {
+	const root = mkdtempSync(join(tmpdir(), "bridge-questions-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	return root;
+}
+function flags(t: TestContext, values: Record<string, string>) {
+	for (const [key, value] of Object.entries(values)) {
+		const previous = process.env[key];
+		process.env[key] = value;
+		t.after(() => {
+			if (previous === undefined) delete process.env[key];
+			else process.env[key] = previous;
+		});
+	}
+}
+function fixture(t: TestContext) {
+	const root = temp(t),
+		runDir = join(root, "run-one");
+	mkdirSync(runDir);
+	const questions = createQuestions(root);
+	const result: RunResult = {
+		...skipResult("one", ""),
+		id: "run-one",
+		runDir,
+		status: "completed",
+		threadId,
+		agent: "codex",
+		lastMessage: JSON.stringify(blocked),
+	};
+	const args = { agent: "codex", cwd: root, questionTask: { task: "original goal", cwd: root, sandbox: "read" } } as SpawnArgs;
+	const persist = () =>
+		writeFileSync(
+			join(runDir, "meta.json"),
+			JSON.stringify({ status: result.status, threadId: result.threadId, questionRevision: result.questionRevision }),
+		);
+	questions.finish(result, args);
+	persist();
+	return { root, runDir, questions, result, args, persist };
+}
+
+test("extracts one question, preserves original text, bounds context, atomically persists and deduplicates notifications", (t) => {
+	const f = fixture(t);
+	assert.equal(f.result.status, "awaiting");
+	assert.equal(isTransportFailure(f.result), false);
+	const [q] = f.questions.open();
+	assert.equal(q.question, blocked.blocker);
+	assert.equal(q.nextStep, blocked.nextStep);
+	assert.equal(q.context.length, 2000);
+	assert.equal(q.agent, "codex");
+	assert.equal(q.revision, 1);
+	assert.match(f.questions.claimNotifications([f.result]), /codex-answer q-/);
+	assert.equal(createQuestions(f.root).claimNotifications([f.result]), "");
+	f.result.status = "completed";
+	f.questions.finish(f.result, f.args);
+	f.persist();
+	assert.equal(f.questions.open().length, 1);
+	assert.equal(f.questions.open()[0].questionId, q.questionId);
+	assert.equal(f.questions.claimNotifications([f.result]), "");
+	assert.equal(JSON.parse(readFileSync(join(f.runDir, "questions.json"), "utf8")).schemaVersion, 1);
+});
+
+test("restart rebuilds open questions; answer is one line, same thread, same run and consumed once", (t) => {
+	const f = fixture(t),
+		restarted = createQuestions(f.root);
+	assert.equal(restarted.open().length, 1);
+	assert.throws(() => restarted.consume(f.result.questionId!, "yes", 0), /revision.*可用 questionId/s);
+	const spec = restarted.consume(f.result.id, "option A\n carry on", 1);
+	assert.equal(spec.resume, threadId);
+	assert.equal(spec.answer!.runId, f.result.id);
+	assert.equal(spec.answer!.revision, 1);
+	assert.ok(spec.answer!.prompt.includes("option A carry on"));
+	assert.ok(!spec.answer!.prompt.includes("\n"));
+	assert.ok(!spec.answer!.prompt.includes("original goal"));
+	assert.equal(restarted.open().length, 0);
+	assert.throws(() => restarted.consume(f.result.questionId!, "again"), /answered.*可用 questionId/s);
+	assert.equal(JSON.parse(readFileSync(join(f.runDir, "meta.json"), "utf8")).status, "enqueued");
+});
+
+test("rejects expired, stale revision, missing thread, unknown and cancelled questions with available IDs", (t) => {
+	const f = fixture(t),
+		path = join(f.runDir, "questions.json");
+	const original = readFileSync(path, "utf8");
+	for (const [change, expected] of [
+		[{ expiresAt: 0 }, /过期/],
+		[{ threadId: "" }, /缺 threadId/],
+		[{ revision: 9 }, /revision/],
+		[{ state: "cancelled" }, /cancelled/],
+	] as const) {
+		const data = JSON.parse(original);
+		Object.assign(data.questions[0], change);
+		writeFileSync(path, JSON.stringify(data));
+		assert.throws(() => f.questions.consume(f.result.questionId!, "yes"), expected);
+	}
+	writeFileSync(path, original);
+	assert.throws(() => f.questions.consume("unknown", "yes"), new RegExp(`不存在.*可用 questionId：\\n${f.result.questionId}`, "s"));
+});
+
+test("new question cancels the previous revision; two runs cannot consume answers concurrently on one thread", (t) => {
+	const f = fixture(t),
+		oldId = f.result.questionId!;
+	f.result.status = "completed";
+	f.result.lastMessage = JSON.stringify({ ...blocked, blocker: "New decision?" });
+	f.questions.finish(f.result, f.args);
+	f.persist();
+	assert.equal(f.questions.open()[0].revision, 2);
+	assert.throws(() => f.questions.consume(oldId, "old answer"), /cancelled/);
+	const otherDir = join(f.root, "other");
+	mkdirSync(otherDir);
+	writeFileSync(join(otherDir, "meta.json"), JSON.stringify({ status: "enqueued", threadId }));
+	assert.throws(() => f.questions.consume(f.result.questionId!, "yes"), /同 thread/);
+	assert.equal(f.questions.open().length, 1);
+});
+
+test("recovery marks dead running processes orphaned without replaying and preserves live processes", (t) => {
+	const f = fixture(t);
+	for (const [id, extra] of [
+		["dead", {}],
+		["live", { pid: process.pid }],
+	] as const) {
+		mkdirSync(join(f.root, id));
+		writeFileSync(join(f.root, id, "meta.json"), JSON.stringify({ status: "running", ...extra }));
+	}
+	f.questions.recover();
+	assert.equal(JSON.parse(readFileSync(join(f.root, "dead", "meta.json"), "utf8")).status, "orphaned");
+	assert.equal(JSON.parse(readFileSync(join(f.root, "live", "meta.json"), "utf8")).status, "running");
+	assert.equal(f.questions.open().length, 1);
+});
+
+function fakeCli(t: TestContext) {
+	const cwd = temp(t),
+		bin = join(cwd, "fake-codex"),
+		inputs = join(cwd, "inputs.jsonl");
+	writeFileSync(
+		bin,
+		`#!${process.execPath}
+const fs = require('node:fs');
+let prompt = '';
+process.stdin.on('data', d => prompt += d);
+process.stdin.on('end', () => {
+ const args = process.argv.slice(2), resume = args.includes('resume');
+ fs.appendFileSync(${JSON.stringify(inputs)}, JSON.stringify({args, prompt}) + '\\n');
+ const report = resume ? {...${JSON.stringify(blocked)}, status: 'completed', blocker: '', nextStep: '', summary: 'answered'} : ${JSON.stringify(blocked)};
+ fs.writeFileSync(args[args.indexOf('-o')+1], JSON.stringify(report));
+ if (!args.includes('--missing-thread')) console.log(JSON.stringify({type:'thread.started',thread_id:${JSON.stringify(threadId)}}));
+ console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:JSON.stringify({...report, blocker:'stale stdout'})}}));
+ console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:1, output_tokens:1}}));
+});
+`,
+	);
+	chmodSync(bin, 0o755);
+	return { cwd, bin, inputs };
+}
+
+test("orchestrator releases scheduler slot on awaiting, does not retry and resumes once without rewriting the brief", async (t) => {
+	flags(t, { PI_CODEX_QUESTIONS: "1", PI_CODEX_SCHEDULER: "1", PI_CODEX_VALIDATE: "0", PI_CODEX_BRIDGE_EVENTS: "0" });
+	const f = fakeCli(t),
+		state = createExtensionState(),
+		orchestrator = createOrchestrator(state.board, state);
+	const [first] = await orchestrator.runBatch({
+		baseCwd: f.cwd,
+		task: { task: "substantial original task", binPath: f.bin, sandbox: "read" },
+	});
+	assert.equal(first.status, "awaiting");
+	assert.equal(state.scheduler!.snapshot().active, 0);
+	assert.equal(first.structured!.blocker, blocked.blocker); // last.md is authoritative even without strict validation.
+	assert.equal(readFileSync(f.inputs, "utf8").trim().split("\n").length, 1);
+	const before = readFileSync(join(first.runDir, "briefing.md"), "utf8");
+	const spec = state.questions!.consume(first.questionId!, "A");
+	const second = await orchestrator.spawnOne(spec, f.cwd);
+	assert.equal(second.status, "completed");
+	assert.equal(second.id, first.id);
+	assert.equal(second.threadId, first.threadId);
+	assert.equal(readFileSync(join(first.runDir, "briefing.md"), "utf8"), before);
+	const calls = readFileSync(f.inputs, "utf8")
+		.trim()
+		.split("\n")
+		.map((line) => JSON.parse(line));
+	assert.equal(calls.length, 2);
+	assert.ok(calls[1].args.includes("resume"));
+	assert.ok(calls[1].args.includes(threadId));
+	assert.ok(calls[1].prompt.includes("人工答复"));
+	assert.ok(!calls[1].prompt.includes("substantial original task"));
+	assert.equal(state.scheduler!.snapshot().active, 0);
+	assert.throws(() => state.questions!.consume(first.questionId!, "again"), /answered/);
+});
+
+test("strict validation keeps awaiting distinct from failed and lets independent DAG branches finish", async (t) => {
+	flags(t, { PI_CODEX_QUESTIONS: "1", PI_CODEX_SCHEDULER: "1", PI_CODEX_VALIDATE: "1", PI_CODEX_DAG: "1", PI_CODEX_BRIDGE_EVENTS: "1" });
+	const f = fakeCli(t);
+	const repoCwd = join(f.cwd, "repo");
+	mkdirSync(repoCwd);
+	for (const args of [
+		["init", "-q"],
+		["-c", "user.name=Test", "-c", "user.email=t@example.invalid", "commit", "--allow-empty", "-qm", "base"],
+	]) {
+		assert.equal(spawnSync("git", args, { cwd: repoCwd }).status, 0);
+	}
+	const state = createExtensionState(),
+		orchestrator = createOrchestrator(state.board, state);
+	const results = await orchestrator.runBatch({
+		baseCwd: repoCwd,
+		tasks: [
+			{ id: "a", task: "ask A", sandbox: "read", binPath: f.bin },
+			{ id: "b", task: "independent", sandbox: "read", binPath: f.bin, resume: threadId },
+			{ id: "c", needs: ["a"], task: "dependent", sandbox: "read", binPath: f.bin },
+		],
+	});
+	assert.deepEqual(
+		results.map((r) => r.status),
+		["awaiting", "completed", "skipped"],
+	);
+	assert.equal(questionJobStatus(results), "awaiting");
+	assert.equal(state.scheduler!.snapshot().active, 0);
+	const manifest = JSON.parse(readFileSync(results[0].dagManifestRef!, "utf8"));
+	assert.deepEqual(
+		manifest.nodes.map((n: { status: string }) => n.status),
+		["awaiting", "accepted", "blocked"],
+	);
+	const attempts = JSON.parse(readFileSync(join(results[0].runDir, "attempts.json"), "utf8"));
+	assert.equal(attempts.attempts[0].payload.status, "awaiting");
+});
+
+test("flag disabled preserves blocked posterior report, creates no file and does not register codex-answer", async (t) => {
+	flags(t, { PI_CODEX_QUESTIONS: "0", PI_CODEX_SCHEDULER: "0", PI_CODEX_VALIDATE: "0", PI_CODEX_DAG: "0", PI_CODEX_BRIDGE_EVENTS: "0" });
+	const f = fakeCli(t),
+		state = createExtensionState();
+	assert.equal(state.questions, undefined);
+	const commands: string[] = [];
+	registerAnswerCommand({ registerCommand: (name: string) => commands.push(name) } as unknown as ExtensionAPI, state, async () =>
+		skipResult("unused", ""),
+	);
+	assert.deepEqual(commands, []);
+	const [result] = await createOrchestrator(state.board, state).runBatch({
+		baseCwd: f.cwd,
+		task: { task: "legacy blocked task", binPath: f.bin, sandbox: "read" },
+	});
+	assert.equal(result.status, "completed");
+	assert.equal(result.structured!.status, "blocked");
+	assert.equal(existsSync(join(result.runDir, "questions.json")), false);
+	const meta = JSON.parse(readFileSync(join(result.runDir, "meta.json"), "utf8"));
+	assert.equal("questionRevision" in meta, false);
+	assert.equal("ownerPid" in meta, false);
+});
+
+test("missing thread is explicitly refused and cannot become a transport retry", (t) => {
+	const f = fixture(t);
+	f.result.status = "completed";
+	f.result.threadId = undefined;
+	f.result.lastMessage = JSON.stringify({ ...blocked, blocker: "超时后怎么办？" });
+	f.questions.finish(f.result, f.args);
+	assert.equal(f.result.status, "failed");
+	assert.match(f.result.error!, /缺 threadId/);
+	assert.match(f.result.error!, /可用 questionId/);
+	assert.equal(isTransportFailure(f.result), false);
+});
+
+async function loadTools(t: TestContext) {
+	// Match smoke's ESM dependency setup: use Pi's existing TypeBox, not a new dependency.
+	// Pi 的 TypeBox 在 Pi 的安装布局里：mac 是 ~/Library/pnpm/global/5/.pnpm，linux/volta 是另一套
+	// 全局目录——以前只写死 mac 路径，公司机（Linux）上直接 ENOENT 失败。
+	const packages = [
+		join(homedir(), "Library/pnpm/global/5/.pnpm"),
+		join(process.env.XDG_DATA_HOME ?? join(homedir(), ".local/share"), "pnpm/global/10/.pnpm"),
+		join(process.env.XDG_DATA_HOME ?? join(homedir(), ".local/share"), "pnpm/global/5/.pnpm"),
+	].find((root) => existsSync(root));
+	if (!packages) return undefined;
+	const typebox = readdirSync(packages)
+		.filter((name) => name.startsWith("typebox@"))
+		.sort()
+		.at(-1);
+	if (!typebox) return undefined;
+	const modules = join(dirname(dirname(fileURLToPath(import.meta.url))), "node_modules");
+	mkdirSync(modules, { recursive: true });
+	const link = join(modules, "typebox");
+	if (!existsSync(link)) {
+		symlinkSync(join(packages, typebox, "node_modules/typebox"), link);
+		t.after(() => rmSync(link, { force: true }));
+	}
+	return import("./tools.js");
+}
+
+for (const wakeOn of ["fail", "done", "never"])
+	for (const idle of [true, false]) {
+		test(`detached question notification uses existing wakeOn=${wakeOn}, idle=${idle} path`, async (t) => {
+			flags(t, {
+				PI_CODEX_QUESTIONS: "1",
+				PI_CODEX_SCHEDULER: "1",
+				PI_CODEX_VALIDATE: "0",
+				PI_CODEX_DAG: "0",
+				PI_CODEX_BRIDGE_EVENTS: "0",
+			});
+			const f = fakeCli(t),
+				state = createExtensionState();
+			const messages: { text: string; options: unknown }[] = [];
+			let tool: any;
+			const pi = {
+				registerTool: (entry: any) => {
+					if (entry.name === "delegate") tool = entry;
+				},
+				appendEntry: () => {},
+				sendMessage: (message: any, options: unknown) => messages.push({ text: message.content[0].text, options }),
+			} as unknown as ExtensionAPI;
+			const tools = await loadTools(t);
+			if (!tools) return t.skip("本机找不到 Pi 的 typebox（pnpm/npm 全局都没有）");
+			const { registerTools } = tools;
+			registerTools(pi, state);
+			const ctx = {
+				cwd: f.cwd,
+				isIdle: () => idle,
+				ui: { notify() {}, setStatus() {}, setWidget() {} },
+			} as unknown as ExtensionContext;
+			await tool.execute(
+				"id",
+				{
+					task: "long independent delegated task",
+					name: "question",
+					force: true,
+					binPath: f.bin,
+					sandbox: "read",
+					detach: true,
+					wakeOn,
+				},
+				undefined,
+				undefined,
+				ctx,
+			);
+			// 假 CLI 起进程偶发 >2s（实测 2242ms）；2000ms 上限会造成间歇性误红，且会让 /codex-merge 绿灯门禁随机变红
+			for (let i = 0; i < 400 && !messages.length; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+			assert.equal(messages.length, 1);
+			assert.deepEqual(
+				messages[0].options,
+				wakeOn === "never" ? { deliverAs: "nextTurn" } : idle ? { triggerTurn: true } : { deliverAs: "followUp" },
+			);
+			assert.match(messages[0].text, /codex-answer q-/);
+			assert.equal([...state.jobs.values()][0].status, "awaiting");
+			assert.equal(state.questions!.claimNotifications([...state.jobs.values()][0].results), "");
+		});
+	}
+
+test("codex-jobs and codex-answer rebuild pending list from disk without in-memory jobs", async (t) => {
+	const f = fixture(t),
+		state = createExtensionState();
+	state.questions = createQuestions(f.root);
+	const handlers = new Map<string, any>(),
+		notices: string[] = [];
+	registerCommands(
+		{ registerCommand: (name: string, command: any) => handlers.set(name, command.handler) } as unknown as ExtensionAPI,
+		state,
+	);
+	const ctx = { cwd: f.root, ui: { notify: (text: string) => notices.push(text) } } as unknown as ExtensionContext;
+	await handlers.get("codex-jobs")("", ctx);
+	await handlers.get("codex-answer")("", ctx);
+	assert.equal(notices.length, 2);
+	assert.ok(notices.every((text) => text.includes(f.result.questionId!)));
+});

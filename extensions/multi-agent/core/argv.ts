@@ -1,0 +1,52 @@
+import type { AgentName, ArgvCfg } from "./types.js";
+import { QODER_EFFORT, QODER_MODEL } from "./config.js";
+import { join } from "node:path";
+
+/**
+ * 两个 agent 的 CLI 方言：
+ *  codex —— `exec -C <cwd> -s <mode> [resume|fork <id>] --json -o last.md -`（prompt 走 stdin）
+ *            -C/-s/--add-dir 是 exec 级选项，必须在子命令**之前**，否则 resume/fork 会报 unexpected argument；
+ *  qoder —— `-p -o stream-json --permission-mode <mode> -w <cwd> [-r <id>] <prompt>`（prompt 是位置参数）
+ */
+export function buildArgv(agent: AgentName, c: ArgvCfg): { argv: string[]; promptViaStdin: boolean } {
+	if (agent === "qoder") {
+		// qoder 没有 OS 级 sandbox，只有 permission-mode
+		const mode = c.sandboxKey === "read" ? "dont_ask" : c.sandboxKey === "full" ? "bypass_permissions" : "accept_edits";
+		const argv = ["-p", "-o", "stream-json", "--permission-mode", mode, "-w", c.cwd];
+		if (c.configDir) argv.push("--config-dir", c.configDir);
+		if (mode === "bypass_permissions") argv.push("--dangerously-skip-permissions");
+		if (c.resumeThread) argv.push("-r", c.resumeThread);
+		// 显式值 > 环境变量；都没有就交给 qoder 自身配置（不加 -m / --reasoning-effort）
+		const model = c.model || QODER_MODEL;
+		const effort = c.effort || QODER_EFFORT;
+		if (model) argv.push("-m", model);
+		if (effort) argv.push("--reasoning-effort", effort);
+		argv.push("--add-dir", c.cwd);
+		argv.push(c.prompt);
+		return { argv, promptViaStdin: false };
+	}
+	const argv: string[] = ["exec"];
+	// -C/-s/--add-dir 是 exec 级选项，必须放在 resume/fork 子命令**之前**：
+	// 子命令不接受它们（clap 报 unexpected argument），而一旦不传 -s，
+	// resume 会沿用上一轮的 sandbox —— plan 阶段留下的 read-only 会被静默带进实现阶段。
+	argv.push("-C", c.cwd, "-s", c.sandboxMode);
+	if (c.sandboxMode !== "read-only") argv.push("--add-dir", c.cwd);
+	// resume 绑定首轮 cwd；要换 cwd 就 fork（fork 接受 exec 级 -C，且保留原会话上下文）
+	if (c.forkFrom) argv.push("fork", c.forkFrom);
+	// 只出计划的 run 走 fork：不污染原线程的执行历史，便于和实现阶段分开审计。
+	// 注意判定用 planOnly，不能用 sandboxKey === "read" —— repair 也是 read，它会走 resume，
+	// 用 sandboxKey 判定会把 repair 一起改成 fork（实测导致 awaiting / repair 用例失败）。
+	else if (c.planOnly && c.resumeThread) argv.push("fork", c.resumeThread);
+	else if (c.resumeThread) argv.push("resume", c.resumeThread);
+	argv.push("--json", "--skip-git-repo-check");
+	if (c.outputSchema) argv.push("--output-schema", c.outputSchema);
+	argv.push("-o", join(c.runDir, "last.md"));
+	// 模型/强度的解析已统一在 agents-config.resolveModelSpec（orchestrator 调用）；
+	// 这里只保证"没值就不加 -m / -c"，即沿用 CLI 自身配置。
+	const model = c.model;
+	const effort = c.effort;
+	if (model) argv.push("-m", model);
+	if (effort) argv.push("-c", `model_reasoning_effort=${JSON.stringify(effort)}`);
+	argv.push("-");
+	return { argv, promptViaStdin: true };
+}

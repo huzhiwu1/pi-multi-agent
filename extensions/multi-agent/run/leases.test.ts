@@ -1,0 +1,378 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { hostname, tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { createSharedLeases, processAlive, processStart, repositoryKey } from "./leases.js";
+import { createScheduler } from "./scheduler.js";
+import { createRunRecovery, writeRunningMeta } from "../store/runs.js";
+import { createExtensionState } from "../core/state.js";
+import { createOrchestrator } from "./orchestrator.js";
+import { registerCommands } from "../ui/commands.js";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { Job, SpawnArgs } from "../core/types.js";
+
+// Inject OS start tokens for lock tests: the macOS execution sandbox can deny ps.
+const testStart = (pid: number) => `test-start-${pid}`;
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * 子进程是「先建文件、再写内容」，所以只轮询 existsSync 会读到半截 JSON（Unexpected end of JSON input）。
+ * 这里等到「能解析」为止，并给一个明确的超时报错，而不是把偶发时序问题甩给下一次重跑。
+ */
+async function waitForParsableJson(path: string, timeoutMs = 5000): Promise<any> {
+	let lastError: unknown;
+	for (let waited = 0; waited < timeoutMs; waited += 10) {
+		try {
+			return JSON.parse(readFileSync(path, "utf8"));
+		} catch (error) {
+			lastError = error;
+			await pause(10);
+		}
+	}
+	throw new Error(`等待 ${path} 可解析超时：${lastError instanceof Error ? lastError.message : String(lastError)}`);
+}
+function fixture(t: TestContext) {
+	const root = mkdtempSync(join(tmpdir(), "bridge-leases-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	return { root, leases: join(root, "leases"), runs: join(root, "runs"), jobs: join(root, "jobs") };
+}
+function flags(t: TestContext, shared: string) {
+	for (const [key, value] of Object.entries({
+		PI_CODEX_SHARED_LEASES: shared,
+		PI_CODEX_SCHEDULER: "0",
+		PI_CODEX_QUESTIONS: "0",
+		PI_CODEX_VALIDATE: "0",
+		PI_CODEX_DAG: "0",
+	})) {
+		const old = process.env[key];
+		process.env[key] = value;
+		t.after(() => {
+			if (old === undefined) delete process.env[key];
+			else process.env[key] = old;
+		});
+	}
+}
+function worker(t: TestContext, code: string) {
+	const child = spawn(process.execPath, ["--input-type=module", "-e", `await new Promise(r => setTimeout(r,10));\n${code}`], {
+		stdio: ["ignore", "pipe", "pipe"],
+	});
+	let stderr = "";
+	child.stderr.on("data", (data) => {
+		stderr += data;
+	});
+	const ended = once(child, "exit").then(([code, signal]) => ({ code, signal, stderr }));
+	t.after(() => {
+		if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+	});
+	return { child, ended };
+}
+function records(root: string): string[] {
+	return readdirSync(root).flatMap((scope) =>
+		readdirSync(join(root, scope))
+			.filter((slot) => !slot.startsWith("."))
+			.flatMap((slot) =>
+				readdirSync(join(root, scope, slot))
+					.filter((file) => file.endsWith(".json"))
+					.map((file) => join(root, scope, slot, file)),
+			),
+	);
+}
+function meta(root: string, id: string, data: Record<string, unknown>) {
+	const dir = join(root, id);
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, "meta.json"), JSON.stringify({ id, name: id, startedAt: 10, ...data }));
+	return dir;
+}
+
+test("independent Pi processes share two slots across repeated admission", async (t) => {
+	const f = fixture(t),
+		log = join(f.root, "activity.jsonl");
+	const seed = createSharedLeases(f.leases, testStart);
+	const stale = [seed.acquire({ cwd: f.root, quotaGroup: "default" })!, seed.acquire({ cwd: f.root, quotaGroup: "default" })!];
+	for (const path of records(f.leases)) {
+		const record = JSON.parse(readFileSync(path, "utf8"));
+		writeFileSync(path, JSON.stringify({ ...record, processStart: "stale-generation" }));
+	}
+	const workers = Array.from({ length: 4 }, () =>
+		worker(
+			t,
+			`
+		import {createSharedLeases} from ${JSON.stringify(new URL("./leases.js", import.meta.url).href)};
+		import {createScheduler} from ${JSON.stringify(new URL("./scheduler.js", import.meta.url).href)};
+		import {appendFileSync} from 'node:fs';
+		const scheduler = createScheduler({leases:createSharedLeases(${JSON.stringify(f.leases)}, pid => "test-start-"+pid)});
+		await Promise.all(Array.from({length:4}, () => scheduler.run({cwd:${JSON.stringify(f.root)},quotaGroup:'default'}, async () => {
+			appendFileSync(${JSON.stringify(log)}, JSON.stringify({delta:1,pid:process.pid})+'\\n');
+			await new Promise(r => setTimeout(r,70));
+			appendFileSync(${JSON.stringify(log)}, JSON.stringify({delta:-1,pid:process.pid})+'\\n');
+		})));
+		scheduler.stop();
+	`,
+		),
+	);
+	for (const result of await Promise.all(workers.map((w) => w.ended))) assert.equal(result.code, 0, result.stderr);
+	let active = 0,
+		peak = 0;
+	for (const line of readFileSync(log, "utf8").trim().split("\n")) {
+		active += JSON.parse(line).delta;
+		peak = Math.max(peak, active);
+		assert.ok(active <= 2 && active >= 0);
+	}
+	assert.equal(peak, 2);
+	assert.equal(active, 0);
+	assert.equal(records(f.leases).length, 0);
+	stale.forEach((lease) => lease.release());
+});
+
+test("reclaims killed owners and mismatched start identities, never live expired, foreign or corrupt records", async (t) => {
+	const f = fixture(t),
+		ready = join(f.root, "ready");
+	const w = worker(
+		t,
+		`
+		import {createSharedLeases} from ${JSON.stringify(new URL("./leases.js", import.meta.url).href)};
+		import {writeFileSync} from 'node:fs';
+		const leases=createSharedLeases(${JSON.stringify(f.leases)}, pid => "test-start-"+pid);
+		leases.acquire({cwd:${JSON.stringify(f.root)},quotaGroup:'default'});
+		writeFileSync(${JSON.stringify(ready)},'ready'); setInterval(()=>{},1000);
+	`,
+	);
+	for (let i = 0; !existsSync(ready) && i < 200; i++) await pause(10);
+	assert.ok(existsSync(ready));
+	w.child.kill("SIGKILL");
+	await w.ended;
+	const store = createSharedLeases(f.leases, testStart),
+		request = { cwd: f.root, quotaGroup: "default" };
+	const a = store.acquire(request)!,
+		b = store.acquire(request)!;
+	assert.ok(a && b);
+	assert.equal(store.acquire(request), undefined);
+	const path = records(f.leases).find((path) => path.endsWith(`${a.id}.json`))!;
+	const original = JSON.parse(readFileSync(path, "utf8"));
+	writeFileSync(path, JSON.stringify({ ...original, acquiredAt: 0, ttl: 1 }));
+	assert.equal(store.acquire(request), undefined);
+	writeFileSync(path, JSON.stringify({ ...original, hostname: "another-host", processStart: "old" }));
+	assert.equal(store.acquire(request), undefined);
+	writeFileSync(path, "broken");
+	assert.equal(store.acquire(request), undefined);
+	writeFileSync(path, JSON.stringify({ ...original, processStart: "reused-pid" }));
+	const replacement = store.acquire(request)!;
+	assert.ok(replacement);
+	a.release(); // A delayed old owner must not remove its successor.
+	assert.equal(store.acquire(request), undefined);
+	b.release();
+	replacement.release();
+});
+
+test("surviving child retains lease after owner SIGKILL; uncertain launch is fail closed", async (t) => {
+	const f = fixture(t),
+		ready = join(f.root, "ready");
+	const w = worker(
+		t,
+		`
+		import {createSharedLeases} from ${JSON.stringify(new URL("./leases.js", import.meta.url).href)};
+		import {spawn} from 'node:child_process'; import {writeFileSync} from 'node:fs';
+		const lease=createSharedLeases(${JSON.stringify(f.leases)}, pid => "test-start-"+pid).acquire({cwd:${JSON.stringify(f.root)},quotaGroup:'default'});
+		lease.launching();
+		const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});
+		lease.spawned(child.pid); writeFileSync(${JSON.stringify(ready)},JSON.stringify({pid:child.pid,id:lease.id}));
+		setInterval(()=>{},1000);
+	`,
+	);
+	for (let i = 0; !existsSync(ready) && i < 200; i++) await pause(10);
+	assert.ok(existsSync(ready));
+	const child = await waitForParsableJson(ready);
+	t.after(() => {
+		try {
+			process.kill(child.pid, "SIGKILL");
+		} catch {}
+	});
+	w.child.kill("SIGKILL");
+	await w.ended;
+	const store = createSharedLeases(f.leases, testStart),
+		request = { cwd: f.root, quotaGroup: "default" };
+	const free = store.acquire(request)!;
+	assert.ok(free);
+	assert.equal(store.acquire(request), undefined);
+	assert.equal(store.alive(child.id), true);
+	// Even without a published CLI pid, startup must consult the lease before declaring an orphan.
+	const dir = meta(f.runs, "spawn-gap", { status: "running", ownerPid: w.child.pid, leaseId: child.id, hostname: hostname() });
+	createRunRecovery(f.runs, f.jobs, store).refresh(new Map());
+	assert.equal(JSON.parse(readFileSync(join(dir, "meta.json"), "utf8")).status, "running");
+	free.launching();
+	free.release();
+	assert.equal(store.acquire(request), undefined);
+	free.spawnFailed();
+	free.release();
+});
+
+test("canonical git scope joins subdirectories/worktrees; quota groups and threads are isolated", (t) => {
+	const f = fixture(t),
+		repo = join(f.root, "repo"),
+		wt = join(f.root, "worktree");
+	mkdirSync(repo);
+	mkdirSync(join(repo, "sub"));
+	assert.equal(spawnSync("git", ["init", "-q", repo]).status, 0);
+	assert.equal(
+		spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "initial"], {
+			cwd: repo,
+		}).status,
+		0,
+	);
+	assert.equal(spawnSync("git", ["worktree", "add", "--detach", wt, "HEAD"], { cwd: repo }).status, 0);
+	assert.equal(repositoryKey(wt), repositoryKey(join(repo, "sub")));
+	const store = createSharedLeases(f.leases, testStart);
+	const a = store.acquire({ cwd: wt, quotaGroup: "a", threadKey: "thread" })!;
+	assert.equal(store.acquire({ cwd: repo, quotaGroup: "a", threadKey: "thread" }), undefined);
+	const b = store.acquire({ cwd: repo, quotaGroup: "b", threadKey: "thread" })!;
+	assert.ok(b);
+	a.release();
+	b.release();
+});
+
+test("shared admission queues, aborts, times out, releases on failure and stops on disk errors", async (t) => {
+	const f = fixture(t),
+		leases = createSharedLeases(f.leases, testStart),
+		request = { cwd: f.root, quotaGroup: "a" };
+	const a = leases.acquire(request)!,
+		b = leases.acquire(request)!;
+	const scheduler = createScheduler({ leases });
+	t.after(() => scheduler.stop());
+	await assert.rejects(
+		scheduler.run({ ...request, queueTimeoutMs: 10 }, async () => assert.fail("oversold")),
+		/queue-timeout/,
+	);
+	const controller = new AbortController();
+	const queued = scheduler.run({ ...request, signal: controller.signal }, async () => assert.fail("aborted"));
+	controller.abort();
+	await assert.rejects(queued, /aborted/);
+	a.release();
+	b.release();
+	await assert.rejects(
+		scheduler.run(request, async () => {
+			throw new Error("work failed");
+		}),
+		/work failed/,
+	);
+	assert.equal(records(f.leases).length, 0);
+	const file = join(f.root, "not-directory");
+	writeFileSync(file, "file");
+	const broken = createScheduler({ leases: createSharedLeases(file, testStart) });
+	await assert.rejects(
+		broken.run(request, async () => assert.fail("bypassed failed disk")),
+		/scheduler-stopped/,
+	);
+	assert.equal(broken.snapshot().active, 0);
+});
+
+test("startup reconciles only proven dead runs and rebuilds completed, awaiting, legacy and unfinished jobs", (t) => {
+	const f = fixture(t),
+		deadPid = 2147483647;
+	assert.equal(processAlive(deadPid), false);
+	const recovery = createRunRecovery(f.runs, f.jobs);
+	meta(f.runs, "dead", { status: "running", pid: deadPid, jobId: "old" });
+	meta(f.runs, "live", { status: "running", pid: process.pid, ownerPid: deadPid, jobId: "alive" });
+	meta(f.runs, "remote", { status: "running", pid: deadPid, hostname: "remote", jobId: "remote-job" });
+	meta(f.runs, "unknown", { status: "running", jobId: "unknown-job" });
+	meta(f.runs, "done", { status: "completed", jobId: "legacy" });
+	meta(f.runs, "question", { status: "awaiting", jobId: "question-job" });
+	recovery.save({ id: "complete-job", label: "saved", status: "done", startedAt: 1, finishedAt: Date.now(), results: [] });
+	recovery.save({ id: "queued-job", label: "queued", status: "running", startedAt: 1, results: [] });
+	const pendingPath = join(f.jobs, "queued-job.json");
+	const pending = JSON.parse(readFileSync(pendingPath, "utf8"));
+	writeFileSync(pendingPath, JSON.stringify({ ...pending, ownerPid: deadPid }));
+	const jobs = new Map<string, Job>();
+	createRunRecovery(f.runs, f.jobs).refresh(jobs);
+	assert.equal(jobs.get("old")?.status, "orphaned");
+	assert.equal(jobs.get("alive")?.status, "running");
+	assert.equal(jobs.get("remote-job")?.status, "running");
+	assert.equal(jobs.get("unknown-job")?.status, "running");
+	assert.equal(jobs.get("legacy")?.status, "done");
+	assert.equal(jobs.get("question-job")?.status, "awaiting");
+	assert.equal(jobs.get("complete-job")?.label, "saved");
+	assert.equal(jobs.get("queued-job")?.status, "orphaned");
+	assert.equal(JSON.parse(readFileSync(join(f.runs, "dead", "meta.json"), "utf8")).status, "orphaned");
+	assert.equal(jobs.get("alive")?.abort, undefined);
+	const local: Job = { id: "alive", label: "local", status: "running", startedAt: 1, results: [], abort() {} };
+	jobs.set(local.id, local);
+	recovery.refresh(jobs);
+	assert.equal(jobs.get(local.id), local);
+});
+
+test("shared flag alone installs scheduler, records metadata and reloads /codex-jobs; disabled output stays legacy", async (t) => {
+	const f = fixture(t);
+	flags(t, "1");
+	const state = createExtensionState(createSharedLeases(f.leases, testStart));
+	assert.ok(state.scheduler && state.leases && state.runRecovery);
+	t.after(() => state.scheduler?.stop());
+	const bin = join(f.root, "fake-codex");
+	writeFileSync(bin, `#!${process.execPath}\nsetTimeout(()=>{console.log(JSON.stringify({type:'turn.completed'}));},30);\n`, {
+		mode: 0o755,
+	});
+	const [result] = await createOrchestrator(state.board, state).runBatch({
+		task: { task: "read", sandbox: "read", binPath: bin, structured: false },
+		baseCwd: f.root,
+		jobId: "reloaded-job",
+	});
+	assert.equal(result.status, "completed", result.error);
+	const m = JSON.parse(readFileSync(join(result.runDir, "meta.json"), "utf8"));
+	assert.equal(m.ownerPid, process.pid);
+	assert.equal(m.ownerStart, testStart(process.pid));
+	assert.equal(m.hostname, hostname());
+	assert.ok(m.leaseId && m.startedAt);
+	const reloaded = createExtensionState(createSharedLeases(f.leases, testStart));
+	t.after(() => reloaded.scheduler?.stop());
+	assert.equal(reloaded.jobs.get("reloaded-job")?.status, "done");
+	const commands = new Map<string, any>(),
+		notices: string[] = [];
+	const api = {
+		registerCommand(name: string, command: unknown) {
+			commands.set(name, command);
+		},
+	} as unknown as ExtensionAPI;
+	const ctx = {
+		ui: {
+			notify(text: string) {
+				notices.push(text);
+			},
+		},
+	} as unknown as ExtensionContext;
+	registerCommands(api, reloaded);
+	await commands.get("codex-jobs").handler("", ctx);
+	assert.match(notices.pop()!, /外部手动 Codex/);
+	process.env.PI_CODEX_SHARED_LEASES = "0";
+	const legacy = createExtensionState();
+	assert.equal(legacy.leases, undefined);
+	assert.equal(legacy.runRecovery, undefined);
+	assert.equal(legacy.scheduler, undefined);
+	registerCommands(api, legacy);
+	await commands.get("codex-jobs").handler("", ctx);
+	assert.equal(notices.pop(), "（没有后台任务）");
+	const dir = join(f.root, "legacy-run");
+	mkdirSync(dir);
+	writeRunningMeta({ runDir: dir, argv: [], label: "legacy", agent: "codex", cwd: f.root } as unknown as SpawnArgs, "legacy", false);
+	const original = JSON.parse(readFileSync(join(dir, "meta.json"), "utf8"));
+	for (const key of ["ownerPid", "ownerStart", "hostname", "leaseId"]) assert.equal(key in original, false);
+});
+
+test("native process identity probe is stable, or shared admission refuses unverifiable identity", async (t) => {
+	const f = fixture(t);
+	const start = processStart(process.pid);
+	if (!start) {
+		const scheduler = createScheduler({ leases: createSharedLeases(f.leases) });
+		await assert.rejects(
+			scheduler.run({ cwd: f.root, quotaGroup: "native" }, async () => assert.fail("identity bypass")),
+			/scheduler-stopped/,
+		);
+		t.diagnostic("Native ps is unavailable in this sandbox; native two-process identity integration requires an unrestricted host.");
+		return;
+	}
+	assert.equal(processStart(process.pid), start);
+	const lease = createSharedLeases(f.leases).acquire({ cwd: f.root, quotaGroup: "native" });
+	assert.equal(lease?.owner.processStart, start);
+	lease?.release();
+});

@@ -1,0 +1,179 @@
+import { join } from "node:path";
+import { homedir } from "node:os";
+import { readFileSync, writeFileSync, rmSync } from "node:fs";
+
+export const AGENT_DIR = process.env.PI_AGENT_DIR || join(homedir(), ".pi/agent");
+export const RUNS_DIR = process.env.PI_CODEX_RUNS_DIR || join(AGENT_DIR, "codex-runs");
+export const THREADS_FILE = join(AGENT_DIR, "codex-threads.json");
+export const WORKTREE_DIR = process.env.PI_CODEX_WORKTREE_DIR || join(AGENT_DIR, "codex-worktrees");
+export const AGENTS_FILE = join(AGENT_DIR, "agents.json");
+/** qoder 的默认档位：Qwen3.8-Flash（1M 上下文模型）+ high 推理强度。
+ *  实测（本机 2026-12-05）：`-m Qwen3.8-Flash --reasoning-effort high` 生效，
+ *  极简问答 1.47 credits（对照 Auto 为 0.67），modelUsage key 变成 `qfmodel`。
+ *  注意 `--context-window` 只收正整数（`1m` 会报 "Must be a positive integer"），
+ *  1M 是模型自带的，不用显式传。 */
+/** codex 默认模型 / 推理强度：**空字符串 = 不加 -m / -c**，完全沿用 ~/.codex/config.toml（默认行为不变）。
+ *  想固定档位就 export PI_CODEX_MODEL=gpt-6-luna PI_CODEX_EFFORT=medium。
+ *  任务级 model/effort 参数仍然优先于这里的默认值。 */
+export const CODEX_MODEL = process.env.PI_CODEX_MODEL || "";
+export const CODEX_EFFORT = process.env.PI_CODEX_EFFORT || "";
+
+// 默认空 = 不传 -m，沿用 qoder 自己的 settings.json（model.name / preferences.contextWindow）
+// 想显式锁定就用 /agent-model qoder <model> [effort] 或 PI_QODER_MODEL；
+// 注意 --list-models 里实际可用的名字形如 DeepSeek-Flash / Qwen3.8-Flash，写错 CLI 会静默回退 auto。
+export const QODER_MODEL = process.env.PI_QODER_MODEL || "";
+export const QODER_EFFORT = process.env.PI_QODER_EFFORT || "";
+
+export const num = (v: string | undefined, d: number) => {
+	const n = Number(v);
+	return Number.isFinite(n) && n > 0 ? n : d;
+};
+
+/**
+ * 并行上限默认 8，可用 PI_CODEX_MAX_PARALLEL 调低。
+ *
+ * **实测结论（2026-12-07）**：百炼 Token Plan 商品页写「可同时支持 2–3 个 Agent 并发」，
+ * 但在 Essential 档实测 12 个并发请求（长输出）全部 200，单请求延迟 3.4–5.8s（单发 3.6s），
+ * **没有排队、没有 429**。所以那不是硬限流，而是产品定位/软性建议，不该拿来压本地并行度。
+ * 真正的节流是 TPM/RPM（模型页 TPM 1,200,000 动态限流），不是「agent 个数」。
+ */
+export const MAX_PARALLEL = Math.max(1, Math.min(8, num(process.env.PI_CODEX_MAX_PARALLEL, 8)));
+/** 派发上限的默认值：环境变量优先，其次 8 */
+export const DEFAULT_MAX_DELEGATIONS = num(process.env.PI_CODEX_MAX_DELEGATIONS, 8);
+/** /codex-budget 的持久化文件：会话内改的上限要能扛住 /reload 与重连 */
+export const BUDGET_FILE = join(AGENT_DIR, "codex-budget.json");
+
+/**
+ * 读取持久化的派发上限。
+ *
+ * 背景（2026-12-07 实测）：`/codex-budget 40` 提示成功，但 `delegate` 仍然按 8 拦截。
+ * 根因是上限只存在模块变量里，扩展重新加载（/reload、重连、bundle 重新实例化）后
+ * 回落到环境变量默认值，用户看到「已提高」却依旧被拦。这里改成读文件兜底。
+ */
+function readPersistedBudget(): number | null {
+	try {
+		const parsed = JSON.parse(readFileSync(BUDGET_FILE, "utf8")) as { maxDelegations?: number };
+		const n = Number(parsed.maxDelegations);
+		return Number.isFinite(n) && n > 0 ? n : null;
+	} catch {
+		return null;
+	}
+}
+
+export let MAX_DELEGATIONS = readPersistedBudget() ?? DEFAULT_MAX_DELEGATIONS;
+
+/**
+ * 当前派发上限。
+ *
+ * 必须走函数读取，不要在调用点直接 import 这个 let 变量：
+ * 扩展被按 CJS 打包时 `import { MAX_DELEGATIONS }` 会复制值，`/codex-budget` 改了变量，
+ * 工具侧仍是旧值（这正是 8 → 40 不生效的第二个原因）。
+ */
+export const getMaxDelegations = (): number => MAX_DELEGATIONS;
+export const DEFAULT_TIMEOUT_SEC = num(process.env.PI_CODEX_TIMEOUT_SEC, 900);
+/** qoder 侧实测约 800s 被上游 SIGTERM（exitCode 143，报告只剩前半份），留 20s 余量；要更久就 detach */
+export const QODER_MAX_SEC = num(process.env.PI_QODER_MAX_SEC, 780);
+export const BRIEF_CHARS = num(process.env.PI_CODEX_BRIEF_CHARS, 8000);
+/** 单次回传给 Pi 的报告预算。目标是 Pi 侧看到的报告不被腰斩：实测中文结构化报告 4.7k 字符，
+ * 加上头部/命令/多任务分摊，默认 8000 才能完整送达；仍可用 PI_CODEX_OUTPUT_CHARS 调大。 */
+export const OUTPUT_CHARS = num(process.env.PI_CODEX_OUTPUT_CHARS, 8000);
+
+function reportBudget(environmentName: string, defaultValue: number): number {
+	const configuredValue = process.env[environmentName];
+	if (configuredValue === undefined) return defaultValue;
+	const budget = Number(configuredValue);
+	if (!Number.isSafeInteger(budget) || budget <= 0) {
+		throw new RangeError(`${environmentName} must be a positive safe integer`);
+	}
+	return budget;
+}
+
+/** Weighted units reserved for each report; read once when the module loads. */
+export const MIN_REPORT_CHARS = reportBudget("PI_CODEX_MIN_REPORT_CHARS", 10000);
+/** Weighted units allowed for inline report presentation across a batch. */
+export const MAX_INLINE_REPORT_CHARS = reportBudget("PI_CODEX_MAX_INLINE_REPORT_CHARS", 32000);
+if (MIN_REPORT_CHARS > MAX_INLINE_REPORT_CHARS) {
+	throw new RangeError("PI_CODEX_MIN_REPORT_CHARS must not exceed PI_CODEX_MAX_INLINE_REPORT_CHARS");
+}
+
+export const KEEP_RUNS = num(process.env.PI_CODEX_KEEP_RUNS, 20);
+export const KEEP_DAYS = num(process.env.PI_CODEX_KEEP_DAYS, 7);
+export const MAX_RUN_BYTES = 512 * 1024;
+/** events 滚动分段上限：超过就换段，而不是停止记录（研究结论：环形保留尾部 + 明确标注截断） */
+export const MAX_EVENT_SEGMENTS = num(process.env.PI_CODEX_EVENT_SEGMENTS, 8);
+export const MAX_TOTAL_BYTES = 200 * 1024 * 1024;
+/** 无输出多久算"卡住"（秒）。卡住就杀 + 复用会话重试，而不是干等到总超时（那是纯浪费的一次派发） */
+// 静默看门狗阈值。240s 太紧：--output-schema 下 codex 生成数百行 JSON 期间一个事件都不发，
+// 2026-12-05 真实误杀过一次（静默 247s 被杀，其实在写最终答复）。600s 才是"真的没在动"。
+export const IDLE_STALL_SEC = num(process.env.PI_CODEX_IDLE_STALL_SEC, 600);
+/** 传输层失败（无最终答复的退出 / 卡住 / 超时）自动重试一次（复用同一 thread，缓存全中） */
+export const RETRY_TRANSPORT = process.env.PI_CODEX_RETRY !== "0";
+/** 工具调用上限：qoder 实测跑到 218 次工具 / 799s 才被 SIGTERM，必须硬性截断 */
+export const QODER_MAX_TOOLS = num(process.env.PI_QODER_MAX_TOOLS, 40);
+/** 结构化最终答复（codex 用 --output-schema 强约束；qoder 无此选项，解析兜底） */
+export const STRUCTURED = process.env.PI_CODEX_STRUCTURED !== "0";
+/** 实时看板：Pi TUI 编辑器下方的 agent 活动面板 */
+export const WIDGET_ON = process.env.PI_CODEX_WIDGET !== "0";
+export const WIDGET_ROWS = Math.max(2, Math.min(10, num(process.env.PI_CODEX_WIDGET_ROWS, 6)));
+/** 跨 run 台账（CrewAI memory 的最小实现：同仓库历史结论，后续任务直接命中，省一轮探索） */
+export const LEDGER_MAX_LINES = num(process.env.PI_CODEX_LEDGER_LINES, 200);
+/** brief 超过这个字符数才落盘让 agent 自己 read（落盘=多一轮；小 brief 直接内联更快） */
+export const BRIEF_INLINE_CHARS = num(process.env.PI_CODEX_INLINE_BRIEF_CHARS, 6000);
+/** 任务"体量"按字符加权：CJK 每字算 2（中文 120 字 ≈ 英文 240 字符的活量） */
+export const MIN_TASK_CHARS = 60;
+/** 出现这些词就说明"短描述但活很重"，守卫直接放行（避免误杀“把 npm test 修到全绿”这类） */
+export const HEAVY_HINTS = [
+	"测试",
+	"test",
+	"lint",
+	"build",
+	"构建",
+	"修",
+	"重构",
+	"迁移",
+	"排查",
+	"调查",
+	"实现",
+	"生成",
+	"补",
+	"覆盖",
+	"审查",
+	"review",
+	"refactor",
+	"跑通",
+	"迁移",
+	"升级",
+	"接入",
+	"拆分",
+	"性能",
+];
+export const MAX_EXCERPT_LINES = 120;
+export const MAX_EXCERPT_FILES = 8;
+
+export const SANDBOX: Record<string, string> = {
+	read: "read-only",
+	workspace: "workspace-write",
+	full: "danger-full-access",
+};
+
+export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function setMaxDelegations(value: number): void {
+	MAX_DELEGATIONS = value;
+	try {
+		writeFileSync(BUDGET_FILE, `${JSON.stringify({ maxDelegations: value, updatedAt: new Date().toISOString() }, null, 2)}\n`, "utf8");
+	} catch {
+		// 落盘失败不影响本会话生效
+	}
+}
+
+/** 清除持久化上限，回落到环境变量默认值 */
+export function resetMaxDelegations(): number {
+	MAX_DELEGATIONS = DEFAULT_MAX_DELEGATIONS;
+	try {
+		rmSync(BUDGET_FILE, { force: true });
+	} catch {
+		// 忽略
+	}
+	return MAX_DELEGATIONS;
+}

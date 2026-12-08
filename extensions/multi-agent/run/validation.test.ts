@@ -1,0 +1,200 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
+import { accepted, captureWorkspace, readFinalMessage, validateReport, verifyResult, writeValidation } from "./validation.js";
+import { skipResult } from "../ui/report.js";
+import { createRunner } from "../bridge/runner.js";
+import { createExtensionState } from "../core/state.js";
+import type { RunResult, TaskSpec } from "../core/types.js";
+
+const report = {
+	status: "completed",
+	summary: "done",
+	report: "evidence",
+	changedFiles: [] as string[],
+	tests: "",
+	blocker: "",
+	nextStep: "",
+};
+function repo(t: TestContext) {
+	const cwd = mkdtempSync(join(tmpdir(), "bridge-validation-"));
+	t.after(() => rmSync(cwd, { recursive: true, force: true }));
+	const git = (...args: string[]) => {
+		const r = spawnSync("git", args, { cwd, encoding: "utf8" });
+		assert.equal(r.status, 0, r.stderr);
+	};
+	git("init", "-q");
+	writeFileSync(join(cwd, "source.ts"), "original");
+	git("add", ".");
+	git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "base");
+	return { cwd, git };
+}
+
+test("strict report rejects invalid JSON, missing/wrong/extra fields, partial and blocked", (t) => {
+	const { cwd } = repo(t),
+		baseline = captureWorkspace(cwd);
+	const context = { cwd, baseline, spec: { task: "read", sandbox: "read" } };
+	for (const text of [
+		"not JSON",
+		"```json\n" + JSON.stringify(report) + "\n```",
+		"[]",
+		JSON.stringify({ summary: "only" }),
+		JSON.stringify({ ...report, tests: 4 }),
+		JSON.stringify({ ...report, extra: true }),
+	]) {
+		const result = validateReport(text, context);
+		assert.equal(result.validation.ok, false, text);
+		assert.equal(result.validation.repairable, true, text);
+	}
+	for (const status of ["partial", "blocked"]) {
+		const result = validateReport(JSON.stringify({ ...report, status }), context);
+		assert.equal(result.validation.ok, false);
+		assert.equal(result.validation.repairable, false);
+	}
+	assert.equal(validateReport(JSON.stringify(report), context).validation.ok, true);
+});
+
+test("changedFiles must match new tracked/untracked changes and the whitelist; existing dirty files are preserved", (t) => {
+	const { cwd } = repo(t);
+	writeFileSync(join(cwd, "preexisting.txt"), "user data");
+	const context = { cwd, baseline: captureWorkspace(cwd), spec: { task: "write", files: ["source.ts:1-2"], creates: ["new.ts"] } };
+	writeFileSync(join(cwd, "source.ts"), "changed");
+	writeFileSync(join(cwd, "new.ts"), "new");
+	const text = JSON.stringify({ ...report, changedFiles: ["source.ts", "new.ts"] });
+	assert.equal(validateReport(text, context).validation.ok, true);
+	assert.deepEqual(validateReport(text, context).validation.actualFiles, ["new.ts", "source.ts"]);
+	assert.equal(validateReport(JSON.stringify(report), context).validation.ok, false);
+	writeFileSync(join(cwd, "outside.txt"), "unauthorized");
+	writeFileSync(join(cwd, "__proto__"), "unauthorized");
+	assert.ok(validateReport(text, context).validation.actualFiles.includes("__proto__"));
+	assert.ok(validateReport(text, context).validation.errors.some((e) => e.code === "outside-whitelist"));
+	writeFileSync(join(cwd, "preexisting.txt"), "changed user data");
+	assert.ok(validateReport(text, context).validation.actualFiles.includes("preexisting.txt"));
+});
+
+test("staged rename accounts for source and destination; same-directory tests are allowed", (t) => {
+	const { cwd, git } = repo(t);
+	const context = { cwd, baseline: captureWorkspace(cwd), spec: { task: "rename", files: ["source.ts"], creates: ["renamed.ts"] } };
+	git("mv", "source.ts", "renamed.ts");
+	writeFileSync(join(cwd, "source.test.ts"), "test");
+	const checked = validateReport(JSON.stringify({ ...report, changedFiles: ["source.ts", "renamed.ts", "source.test.ts"] }), context);
+	assert.equal(checked.validation.ok, true, JSON.stringify(checked));
+});
+
+test("traversal, absolute paths, symlink escape, read-only mutations and unverifiable Git fail closed", (t) => {
+	const { cwd } = repo(t),
+		baseline = captureWorkspace(cwd);
+	const context = { cwd, baseline, spec: { task: "read", sandbox: "read", files: ["source.ts", "escape"] } };
+	for (const path of ["../secret", "/tmp/secret", "a\\b"])
+		assert.equal(validateReport(JSON.stringify({ ...report, changedFiles: [path] }), context).validation.ok, false);
+	symlinkSync(tmpdir(), join(cwd, "escape"));
+	assert.ok(
+		validateReport(JSON.stringify({ ...report, changedFiles: ["escape"] }), context).validation.errors.some(
+			(e) => e.code === "outside-whitelist",
+		),
+	);
+	writeFileSync(join(cwd, "source.ts"), "changed");
+	assert.ok(
+		validateReport(JSON.stringify({ ...report, changedFiles: ["source.ts"] }), context).validation.errors.some(
+			(e) => e.code === "read-only-changed",
+		),
+	);
+	const invalid = { ...context, baseline: { ...baseline, error: "cannot audit" } };
+	assert.ok(validateReport(JSON.stringify(report), invalid).validation.errors.some((e) => e.code === "diff-unavailable"));
+});
+
+test("runner validates authoritative last.md after stdout; legacy keeps its prior parsed report", async (t) => {
+	const { cwd } = repo(t),
+		baseline = captureWorkspace(cwd);
+	const dir = mkdtempSync(join(tmpdir(), "bridge-last-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const runner = createRunner(createExtensionState().board);
+	const make = async (strict: boolean) => {
+		const runDir = join(dir, strict ? "strict" : "legacy");
+		mkdirSync(runDir);
+		const invalid = { ...report, status: "blocked", blocker: "needs human" };
+		const code = `require('node:fs').writeFileSync(${JSON.stringify(join(runDir, "last.md"))},${JSON.stringify(JSON.stringify(invalid))}); console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:${JSON.stringify(JSON.stringify(report))}}})); console.log(JSON.stringify({type:'turn.completed'}));`;
+		return runner.runCodex({
+			argv: ["-e", code],
+			prompt: "",
+			promptViaStdin: false,
+			cwd,
+			runDir,
+			timeoutMs: 1000,
+			label: "authority",
+			sandboxLabel: "read-only",
+			agent: "codex",
+			binPath: process.execPath,
+			validation: strict ? { cwd, baseline, spec: { task: "read", sandbox: "read" } } : undefined,
+		});
+	};
+	const strict = await make(true);
+	assert.equal(strict.structured?.status, "blocked");
+	assert.equal(strict.validation?.ok, false);
+	const legacy = await make(false);
+	assert.equal(legacy.structured?.status, "completed");
+	assert.equal(legacy.validation, undefined);
+	assert.match(legacy.lastMessage, /blocked/);
+});
+
+test("strict Codex cannot use a stale or missing authoritative file; qoder validates stdout", (t) => {
+	const { cwd } = repo(t),
+		baseline = captureWorkspace(cwd);
+	const context = { cwd, baseline, spec: { task: "read", sandbox: "read" } };
+	const codex: RunResult = { ...skipResult("task", ""), agent: "codex" as const, lastMessage: JSON.stringify(report) };
+	readFinalMessage(codex, join(cwd, "missing.md"), context);
+	assert.equal(codex.validation?.ok, false);
+	const qoder: RunResult = { ...skipResult("task", ""), agent: "qoder" as const, lastMessage: JSON.stringify(report) };
+	readFinalMessage(qoder, join(cwd, "missing.md"), context);
+	assert.equal(qoder.validation?.ok, true);
+});
+
+test("verify is an independent gate; failures, cancellation and workspace mutations are not accepted", async (t) => {
+	const { cwd } = repo(t),
+		baseline = captureWorkspace(cwd);
+	const runDir = mkdtempSync(join(tmpdir(), "bridge-verify-"));
+	t.after(() => rmSync(runDir, { recursive: true, force: true }));
+	const check = async (verify: string | undefined, signal?: AbortSignal) => {
+		const spec: TaskSpec = { task: "read", sandbox: "read", verify };
+		const context = { cwd, baseline, spec },
+			checked = validateReport(JSON.stringify(report), context);
+		const result = {
+			...skipResult("task", ""),
+			status: "completed" as const,
+			structured: checked.report,
+			validation: checked.validation,
+			runDir,
+		};
+		await verifyResult(result, context, signal);
+		return result;
+	};
+	assert.equal(accepted(await check(undefined)), true);
+	assert.equal(accepted(await check("printf verified")), true);
+	const bad = await check("printf failed; exit 7");
+	assert.equal(accepted(bad), false);
+	assert.equal(bad.validation?.verify?.exitCode, 7);
+	const controller = new AbortController();
+	controller.abort();
+	assert.equal(accepted(await check("sleep 10", controller.signal)), false);
+	assert.equal(accepted(await check("printf mutated > source.ts")), false);
+});
+
+test("validation receipt freezes reports and fails closed on storage errors", (t) => {
+	const { cwd } = repo(t),
+		baseline = captureWorkspace(cwd);
+	const runDir = mkdtempSync(join(tmpdir(), "bridge-receipt-"));
+	t.after(() => rmSync(runDir, { recursive: true, force: true }));
+	const checked = validateReport(JSON.stringify(report), { cwd, baseline, spec: { task: "read", sandbox: "read" } });
+	const result = { ...skipResult("task", ""), lastMessage: JSON.stringify(report), validation: checked.validation, runDir };
+	assert.equal(writeValidation(result, 1, "initial"), true);
+	assert.equal(readFileSync(join(runDir, "report-attempt-1.md"), "utf8"), result.lastMessage);
+	assert.equal(JSON.parse(readFileSync(join(runDir, "validation.json"), "utf8")).schemaVersion, 1);
+	rmSync(runDir, { recursive: true });
+	writeFileSync(runDir, "unwritable directory");
+	assert.equal(writeValidation(result, 2, "repair"), false);
+	assert.equal(accepted(result), false);
+});

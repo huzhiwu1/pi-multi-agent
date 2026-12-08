@@ -1,0 +1,21 @@
+{
+	"compilerOptions": {
+		"target": "ES2022",
+		"lib": ["ES2023"],
+		"module": "ESNext",
+		"moduleResolution": "Bundler",
+		"strict": true,
+		"noEmit": true,
+		"skipLibCheck": true,
+		"allowImportingTsExtensions": true,
+		"types": ["node"],
+		"baseUrl": ".",
+		"paths": {
+			"@earendil-works/pi-coding-agent": [
+				"/Users/huzhiwu/Library/pnpm/global/5/.pnpm/@earendil-works+pi-coding-agent@1.7.0_@smithy+signature-v4@5.7.5_google-auth-library@10.9.1_ws@8.22.1/node_modules/@earendil-works/pi-coding-agent/dist/index.d.ts"
+			],
+			"typebox": ["./types/typebox-shim.d.ts"]
+		}
+	},
+	"include": ["extensions/**/*.ts", "types/**/*.d.ts"]
+}

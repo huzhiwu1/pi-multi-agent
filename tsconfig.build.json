@@ -1,0 +1,12 @@
+{
+	"extends": "./tsconfig.json",
+	"compilerOptions": {
+		"noEmit": false,
+		"allowImportingTsExtensions": false,
+		"outDir": "/tmp/pi-multi-agent-build",
+		"rootDir": "extensions",
+		"declaration": false
+	},
+	"include": ["extensions/**/*.ts"],
+	"exclude": ["**/*.test.ts"]
+}

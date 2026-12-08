@@ -1,0 +1,450 @@
+import { randomUUID } from "node:crypto";
+import type { Lease } from "./leases.js";
+import type { AgentName, Board, ExtensionState, PrepOk, RunResult, TaskSpec, ThreadRecord } from "../core/types.js";
+import { AdmissionError } from "./scheduler.js";
+import { createRunner } from "../bridge/runner.js";
+import { createWorktree, loadThreads, saveThreads, updateMeta } from "../store/runs.js";
+import { BRIEF_INLINE_CHARS, CODEX_EFFORT, CODEX_MODEL, DEFAULT_TIMEOUT_SEC, MAX_PARALLEL, QODER_EFFORT, QODER_MAX_SEC, QODER_MAX_TOOLS, QODER_MODEL, RETRY_TRANSPORT, RUNS_DIR, SANDBOX, STRUCTURED, UUID_RE} from "../core/config.js";
+import { join, resolve } from "node:path";
+import { isGitRepo, slug } from "../core/shell.js";
+import { RESULT_SCHEMA, pool, skipResult } from "../ui/report.js";
+import { readLedger } from "../store/ledger.js";
+import { buildBriefing } from "../ui/brief.js";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { pickProfile, resolveModelSpec } from "../core/agents-config.js";
+import { homedir } from "node:os";
+import { buildArgv } from "../core/argv.js";
+import { accepted, captureWorkspace, changedSince, resetFinalMessage, verifyResult, writeValidation } from "./validation.js";
+import { createAttemptBudget } from "../bridge/termination.js";
+import type { AttemptKind } from "../bridge/termination.js";
+import { planDag, runDag } from "./dag.js";
+import { finalizeSpawnPhase } from "./orchestrator/finalize.js";
+import { recoverTransportAndReport } from "./orchestrator/recovery.js";
+import { resolveDispatchIntent } from "../core/sandbox.js";
+import { findThreadCheckpoint, prepareCheckpointPrompts } from "../store/checkpoint.js";
+export function createOrchestrator(
+	board: Board,
+	services?: Pick<ExtensionState, "scheduler" | "bridgeEvents" | "costs" | "questions" | "memory">,
+) {
+	const { scheduler, bridgeEvents, costs, questions, memory } = services ?? {};
+	const validationEnabled = process.env.PI_CODEX_VALIDATE === "1";
+	const POLICY = { validationEnabled, retryTransport: RETRY_TRANSPORT, schedulerEnabled: !!scheduler };
+	const dagEnabled = process.env.PI_CODEX_DAG === "1";
+	const { runCodex } = createRunner(board, bridgeEvents, questions);
+	/** 解析 resume：UUID 直接用，否则查索引 */
+	const resolveThread = (ref: string): { threadId?: string; record?: ThreadRecord; error?: string } => {
+		const registry = loadThreads();
+		if (UUID_RE.test(ref)) return { threadId: ref };
+		const rec = registry[ref];
+		if (!rec?.threadId) {
+			const known = Object.keys(registry).slice(0, 8);
+			return { error: `未找到会话「${ref}」。已登记：${known.length ? known.join("、") : "（无）"}` };
+		}
+		return { threadId: rec.threadId, record: rec };
+	};
+	const prepareSpec = (spec: TaskSpec, baseCwd: string): PrepOk | { error: string } => {
+		const cwd = resolve(baseCwd, spec.cwd ?? ".");
+		const dispatchIntent = resolveDispatchIntent(spec.sandbox, Boolean(spec.planOnly));
+		if (!dispatchIntent.ok) return { error: dispatchIntent.error };
+		const runId =
+			(questions && spec.answer?.runId) ||
+			`${Date.now().toString(36)}-${slug(spec.name ?? spec.task)}${scheduler || bridgeEvents || validationEnabled ? `-${randomUUID().slice(0, 8)}` : ""}`;
+		const runDir = join(RUNS_DIR, runId);
+		const name = spec.name ?? slug(spec.task, 32);
+		let resumeThread: string | undefined;
+		let resumeRecord: ThreadRecord | undefined;
+		let forkFrom: string | undefined;
+		let note = "";
+		if (questions && spec.answer && spec.resume) {
+			resumeThread = spec.resume;
+		} else if (spec.resume) {
+			const r = resolveThread(spec.resume);
+			if (!r.threadId) return { error: r.error ?? "会话解析失败" };
+			resumeThread = r.threadId;
+			resumeRecord = r.record;
+			if (resumeRecord && resolve(resumeRecord.cwd) !== cwd) {
+				// resume 不接受 -C。以前这里直接报错（白白浪费 Pi 一次请求）；现在 fork 到新 cwd 继续
+				forkFrom = resumeRecord.threadId;
+				note = `（会话 ${spec.resume} 绑定在 ${resumeRecord.cwd} → 已 fork 到 ${cwd}）`;
+				resumeThread = undefined;
+			}
+		}
+		return { cwd, sandboxKey: dispatchIntent.intent.sandbox, planOnly: dispatchIntent.intent.planOnly, runId, runDir, name, resumeThread, resumeRecord, forkFrom, note };
+	};
+	type PreparedSpawnPhaseOk = {
+		wt: string | undefined;
+		runCwd: string;
+		validationContext: { spec: TaskSpec; cwd: string; baseline: ReturnType<typeof captureWorkspace> } | undefined;
+		budget: ReturnType<typeof createAttemptBudget> | undefined;
+		prof: ReturnType<typeof pickProfile>;
+		agent: AgentName;
+		prompt: string;
+		continuePrompt: string;
+		model: string | undefined;
+		effort: string | undefined;
+		configDir: string | undefined;
+		sandboxMode: string;
+		maxTools: number;
+		outputSchema: string | undefined;
+	};
+	type PreparedSpawnPhase = {
+		error: string;
+	} | {
+		wt: string | undefined;
+		runCwd: string;
+		validationContext: { spec: TaskSpec; cwd: string; baseline: ReturnType<typeof captureWorkspace> } | undefined;
+		budget: ReturnType<typeof createAttemptBudget> | undefined;
+		prof: ReturnType<typeof pickProfile>;
+		agent: AgentName;
+		prompt: string;
+		continuePrompt: string;
+		model: string | undefined;
+		effort: string | undefined;
+		configDir: string | undefined;
+		sandboxMode: string;
+		maxTools: number;
+		outputSchema: string | undefined;
+	};
+	const prepareWorkspace = (
+		spec: TaskSpec,
+		p: PrepOk,
+	): { error: string } | { wt: string | undefined; runCwd: string; validationContext: PreparedSpawnPhaseOk["validationContext"]; budget: PreparedSpawnPhaseOk["budget"] } => {
+		let wt: string | undefined = questions ? spec.answer?.worktree : undefined;
+		let runCwd = wt ?? p.cwd;
+		if (spec.worktree) {
+			const w = createWorktree(p.cwd, p.runId);
+			if (w.error) return { error: w.error };
+			wt = w.path;
+			runCwd = w.path as string;
+		}
+		const validationContext = validationEnabled ? { spec, cwd: runCwd, baseline: captureWorkspace(runCwd) } : undefined;
+		return { wt, runCwd, validationContext, budget: validationEnabled ? createAttemptBudget() : undefined };
+	};
+	const preparePrompts = (
+		spec: TaskSpec,
+		p: PrepOk,
+		runCwd: string,
+		wt: string | undefined,
+		agent: AgentName,
+	): { prompt: string; continuePrompt: string } => {
+		const eff: TaskSpec = memory || spec.context?.trim() ? spec : { ...spec, context: readLedger(p.cwd) || spec.context };
+		const memoryContext = memory && !spec.context?.trim() ? readLedger(p.cwd, 30, memory, p.runId) : undefined;
+		const brief = spec.answer && questions ? "" : buildBriefing({ ...eff, agent }, runCwd, p.resumeThread, wt, memoryContext);
+		const briefPath = join(p.runDir, "briefing.md");
+		try {
+			mkdirSync(p.runDir, { recursive: true });
+			if (!spec.answer || !questions) writeFileSync(briefPath, brief);
+		} catch {
+			/* 落盘失败仍可派发：退化为 inline */
+		}
+		const small = brief.length <= BRIEF_INLINE_CHARS && spec.inlineBriefing !== false;
+		const rel = join(RUNS_DIR, p.runId, "briefing.md");
+		const pointer = `Read the delegation brief at ${rel} and follow it exactly. Only touch paths listed under section 3. Report in the section 7 / 7.1 format at the end. If the brief and the repository disagree, trust the repository and say so. (run ${p.runId})`;
+		const prompt = small ? brief : pointer;
+		return prepareCheckpointPrompts(
+			questions && spec.answer ? spec.answer.prompt : prompt,
+			`继续上一次未完成的同一任务：你已有完整上下文，不要重新通读仓库、不要重读 brief。上次被中止是上游传输层卡住，不是你的判断错误；把剩下的部分做完，并按 brief 第 7 / 7.1 节格式给出最终答复。(run ${p.runId})`,
+			findThreadCheckpoint(RUNS_DIR, p.runDir, p.resumeThread),
+		);
+	};
+	const resolveRunSpec = (spec: TaskSpec, p: PrepOk, prof: ReturnType<typeof pickProfile>, wt: string | undefined, agent: AgentName) => {
+		const chosen = resolveModelSpec(
+			agent,
+			{ model: spec.model, effort: spec.effort },
+			{ model: prof.profile.model, effort: prof.profile.effort },
+			agent === "codex" ? { model: CODEX_MODEL, effort: CODEX_EFFORT } : { model: QODER_MODEL, effort: QODER_EFFORT },
+		);
+		const configDir = prof.profile.configDir ? resolve(homedir(), prof.profile.configDir.replace(/^~(?=\/|$)/, homedir())) : undefined;
+		const sandboxMode = p.planOnly ? "read-only" : wt ? "workspace-write" : SANDBOX[p.sandboxKey];
+		const structured = spec.structured === false ? false : STRUCTURED && agent === "codex";
+		const maxTools = spec.maxTools ?? (agent === "qoder" ? QODER_MAX_TOOLS : 0);
+		let outputSchema: string | undefined;
+		if (structured) {
+			outputSchema = join(p.runDir, "result.schema.json");
+			try {
+				writeFileSync(outputSchema, JSON.stringify(RESULT_SCHEMA, null, 2));
+			} catch {
+				outputSchema = undefined;
+			}
+		}
+		return { model: chosen.model, effort: chosen.effort, configDir, sandboxMode, maxTools, outputSchema };
+	};
+	const prepareSpawnPhase = (spec: TaskSpec, p: PrepOk): PreparedSpawnPhase => {
+		const prof = pickProfile(spec.profile ?? spec.agent);
+		if (prof.error) return { error: prof.error };
+		const agent: AgentName = prof.profile.agent === "qoder" ? "qoder" : "codex";
+		const ws = prepareWorkspace(spec, p);
+		if ("error" in ws) return ws;
+		const prompts = preparePrompts(spec, p, ws.runCwd, ws.wt, agent);
+		const runSpec = resolveRunSpec(spec, p, prof, ws.wt, agent);
+		return { ...ws, prof, agent, ...prompts, ...runSpec };
+	};
+	const retryAndValidatePhase = async (
+		result: RunResult,
+		p: PrepOk,
+		phase: Exclude<ReturnType<typeof prepareSpawnPhase>, { error: string }>,
+		signal: AbortSignal | undefined,
+		budget: ReturnType<typeof createAttemptBudget> | undefined,
+		getPrompt: () => string,
+		setPrompt: (value: string) => void,
+		runOnce: (resumeThread: string | undefined, forkFrom?: string, kind?: AttemptKind) => Promise<RunResult>,
+		getAttemptCount: () => number,
+	): Promise<RunResult> => {
+		let current = await recoverTransportAndReport(result, {
+			signal,
+			policy: POLICY,
+			agent: phase.agent,
+			hasBudget: Boolean(budget),
+			runDir: p.runDir,
+			attemptCount: () => (scheduler ? getAttemptCount() : 1),
+			setPrompt,
+			resumeThread: p.resumeThread,
+			retry: (threadId) => runOnce(threadId, undefined, "transport"),
+			repair: () => runOnce(undefined, undefined, "repair"),
+			updateMeta: (patch) => updateMeta(p.runDir, patch as Parameters<typeof updateMeta>[1]),
+		});
+		if (validationEnabled) {
+			current.attempts = budget!.snapshot().total;
+			if (current.status === "completed" && !accepted(current)) {
+				current.status = "failed";
+				current.error =
+					current.validation?.errors.map((error: { code: string; message: string }) => `${error.code}: ${error.message}`).join("; ") ||
+					current.bridgeError ||
+					"validation rejected";
+			}
+			updateMeta(p.runDir, {
+				validation: current.validation,
+				validationRef: current.validationRef,
+				reportRef: current.reportRef,
+				attempts: current.attempts,
+				status: current.status,
+			});
+		}
+		return current;
+	};
+	const spawnOne = async (
+		spec: TaskSpec,
+		baseCwd: string,
+		signal?: AbortSignal,
+		onProgress?: (t: string) => void,
+		onStarted?: () => void,
+		batchId?: string,
+	) => {
+		if (bridgeEvents && !bridgeEvents.healthy()) return skipResult(spec.name ?? "run", "bridge persistence failed; admission stopped");
+		const prep = prepareSpec(spec, baseCwd);
+		if ("error" in prep) return skipResult(spec.name ?? "run", prep.error);
+		const p = prep;
+		const phase = prepareSpawnPhase(spec, p);
+		if (!("agent" in phase)) return skipResult(p.name, phase.error);
+		const { wt, runCwd, validationContext, budget, prof, agent, configDir, sandboxMode, maxTools, outputSchema } = phase;
+		let prompt = phase.prompt;
+		const model = phase.model;
+		const effort = phase.effort;
+		let didStart = false;
+		let attemptCount = 0;
+		const quotaGroup = prof.profile.quotaGroup?.trim() || "default";
+		const runOnce = async (resumeThread: string | undefined, forkFrom?: string, kind: AttemptKind = "initial") => {
+			const repairing = kind === "repair";
+			const built = buildArgv(agent, {
+				cwd: runCwd,
+				sandboxKey: repairing ? "read" : p.planOnly ? "read" : wt ? "workspace" : p.sandboxKey,
+				sandboxMode: repairing ? SANDBOX.read : sandboxMode,
+				resumeThread: repairing ? undefined : resumeThread,
+				forkFrom: repairing ? undefined : forkFrom,
+				planOnly: repairing ? false : p.planOnly,
+				model,
+				effort,
+				runDir: p.runDir,
+				prompt,
+				worktree: repairing ? false : !!wt,
+				configDir: agent === "qoder" ? configDir : undefined,
+				outputSchema,
+			});
+			const execute = async (lease?: Lease) => {
+				if (budget && !budget.take(kind)) return skipResult(p.name, "attempt-cap");
+				const repairBaseline = repairing ? captureWorkspace(runCwd) : undefined;
+				if (validationContext || (questions && spec.answer)) resetFinalMessage(p.runDir);
+				attemptCount++;
+				if (!didStart) {
+					didStart = true;
+					onStarted?.();
+				}
+				const result = await runCodex({
+					...(lease ? { lease } : {}),
+					...(questions
+						? {
+								questionWorktree: wt,
+								questionTask: {
+									...spec,
+									cwd: runCwd,
+									agent,
+									profile: prof.name,
+									binPath: spec.binPath ?? prof.profile.bin,
+								},
+							}
+						: {}),
+					validation: validationContext,
+					reportOnly: repairing,
+					trackAdmission: !!scheduler,
+					batchId,
+					argv: built.argv,
+					prompt,
+					promptViaStdin: built.promptViaStdin,
+					agent,
+					verify: spec.verify,
+					binPath: spec.binPath ?? prof.profile.bin,
+					configDir: agent === "qoder" ? configDir : undefined,
+					envExtra: prof.profile.env,
+					profileName: prof.name,
+					modelSpec: { model, effort },
+					jobId: spec.jobId,
+					maxTools,
+					outputSchema,
+					cwd: runCwd,
+					runDir: p.runDir,
+					timeoutMs:
+						(agent === "qoder"
+							? Math.min(spec.timeoutSec ?? QODER_MAX_SEC, QODER_MAX_SEC)
+							: (spec.timeoutSec ?? DEFAULT_TIMEOUT_SEC)) * 1000,
+					label: spec.profile ? `${p.name}@${prof.name}` : p.name,
+					sandboxLabel: repairing ? SANDBOX.read : sandboxMode,
+					planOnly: p.planOnly,
+					signal,
+					onProgress,
+				});
+				if (validationContext) {
+					result.attemptId ??= randomUUID();
+					if (repairBaseline && result.validation) {
+						const after = captureWorkspace(runCwd);
+						if (
+							after.error ||
+							repairBaseline.error ||
+							after.head !== repairBaseline.head ||
+							changedSince(repairBaseline, after).length
+						) {
+							result.validation.ok = false;
+							result.validation.repairable = false;
+							result.validation.errors.push({
+								code: "repair-changed-workspace",
+								message: "Format repair changed the workspace",
+							});
+						}
+					}
+					await verifyResult(result, validationContext, signal);
+					if (!writeValidation(result, attemptCount, kind)) scheduler?.stop();
+				}
+				scheduler?.observe(quotaGroup, result, result.feedback);
+				return result;
+			};
+			try {
+				return scheduler
+					? await scheduler.run({ cwd: p.cwd, quotaGroup, threadKey: forkFrom ? undefined : resumeThread, signal }, execute)
+					: await execute();
+			} catch (error) {
+				if (!(error instanceof AdmissionError)) throw error;
+				return {
+					...skipResult(p.name, error.code),
+					admissionCode: error.code,
+					retryable: error.code === "queue-full" || error.code === "queue-timeout",
+				};
+			}
+		};
+		const firstResult = await runOnce(p.resumeThread, p.forkFrom);
+		const res = await retryAndValidatePhase(firstResult, p, phase, signal, budget, () => prompt, (value) => (prompt = value), runOnce, () => attemptCount);
+		return finalizeSpawnPhase(spec, p, res, wt, { bridgeEvents, costs, questions, memory });
+	};
+	const runBatch = async (opts: {
+		task?: TaskSpec;
+		tasks?: TaskSpec[];
+		chain?: TaskSpec[];
+		baseCwd: string;
+		/** 并行写目录重叠时自动改成串行（单写者，不拒绝、不白花一次 Pi 请求） */
+		serialize?: boolean;
+		/** 顶层会话名：chain/tasks 的各步另有自己的登记名，这里额外登记别名 */
+		name?: string;
+		/** detach 的后台任务 id（写进每个 run 的 meta，供 /codex-log job 聚合） */
+		jobId?: string;
+		signal?: AbortSignal;
+		onProgress?: (t: string) => void;
+		onStarted?: () => void;
+	}): Promise<RunResult[]> => {
+		const { task, tasks, chain, baseCwd, name, jobId, signal, onProgress, serialize, onStarted } = opts;
+		const batchId = bridgeEvents ? randomUUID() : undefined;
+		const tagged = (sp: TaskSpec): TaskSpec => (jobId ? { ...sp, jobId } : sp);
+		const plan = planDag(tasks ?? [], dagEnabled, !!scheduler && validationEnabled);
+		if (plan.error) return plan.tasks.map((sp) => skipResult(sp.name ?? sp.id, plan.error!));
+		if ([task, ...(chain ?? [])].some((sp) => sp?.needs !== undefined || sp?.id !== undefined))
+			return [skipResult("run", "id/needs are only supported in tasks")];
+		if (plan.hasEdges) {
+			const results = await runDag(plan, {
+				baseCwd,
+				batchId,
+				signal,
+				launch: (sp, id) => spawnOne(tagged(sp), baseCwd, signal, onProgress, onStarted, id),
+			});
+			questions?.settleDag(results);
+			return results;
+		}
+		if (task) return [await spawnOne(tagged(task), baseCwd, signal, onProgress, onStarted, batchId)];
+		if (chain?.length) {
+			const out: RunResult[] = [];
+			let prev = "";
+			for (const [i, step] of chain.entries()) {
+				const dispatchIntent = resolveDispatchIntent(step.sandbox ?? chain[0].sandbox, Boolean(step.planOnly));
+				if (!dispatchIntent.ok) { out.push(skipResult(step.name ?? `chain-${i + 1}`, dispatchIntent.error)); break; }
+				const spec: TaskSpec = {
+					...step,
+					name: step.name ?? `chain-${i + 1}`,
+					task: step.task.replace(/\{previous\}/g, prev),
+					// 第二步起沿用同一个 codex 会话：上下文累积、缓存全中
+					resume: i === 0 ? step.resume : out[i - 1]?.threadId,
+					cwd: step.cwd ?? chain[0].cwd,
+					sandbox: dispatchIntent.intent.sandbox,
+					planOnly: dispatchIntent.intent.planOnly,
+				};
+				const r = await spawnOne(tagged(spec), baseCwd, signal, onProgress, onStarted, batchId);
+				out.push(r);
+				prev = r.lastMessage || prev;
+				if (r.status !== "completed") break;
+			}
+			// chain 各步只登记了 step 名（`name` ?? chain-N），用户传的顶层 name
+			// 从来没有进索引，于是 `resume: <顶层 name>` 报“未找到会话”。
+			// 顶层 name 是同一个 codex 会话的别名：直接指向最后一步的 threadId。
+			const last = out[out.length - 1];
+			if (name && last?.threadId) {
+				const registry = loadThreads();
+				const runs = registry[name]?.threadId === last.threadId ? registry[name].runs : 0;
+				registry[name] = {
+					threadId: last.threadId,
+					cwd: resolve(baseCwd, chain[0].cwd ?? "."),
+					sandbox: chain[0].sandbox ?? "workspace",
+					lastActiveAt: Date.now(),
+					runs: runs + 1,
+				};
+				saveThreads(registry);
+			}
+			return out;
+		}
+		const list = tasks ?? [];
+		const writers = list.filter((t) => (t.sandbox ?? "workspace") !== "read").length;
+		// ≥2 个写任务：能开 worktree 就并行隔离（各自一棵树 + 各自补丁），不能就退回串行
+		// 目录重叠（serialize）时退成"单写者串行"：不拒绝，因为拒绝等于让 Pi 再花一次请求重试
+		const useWorktree = !serialize && writers > 1 && isGitRepo(baseCwd);
+		const limit = serialize ? 1 : writers > 1 ? (useWorktree ? MAX_PARALLEL : 1) : MAX_PARALLEL;
+		return pool(list, scheduler && limit > 1 ? Math.max(1, list.length) : limit, (spec, i) =>
+			spawnOne(
+				tagged({
+					...spec,
+					name: spec.name ?? `task-${i + 1}`,
+					worktree: serialize ? false : (spec.worktree ?? (useWorktree && (spec.sandbox ?? "workspace") !== "read")),
+				}),
+				baseCwd,
+				signal,
+				onProgress,
+				onStarted,
+				batchId,
+			),
+		);
+	};
+	return { prepareSpec, spawnOne, runBatch };
+}

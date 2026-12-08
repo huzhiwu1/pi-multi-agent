@@ -1,0 +1,79 @@
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { pickProfile, readCliDefaultModel, resolveModelSpec } from "../core/agents-config.js";
+import { processAlive } from "../run/leases.js";
+import { patchBar } from "../../status-bar.js";
+import { CODEX_EFFORT, CODEX_MODEL, QODER_EFFORT, QODER_MODEL } from "../core/config.js";
+import type { AgentName, AgentsConfig, ExtensionState } from "../core/types.js";
+
+/**
+ * 页脚：把「现在是谁在跑、用哪个模型、思考强度几档」显示出来。
+ *
+ * 两件事都归这里：
+ *  1) `delegate` 工具（前台同步或后台 detach）开跑时置位，跑完清除；
+ *  2) 后台任务还在跑时按 `state.jobs` 计数常显，避免「明明在跑、底部一片空」。
+ *
+ * 用独立 setStatus key（agent-run），不与 `pi-model`（Pi 自身）、`ark-turn`、`codex` 互相覆盖。
+ */
+
+export const AGENT_RUN_STATUS_KEY = "agent-run";
+
+function envFor(agent: AgentName) {
+	return agent === "codex"
+		? { model: CODEX_MODEL, effort: CODEX_EFFORT }
+		: { model: QODER_MODEL || undefined, effort: QODER_EFFORT || undefined };
+}
+
+/** 一行式档位描述。没显式设过的层就用「CLI 默认档位」，不编假模型名。 */
+export function describeRunTarget(
+	agent: AgentName,
+	profileName?: string,
+	task: { model?: string; effort?: string } = {},
+	cfg?: AgentsConfig,
+): string {
+	const picked = profileName ? pickProfile(profileName, cfg) : pickProfile(agent, cfg);
+	if (picked.error) return `${agent} · ${picked.error}`;
+	const resolved = resolveModelSpec(agent, task, picked.profile, envFor(agent), cfg);
+	// 桥上没配档位时，显示 CLI 自己配置里**实际生效**的模型（绝不写「未知」糊过去）
+	const cli = resolved.model ? { model: resolved.model, effort: resolved.effort, source: resolved.source } : readCliDefaultModel(agent, picked.profile.configDir);
+	const named = picked.name && picked.name !== agent ? picked.name : "";
+	return [agent, named, cli.model ?? "档位未配置", cli.effort ? `effort ${cli.effort}` : ""]
+		.filter(Boolean)
+		.join(" · ");
+}
+
+export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
+	const activeTools = new Map<string, string>();
+
+	const render = (ctx: any) => {
+		// 只数「状态是 running 且进程还活着」的：状态是文件里写死的，Pi 被 kill -9 后会永远停在 running
+		const runningJobs = [...state.jobs.values()].filter(
+			(job) => job.status === "running" && processAlive(job.ownerPid) !== false,
+		);
+		const labels = [...activeTools.values()];
+		// 后台任务数量交给统一状态栏（status-bar），这里只保留「谁在跑」的简短标签，
+		// 避免 footer 出现两处意思相同的话。
+		if (runningJobs.length) {
+			const local = runningJobs.filter((job) => !job.cwd || job.cwd === ctx?.cwd).length;
+			patchBar(ctx, { jobs: local, jobsOther: runningJobs.length - local });
+		} else {
+			patchBar(ctx, { jobs: 0, jobsOther: 0 });
+		}
+		if (typeof ctx?.ui?.setStatus === "function") ctx.ui.setStatus(AGENT_RUN_STATUS_KEY, labels.join(" · ") || undefined);
+	};
+
+	pi.on("tool_execution_start", async (event, ctx) => {
+		const entry: any = event;
+		if (entry?.toolName !== "delegate") return;
+		const input: any = entry.input ?? {};
+		const agent: AgentName = input.agent === "qoder" ? "qoder" : "codex";
+		activeTools.set(String(entry.toolCallId ?? agent), describeRunTarget(agent, input.profile, { model: input.model, effort: input.effort }));
+		render(ctx);
+	});
+
+	pi.on("tool_execution_end", async (event, ctx) => {
+		const entry: any = event;
+		if (entry?.toolName !== "delegate") return;
+		activeTools.delete(String(entry.toolCallId ?? ""));
+		render(ctx);
+	});
+}

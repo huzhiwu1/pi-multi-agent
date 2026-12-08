@@ -1,0 +1,92 @@
+import { mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
+import { join } from "node:path";
+import { identityAlive, processStart } from "../run/leases.js";
+import type { Job } from "../core/types.js";
+
+export interface JobSnapshotLoad {
+	jobs: Job[];
+	skipped: number;
+}
+export let jobSnapshotWriteFailures = 0;
+export const JOB_SNAPSHOT_LIST_LIMIT = 20;
+
+export function persistJobSnapshot(root: string, job: Job, runDirs: string[] = job.runDirs ?? []): void {
+	try {
+		mkdirSync(root, { recursive: true });
+		const record = {
+			schemaVersion: 1,
+			id: job.id,
+			label: job.label,
+			status: job.status,
+			startedAt: job.startedAt,
+			...(job.finishedAt === undefined ? {} : { finishedAt: job.finishedAt }),
+			ownerPid: process.pid,
+			ownerStart: processStart(process.pid) ?? "",
+			hostname: hostname(),
+			runDirs,
+			...(job.cwd ? { cwd: job.cwd } : {}),
+		};
+		const path = join(root, `${job.id}.json`),
+			tmp = `${path}.tmp`;
+		writeFileSync(tmp, JSON.stringify(record));
+		renameSync(tmp, path);
+		const keepDays = Number(process.env.PI_CODEX_JOB_KEEP_DAYS ?? 14);
+		if (keepDays > 0 && Number.isFinite(keepDays)) {
+			const cutoff = Date.now() - keepDays * 86400_000;
+			try {
+				for (const name of readdirSync(root).filter((entry) => entry.endsWith(".json"))) {
+					try {
+						if (statSync(join(root, name)).mtimeMs < cutoff) unlinkSync(join(root, name));
+					} catch {
+						jobSnapshotWriteFailures++;
+					}
+				}
+			} catch {
+				jobSnapshotWriteFailures++;
+			}
+		}
+	} catch {
+		jobSnapshotWriteFailures++; /* Disk persistence must never interrupt the in-memory job path. */
+	}
+}
+
+export function loadJobSnapshots(root: string): JobSnapshotLoad {
+	const jobs: Job[] = [];
+	let skipped = 0;
+	let names: string[];
+	try {
+		names = readdirSync(root).filter((name) => name.endsWith(".json"));
+	} catch {
+		return { jobs, skipped };
+	}
+	for (const name of names) {
+		try {
+			const r = JSON.parse(readFileSync(join(root, name), "utf8"));
+			if (r?.schemaVersion !== 1 || typeof r.id !== "string" || typeof r.label !== "string" || typeof r.startedAt !== "number")
+				throw new Error("invalid snapshot");
+			const validStatuses: Job["status"][] = ["orphaned", "running", "done", "failed", "awaiting"];
+			if (!validStatuses.includes(r.status)) throw new Error("invalid snapshot status");
+			let status = r.status as Job["status"];
+			if (
+				status === "running" &&
+				r.hostname === hostname() &&
+				identityAlive({ pid: r.ownerPid, processStart: r.ownerStart }) === false
+			)
+				status = "orphaned";
+			jobs.push({
+				id: r.id,
+				label: r.label,
+				status,
+				startedAt: r.startedAt,
+				...(typeof r.finishedAt === "number" ? { finishedAt: r.finishedAt } : {}),
+				results: [],
+				runDirs: Array.isArray(r.runDirs) ? r.runDirs.filter((d: unknown) => typeof d === "string") : [],
+			});
+		} catch {
+			skipped++;
+		}
+	}
+	return { jobs, skipped };
+}
+

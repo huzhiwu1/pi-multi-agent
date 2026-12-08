@@ -1,0 +1,332 @@
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { spawn, spawnSync } from "node:child_process";
+import { checkWriteScope } from "./sandbox-guard.js";
+import type { AgentReport, RunResult, TaskSpec } from "../core/types.js";
+
+export interface WorkspaceSnapshot {
+	root: string;
+	head: string;
+	files: Record<string, string>;
+	error?: string;
+}
+export interface ValidationContext {
+	spec: TaskSpec;
+	cwd: string;
+	baseline: WorkspaceSnapshot;
+}
+export interface ValidationResult {
+	schemaVersion: 1;
+	ok: boolean;
+	repairable: boolean;
+	errors: { code: string; message: string }[];
+	actualFiles: string[];
+	verify?: { required: boolean; ok: boolean; command?: string; exitCode?: number | null; logRef?: string };
+}
+const git = (cwd: string, args: string[]) => {
+	const result = spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer: 16 * 1024 * 1024, timeout: 10_000 });
+	if (result.status !== 0) throw new Error(`git ${args[0]} failed: ${result.error?.message ?? result.stderr}`);
+	return result.stdout;
+};
+export function captureWorkspace(cwd: string): WorkspaceSnapshot {
+	try {
+		const root = realpathSync(git(cwd, ["rev-parse", "--show-toplevel"]).trim());
+		const head = git(root, ["rev-parse", "HEAD"]).trim();
+		const index = new Map(
+			git(root, ["ls-files", "--stage", "-z"])
+				.split("\0")
+				.filter(Boolean)
+				.map((line) => {
+					const split = line.indexOf("\t");
+					return [line.slice(split + 1), line.slice(0, split)];
+				}),
+		);
+		const records = git(root, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]).split("\0");
+		const files: Record<string, string> = Object.create(null);
+		const add = (path: string, status: string) => {
+			const abs = resolve(root, path);
+			let content = "deleted";
+			try {
+				const stat = lstatSync(abs);
+				content = `${stat.mode}:${createHash("sha256")
+					.update(stat.isSymbolicLink() ? readlinkSync(abs) : readFileSync(abs))
+					.digest("hex")}`;
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+			}
+			files[relative(realpathSync(cwd), abs).split(sep).join("/")] = `${status}:${index.get(path) ?? ""}:${content}`;
+		};
+		for (let i = 0; i < records.length; i++) {
+			if (!records[i]) continue;
+			const status = records[i].slice(0, 2);
+			add(records[i].slice(3), status);
+			if (/[RC]/.test(status)) add(records[++i], status);
+		}
+		return { root, head, files };
+	} catch (error) {
+		return { root: cwd, head: "", files: {}, error: String(error) };
+	}
+}
+export function changedSince(before: WorkspaceSnapshot, after: WorkspaceSnapshot): string[] {
+	return [...new Set([...Object.keys(before.files), ...Object.keys(after.files)])]
+		.filter((path) => before.files[path] !== after.files[path])
+		.sort();
+}
+function normalized(path: string, cwd: string): string | undefined {
+	if (!path || isAbsolute(path) || path.includes("\\") || path.includes("\0")) return undefined;
+	const rel = relative(cwd, resolve(cwd, path)).split(sep).join("/");
+	if (!rel || rel === ".." || rel.startsWith("../")) return undefined;
+	try {
+		let parent = resolve(cwd, path);
+		while (!existsSync(parent) && parent !== dirname(parent)) parent = dirname(parent);
+		const physical = relative(realpathSync(cwd), realpathSync(parent));
+		if (physical === ".." || physical.startsWith(`..${sep}`) || isAbsolute(physical)) return undefined;
+	} catch {
+		return undefined;
+	}
+	return rel;
+}
+function validateReportFields(parsed: Record<string, any>, error: (code: string, message: string) => void) {
+	const fields = ["status", "summary", "report", "changedFiles", "tests", "blocker", "nextStep"];
+	for (const key of fields) {
+		if (!(key in parsed)) error("missing-field", key);
+		else if (
+			key === "changedFiles"
+				? !Array.isArray(parsed[key]) || !parsed[key].every((p: unknown) => typeof p === "string")
+				: typeof parsed[key] !== "string"
+		)
+			error("invalid-field", key);
+	}
+	for (const key of Object.keys(parsed)) if (!fields.includes(key)) error("unexpected-field", key);
+	if (!["completed", "partial", "blocked"].includes(parsed.status)) error("invalid-field", "status");
+}
+function validateChangedFiles(
+	report: AgentReport | undefined,
+	context: ValidationContext,
+	validation: ValidationResult,
+	error: (code: string, message: string) => void,
+) {
+	const allowed = [...(context.spec.files ?? []), ...(context.spec.creates ?? [])]
+		.map((p) => p.replace(/:\d+(?:-\d+)?$/, ""))
+		.map((p) => {
+			const abs = resolve(context.cwd, p);
+			return relative(context.cwd, abs).split(sep).join("/");
+		});
+	const permitted = (path: string) =>
+		allowed.some(
+			(p) =>
+				path === p ||
+				(existsSync(resolve(context.cwd, p)) && lstatSync(resolve(context.cwd, p)).isDirectory() && path.startsWith(`${p}/`)),
+		) ||
+		(path.endsWith(".test.ts") && allowed.some((p) => dirname(p) === dirname(path)));
+	const declared =
+		Array.isArray(report?.changedFiles) && report.changedFiles.every((p) => typeof p === "string") ? report.changedFiles : [];
+	const safe = declared.map((p) => normalized(p, context.cwd));
+	for (const [i, path] of safe.entries()) if (!path || !permitted(path)) error("outside-whitelist", declared[i]);
+	// 归因：diff 里出现、但**报告没自报**的路径，不能一律算成这次 run 干的。
+	// 实测踩过：只读调研任务跑着的时候，我在主工作区新建了 docs/specs/*.md，
+	// 快照 diff 把它算到调研任务头上 → outside-whitelist + read-only-changed → 任务被判 failed。
+	// 而只读沙箱下它根本写不了盘，真相是「并发外部改动」。
+	// 规则：**自报的越界 = 真违规（硬失败）**；没自报的 = concurrent-change（警告，留痕不判死）。
+	// 代价：真越界但故意不自报的 run 会被降级为警告——所以只读 run 仍靠沙箱执行层兜底（spec R5）。
+	// 边界优先于白名单：仓库内一律放行（agent 要有自由度去重构、顺手改调用点），
+	// 只有「逃出仓库根」和「受保护路径」才硬拦。
+	// 业界同类：codex 的 workspace-write、Claude Code 的仓库内自由 + 危险操作请求批准。
+	const scope = checkWriteScope(context.cwd, validation.actualFiles, allowed, { roots: context.spec.roots });
+	for (const path of scope.escaped) error("escape-repo", `${path} 在仓库根之外`);
+	for (const path of scope.protected) error("protected-path", `${path} 是受保护路径（.git / node_modules / 凭据）`);
+	for (const path of scope.drift) {
+		validation.errors.push({ code: "scope-drift", message: `${path} 不在 brief 白名单内（仓库内放行，仅审计）` });
+	}
+
+	const readOnlyRun = (context.spec.sandbox ?? "workspace") === "read";
+	const declaredSet = new Set(safe.filter((p): p is string => Boolean(p)));
+	const foreign: string[] = [];
+	for (const path of validation.actualFiles) {
+		if (declaredSet.has(path)) continue;
+		foreign.push(path);
+	}
+	for (const path of foreign) {
+		const outside = !normalized(path, context.cwd) || !permitted(path);
+		// 只有**只读 run** 才享受"并发外部改动"豁免：它的沙箱物理上写不了盘，
+		// 出现 diff 只能是别人改的。写 run 仍按原行为判失败（否则"改了不报"就能蒙混）。
+		if (readOnlyRun) {
+			validation.errors.push({
+				code: outside ? "concurrent-change-outside-whitelist" : "concurrent-change",
+				message: `${path} 改动未被本 run 自报，按并发外部改动处理（未判失败）`,
+			});
+			continue;
+		}
+		if (outside) error("outside-whitelist", path);
+	}
+	for (const path of validation.actualFiles.filter((p) => declaredSet.has(p))) {
+		if (!normalized(path, context.cwd) || !permitted(path)) error("outside-whitelist", path);
+	}
+	if ((context.spec.sandbox ?? "workspace") === "read" && declaredSet.size)
+		error("read-only-changed", [...declaredSet].join(", "));
+	// 写 run 必须报全（own = 全部实际改动）；只读 run 只和自己的自报比（外来改动已豁免）
+	const own = readOnlyRun ? validation.actualFiles.filter((p) => declaredSet.has(p)) : validation.actualFiles;
+	if (new Set(safe).size !== safe.length || JSON.stringify([...safe].sort()) !== JSON.stringify(own))
+		error("changed-files-mismatch", "changedFiles must match changes since the task baseline");
+}
+export function validateReport(
+	text: string,
+	context: ValidationContext,
+	after = captureWorkspace(context.cwd),
+): { report?: AgentReport; validation: ValidationResult } {
+	const validation: ValidationResult = {
+		schemaVersion: 1,
+		ok: false,
+		repairable: false,
+		errors: [],
+		actualFiles: changedSince(context.baseline, after),
+	};
+	const error = (code: string, message: string) => validation.errors.push({ code, message });
+	let report: AgentReport | undefined;
+	try {
+		const parsed = JSON.parse(text);
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("expected an object");
+		report = parsed;
+		validateReportFields(parsed, error);
+	} catch {
+		error("invalid-json", "Final answer must be exactly one JSON object");
+	}
+	// 只读任务不校验 base-drift：它不可能污染基线，仅仅因为别的进程在此期间提交就判failed 是假警报
+	// （实测踩过：一个只读列目录的任务因为并行提交被标 failed）。
+	const readOnly = (context.spec.sandbox ?? "workspace") === "read";
+	if (context.baseline.error || after.error) error("diff-unavailable", context.baseline.error ?? after.error!);
+	else if (!readOnly && (context.baseline.head !== after.head || context.baseline.root !== after.root))
+		error("base-drift", "Git HEAD/root changed during execution");
+	validateChangedFiles(report, context, validation, error);
+	if (report?.status === "partial" || report?.status === "blocked") error("report-not-completed", report.status);
+	// concurrent-change* 是「留痕不判死」的观察项（见 validateChangedFiles 的归因说明），
+	// 不能把它们算成失败，否则豁免等于没做。
+	validation.ok = validation.errors.every((e) => e.code.startsWith("concurrent-change") || e.code === "scope-drift");
+	validation.repairable =
+		!validation.ok &&
+		validation.errors.every((e) =>
+			["invalid-json", "missing-field", "invalid-field", "unexpected-field", "changed-files-mismatch"].includes(e.code),
+		);
+	return { report, validation };
+}
+/** Legacy mode preserves its old fallback; strict mode validates only after reading -o. */
+export function readFinalMessage(result: RunResult, path: string, context?: ValidationContext): void {
+	let missing = false;
+	try {
+		const text = readFileSync(path, "utf8").trim();
+		if (text || context) result.lastMessage = text;
+	} catch {
+		missing = result.agent === "codex";
+	}
+	if (context) {
+		const checked = validateReport(result.lastMessage, context);
+		result.structured = checked.report;
+		result.validation = checked.validation;
+		if (missing) {
+			result.validation.ok = false;
+			result.validation.repairable = false;
+			result.validation.errors.push({ code: "missing-final", message: "Authoritative last.md is missing" });
+		}
+	}
+}
+export function resetFinalMessage(runDir: string): void {
+	rmSync(join(runDir, "last.md"), { force: true });
+}
+export function writeValidation(result: RunResult, attempt: number, kind: string): boolean {
+	try {
+		const path = join(result.runDir, "validation.json");
+		let history: unknown[] = [];
+		if (existsSync(path)) history = JSON.parse(readFileSync(path, "utf8")).history;
+		const reportRef = join(result.runDir, `report-attempt-${attempt}.md`);
+		result.reportRef = reportRef;
+		result.validationRef = path;
+		writeFileSync(reportRef, result.lastMessage);
+		const receipt = {
+			attemptId: result.attemptId ?? randomUUID(),
+			attempt,
+			kind,
+			status: result.status,
+			reportRef,
+			validation: result.validation,
+		};
+		const data = { schemaVersion: 1, runId: result.id, history: [...history, receipt], final: receipt };
+		writeFileSync(`${path}.tmp`, JSON.stringify(data, null, 2));
+		renameSync(`${path}.tmp`, path);
+		return true;
+	} catch {
+		result.bridgeError = "validation persistence failed";
+		return false;
+	}
+}
+export async function verifyResult(result: RunResult, context: ValidationContext, signal?: AbortSignal): Promise<void> {
+	if (!result.validation?.ok || result.status !== "completed") return;
+	const beforeVerify = captureWorkspace(context.cwd);
+	const command = context.spec.verify?.trim();
+	result.validation.verify = { required: !!command, ok: !command };
+	if (!command) return;
+	const logRef = join(result.runDir, "validation-verify.log");
+	const outcome = await new Promise<{ exitCode: number | null; output: string }>((done) => {
+		let output = "",
+			settled = false;
+		const proc = spawn("bash", ["-lc", command], { cwd: context.cwd, stdio: ["ignore", "pipe", "pipe"], detached: true });
+		const kill = () => {
+			try {
+				process.kill(-proc.pid!, "SIGKILL");
+			} catch {}
+		};
+		const timer = setTimeout(kill, Math.min(context.spec.timeoutSec ?? 60, 300) * 1000);
+		const finish = (exitCode: number | null) => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			signal?.removeEventListener("abort", kill);
+			done({ exitCode, output });
+		};
+		proc.stdout.on("data", (d) => {
+			output = (output + d.toString()).slice(-512_000);
+		});
+		proc.stderr.on("data", (d) => {
+			output = (output + d.toString()).slice(-512_000);
+		});
+		proc.on("error", (e) => {
+			output += String(e);
+			finish(null);
+		});
+		proc.on("close", finish);
+		if (signal?.aborted) kill();
+		else signal?.addEventListener("abort", kill, { once: true });
+	});
+	let ok = outcome.exitCode === 0 && !signal?.aborted;
+	try {
+		writeFileSync(logRef, `$ ${command}\n${outcome.output}\nexit=${outcome.exitCode}\n`);
+	} catch {
+		ok = false;
+	}
+	result.validation.verify = { required: true, ok, command, exitCode: outcome.exitCode, logRef };
+	if (!ok) {
+		result.validation.ok = false;
+		result.validation.repairable = false;
+		result.validation.errors.push({ code: "verify-failed", message: `verify exit ${outcome.exitCode}` });
+	}
+	const after = captureWorkspace(context.cwd);
+	if (
+		after.error ||
+		after.head !== beforeVerify.head ||
+		changedSince(beforeVerify, after).length > 0 ||
+		((context.spec.sandbox ?? "workspace") === "read" && changedSince(context.baseline, after).length)
+	) {
+		result.validation.ok = false;
+		result.validation.repairable = false;
+		result.validation.errors.push({ code: "verify-changed-workspace", message: "Workspace changed during verification" });
+	}
+}
+export function accepted(result: RunResult): boolean {
+	return (
+		result.status === "completed" &&
+		result.structured?.status === "completed" &&
+		result.validation?.ok === true &&
+		result.validation.verify?.ok === true &&
+		!result.bridgeError
+	);
+}

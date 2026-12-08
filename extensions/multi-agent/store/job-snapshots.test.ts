@@ -1,0 +1,147 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync, existsSync } from "node:fs";
+import { hostname, tmpdir } from "node:os";
+import { join } from "node:path";
+import { loadJobSnapshots, persistJobSnapshot } from "./job-snapshots.js";
+import { findRunsByJobId, matchSnapshot, orderAndLimitJobSnapshots } from "./job-query.js";
+import type { Job } from "../core/types.js";
+
+function fixture() {
+	const root = mkdtempSync(join(tmpdir(), "job-snapshots-"));
+	return { root, done: () => rmSync(root, { recursive: true, force: true }) };
+}
+const job = (overrides: Partial<Job> = {}): Job => ({
+	id: "job-a",
+	label: "sample",
+	status: "running",
+	startedAt: 100,
+	results: [],
+	...overrides,
+});
+
+test("job snapshot persists and loads minimal data", () => {
+	const f = fixture();
+	try {
+		persistJobSnapshot(f.root, job(), ["run-abc"]);
+		const loaded = loadJobSnapshots(f.root);
+		assert.equal(loaded.jobs[0].id, "job-a");
+		assert.deepEqual(loaded.jobs[0].runDirs, ["run-abc"]);
+	} finally {
+		f.done();
+	}
+});
+test("invalid snapshot is skipped and counted", () => {
+	const f = fixture();
+	try {
+		writeFileSync(join(f.root, "bad.json"), "{");
+		const loaded = loadJobSnapshots(f.root);
+		assert.equal(loaded.jobs.length, 0);
+		assert.equal(loaded.skipped, 1);
+	} finally {
+		f.done();
+	}
+});
+test("snapshot matching prefers exact job id", () => {
+	const found = matchSnapshot([job({ runDirs: ["run-abc"] })], "job-a");
+	assert.equal(found?.matchedBy, "id");
+});
+test("snapshot matches run directory names and prefixes", () => {
+	const snapshots = [job({ runDirs: ["run-abcdef"] })];
+	assert.equal(matchSnapshot(snapshots, "run-abcdef")?.matchedBy, "run");
+	assert.equal(matchSnapshot(snapshots, "run-abc")?.matchedBy, "run");
+});
+test("ambiguous prefixes are reported and short prefixes do not match", () => {
+	const snapshots = [job({ id: "job-a", runDirs: ["run-abcdef"] }), job({ id: "job-b", runDirs: ["run-abcxyz"] })];
+	assert.equal(matchSnapshot(snapshots, "run-abc")?.matchedBy, "ambiguous");
+	assert.equal(matchSnapshot(snapshots, "5"), undefined);
+});
+test("run metadata locates a running job before snapshot runDirs are written", () => {
+	const f = fixture();
+	try {
+		mkdirSync(join(f.root, "run-live"));
+		writeFileSync(join(f.root, "run-live", "meta.json"), JSON.stringify({ jobId: "job-a", status: "running" }));
+		assert.deepEqual(findRunsByJobId(f.root, "job-a").dirs, ["run-live"]);
+	} finally {
+		f.done();
+	}
+});
+test("snapshot persistence removes only files older than the configured retention", () => {
+	const f = fixture();
+	const original = process.env.PI_CODEX_JOB_KEEP_DAYS;
+	process.env.PI_CODEX_JOB_KEEP_DAYS = "14";
+	try {
+		const stale = join(f.root, "stale.json");
+		writeFileSync(stale, "{}");
+		const old = new Date(Date.now() - 20 * 86400_000);
+		utimesSync(stale, old, old);
+		persistJobSnapshot(f.root, job());
+		assert.equal(existsSync(stale), false);
+		assert.equal(existsSync(join(f.root, "job-a.json")), true);
+	} finally {
+		if (original === undefined) delete process.env.PI_CODEX_JOB_KEEP_DAYS;
+		else process.env.PI_CODEX_JOB_KEEP_DAYS = original;
+		f.done();
+	}
+});
+test("invalid snapshot status is skipped", () => {
+	const f = fixture();
+	try {
+		writeFileSync(
+			join(f.root, "bad-status.json"),
+			JSON.stringify({ schemaVersion: 1, id: "bad", label: "bad", startedAt: 1, status: "surprise" }),
+		);
+		assert.equal(loadJobSnapshots(f.root).skipped, 1);
+	} finally {
+		f.done();
+	}
+});
+test("job snapshot listing sorts newest first and enforces its limit", () => {
+	const limited = orderAndLimitJobSnapshots(
+		[job({ id: "old", startedAt: 1 }), job({ id: "new", startedAt: 3 }), job({ id: "middle", startedAt: 2 })],
+		2,
+	);
+	assert.deepEqual(
+		limited.jobs.map((entry) => entry.id),
+		["new", "middle"],
+	);
+	assert.equal(limited.remaining, 1);
+});
+test("memory and disk jobs merge by id with memory preferred", () => {
+	const f = fixture();
+	try {
+		persistJobSnapshot(f.root, job({ label: "disk" }));
+		const memory = job({ label: "memory" });
+		const merged = new Map(loadJobSnapshots(f.root).jobs.map((j) => [j.id, j]));
+		merged.set(memory.id, memory);
+		assert.equal(merged.size, 1);
+		assert.equal(merged.get("job-a")?.label, "memory");
+	} finally {
+		f.done();
+	}
+});
+test("running snapshot remains queryable", () => {
+	const f = fixture();
+	try {
+		persistJobSnapshot(f.root, job());
+		const loaded = loadJobSnapshots(f.root);
+		assert.equal(matchSnapshot(loaded.jobs, "job-a")?.job?.status, "running");
+	} finally {
+		f.done();
+	}
+});
+test("dead owner is marked orphaned but remains matchable", () => {
+	const f = fixture();
+	try {
+		mkdirSync(f.root, { recursive: true });
+		writeFileSync(
+			join(f.root, "job-a.json"),
+			JSON.stringify({ schemaVersion: 1, ...job(), ownerPid: 99999999, ownerStart: "dead", hostname: hostname(), runDirs: [] }),
+		);
+		const loaded = loadJobSnapshots(f.root);
+		assert.equal(loaded.jobs[0].status, "orphaned");
+		assert.equal(matchSnapshot(loaded.jobs, "job-a")?.job?.id, "job-a");
+	} finally {
+		f.done();
+	}
+});

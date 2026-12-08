@@ -1,0 +1,204 @@
+import type { RunResult } from "../core/types.js";
+import type { Lease, SharedLeases } from "./leases.js";
+
+export class AdmissionError extends Error {
+	constructor(public code: "queue-full" | "queue-timeout" | "aborted" | "scheduler-stopped") {
+		super(code);
+	}
+}
+export interface Feedback {
+	rateLimited?: boolean;
+	transport?: boolean;
+	quotaExhausted?: boolean;
+	retryAfterMs?: number;
+}
+export function retryAfterMs(value: unknown, now = Date.now()): number | undefined {
+	if (typeof value !== "string" && typeof value !== "number") return undefined;
+	const seconds = Number(value);
+	const ms = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(String(value)) - now;
+	return Number.isFinite(ms) ? Math.max(0, ms) : undefined;
+}
+/** Only explicit upstream evidence affects admission; an empty answer alone does not. */
+export function failureFeedback(value: unknown): Feedback {
+	const text = typeof value === "string" ? value : (JSON.stringify(value) ?? "");
+	const findRetry = (item: unknown): unknown => {
+		if (Array.isArray(item)) return item.map(findRetry).find((v) => v !== undefined);
+		if (!item || typeof item !== "object") return undefined;
+		const obj = item as Record<string, any>;
+		return obj.retry_after ?? obj.retryAfter ?? obj.headers?.["retry-after"] ?? findRetry(obj.error) ?? findRetry(obj.item);
+	};
+	const retry = findRetry(value) ?? text.match(/retry[-_]after["'\s:]+([^\r\n"}\]]+)/i)?.[1];
+	return {
+		rateLimited: /\b429\b|rate[_ -]?limit|too many requests/i.test(text),
+		transport:
+			/ECONNRESET|ECONNREFUSED|EPIPE|ETIMEDOUT|fetch failed|connection (?:reset|closed)|stream disconnected|transport error/i.test(
+				text,
+			),
+		quotaExhausted: /insufficient_quota|quota (?:exhausted|exceeded)|usage limit|credits? (?:exhausted|depleted)/i.test(text),
+		retryAfterMs: retryAfterMs(retry),
+	};
+}
+interface Request {
+	cwd?: string;
+	quotaGroup: string;
+	threadKey?: string;
+	signal?: AbortSignal;
+	queueTimeoutMs?: number;
+}
+interface Entry {
+	lease?: Lease;
+	request: Request;
+	start(): void;
+	reject(error: AdmissionError): void;
+	cleanup(): void;
+}
+interface Group {
+	until: number;
+	failures: number;
+	backoffs: number;
+	blocked: boolean;
+}
+function selectQueuedEntry(
+	queue: Entry[],
+	groupFor: (key: string) => Group,
+	threads: Set<string>,
+	lastGroup: string,
+	opts: { now: () => number; leases?: SharedLeases },
+	stop: () => void,
+): Entry | "stopped" | undefined {
+	const now = opts.now;
+	const keys = [...new Set(queue.map((e) => e.request.quotaGroup))];
+	const pivot = keys.indexOf(lastGroup);
+	const ordered = pivot < 0 ? keys : [...keys.slice(pivot + 1), ...keys.slice(0, pivot + 1)];
+	for (const key of ordered) {
+		const head = queue.find((e) => e.request.quotaGroup === key)!;
+		const group = groupFor(key);
+		if (!group.blocked && group.until <= now() && (!head.request.threadKey || !threads.has(head.request.threadKey))) {
+			if (opts.leases) {
+				try {
+					if (!head.request.cwd) throw new Error("Shared admission requires cwd");
+					head.lease = opts.leases.acquire({ ...head.request, cwd: head.request.cwd });
+					if (!head.lease) continue;
+				} catch {
+					stop();
+					return "stopped";
+				}
+			}
+			return head;
+		}
+	}
+}
+export function createScheduler(opts: { maxParallel?: number; now?: () => number; random?: () => number; leases?: SharedLeases } = {}) {
+	const ceiling = Math.max(1, Math.floor(Math.min(3, opts.maxParallel ?? 3)));
+	const now = opts.now ?? Date.now;
+	const random = opts.random ?? Math.random;
+	let effective = Math.min(2, ceiling),
+		active = 0,
+		clean = 0,
+		lastGroup = "",
+		stopped = false;
+	const queue: Entry[] = [];
+	const groups = new Map<string, Group>();
+	const threads = new Set<string>();
+	let timer: NodeJS.Timeout | undefined;
+	const groupFor = (key: string) => {
+		if (!groups.has(key)) groups.set(key, { until: 0, failures: 0, backoffs: 0, blocked: false });
+		return groups.get(key)!;
+	};
+	function pump() {
+		if (timer) clearTimeout(timer);
+		timer = undefined;
+		if (stopped) return;
+		while (active < effective) {
+			const selected = selectQueuedEntry(queue, groupFor, threads, lastGroup, { now, leases: opts.leases }, stop);
+			if (selected === "stopped") return;
+			if (!selected) break;
+			queue.splice(queue.indexOf(selected), 1);
+			selected.cleanup();
+			lastGroup = selected.request.quotaGroup;
+			active++;
+			if (selected.request.threadKey) threads.add(selected.request.threadKey);
+			selected.start();
+		}
+		const deadlines = queue
+			.map((e) => groupFor(e.request.quotaGroup))
+			.filter((g) => !g.blocked && g.until > now())
+			.map((g) => g.until);
+		if (opts.leases && queue.length && active < effective) deadlines.push(now() + 100);
+		if (active < effective && deadlines.length)
+			timer = setTimeout(pump, Math.min(2_147_483_647, Math.max(1, Math.min(...deadlines) - now())));
+	}
+	const stop = () => {
+		stopped = true;
+		if (timer) clearTimeout(timer);
+		for (const entry of queue.splice(0)) {
+			entry.cleanup();
+			entry.reject(new AdmissionError("scheduler-stopped"));
+		}
+	};
+	function observe(key: string, result: Pick<RunResult, "status">, feedback: Feedback = {}) {
+		const group = groupFor(key);
+		group.failures = feedback.transport ? group.failures + 1 : 0;
+		if (feedback.quotaExhausted) group.blocked = true;
+		if (feedback.rateLimited || group.failures >= 2) {
+			effective = Math.max(1, Math.floor(effective / 2));
+			const delay = feedback.retryAfterMs ?? Math.min(20_000, 5000 * 2 ** Math.min(group.backoffs, 2)) * (1 + random() * 0.2);
+			group.until = Math.max(group.until, now() + delay);
+			group.backoffs++;
+			group.failures = 0;
+		}
+		if (feedback.rateLimited || feedback.transport || feedback.quotaExhausted || result.status !== "completed") clean = 0;
+		else if (++clean >= 10) {
+			effective = Math.min(ceiling, effective + 1);
+			clean = 0;
+		}
+	}
+	function run<T>(request: Request, work: (lease?: Lease) => Promise<T>): Promise<T> {
+		if (request.signal?.aborted) return Promise.reject(new AdmissionError("aborted"));
+		if (stopped) return Promise.reject(new AdmissionError("scheduler-stopped"));
+		if (queue.length >= 8) return Promise.reject(new AdmissionError("queue-full"));
+		return new Promise<T>((resolve, reject) => {
+			let expiry: NodeJS.Timeout;
+			const remove = (code: "aborted" | "queue-timeout") => {
+				const index = queue.indexOf(entry);
+				if (index < 0) return;
+				queue.splice(index, 1);
+				entry.cleanup();
+				reject(new AdmissionError(code));
+				pump();
+			};
+			const abort = () => remove("aborted");
+			const entry: Entry = {
+				request,
+				reject,
+				cleanup() {
+					clearTimeout(expiry);
+					request.signal?.removeEventListener("abort", abort);
+				},
+				start() {
+					void (async () => {
+						try {
+							return await work(entry.lease);
+						} finally {
+							if (entry.lease && !entry.lease.healthy()) stop();
+							try {
+								entry.lease?.release();
+							} catch {
+								stop();
+							}
+							active--;
+							if (request.threadKey) threads.delete(request.threadKey);
+							pump();
+						}
+					})().then(resolve, reject);
+				},
+			};
+			expiry = setTimeout(() => remove("queue-timeout"), request.queueTimeoutMs ?? 300_000);
+			request.signal?.addEventListener("abort", abort, { once: true });
+			queue.push(entry);
+			pump();
+		});
+	}
+	return { run, observe, stop, snapshot: () => ({ active, queued: queue.length, effective, ceiling, stopped }) };
+}
+export type Scheduler = ReturnType<typeof createScheduler>;

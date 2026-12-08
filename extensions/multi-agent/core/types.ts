@@ -1,0 +1,349 @@
+import type { Questions } from "../ui/questions.js";
+import type { FileMemory } from "../store/memory.js";
+import type { Lease, SharedLeases } from "../run/leases.js";
+import type { RunRecovery } from "../store/runs.js";
+import type { ValidationContext, ValidationResult } from "../run/validation.js";
+import type { Scheduler, Feedback } from "../run/scheduler.js";
+import type { BridgeEvents } from "../bridge/bridge-events.js";
+import type { CostLedger, CostVector } from "../store/cost.js";
+import type { CostMetrics } from "../store/metrics.js";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+
+export type AgentName = "codex" | "qoder";
+export interface MergeReceipt {
+	schemaVersion: 1;
+	runId: string;
+	patchHash: string;
+	verifyCommand: string;
+	verifyExitCode: 0;
+	mergedAt: string;
+	baseCommit: string;
+	files: string[];
+}
+/**
+ * 一个 profile = 一个"账户/实例"：
+ *   codex 用 `configDir` → CODEX_HOME（不同账户/不同 ~/.codex）
+ *   qoder 用 `configDir` → `--config-dir`（同一台机器上多账户互不干扰）
+ * 家机只有 codex 就只配一个 profile；公司机可以 codex + 多个 qoder 账户。
+ */
+export interface AgentProfile {
+	/** Same credentials share a group; unknown mappings default to one group. */
+	quotaGroup?: string;
+	agent: AgentName;
+	/** 该实例用的二进制（不填则走运行时发现） */
+	bin?: string;
+	/** codex: CODEX_HOME；qoder: --config-dir */
+	configDir?: string;
+	model?: string;
+	effort?: string;
+	label?: string;
+	/** 该实例额外的环境变量（如 QODERCN_CONFIG_DIR / QODERCN_PERSONAL_ACCESS_TOKEN） */
+	env?: Record<string, string>;
+}
+
+export interface AgentsConfig {
+	profiles?: Record<string, AgentProfile>;
+	/** 每个 agent 的默认 profile 名 */
+	defaults?: Partial<Record<AgentName, string>>;
+	/** 每个 agent 的默认模型档位（/agent-model 写入；优先级：任务 > profile > 这里 > 环境变量 > CLI 自身配置） */
+	models?: Partial<Record<AgentName, ModelChoice>>;
+	/** 兼容旧字段（/agent-bin 写这里） */
+	codex?: { bin?: string };
+	qoder?: { bin?: string };
+}
+
+export interface ModelChoice {
+	model?: string;
+	effort?: string;
+}
+
+export interface AgentReport {
+	status?: "completed" | "partial" | "blocked";
+	summary?: string;
+	report?: string;
+	changedFiles?: string[];
+	tests?: string;
+	blocker?: string;
+	nextStep?: string;
+}
+
+export interface BoardRow {
+	id: string;
+	agent: string;
+	label: string;
+	startedAt: number;
+	lastAction: string;
+	lastOutputAt: number;
+	tools: number;
+	/** 档位与账户的展示串，例如 `qoder-be · dmodel · effort high`（空 = 没显式设置） */
+	target?: string;
+	done?: { status: string; ms: number };
+}
+
+export type Status =
+	"running" | "orphaned" | "awaiting" | "completed" | "failed" | "timeout" | "aborted" | "skipped" | "stalled" | "capped";
+
+export interface ReportArtifact {
+	kind: "report" | "raw-response" | "commands" | "diagnostics";
+	path: string;
+	mediaType: string;
+	bytes: number;
+	sha256: string;
+	complete: boolean;
+}
+
+/** Host evidence about this attempt's report, independent of task acceptance. */
+export interface ReportEnvelope {
+	schemaVersion: 1;
+	status: Status;
+	summary: string;
+	/** Unicode code points; artifact bytes and presentation weight are separate units. */
+	reportChars: number;
+	artifacts: ReportArtifact[];
+	truncatedFields: string[];
+	partial: boolean;
+	complete: boolean;
+}
+
+/** Presentation budgets use weightOf units, independent of artifact bytes/reportChars. */
+export interface ReportRenderOptions {
+	maxOutputChars?: number;
+	minReportChars?: number;
+	maxInlineReportChars?: number;
+}
+
+/** Presentation envelopes follow input order and are separate from persisted receipts. */
+export interface ReportRenderResult {
+	text: string;
+	envelopes: ReportEnvelope[];
+}
+
+export interface UpstreamReport {
+	taskId: string;
+	runId: string;
+	attemptId?: string;
+	baseCommit: string;
+	summary: string;
+	reportRef: string;
+	validationRef: string;
+}
+
+export interface TaskSpec {
+	/** Internal, disk-validated human answer; never accepted from the tool schema. */
+	answer?: { runId: string; revision: number; prompt: string; worktree?: string };
+	id?: string;
+	needs?: string[];
+	upstream?: UpstreamReport[];
+	dagManifestRef?: string;
+	name?: string;
+	task: string;
+	acceptance?: string[];
+	constraints?: string[];
+	files?: string[];
+	context?: string;
+	cwd?: string;
+	sandbox?: string;
+	model?: string;
+	effort?: string;
+	timeoutSec?: number;
+	resume?: string;
+	inlineBriefing?: boolean;
+	worktree?: boolean;
+	/** 要求结构化最终答复（默认 true） */
+	structured?: boolean;
+	/** 只出可执行计划、不改文件（两阶段派发的第一阶段；sandbox 强制 read） */
+	planOnly?: boolean;
+	/** 工具调用上限（不填则 qoder 用 QODER_MAX_TOOLS、codex 不限） */
+	maxTools?: number;
+	agent?: AgentName;
+	/** 合并前的验证命令（测试绿灯才允许并入主工作区） */
+	verify?: string;
+	/** 显式指定 agent 二进制路径 */
+	binPath?: string;
+	/** profile 名（多账户/多实例）；不填则用该 agent 的默认 profile */
+	profile?: string;
+	/** 所属后台任务（detach 时由 runBatch 注入，供 /codex-log job 聚合查看） */
+	jobId?: string;
+	/**
+	 * 允许**新建**的文件（进 brief §3 白名单）。
+	 * 为什么不并进 files：§1 常说"新建 X"，但 files 白名单没 X 时外部 agent 会按"歧义就停"直接退出——
+	 * 本仓 2026-12-05 实际踩过一次（白跑一轮，49s + 82k token）。
+	 */
+	creates?: string[];
+	/** 额外的合法写入根（多端/多包开发时 agent 的仓库可能与主 agent 不同） */
+	roots?: string[];
+}
+
+export interface RunResult {
+	integrity?: ReportEnvelope;
+	questionId?: string;
+	questionRevision?: number;
+	validation?: ValidationResult;
+	validationRef?: string;
+	reportRef?: string;
+	taskId?: string;
+	blockedBy?: string[];
+	dagManifestRef?: string;
+	admissionCode?: string;
+	retryable?: boolean;
+	feedback?: Feedback;
+	attemptId?: string;
+	cost?: CostVector;
+	bridgeError?: string;
+	id: string;
+	name: string;
+	status: Status;
+	threadId?: string;
+	exitCode: number | null;
+	durationMs: number;
+	usage: { input: number; cached: number; output: number; reasoning: number };
+	commands: { command: string; exitCode: number | null }[];
+	messages: string[];
+	lastMessage: string;
+	error?: string;
+	runDir: string;
+	truncated: boolean;
+	/** 隔离 worktree 路径（并行写任务） */
+	worktree?: string;
+	/** 相对主工作区的补丁文件 */
+	patchPath?: string;
+	/** 补丁的 diffstat */
+	patchStat?: string;
+	/** 哪个外部 agent 干的活 */
+	agent?: AgentName;
+	/** qoder 的计费单位（credits） */
+	credits?: number;
+	/** 结构化最终答复（agent → Pi 的契约；解析失败则 undefined，退回散文） */
+	structured?: AgentReport;
+	/** 跑了几次（传输层失败会自动重试一次） */
+	attempts?: number;
+}
+
+export interface Job {
+	id: string;
+	label: string;
+	status: "orphaned" | "running" | "done" | "failed" | "awaiting";
+	startedAt: number;
+	finishedAt?: number;
+	results: RunResult[];
+	runDirs?: string[];
+	/** 任务发起时的工作目录：footer 与 /codex-jobs 用它区分「本目录」和「别的目录」 */
+	cwd?: string;
+	ownerPid?: number;
+	ownerStart?: string;
+	hostname?: string;
+	/** 取消后台任务（AbortController.abort） */
+	abort?: () => void;
+}
+
+export interface ThreadRecord {
+	threadId: string;
+	cwd: string;
+	sandbox: string;
+	lastActiveAt: number;
+	runs: number;
+}
+export interface ArgvCfg {
+	cwd: string;
+	sandboxKey: string;
+	sandboxMode: string;
+	resumeThread?: string;
+	model?: string;
+	effort?: string;
+	runDir: string;
+	prompt: string;
+	worktree: boolean;
+	configDir?: string;
+	/** codex exec fork：从一个既有会话在新 cwd 里分叉（resume 不接受 -C） */
+	forkFrom?: string;
+	/** 只出计划的 run：resume 也必须能带只读沙箱，所以要转 fork */
+	planOnly?: boolean;
+	/** 额外的合法写入根（多端/多包开发：agent 自己的仓库与主 agent 不同时显式声明） */
+	roots?: string[];
+	/** codex --output-schema */
+	outputSchema?: string;
+}
+
+export interface SpawnArgs {
+	lease?: Lease;
+	questionTask?: TaskSpec;
+	questionWorktree?: string;
+	validation?: ValidationContext;
+	reportOnly?: boolean;
+	trackAdmission?: boolean;
+	batchId?: string;
+	argv: string[];
+	prompt: string;
+	cwd: string;
+	runDir: string;
+	timeoutMs: number;
+	label: string;
+	sandboxLabel: string;
+	planOnly?: boolean;
+	agent: AgentName;
+	/** codex 走 stdin（`-` 占位）；qoder 的 prompt 是位置参数 */
+	promptViaStdin: boolean;
+	/** 合并前要跑的验证命令（写进 meta.json） */
+	verify?: string;
+	/** 调用方显式指定二进制（Pi 自己探测后传进来） */
+	binPath?: string;
+	/** qoder: --config-dir；codex: 弄成 CODEX_HOME 环境变量 */
+	configDir?: string;
+	/** profile 附加环境变量 */
+	envExtra?: Record<string, string>;
+	/** 这次用的是哪个 profile（记进 meta） */
+	profileName?: string;
+	/** 实际解析出的模型档位（没设就是空，供页脚/看板显示「CLI 默认」） */
+	modelSpec?: ModelChoice;
+	/** 所属后台任务 id（detach） */
+	jobId?: string;
+	/** qoder 的 --config-dir（原生会话日志在 <dir>/projects/<cwd>/<session>.jsonl） */
+	signal?: AbortSignal;
+	/** 工具调用上限（0 = 不限） */
+	maxTools?: number;
+	/** codex --output-schema：结构化最终答复的 JSON Schema 文件 */
+	outputSchema?: string;
+	onProgress?: (text: string) => void;
+}
+export interface PrepOk {
+	cwd: string;
+	sandboxKey: string;
+	planOnly: boolean;
+	runId: string;
+	runDir: string;
+	name: string;
+	resumeThread?: string;
+	resumeRecord?: ThreadRecord;
+	/** resume 的 cwd 与本次不一致时用 codex exec fork 分叉（不报错，省一次 Pi 往返） */
+	forkFrom?: string;
+	/** 人可读的补丁说明（比如"已 fork"） */
+	note?: string;
+}
+
+export interface BoardState {
+	boardRows: Map<string, BoardRow>;
+	boardTimer?: NodeJS.Timeout;
+}
+export interface Board {
+	boardDraw(): void;
+	boardFlush(): void;
+	boardAdd(id: string, agent: AgentName, label: string, target?: string): void;
+	boardAction(id: string, text: string, tools?: number, lastOutputAt?: number): void;
+	boardDone(id: string, status: string, ms: number): void;
+}
+export interface ExtensionState extends BoardState {
+	metrics?: CostMetrics;
+	memory?: FileMemory;
+	leases?: SharedLeases;
+	runRecovery?: RunRecovery;
+	questions?: Questions;
+	delegations: number;
+	lastCtx?: ExtensionContext;
+	uiCtx?: ExtensionContext;
+	jobs: Map<string, Job>;
+	board: Board;
+	scheduler?: Scheduler;
+	bridgeEvents?: BridgeEvents;
+	costs: CostLedger;
+	reset(): void;
+}

@@ -1,0 +1,6 @@
+export default {
+	tabWidth: 4,
+	useTabs: true,
+	printWidth: 140,
+	endOfLine: "lf",
+};

@@ -1,0 +1,71 @@
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionState } from "../core/types.js";
+import { Type } from "typebox";
+import { AGENT_DIR, RUNS_DIR } from "../core/config.js";
+import { join } from "node:path";
+import { jobSnapshotWriteFailures, loadJobSnapshots } from "../store/job-snapshots.js";
+import { orderAndLimitJobSnapshots, resolveJobQuery } from "../store/job-query.js";
+import { summarize } from "./report.js";
+
+export function registerJobTool(pi: ExtensionAPI, state: ExtensionState) {
+	pi.registerTool({
+		name: "codex_job",
+		label: "Codex background job",
+		description: "Check a detached codex job: status, progress, and the final reports. Omit job_id to list all jobs.",
+		parameters: Type.Object({ job_id: Type.Optional(Type.String({ description: "Job id (omit to list)" })) }),
+		async execute(_id, params) {
+			const want = (params as any).job_id as string | undefined;
+			state.runRecovery?.refresh(state.jobs);
+			if (!want) {
+				const loaded = loadJobSnapshots(join(AGENT_DIR, "codex-jobs"));
+				const disk = loaded.jobs;
+				const merged = new Map(disk.map((j) => [j.id, j]));
+				for (const j of state.jobs.values()) merged.set(j.id, j);
+				const ordered = orderAndLimitJobSnapshots([...merged.values()]);
+				const rows = ordered.jobs
+					.map((j) => `${j.id}  ${j.status.padEnd(8)} ${((Date.now() - j.startedAt) / 1000).toFixed(0)}s  ${j.label}`)
+					.join("\n");
+				const notices = [
+					ordered.remaining ? `还有 ${ordered.remaining} 条更早的记录，见 ~/.pi/agent/codex-jobs` : "",
+					loaded.skipped ? `跳过 ${loaded.skipped} 条损坏快照。` : "",
+					jobSnapshotWriteFailures ? `快照写入/清理失败 ${jobSnapshotWriteFailures} 次。` : "",
+				]
+					.filter(Boolean)
+					.join("\n");
+				return {
+					content: [
+						{ type: "text", text: [rows ? `后台任务：\n${rows}` : "（没有后台任务）", notices].filter(Boolean).join("\n") },
+					],
+					details: { jobId: "", status: "list" } as { jobId: string; status: string },
+				};
+			}
+			const loaded = loadJobSnapshots(join(AGENT_DIR, "codex-jobs"));
+			const disk = loaded.jobs;
+			const found = resolveJobQuery(state.jobs, disk, want, RUNS_DIR);
+			if (found?.matchedBy === "ambiguous")
+				return {
+					content: [{ type: "text", text: `匹配到 ${found.matches?.length ?? 0} 个，请用完整 id：${found.matches?.join("、")}` }],
+					details: { jobId: want, status: "ambiguous" } as { jobId: string; status: string },
+				};
+			const job = found?.job;
+			if (!job)
+				return {
+					content: [{ type: "text", text: `没有 job ${want}` }],
+					details: { jobId: want, status: "unknown" } as { jobId: string; status: string },
+				};
+			const done = job.status !== "running";
+			const text = [
+				`${found?.matchedBy === "run" ? "（按 run 目录匹配）" : ""}job ${job.id} · ${job.status} · ${((Date.now() - job.startedAt) / 1000).toFixed(0)}s · ${job.label}`,
+				job.runDirs?.length ? `runs: ${job.runDirs.join(" ")}` : "",
+				done ? "" : "（还在跑；完成后会自动唤醒 Pi，或用本次调用再查）",
+				done ? summarize(job.results) : "",
+			]
+				.filter(Boolean)
+				.join("\n");
+			return {
+				content: [{ type: "text", text }],
+				details: { jobId: job.id, status: job.status } as { jobId: string; status: string },
+			};
+		},
+	});
+}

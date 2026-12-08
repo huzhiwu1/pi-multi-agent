@@ -1,0 +1,67 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { buildBriefing } from "./brief.js";
+
+test("buildBriefing includes all seven sections, machine contract, file range and worktree", () => {
+	const cwd = mkdtempSync(join(tmpdir(), "brief-unit-"));
+	try {
+		const file = join(cwd, "input.ts");
+		writeFileSync(file, "first\nsecond\nthird\n");
+		const brief = buildBriefing(
+			{
+				task: "  实现目标  ",
+				agent: "qoder",
+				files: [`${file}:2-3`],
+				acceptance: ["跑通测试"],
+				constraints: ["保留行为"],
+				context: "已知证据",
+				maxTools: 5,
+			},
+			cwd,
+			"thread",
+			"/worktree",
+		);
+		for (let i = 1; i <= 7; i++) assert.match(brief, new RegExp(`## ${i} `));
+		assert.match(brief, /## 7\.1 最终答复的机器契约/);
+		assert.match(brief, /`changedFiles`.*`tests`.*`blocker`.*`nextStep`/);
+		assert.match(brief, /## 4\.1 你在隔离 worktree 里/);
+		assert.match(brief, /工作副本：`\/worktree`/);
+		assert.match(brief, /只改这些路径：.*input\.ts\n/);
+		assert.match(brief, /second\nthird/);
+		assert.match(brief, /工具调用超过 5 次/);
+		assert.match(brief, /不要派生子 agent/);
+		assert.match(brief, /已知证据/);
+		assert.match(brief, /既有会话 `thread` 的后续/);
+		assert.match(brief, /非 git 仓库/);
+	} finally {
+		rmSync(cwd, { recursive: true, force: true });
+	}
+});
+test("buildBriefing 把新建文件列入白名单（避免 §1/§3 歧义导致 agent 直接停下）", () => {
+	const brief = buildBriefing({ task: "新建一份设计文档", creates: ["docs/NEW.md:1-20"] }, "/tmp");
+	assert.match(brief, /只改这些路径：docs\/NEW\.md/);
+	assert.match(brief, /允许新建（仅这些）：docs\/NEW\.md/);
+	assert.doesNotMatch(brief, /NEW\.md:1-20/);
+});
+test("buildBriefing keeps default constraints and omits optional worktree/resume sections", () => {
+	const brief = buildBriefing({ task: "只读调查" }, "/tmp");
+	assert.match(brief, /未指定 → 只改实现目标所必需的最小集合/);
+	assert.match(brief, /改动任务跑一次仓库现有命令/);
+	assert.match(brief, /无；需要时自行读取仓库/);
+	assert.doesNotMatch(brief, /## 4\.1|## 8 会话|不要派生子 agent/);
+});
+
+test("buildBriefing 写入时间预算与验证容错规则（避免为跑不了的验证把结论作废）", () => {
+	const brief = buildBriefing({ task: "定位 6-13 秒耗时来源", timeoutSec: 600 }, "/tmp");
+	// 预算按 timeoutSec 换算成分钟，agent 才知道该在什么时候收尾
+	assert.match(brief, /时间预算 10 分钟（硬上限）/);
+	// 外部环境跑不了测试时必须给出可执行的降级路径，而不是把整次派发标成 blocked
+	assert.match(brief, /验证命令跑不起来（缺依赖\/缺环境）不等于任务失败/);
+	assert.match(brief, /blocker` 写「验证未运行」/);
+	// 重复探索是实测最贵的浪费（一次派发 166 万输入 token）
+	assert.match(brief, /禁止全仓扫描\/通读/);
+	assert.match(brief, /只跑验收标准里的命令/);
+});

@@ -1,0 +1,282 @@
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { AgentName, ExtensionState, RunResult, SpawnArgs, TaskSpec } from "../core/types.js";
+import { KEEP_DAYS, RUNS_DIR } from "../core/config.js";
+import { accepted } from "../run/validation.js";
+import { parseAgentReport } from "./report.js";
+
+export interface Question {
+	questionId: string;
+	runId: string;
+	threadId: string;
+	agent: AgentName;
+	question: string;
+	context: string;
+	nextStep: string;
+	createdAt: number;
+	expiresAt: number;
+	revision: number;
+	state: "open" | "answered" | "cancelled";
+	notifiedAt?: number;
+	answer?: string;
+	answeredAt?: number;
+	resumeSpec: TaskSpec;
+	worktree?: string;
+}
+interface QuestionFile {
+	schemaVersion: 1;
+	runId: string;
+	questions: Question[];
+}
+function read<T>(path: string): T {
+	return JSON.parse(readFileSync(path, "utf8"));
+}
+function atomic(path: string, data: unknown) {
+	const tmp = `${path}.${randomUUID()}.tmp`;
+	writeFileSync(tmp, JSON.stringify(data, null, 2));
+	renameSync(tmp, path);
+}
+function createQuestionStore(root: string) {
+	const dir = (runId: string) => join(root, runId);
+	const path = (runId: string) => join(dir(runId), "questions.json");
+	const load = (runId: string): QuestionFile =>
+		existsSync(path(runId)) ? read<QuestionFile>(path(runId)) : { schemaVersion: 1, runId, questions: [] };
+	const locked = <T>(runId: string, action: () => T): T => {
+		const lock = join(dir(runId), ".questions.lock");
+		mkdirSync(lock);
+		try {
+			return action();
+		} finally {
+			rmdirSync(lock);
+		}
+	};
+	const meta = (runId: string) => read<Record<string, any>>(join(dir(runId), "meta.json"));
+	const patch = (runId: string, extra: Record<string, unknown>) => atomic(join(dir(runId), "meta.json"), { ...meta(runId), ...extra });
+	const all = (): Question[] => {
+		if (!existsSync(root)) return [];
+		return readdirSync(root, { withFileTypes: true })
+			.filter((entry) => entry.isDirectory() && existsSync(path(entry.name)))
+			.flatMap((entry) => load(entry.name).questions);
+	};
+	const current = (q: Question) => {
+		const m = meta(q.runId);
+		return m.status === "awaiting" && m.questionRevision === q.revision && m.threadId === q.threadId;
+	};
+	const open = () => all().filter((q) => q.state === "open" && q.expiresAt > Date.now() && current(q));
+	const listing = () =>
+		open()
+			.map((q) => `${q.questionId}  run=${q.runId}  revision=${q.revision}\n    ${q.question}`)
+			.join("\n") || "（无可用 questionId）";
+	return { dir, path, load, locked, meta, patch, all, current, open, listing };
+}
+function settleDag(results: RunResult[]) {
+	for (const ref of new Set(results.map((r) => r.dagManifestRef).filter((ref): ref is string => !!ref))) {
+		const manifest = read<{ nodes: { id: string; status: string }[] }>(ref);
+		for (const result of results) {
+			const node = manifest.nodes.find((item) => item.id === result.taskId);
+			if (node)
+				node.status =
+					result.status === "awaiting"
+						? "awaiting"
+						: accepted(result)
+							? "accepted"
+							: result.status === "skipped"
+								? "blocked"
+								: "failed";
+		}
+		atomic(ref, manifest);
+	}
+}
+function recoverQuestions(root: string) {
+	const { dir, meta, patch } = createQuestionStore(root);
+	if (!existsSync(root)) return;
+	for (const entry of readdirSync(root, { withFileTypes: true })) {
+		if (!entry.isDirectory() || !existsSync(join(dir(entry.name), "meta.json"))) continue;
+		const m = meta(entry.name);
+		if (m.status !== "running") continue;
+		let alive = false;
+		for (const pid of m.pid ? [m.pid] : [m.ownerPid]) {
+			if (!Number.isInteger(pid) || pid <= 0) continue;
+			try {
+				process.kill(pid, 0);
+				alive = true;
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code === "EPERM") alive = true;
+			}
+		}
+		if (!alive) patch(entry.name, { status: "orphaned" });
+	}
+}
+export function createQuestions(root = RUNS_DIR) {
+	const { dir, path, load, locked, meta, patch, all, current, open, listing } = createQuestionStore(root);
+	function finish(result: RunResult, args: SpawnArgs) {
+		// Only a normally exited agent can ask for input. Transport/cancel precedence stays intact.
+		if (result.status !== "completed") return;
+		result.structured = parseAgentReport(result.lastMessage);
+		const report = result.structured;
+		if (
+			report?.status !== "blocked" ||
+			typeof report.blocker !== "string" ||
+			!report.blocker.trim() ||
+			typeof report.nextStep !== "string" ||
+			!report.nextStep.trim()
+		)
+			return;
+		if (!result.threadId) {
+			result.status = "failed";
+			result.retryable = false;
+			result.error = "人工问题缺 threadId，拒绝恢复；可用 questionId：" + listing();
+			return;
+		}
+		try {
+			const q = locked(result.id, () => {
+				const file = load(result.id);
+				const last = file.questions.at(-1);
+				if (last?.state === "open" && last.question === report.blocker && last.threadId === result.threadId) return last;
+				for (const previous of file.questions) if (previous.state === "open") previous.state = "cancelled";
+				const revision = (last?.revision ?? 0) + 1;
+				const questionId = `q-${createHash("sha256").update(`${result.id}:${revision}:${report.blocker}`).digest("hex").slice(0, 20)}`;
+				const question: Question = {
+					questionId,
+					runId: result.id,
+					threadId: result.threadId!,
+					agent: args.agent,
+					question: report.blocker!,
+					context: `${report.summary ?? ""}\n${report.report ?? ""}`.slice(0, 2000),
+					nextStep: report.nextStep!,
+					createdAt: Date.now(),
+					expiresAt: Date.now() + KEEP_DAYS * 86400_000,
+					revision,
+					state: "open",
+					resumeSpec: { ...(args.questionTask ?? { task: "继续原任务", cwd: args.cwd }), answer: undefined },
+					worktree: args.questionWorktree,
+				};
+				file.questions.push(question);
+				atomic(path(result.id), file);
+				return question;
+			});
+			result.questionId = q.questionId;
+			result.questionRevision = q.revision;
+			result.status = "awaiting";
+		} catch (error) {
+			result.status = "failed";
+			result.bridgeError = `question persistence failed: ${error}`;
+			result.error = result.bridgeError;
+		}
+	}
+	function consume(ref: string, answer: string, expectedRevision?: number): TaskSpec {
+		try {
+			const matches = all().filter((q) => q.questionId === ref || q.runId === ref);
+			const selected = matches.at(-1);
+			if (!selected) throw new Error("问题不存在");
+			return locked(".", () =>
+				locked(selected.runId, () => {
+					const file = load(selected.runId);
+					const q = file.questions.find((item) => item.questionId === selected.questionId)!;
+					if (q.state !== "open") throw new Error(`问题已 ${q.state}，答复只允许消费一次`);
+					if (!q.threadId) throw new Error("缺 threadId，拒绝恢复");
+					if (q.expiresAt <= Date.now()) throw new Error("问题已过期");
+					if ((expectedRevision !== undefined && q.revision !== expectedRevision) || !current(q))
+						throw new Error("revision 已过期或 run 不处于 awaiting");
+					for (const entry of readdirSync(root, { withFileTypes: true })) {
+						if (!entry.isDirectory() || entry.name === q.runId || !existsSync(join(dir(entry.name), "meta.json"))) continue;
+						const other = meta(entry.name);
+						if (other.threadId === q.threadId && ["running", "enqueued"].includes(other.status))
+							throw new Error("同 thread 已有运行中/排队的答复");
+					}
+					const oneLine = answer.replace(/\s+/g, " ").trim();
+					if (!oneLine) throw new Error("答复不能为空");
+					q.state = "answered";
+					q.answer = oneLine;
+					q.answeredAt = Date.now();
+					atomic(path(q.runId), file); // Consume before enqueue: crashes never replay an answer.
+					patch(q.runId, { status: "enqueued", answerRevision: q.revision });
+					return {
+						...q.resumeSpec,
+						resume: q.threadId,
+						worktree: false,
+						answer: {
+							runId: q.runId,
+							revision: q.revision,
+							worktree: q.worktree,
+							prompt: `继续上一次未完成的同一任务：你已有完整上下文，不要重读仓库或 brief。人工答复（${q.questionId} revision=${q.revision}）：${oneLine}。按原 brief 第 7 / 7.1 节交付最终答复。`,
+						},
+					};
+				}),
+			);
+		} catch (error) {
+			throw new Error(`${error instanceof Error ? error.message : error}；可用 questionId：\n${listing()}`);
+		}
+	}
+	function claimNotifications(results: RunResult[]): string {
+		return results
+			.filter((r) => r.status === "awaiting" && r.questionId)
+			.flatMap((r) =>
+				locked(r.id, () => {
+					const file = load(r.id);
+					const q = file.questions.find((item) => item.questionId === r.questionId);
+					if (!q || q.notifiedAt || q.state !== "open") return [];
+					q.notifiedAt = Date.now();
+					atomic(path(r.id), file);
+					return [`待人工回答 ${q.questionId} (revision=${q.revision})：${q.question}\n/codex-answer ${q.questionId} <answer>`];
+				}),
+			)
+			.join("\n");
+	}
+	return { finish, consume, open, listing, claimNotifications, recover: () => recoverQuestions(root), settleDag };
+}
+export type Questions = ReturnType<typeof createQuestions>;
+
+export function registerAnswerCommand(
+	pi: ExtensionAPI,
+	state: ExtensionState,
+	launch: (spec: TaskSpec, cwd: string) => Promise<RunResult>,
+) {
+	const questions = state.questions;
+	if (!questions) return;
+	pi.registerCommand("codex-answer", {
+		description: "列待答问题或回答：/codex-answer <questionId|runId> <answer...>",
+		handler: async (args, ctx: ExtensionContext) => {
+			state.lastCtx = ctx;
+			state.uiCtx = ctx;
+			try {
+				questions.recover();
+				const match = (args ?? "").trim().match(/^(\S+)\s+([\s\S]+)$/);
+				if (!match) return ctx.ui.notify(questions.listing(), "info");
+				const spec = questions.consume(match[1], match[2]);
+				ctx.ui.notify(`答复已消费，${spec.answer!.runId} 重新排队`, "info");
+				const result = await launch(spec, ctx.cwd ?? process.cwd());
+				const job = spec.jobId ? state.jobs.get(spec.jobId) : undefined;
+				if (job) {
+					job.results = job.results.map((r) => (r.id === result.id ? result : r));
+					job.status = questionJobStatus(job.results);
+					job.finishedAt = Date.now();
+				}
+				const notice = questions.claimNotifications([result]);
+				ctx.ui.notify(
+					notice || `${result.id}: ${result.status}\n${result.error ?? result.structured?.summary ?? ""}`,
+					result.status === "failed" ? "error" : "info",
+				);
+			} catch (error) {
+				ctx.ui.notify(String(error), "warning");
+			}
+		},
+	});
+}
+
+export function questionJobStatus(results: RunResult[]): "done" | "failed" | "awaiting" {
+	const waiting = new Set(results.filter((r) => r.status === "awaiting").map((r) => r.taskId));
+	let changed = true;
+	while (changed) {
+		changed = false;
+		for (const r of results)
+			if (r.blockedBy?.length && r.blockedBy.every((id) => waiting.has(id)) && !waiting.has(r.taskId)) {
+				waiting.add(r.taskId);
+				changed = true;
+			}
+	}
+	if (results.some((r) => r.status !== "completed" && r.status !== "awaiting" && !(r.taskId && waiting.has(r.taskId)))) return "failed";
+	return results.some((r) => r.status === "awaiting") ? "awaiting" : "done";
+}
