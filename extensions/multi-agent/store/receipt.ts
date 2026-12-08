@@ -40,6 +40,8 @@ export interface Receipt {
 	model?: string;
 	effort?: string;
 	resumedFrom?: string;
+	transport?: string;
+	transportFallback?: string;
 	artifacts: ReceiptArtifact[];
 	artifactsEmptyReason: string | null;
 	noArtifactByDesign: boolean;
@@ -106,7 +108,12 @@ function describeArtifact(path: string, kind: ReceiptArtifact["kind"], baseDir: 
 }
 
 /** 由一次 attempt 的结果构造回执；非终态返回 undefined */
-export function buildReceipt(runId: string, result: RunResult, spec?: TaskSpec): Receipt | undefined {
+export function buildReceipt(
+	runId: string,
+	result: RunResult,
+	spec?: TaskSpec,
+	extra?: Pick<Receipt, "transport" | "transportFallback">,
+): Receipt | undefined {
 	const status = receiptStatusOf(result.status);
 	if (!status) return undefined;
 	const baseDir = result.runDir;
@@ -130,6 +137,8 @@ export function buildReceipt(runId: string, result: RunResult, spec?: TaskSpec):
 		durationMs: result.durationMs,
 		agent: result.agent,
 		resumedFrom: spec?.resume,
+		...(extra?.transport === undefined ? {} : { transport: extra.transport }),
+		...(extra?.transportFallback === undefined ? {} : { transportFallback: extra.transportFallback }),
 		sandbox: spec?.sandbox,
 		model: spec?.model,
 		effort: spec?.effort,
