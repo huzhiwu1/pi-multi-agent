@@ -1,3 +1,5 @@
+import { resolveInjection, unsupportedInjection } from "../prompt/injection.js";
+import { REPORT_INDEX_INSTRUCTIONS, repairReport, reportRepairBridgeEvents } from "../core/report-repair.js";
 import { validateSpawnArgv } from "../core/argv-guard.js";
 import { prepareOutputSchema, type DelegationPreflightOptions } from "../core/brief-lint.js";
 import type { TransportName } from "../bridge/transport.js";
@@ -10,7 +12,7 @@ import { createWorktree, loadThreads, saveThreads, updateMeta } from "../store/r
 import { BRIEF_INLINE_CHARS, CODEX_EFFORT, CODEX_MODEL, DEFAULT_TIMEOUT_SEC, MAX_PARALLEL, QODER_EFFORT, QODER_MAX_SEC, QODER_MAX_TOOLS, QODER_MODEL, RETRY_TRANSPORT, RUNS_DIR, SANDBOX, STRUCTURED, UUID_RE} from "../core/config.js";
 import { join, resolve } from "node:path";
 import { isGitRepo, slug } from "../core/shell.js";
-import { RESULT_SCHEMA, pool, skipResult } from "../ui/report.js";
+import { RESULT_SCHEMA, parseAgentReport, pool, reportContractViolations, skipResult } from "../ui/report.js";
 import { recordSkippedReceipt } from "../store/receipt.js";
 import { readLedger } from "../store/ledger.js";
 import { buildBriefing, compileBriefing } from "../ui/brief.js";
@@ -19,7 +21,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { pickProfile, resolveModelSpec } from "../core/agents-config.js";
 import { homedir } from "node:os";
 import { buildArgv } from "../core/argv.js";
-import { accepted, captureWorkspace, changedSince, resetFinalMessage, verifyResult, writeValidation } from "./validation.js";
+import { accepted, captureWorkspace, checkRepairWorkspace, resetFinalMessage, verifyResult, writeValidation } from "./validation.js";
 import { createAttemptBudget, type AttemptKind } from "../bridge/termination.js";
 import { planDag, runDag } from "./dag.js";
 import { runSelectedAttempt } from "./orchestrator/sdk-attempt.js";
@@ -36,7 +38,6 @@ export function createOrchestrator(
 	const POLICY = { validationEnabled, retryTransport: RETRY_TRANSPORT, schedulerEnabled: !!scheduler };
 	const dagEnabled = process.env.PI_CODEX_DAG === "1";
 	const { runCodex } = createRunner(board, bridgeEvents, questions);
-	/** 解析 resume：UUID 直接用，否则查索引 */
 	const resolveThread = (ref: string): { threadId?: string; record?: ThreadRecord; error?: string } => {
 		const registry = loadThreads();
 		if (UUID_RE.test(ref)) return { threadId: ref };
@@ -78,6 +79,7 @@ export function createOrchestrator(
 	};
 	type PreparedSpawnPhaseOk = {
 		promptHash?: string;
+		repairReports: boolean;
 		wt: string | undefined;
 		runCwd: string;
 		validationContext: { spec: TaskSpec; cwd: string; baseline: ReturnType<typeof captureWorkspace> } | undefined;
@@ -119,7 +121,7 @@ export function createOrchestrator(
 		const eff: TaskSpec = memory || spec.context?.trim() ? spec : { ...spec, context: readLedger(p.cwd) || spec.context };
 		const memoryContext = memory && !spec.context?.trim() ? readLedger(p.cwd, 30, memory, p.runId) : undefined;
 		const { brief, promptHash } = spec.answer && questions ? { brief: "" } :
-			compileBriefing(buildBriefing({ ...eff, agent }, runCwd, p.resumeThread, wt, memoryContext), role);
+			compileBriefing(buildBriefing({ ...eff, agent }, runCwd, p.resumeThread, wt, memoryContext), role, resolveInjection(spec.inject));
 		const briefPath = join(p.runDir, "briefing.md");
 		try {
 			mkdirSync(p.runDir, { recursive: true });
@@ -129,7 +131,8 @@ export function createOrchestrator(
 		}
 		const small = brief.length <= BRIEF_INLINE_CHARS && spec.inlineBriefing !== false;
 		const rel = join(RUNS_DIR, p.runId, "briefing.md");
-		const pointer = `Read the delegation brief at ${rel} and follow it exactly. Only touch paths listed under section 3. Report in the section 7 / 7.1 format at the end. If the brief and the repository disagree, trust the repository and say so. (run ${p.runId})`;
+		const pointer = resolveInjection(spec.inject).prompt !== "full" ? `Read the delegation brief at ${rel} and follow it exactly. (run ${p.runId})` :
+			`Read the delegation brief at ${rel} and follow it exactly. Only touch paths listed under section 3. Report in the section 7 / 7.1 format at the end. If the brief and the repository disagree, trust the repository and say so. (run ${p.runId})`;
 		const prompt = small ? brief : pointer;
 		return { promptHash, ...prepareCheckpointPrompts(
 			questions && spec.answer ? spec.answer.prompt : prompt,
@@ -167,39 +170,48 @@ export function createOrchestrator(
 		const prof = pickProfile(spec.profile ?? role?.profile ?? spec.agent);
 		if (prof.error) return { error: prof.error };
 		const agent: AgentName = prof.profile.agent === "qoder" ? "qoder" : "codex";
+		const injectionError = unsupportedInjection(spec.inject, agent);
+		if (injectionError) return { error: injectionError };
 		const ws = prepareWorkspace(role?.defaultSandbox === "read" ? { ...spec, worktree: false } : spec, p);
 		if ("error" in ws) return ws;
 		const runSpec = resolveRunSpec(spec, p, prof, ws.wt, agent);
 		if (runSpec.error !== undefined) return { error: runSpec.error };
 		const prompts = preparePrompts(spec, p, ws.runCwd, ws.wt, agent, role);
-		return { ...ws, prof, agent, ...prompts, ...runSpec };
+		return { ...ws, prof, agent, repairReports: spec.structured !== false, ...prompts, ...runSpec };
 	};
 	const retryAndValidatePhase = async (
 		result: RunResult,
 		p: PrepOk,
 		phase: Exclude<ReturnType<typeof prepareSpawnPhase>, { error: string }>,
 		signal: AbortSignal | undefined,
-		budget: ReturnType<typeof createAttemptBudget> | undefined,
-		getPrompt: () => string,
 		setPrompt: (value: string) => void,
-		runOnce: (resumeThread: string | undefined, forkFrom?: string, kind?: AttemptKind) => Promise<RunResult>,
+		runOnce: (resumeThread: string | undefined, forkFrom?: string, kind?: AttemptKind, repair?: { prompt: string; attempt: number }) => Promise<RunResult>,
 		getAttemptCount: () => number,
 	): Promise<RunResult> => {
+		let latest = result;
 		let current = await recoverTransportAndReport(result, {
 			signal,
 			policy: POLICY,
 			agent: phase.agent,
-			hasBudget: Boolean(budget),
+			hasBudget: Boolean(phase.budget),
 			runDir: p.runDir,
 			attemptCount: () => (scheduler ? getAttemptCount() : 1),
 			setPrompt,
 			resumeThread: p.resumeThread,
-			retry: (threadId) => runOnce(threadId, undefined, "transport"),
-			repair: () => runOnce(undefined, undefined, "repair"),
+			retry: async (threadId) => (latest = await runOnce(threadId, undefined, "transport")),
+			repair: async () => latest,
 			updateMeta: (patch) => updateMeta(p.runDir, patch as Parameters<typeof updateMeta>[1]),
 		});
-		if (validationEnabled) {
-			current.attempts = budget!.snapshot().total;
+		const useV2 = STRUCTURED && phase.repairReports;
+		if ((useV2 || current.validation?.repairable) && !current.validation?.errors.some(({ code }) => ["escape-repo", "protected-path", "base-drift"].includes(code)))
+			current = await repairReport(current, (candidate) => [
+				...(useV2 ? reportContractViolations(candidate.lastMessage, candidate === current) : []),
+				...(candidate.validation?.repairable ? candidate.validation.errors.map(({ message }) => message) : []),
+			], (threadId, prompt, attempt) => runOnce(threadId, undefined, "repair", { prompt, attempt }), parseAgentReport, signal, useV2 ? undefined : 1);
+		if (phase.validationContext) {
+			await verifyResult(current, phase.validationContext, signal);
+			if (!writeValidation(current, getAttemptCount(), current.reportRepairs ? "repair" : "initial")) scheduler?.stop();
+			current.attempts = getAttemptCount();
 			if (current.status === "completed" && !accepted(current)) {
 				current.status = "failed";
 				current.error =
@@ -226,13 +238,16 @@ export function createOrchestrator(
 		batchId?: string,
 	) => {
 		if (bridgeEvents && !bridgeEvents.healthy()) return skipResult(spec.name ?? "run", "bridge persistence failed; admission stopped");
+		const injected = resolveInjection(spec.inject);
+		const requested: TaskSpec & DelegationPreflightOptions = spec;
+		spec = { ...requested, ...(!injected.skills && { skills: undefined }), ...(!injected.mcp && { mcp: undefined }) } as TaskSpec;
 		const prep = prepareSpec(spec, baseCwd);
 		if ("error" in prep) return skipResult(spec.name ?? "run", prep.error);
 		const p = prep;
 		const phase = prepareSpawnPhase(spec, p);
 		if (!("agent" in phase)) {
 			const skipped = skipResult(p.name, phase.error);
-			return spec.role === undefined ? skipped : recordSkippedReceipt(skipped, RUNS_DIR, spec);
+			return spec.role === undefined && spec.inject === undefined ? skipped : recordSkippedReceipt(skipped, RUNS_DIR, spec);
 		}
 		const { wt, runCwd, validationContext, budget, prof, agent, configDir, sandboxMode, maxTools, outputSchema } = phase;
 		let prompt = phase.prompt;
@@ -241,25 +256,28 @@ export function createOrchestrator(
 		let didStart = false;
 		let attemptCount = 0;
 		const quotaGroup = prof.profile.quotaGroup?.trim() || "default";
-		const runOnce = async (resumeThread: string | undefined, forkFrom?: string, kind: AttemptKind = "initial") => {
-			const repairing = kind === "repair";
+		const runOnce = async (resumeThread: string | undefined, forkFrom?: string, kind: AttemptKind = "initial", repair?: { prompt: string; attempt: number }) => {
+			const repairing = !!repair;
+			const attemptPrompt = repair?.prompt ?? (STRUCTURED && phase.repairReports ?
+				`${prompt}\n\n${REPORT_INDEX_INSTRUCTIONS}` : prompt);
+			const attemptDir = repair ? join(p.runDir, `report-repair-${repair.attempt}`) : p.runDir;
 			const built = buildArgv(agent, {
 				cwd: runCwd,
 				sandboxKey: repairing ? "read" : sandboxMode === "read-only" ? "read" : wt ? "workspace" : p.sandboxKey,
 				sandboxMode: repairing ? SANDBOX.read : sandboxMode,
-				resumeThread: repairing ? undefined : resumeThread,
+				resumeThread,
 				forkFrom: repairing ? undefined : forkFrom,
 				planOnly: repairing ? false : p.planOnly,
 				model, effort,
-				runDir: p.runDir, prompt,
+				runDir: attemptDir, prompt: attemptPrompt,
 				worktree: repairing ? false : !!wt,
 				configDir: agent === "qoder" ? configDir : undefined,
 				outputSchema,
 			});
 			const execute = async (lease?: Lease) => {
-				if (budget && !budget.take(kind)) return skipResult(p.name, "attempt-cap");
+				if (!repairing && budget && !budget.take(kind)) return skipResult(p.name, "attempt-cap");
 				const repairBaseline = repairing ? captureWorkspace(runCwd) : undefined;
-				if (validationContext || (questions && spec.answer)) resetFinalMessage(p.runDir);
+				if (validationContext || (questions && spec.answer)) resetFinalMessage(attemptDir);
 				attemptCount++;
 				if (!didStart) {
 					didStart = true;
@@ -267,7 +285,7 @@ export function createOrchestrator(
 				}
 				const result = await runSelectedAttempt({
 					...(lease ? { lease } : {}),
-					...(questions
+					...(questions && !repairing
 						? {
 								questionWorktree: wt,
 								questionTask: {
@@ -283,9 +301,9 @@ export function createOrchestrator(
 					reportOnly: repairing,
 					trackAdmission: !!scheduler,
 					batchId,
-					argv: built.argv, prompt,
+					argv: built.argv, prompt: attemptPrompt,
 					promptViaStdin: built.promptViaStdin, agent,
-					verify: spec.verify,
+					verify: repairing ? undefined : spec.verify,
 					binPath: spec.binPath ?? prof.profile.bin,
 					configDir: agent === "qoder" ? configDir : undefined,
 					envExtra: prof.profile.env,
@@ -295,44 +313,27 @@ export function createOrchestrator(
 					maxTools,
 					outputSchema,
 					cwd: runCwd,
-					runDir: p.runDir,
+					runDir: attemptDir,
 					timeoutMs:
 						(agent === "qoder"
 							? Math.min(spec.timeoutSec ?? QODER_MAX_SEC, QODER_MAX_SEC)
 							: (spec.timeoutSec ?? DEFAULT_TIMEOUT_SEC)) * 1000,
 					label: spec.profile ? `${p.name}@${prof.name}` : p.name,
 					sandboxLabel: repairing ? SANDBOX.read : sandboxMode,
-					planOnly: p.planOnly,
+					planOnly: !repairing && p.planOnly,
 					signal,
 					onProgress,
-				}, { spec, resume: resumeThread, forkFrom }, async (spawn) => {
+				}, { spec: repairing ? { ...spec, answer: undefined } : spec, resume: resumeThread, forkFrom }, async (spawn) => {
 					const preflightSpec: TaskSpec & DelegationPreflightOptions = spec;
 					const argvPreflight = await validateSpawnArgv(spawn.argv, spawn.agent, spawn.binPath, preflightSpec, prof.profile.transport);
 					if (!argvPreflight.ok) return skipResult(p.name, argvPreflight.errors.join("\n"));
-					return { ...await runCodex(spawn), argvPreflight };
+					const runner = repairing ? createRunner(board, reportRepairBridgeEvents(bridgeEvents, p)).runCodex : runCodex;
+					return { ...await runner(spawn), argvPreflight };
 				}, { transport: prof.profile.transport as TransportName | undefined });
 				if (phase.promptHash) updateMeta(p.runDir, { promptHash: phase.promptHash });
-				if (validationContext) {
-					result.attemptId ??= randomUUID();
-					if (repairBaseline && result.validation) {
-						const after = captureWorkspace(runCwd);
-						if (
-							after.error ||
-							repairBaseline.error ||
-							after.head !== repairBaseline.head ||
-							changedSince(repairBaseline, after).length
-						) {
-							result.validation.ok = false;
-							result.validation.repairable = false;
-							result.validation.errors.push({
-								code: "repair-changed-workspace",
-								message: "Format repair changed the workspace",
-							});
-						}
-					}
-					await verifyResult(result, validationContext, signal);
-					if (!writeValidation(result, attemptCount, kind)) scheduler?.stop();
-				}
+				if (validationContext) result.attemptId ??= randomUUID();
+				if (repairBaseline && !repairBaseline.error) checkRepairWorkspace(result, runCwd, repairBaseline);
+				if (validationContext && !writeValidation({ ...result, runDir: p.runDir }, attemptCount, kind)) scheduler?.stop();
 				scheduler?.observe(quotaGroup, result, result.feedback);
 				return result;
 			};
@@ -350,7 +351,12 @@ export function createOrchestrator(
 			}
 		};
 		const firstResult = await runOnce(p.resumeThread, p.forkFrom);
-		const res = await retryAndValidatePhase(firstResult, p, phase, signal, budget, () => prompt, (value) => (prompt = value), runOnce, () => attemptCount);
+		const res = await retryAndValidatePhase(firstResult, p, phase, signal, (value) => (prompt = value), runOnce, () => attemptCount);
+		res.injected = injected;
+		updateMeta(p.runDir, {
+			injected, reportRepairs: res.reportRepairs, structured: res.structured,
+			integrity: res.integrity, reportRef: res.reportRef, status: res.status, error: res.error,
+		});
 		return finalizeSpawnPhase(spec.role === undefined ? spec : { ...spec, sandbox: p.sandboxKey }, p, res, wt, { bridgeEvents, costs, questions, memory });
 	};
 	const runBatch = async (opts: {
@@ -358,8 +364,7 @@ export function createOrchestrator(
 		tasks?: TaskSpec[];
 		chain?: TaskSpec[];
 		baseCwd: string;
-		/** 并行写目录重叠时自动改成串行（单写者，不拒绝、不白花一次 Pi 请求） */
-		serialize?: boolean;
+			serialize?: boolean;
 		/** 顶层会话名：chain/tasks 的各步另有自己的登记名，这里额外登记别名 */
 		name?: string;
 		/** detach 的后台任务 id（写进每个 run 的 meta，供 /codex-log job 聚合） */

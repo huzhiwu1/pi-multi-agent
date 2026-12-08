@@ -6,10 +6,13 @@ const report = {
 	status: "completed" as const,
 	summary: "已完成",
 	report: "结论/变更/验证/风险",
-	changedFiles: ["src/a.ts"],
+	changedFiles: [{ path: "src/a.ts", summary: "改动", lines: null }],
 	tests: "pnpm test: 0",
 	blocker: "",
 	nextStep: "",
+	firstError: null,
+	evidence: [],
+	commands: [],
 };
 
 test("parseAgentReport accepts the strict report contract", () => {
@@ -23,7 +26,7 @@ test("parseAgentReport accepts fences and surrounding prose", () => {
 // TypeError：派发明明成功，Pi 侧却只看到异常、报告与台账全丢。
 test("parseAgentReport coerces off-contract field types", () => {
 	const parsed = parseAgentReport('{"summary":"s","tests":[],"blocker":["要 Pi 定"],"changedFiles":"src/a.ts"}');
-	assert.deepEqual(parsed, { summary: "s", tests: "", blocker: "要 Pi 定", changedFiles: ["src/a.ts"] });
+	assert.deepEqual(parsed, { summary: "s", tests: "", blocker: "要 Pi 定", changedFiles: [{ path: "src/a.ts", summary: "" }] });
 	assert.equal(typeof parsed?.tests, "string");
 	assert.deepEqual(parseAgentReport('{"summary":"s","changedFiles":{"a":1}}'), { summary: "s" });
 });

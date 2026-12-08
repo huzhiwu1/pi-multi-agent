@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { isAbsolute, join, resolve } from "node:path";
-import type { RunResult, Status, TaskSpec } from "../core/types.js";
+import type { AgentReport, RunResult, Status, TaskSpec } from "../core/types.js";
 
 /**
  * 调用契约（SPEC-001）：每次派发都必须落到一条回执。
@@ -27,7 +27,10 @@ export interface ReceiptCommand {
 }
 
 export interface Receipt {
-	schemaVersion: 1;
+	schemaVersion: 1 | 2;
+	reportRepairs?: RunResult["reportRepairs"];
+	injected?: RunResult["injected"];
+	reportIndex?: Pick<AgentReport, "changedFiles" | "firstError" | "evidence" | "commands">;
 	callId: string;
 	runId: string;
 	status: ReceiptStatus;
@@ -129,7 +132,15 @@ export function buildReceipt(
 				: result.error || result.bridgeError || result.lastMessage?.slice(0, 200) || `终态 ${result.status} 无产物`
 			: null;
 	return {
-		schemaVersion: 1,
+		schemaVersion: 2,
+		reportRepairs: result.reportRepairs,
+		injected: result.injected,
+		reportIndex: result.structured && {
+			changedFiles: result.structured.changedFiles?.map((file) => typeof file === "string" ? { path: file, summary: "" } : file) ?? [],
+			firstError: result.structured.firstError ?? null,
+			evidence: result.structured.evidence ?? [],
+			commands: result.structured.commands ?? [],
+		},
 		callId: `c-${runId}`,
 		runId,
 		status,

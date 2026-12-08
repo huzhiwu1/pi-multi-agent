@@ -50,7 +50,7 @@ lintDelegationBrief(spec: TaskSpec): { ok: true } | { ok: false; errors: { field
 
 1. 未知 flag → **拒绝启动**，不静默过滤、不降级参数
 2. `resume`/`fork` 必须显式携带 `sandbox` 与 `model`（不传 = 沿用上一轮，正是本次事故）
-3. 能力缓存过期或缺失 → 重新探测一次；仍未知 → fail-closed
+3. 能力缓存过期或缺失时重新探测。若能力仍未知，依赖该能力的派发（例如 app-server、skills/MCP 注入或显式要求的 flag）拒绝启动，其余派发跳过 argv 校验并记录 `skipped:true` 和 `reason`。
 4. 探测只做「无副作用」动作：`--version`、`--help`、本地 dry-parse；不发模型请求
 
 ## 验收

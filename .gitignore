@@ -2,3 +2,5 @@ node_modules/
 .DS_Store
 *.log
 pnpm-workspace.yaml
+/report-attempt-*.md
+/validation.json

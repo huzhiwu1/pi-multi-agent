@@ -1,10 +1,14 @@
+/**
+ * 把工作目录、摘录预算和输出 schema 的错误留在 spawn 之前，避免消耗派发配额。
+ * 摘录预算与 brief 生成器共用限制，输出 schema 预检与 Codex 的严格契约对齐。
+ * brief 诊断由委派入口汇总，schema 写盘失败由编排直接拒绝。
+ */
 import { spawnSync } from "node:child_process";
 import { accessSync, constants, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { checkAgentsConfig, resolveBriefLimits, type BriefLimits } from "./agents-config.js";
 import { DEFAULT_BRIEF_LIMITS, MAX_EXCERPT_FILES, MAX_EXCERPT_LINES } from "./config.js";
 import { isGitRepo } from "./shell.js";
-import { validateConfig, type ConfigSchema } from "./schema/validate.js";
 import type { TaskSpec } from "./types.js";
 
 export interface DelegationPreflightOptions {
@@ -59,6 +63,7 @@ export function lintDelegationBrief(
 			if (!stat.isFile()) throw new Error("不是文件");
 			accessSync(path, constants.R_OK);
 			files.add(realpathSync(path));
+			// 预算针对模型收到的摘录。按整文件计费会误拒只引用几行的大文件。
 			if (index < Math.min(MAX_EXCERPT_FILES, limits.maxFiles) && stat.size <= 256 * 1024) {
 				const start = Math.max(Number(range?.[2] ?? 1), 1);
 				const end = range?.[3] ? Number(range[3]) : start + MAX_EXCERPT_LINES - 1;
@@ -130,49 +135,65 @@ export function lintDelegateTasks(specs: readonly (TaskSpec & DelegationPrefligh
 }
 
 
-const outputPropertySchema: ConfigSchema = {
-	type: "object",
-	required: ["type"],
-	properties: {
-		type: { enum: ["string", "array"] },
-		description: { type: "string" },
-		enum: { type: "array", items: { type: "string" } },
-		items: { type: "object", required: ["type"], properties: { type: { enum: ["string"] } }, additionalProperties: false },
-	},
-	additionalProperties: false,
-};
+// Codex 严格模式会逐层检查对象。旧版预检只接受扁平字段，会误拒包含索引对象的合法 schema。
+function validateOutputNode(value: unknown, field: string, root = false): void {
+	const reject = (reason: string): never => { throw new Error(`${field}: ${reason}`); };
+	if (!value || typeof value !== "object" || Array.isArray(value)) return reject("需要 schema 对象");
+	const node = value as Record<string, unknown>;
+	const types = Array.isArray(node.type) ? node.type : [node.type];
+	const primary = types.find((type) => type !== "null") ?? "null";
+	const allowed = ["type", "description"];
+	if ("anyOf" in node) {
+		if (root || !Array.isArray(node.anyOf) || node.anyOf.length < 2) return reject("anyOf 需要至少两个分支");
+		allowed.splice(0, 1, "anyOf");
+		node.anyOf.forEach((branch, index) => validateOutputNode(branch, `${field}.anyOf[${index}]`));
+	} else {
+		if ((root && node.type !== "object") || types.length < 1 || types.length > 2 ||
+			(types.length === 2 && (!types.includes("null") || primary === "null")) ||
+			typeof primary !== "string" || !["object", "array", "string", "integer", "null"].includes(primary))
+			return reject("type 不在输出 schema 支持范围内");
+		if (primary === "object") {
+			allowed.push("additionalProperties", "required", "properties");
+			const { properties, required } = node;
+			if (node.additionalProperties !== false || !properties || typeof properties !== "object" || Array.isArray(properties))
+				return reject("对象需要 properties 和 additionalProperties: false");
+			const keys = Object.keys(properties);
+			if (!Array.isArray(required) || !keys.length || required.length !== keys.length ||
+				new Set(required).size !== keys.length || keys.some((key) => !required.includes(key)))
+				return reject("required 必须恰好列出所有 properties 字段");
+			for (const [key, child] of Object.entries(properties)) validateOutputNode(child, `${field}.properties.${key}`);
+		}
+		if (primary === "array") {
+			allowed.push("items", "minItems", "maxItems");
+			validateOutputNode(node.items, `${field}.items`);
+			for (const bound of [node.minItems, node.maxItems]) {
+				if (bound !== undefined && (typeof bound !== "number" || !Number.isSafeInteger(bound) || bound < 0))
+					return reject("数组长度限制需要非负整数");
+			}
+			if (typeof node.minItems === "number" && typeof node.maxItems === "number" && node.minItems > node.maxItems)
+				return reject("minItems 不能大于 maxItems");
+		}
+		if (primary === "string") {
+			allowed.push("enum");
+			if (node.enum !== undefined && (!Array.isArray(node.enum) || !node.enum.length ||
+				node.enum.some((entry) => typeof entry !== "string") || new Set(node.enum).size !== node.enum.length))
+				return reject("enum 需要互异的字符串");
+		}
+	}
+	if (node.description !== undefined && typeof node.description !== "string") reject("description 需要字符串");
+	const extra = Object.keys(node).find((key) => !allowed.includes(key));
+	if (extra) reject(`不支持的字段 ${extra}`);
+}
 
 export function prepareOutputSchema(path: string, schema: unknown): { outputSchema: string } | { error: string } {
 	try {
 		const serialized = JSON.stringify(schema, null, 2);
-		const shape = JSON.parse(serialized);
-		const { errors } = validateConfig(shape, {
-			type: "object",
-			required: ["type", "additionalProperties", "required", "properties"],
-			properties: {
-				type: { enum: ["object"] },
-				additionalProperties: { enum: [false] },
-				required: { type: "array", items: { type: "non-empty string" } },
-				properties: { type: "object", additionalProperties: outputPropertySchema },
-			},
-			additionalProperties: false,
-		});
-		if (errors.length) throw new Error(errors.join("；"));
-		const required = new Set(shape.required);
-		const keys = Object.keys(shape.properties);
-		if (!keys.length || required.size !== shape.required.length || required.size !== keys.length || keys.some(key => !required.has(key))) {
-			throw new Error("required 必须恰好列出所有 properties 字段");
-		}
-		for (const [key, property] of Object.entries(shape.properties as Record<string, { type: string; items?: unknown; enum?: string[] }>)) {
-			if ((property.type === "array") !== Boolean(property.items) ||
-				(property.enum && (property.type !== "string" || !property.enum.length || new Set(property.enum).size !== property.enum.length))) {
-				throw new Error(`properties.${key} 的 items 或 enum 与类型不符`);
-			}
-		}
+		validateOutputNode(JSON.parse(serialized), "outputSchema", true);
 		mkdirSync(dirname(path), { recursive: true });
 		writeFileSync(path, serialized);
 		return { outputSchema: path };
 	} catch (error) {
+		// 跳过坏 schema 会把调用方承诺的强约束悄悄降级成自由文本，因此必须在派发前拒绝。
 		return { error: `outputSchema: 无法准备 ${path}（${error instanceof Error ? error.message : String(error)}）。请检查报告 schema 和运行目录写权限。` };
 	}
 }

@@ -1,9 +1,15 @@
+/**
+ * 在实际 CLI 派发前按最终方言检查 argv，避免把参数错误算成一次上游失败。
+ * 能力来自 capabilities 的 CLI 帮助，显式要求来自委派预检。
+ * SDK 参数由各适配器处理，这里的位置规则只约束 CLI。
+ */
 import { basename } from "node:path";
 import { probeAgentCapabilities, type AgentCapabilities } from "./capabilities.js";
 import { resolveBin } from "./agents-config.js";
 import type { DelegationPreflightOptions } from "./brief-lint.js";
 import type { AgentName } from "./types.js";
 
+// cwd、sandbox、附加目录属于 Codex exec 父命令；其余旗标以当前子命令的帮助为准。
 const execOnlyFlags = new Set(["-C", "--cd", "-s", "--sandbox", "--add-dir"]);
 
 export type ArgvValidation = { ok: true; skipped?: true; reason?: string } | { ok: false; errors: string[] };
@@ -11,9 +17,11 @@ export type ArgvValidation = { ok: true; skipped?: true; reason?: string } | { o
 export function validateArgv(
 	argv: readonly unknown[], capabilities: AgentCapabilities, dialect: AgentName, requiredCapabilities: readonly string[] = [],
 ): ArgvValidation {
+	// 动态参数可能带 null，先报索引才能让派发前拒绝，而不是在字符串操作中抛异常。
 	const invalidIndex = argv.findIndex(token => typeof token !== "string");
 	if (invalidIndex !== -1) return { ok: false, errors: [`argv 含非字符串元素：index=${invalidIndex}`] };
 	const tokens = argv as readonly string[];
+	// 帮助不可用时保留普通旧派发。显式要求的能力需要证据，否则跳过会静默违背调用方要求。
 	if (!capabilities.supported) {
 		return requiredCapabilities.length
 			? { ok: false, errors: [`无法确认 ${requiredCapabilities.join("、")}：${capabilities.reason}`] }
@@ -75,7 +83,7 @@ export async function validateSpawnArgv(
 	if (unsupported.length) return { ok: false, errors: [`当前派发入口不支持 ${unsupported.join("、")}，请调整派发要求`] };
 	const bin = resolveBin(agent, binPath);
 	const probeMode = process.env.PI_MULTI_AGENT_PROBE;
-	// An arbitrary wrapper may treat --version as a normal task. Probe named CLIs automatically.
+	// 自定义启动器可能把 --version 当普通任务，未经显式启用就探测会产生额外派发。
 	const namedCli = bin && ["codex", "qodercli", "qoderclicn"].includes(basename(bin));
 	const reason = probeMode === "0" ? "PI_MULTI_AGENT_PROBE=0" : !bin ? `找不到 ${agent} CLI` :
 		!namedCli && probeMode !== "1" ? "自定义 CLI 启动器未自动探测，可设置 PI_MULTI_AGENT_PROBE=1" : undefined;

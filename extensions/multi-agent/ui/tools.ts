@@ -54,15 +54,25 @@ function profileHint(): string {
 	}
 }
 const preflightParameters = {
+	inject: Type.Optional(Type.Union([
+		Type.Literal("auto"), Type.Literal("minimal"), Type.Literal("review"), Type.Literal("code"),
+		Type.Object({
+			prompt: Type.Optional(Type.Union([Type.Literal("full"), Type.Literal("task"), Type.Literal("review")])),
+			system: Type.Optional(Type.Boolean()), skills: Type.Optional(Type.Boolean()), mcp: Type.Optional(Type.Boolean()),
+		}, { additionalProperties: false }),
+	])),
 	allowNonGit: Type.Optional(Type.Boolean()),
 	transport: Type.Optional(Type.Union([Type.Literal("exec"), Type.Literal("app-server")])),
 	skills: Type.Optional(Type.Array(Type.String())),
 	mcp: Type.Optional(Type.Array(Type.String())),
 	requiredFlags: Type.Optional(Type.Array(Type.String())),
 };
-function preflightOptions(params: DelegationPreflightOptions): DelegationPreflightOptions {
-	return Object.fromEntries(Object.keys(preflightParameters).filter(key => params[key as keyof DelegationPreflightOptions] !== undefined)
-		.map(key => [key, params[key as keyof DelegationPreflightOptions]]));
+type DelegateDispatchOptions = DelegationPreflightOptions & Pick<TaskSpec, "inject">;
+function preflightOptions(params: DelegateDispatchOptions): DelegateDispatchOptions {
+	return Object.fromEntries(Object.keys(preflightParameters).flatMap((key) => {
+		const value = params[key as keyof DelegateDispatchOptions];
+		return value === undefined ? [] : [[key, value]];
+	}));
 }
 function delegateDefinition() {
 	const profiles = profileHint();
@@ -303,11 +313,9 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 	return execute;
 }
 function checkDelegationGuards(p: any, state: ExtensionState, hasTask: boolean) {
-	// 守卫 1：危险沙箱需显式 force
 	if (p.sandbox === "full" && !p.force) {
 		return refuse("sandbox=full（danger-full-access）需要 force:true 显式确认；默认请用 workspace。");
 	}
-	// 守卫 2：任务过小不派（防"为派而派"）
 	const taskText = String(p.task ?? "");
 	const heavy = HEAVY_HINTS.some((k) => taskText.toLowerCase().includes(k.toLowerCase()));
 	const tiny =
@@ -323,19 +331,16 @@ function checkDelegationGuards(p: any, state: ExtensionState, hasTask: boolean) 
 			`这个任务太小，不值得委派（codex 每次内部调用要重发 ≈17k token 前缀，还要 1 次 Pi 请求）。自己做，预计 ≤3 次请求就够；确实要派就传 force:true，或补上 files/context/acceptance 让它变成值得派的活。`,
 		);
 	}
-	// 守卫 4：planFirst 只对 chain 有意义。静默忽略会让人以为“先计划了”，实际直接改了代码。
 	if (p.planFirst && !(Array.isArray(p.chain) && p.chain.length > 0)) {
 		return refuse(
 			"planFirst 只对 chain 生效：请改用 chain:[{task:...}] + planFirst:true；单个 task 想先出计划就直接传 plan:true，拿到计划后再用 resume 实现。",
 		);
 	}
-	// 守卫 4：同名任务重复派发（台账里 30 分钟内已有同名 run）。
 	const label = String(p.name ?? "").trim();
 	if (label && !p.resume && !p.force) {
 		const duplicate = duplicateRunWarning(label, recentRuns(30 * 60_000));
 		if (duplicate) return refuse(duplicate);
 	}
-	// 守卫 3：每会话派发预算
 	const maxDelegations = getMaxDelegations();
 	if (state.delegations >= maxDelegations && !p.force) {
 		return refuse(`本会话已派发 ${state.delegations} 次（上限 ${maxDelegations}）。剩下的自己做，或用 /codex-budget <n> 放开上限。`);

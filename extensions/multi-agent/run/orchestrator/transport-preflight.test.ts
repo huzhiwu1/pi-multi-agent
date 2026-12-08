@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import type { SpawnArgs } from "../../core/types.js";
 import type { CodexLike } from "../../bridge/sdk-codex.js";
 import { skipResult } from "../../ui/report.js";
 import { runSelectedAttempt } from "./sdk-attempt.js";
 
+// runDir 必须落在临时目录：之前写成 "." 会把 validation.json 与 report-attempt-0.md
+// 直接写进仓库根，测试跑完看起来像"未提交的产物"，实际是测试污染。
 const spawn: SpawnArgs = {
-	agent: "codex", argv: ["exec", "--non-sdk-flag"], cwd: ".", runDir: ".", label: "test dispatch",
+	agent: "codex", argv: ["exec", "--non-sdk-flag"], cwd: ".", runDir: mkdtempSync(join(tmpdir(), "pma-preflight-")), label: "test dispatch",
 	prompt: "Return report", promptViaStdin: true, timeoutMs: 1000, sandboxLabel: "read-only",
 };
 
@@ -27,3 +32,5 @@ test("SDK rejects unmapped explicit CLI flags in the selected SDK scope", async 
 	assert.equal(result.status, "skipped");
 	assert.match(result.error ?? "", /sdk-codex .*--cli-flag/);
 });
+
+test.after(() => rmSync(spawn.runDir, { recursive: true, force: true }));

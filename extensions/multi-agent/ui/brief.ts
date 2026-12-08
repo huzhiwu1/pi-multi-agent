@@ -1,3 +1,4 @@
+import { applyInjection, resolveInjection, type ResolvedInjection } from "../prompt/injection.js";
 import { compileDelegationPrompt } from "../prompt/compile.js";
 import type { LoadedRole } from "../prompt/role-loader.js";
 import { snapshotCompiledPrompt } from "../prompt/snapshot.js";
@@ -121,16 +122,17 @@ export function buildBriefing(spec: TaskSpec, cwd: string, resumeThread?: string
 				"",
 			].join("\n")
 		: "";
-	const out = [
+	const sections = { task: [
 		`# 任务（Pi 委派给 ${spec.agent === "qoder" ? "qoder" : "codex"}）`,
 		"",
 		"## 1 目标",
 		spec.task.trim(),
 		"",
-		...(planRules ? [planRules] : []),
+	], planPolicy: planRules ? [planRules] : [], acceptance: [
 		"## 2 验收标准",
 		accept,
 		"",
+	], policy: [
 		"## 3 约束",
 		`- 只改这些路径：${allowed.length ? allowed.join("、") : "（未指定 → 只改实现目标所必需的最小集合，并在报告里逐个说明）"}`,
 		creates.length ? `- 允许新建（仅这些）：${creates.join("、")}` : "",
@@ -171,14 +173,15 @@ export function buildBriefing(spec: TaskSpec, cwd: string, resumeThread?: string
 			? '\n## 7.1 最终答复的机器契约（Pi 靠它省一次往返，务必遵守）\n- 最终答复**必须是一个 JSON 对象**（codex 已由 --output-schema 强约束；qoder 请自行遵守），字段：\n  `status`(completed|partial|blocked) / `summary`(1~3 句) / `report`(按第 7 节四段格式的完整报告) / `changedFiles`(数组) / `tests`(命令+输出) / `blocker` / `nextStep`\n- 如果产出本身是**文件**（文档/长报告/大段代码），`report` 只写 3~5 行摘要 + 文件路径，**不要把全文复制进 report**（输出 token 翻倍，而且生成期间的静默会被看门狗误判成卡住）\n- 遇到「必须由人来决定、你无法从仓库和 brief 里确认」的分叉（改协议/删数据/跨仓库操作/产品取舍）：**不要猜、也不要空等**（非交互执行没有提问通道），把一句话问题写进 `blocker`、把「人回答后怎么接着干」写进 `nextStep`，提前收工并标 `status:"blocked"`；Pi 会用 `resume` 带着人的答复继续同一会话\n- 不要在 JSON 外面再包代码块，不要加任何解释文字'
 			: "",
 		resumeThread ? `\n## 8 会话\n这是既有会话 \`${resumeThread}\` 的后续；已有上下文直接沿用，不要重复通读。` : "",
-	];
-	return out.join("\n").trim();
+	] };
+	const { task, planPolicy, acceptance, policy } = applyInjection(sections, resolveInjection(spec.inject));
+	return [...task, ...(planPolicy ?? []), ...acceptance, ...policy].join("\n").trim();
 }
 
 /** Compile the canonical snapshot while preserving the legacy brief contract. */
-export function compileBriefing(legacyBrief: string, role?: LoadedRole): { brief: string; promptHash: string } {
+export function compileBriefing(legacyBrief: string, role?: LoadedRole, injection: ResolvedInjection = resolveInjection()): { brief: string; promptHash: string } {
 	const layers: PromptLayer[] = [{ name: "task", source: "delegation brief", stable: false, text: legacyBrief }];
-	if (role) {
+	if (role && injection.system) {
 		layers.push({
 			name: "role", source: role.source, stable: true,
 			text: [
@@ -188,11 +191,11 @@ export function compileBriefing(legacyBrief: string, role?: LoadedRole): { brief
 				role.body,
 			].filter(Boolean).join("\n"),
 		});
-		if (role.allowedSkills.length) layers.push({
-			name: "skills", source: role.source, stable: true,
-			text: role.allowedSkills.map((skill) => `- ${skill}`).join("\n"),
-		});
 	}
+	if (role && injection.skills && role.allowedSkills.length) layers.push({
+		name: "skills", source: role.source, stable: true,
+		text: role.allowedSkills.map((skill) => `- ${skill}`).join("\n"),
+	});
 	const canonical = compileDelegationPrompt(layers);
 	return {
 		brief: role ? compileDelegationPrompt(layers, { preserveText: true }).text : legacyBrief,

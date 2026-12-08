@@ -1,3 +1,4 @@
+import type { InjectionPolicy, ResolvedInjection } from "../prompt/injection.js";
 import type { Questions } from "../ui/questions.js";
 import type { FileMemory } from "../store/memory.js";
 import type { Lease, SharedLeases } from "../run/leases.js";
@@ -73,11 +74,37 @@ export interface ModelChoice {
 	effort?: string;
 }
 
+export interface ReportFile {
+	path: string;
+	summary: string;
+	lines?: [number, number] | null;
+}
+export interface ReportEvidence {
+	path: string;
+	lines?: ReportFile["lines"];
+	note: string;
+}
+export interface ReportFirstError {
+	path: string;
+	line: number | null;
+	text: string;
+}
+export interface ReportCommand {
+	cmd: string;
+	exit: number | null;
+}
+export interface ReportRepairs {
+	attempts: number;
+	lastError: string;
+}
 export interface AgentReport {
 	status?: "completed" | "partial" | "blocked";
 	summary?: string;
 	report?: string;
-	changedFiles?: string[];
+	changedFiles?: (string | ReportFile)[];
+	firstError?: ReportFirstError | null;
+	evidence?: ReportEvidence[];
+	commands?: ReportCommand[];
 	tests?: string;
 	blocker?: string;
 	nextStep?: string;
@@ -145,6 +172,7 @@ export interface UpstreamReport {
 }
 
 export interface TaskSpec {
+	inject?: InjectionPolicy;
 	/** Internal, disk-validated human answer; never accepted from the tool schema. */
 	answer?: { runId: string; revision: number; prompt: string; worktree?: string };
 	id?: string;
@@ -191,6 +219,8 @@ export interface TaskSpec {
 }
 
 export interface RunResult {
+	reportRepairs?: ReportRepairs;
+	injected?: ResolvedInjection;
 	transport?: "exec" | "sdk-codex" | "sdk-qoder";
 	transportFallback?: string;
 	integrity?: ReportEnvelope;

@@ -86,7 +86,8 @@ test("transport failure then format repair yields exactly three receipts and all
 	assert.equal(calls.length, 3);
 	assert.ok(calls[1].args.includes("resume"));
 	const repair = calls[2].args as string[];
-	assert.equal(repair.includes("resume"), false);
+	assert.equal(repair[repair.indexOf("resume") + 1], "12345678-1234-1234-1234-123456789abc");
+	assert.ok(repair.includes("resume"));
 	assert.equal(repair.includes("fork"), false);
 	assert.equal(repair.includes("--add-dir"), false);
 	assert.equal(repair[repair.indexOf("-s") + 1], "read-only");

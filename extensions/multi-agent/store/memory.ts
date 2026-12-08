@@ -199,7 +199,7 @@ export function createMemory(opts: { root?: string; runsRoot?: string; now?: () 
 			const files = result.validation?.actualFiles ?? result.structured.changedFiles ?? [];
 			const paths: Record<string, string> = {};
 			for (const file of files.slice(0, 64)) {
-				const path = relative(workInfo.root, resolve(realpathSync(work), file))
+				const path = relative(workInfo.root, resolve(realpathSync(work), typeof file === "string" ? file : file.path))
 					.split(sep)
 					.join("/");
 				paths[path] = fingerprint(workInfo.root, path);

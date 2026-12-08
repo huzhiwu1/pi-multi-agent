@@ -1,3 +1,4 @@
+import { parseAgentReport, validateReportRules, validateReportSchema } from "../ui/report.js";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -88,6 +89,13 @@ function normalized(path: string, cwd: string): string | undefined {
 	return rel;
 }
 function validateReportFields(parsed: Record<string, any>, error: (code: string, message: string) => void) {
+	if (["firstError", "evidence", "commands"].some((field) => Object.hasOwn(parsed, field)) ||
+		(Array.isArray(parsed.changedFiles) && parsed.changedFiles.some((file: unknown) => typeof file === "object"))) {
+		const issue = validateReportSchema(parsed);
+		if (issue) error("invalid-field", issue);
+		else for (const violation of validateReportRules(parsed)) error("report-rule", violation);
+		return;
+	}
 	const fields = ["status", "summary", "report", "changedFiles", "tests", "blocker", "nextStep"];
 	for (const key of fields) {
 		if (!(key in parsed)) error("missing-field", key);
@@ -120,8 +128,7 @@ function validateChangedFiles(
 				(existsSync(resolve(context.cwd, p)) && lstatSync(resolve(context.cwd, p)).isDirectory() && path.startsWith(`${p}/`)),
 		) ||
 		(path.endsWith(".test.ts") && allowed.some((p) => dirname(p) === dirname(path)));
-	const declared =
-		Array.isArray(report?.changedFiles) && report.changedFiles.every((p) => typeof p === "string") ? report.changedFiles : [];
+	const declared = (report?.changedFiles ?? []).map((file) => typeof file === "string" ? file : file.path);
 	const safe = declared.map((p) => normalized(p, context.cwd));
 	for (const [i, path] of safe.entries()) if (!path || !permitted(path)) error("outside-whitelist", declared[i]);
 	// 归因：diff 里出现、但**报告没自报**的路径，不能一律算成这次 run 干的。
@@ -187,7 +194,7 @@ export function validateReport(
 	try {
 		const parsed = JSON.parse(text);
 		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("expected an object");
-		report = parsed;
+		report = parseAgentReport(text);
 		validateReportFields(parsed, error);
 	} catch {
 		error("invalid-json", "Final answer must be exactly one JSON object");
@@ -206,7 +213,7 @@ export function validateReport(
 	validation.repairable =
 		!validation.ok &&
 		validation.errors.every((e) =>
-			["invalid-json", "missing-field", "invalid-field", "unexpected-field", "changed-files-mismatch"].includes(e.code),
+			["invalid-json", "missing-field", "invalid-field", "unexpected-field", "report-rule", "changed-files-mismatch"].includes(e.code),
 		);
 	return { report, validation };
 }
@@ -230,13 +237,32 @@ export function readFinalMessage(result: RunResult, path: string, context?: Vali
 		}
 	}
 }
+/**
+ * 一次 attempt 之后必须核对"这一轮到底动了什么"。
+ *
+ * 修复（format repair）本该只改格式，如果它动了工作区，说明 agent 顺手改到了别处；
+ * 这类改动不能算通过，否则 verify 会在一个已经变形的基线上跑，结论不可信。
+ * base drift 同理：HEAD 变了就意味着这一轮的验证对象已经不是当初那份代码。
+ */
+export function checkRepairWorkspace(result: RunResult, cwd: string, baseline: WorkspaceSnapshot): void {
+	const after = captureWorkspace(cwd);
+	if (!after.error && !baseline.error && after.head === baseline.head && !changedSince(baseline, after).length) return;
+	result.validation?.errors.push({ code: "repair-changed-workspace", message: "Format repair changed the workspace" });
+	if (result.validation) {
+		result.validation.ok = false;
+		result.validation.repairable = false;
+	}
+	result.status = "failed";
+	result.error = "Format repair changed the workspace";
+}
+
 export function resetFinalMessage(runDir: string): void {
 	rmSync(join(runDir, "last.md"), { force: true });
 }
 export function writeValidation(result: RunResult, attempt: number, kind: string): boolean {
 	try {
 		const path = join(result.runDir, "validation.json");
-		let history: unknown[] = [];
+		let history: { attempt: number; kind: string }[] = [];
 		if (existsSync(path)) history = JSON.parse(readFileSync(path, "utf8")).history;
 		const reportRef = join(result.runDir, `report-attempt-${attempt}.md`);
 		result.reportRef = reportRef;
@@ -250,7 +276,11 @@ export function writeValidation(result: RunResult, attempt: number, kind: string
 			reportRef,
 			validation: result.validation,
 		};
-		const data = { schemaVersion: 1, runId: result.id, history: [...history, receipt], final: receipt };
+		// The host records execution first, then updates the same attempt after final verify.
+		const previous = history.findLastIndex((entry) => entry.attempt === attempt);
+		if (previous >= 0) history[previous] = { ...receipt, kind: history[previous].kind };
+		else history.push(receipt);
+		const data = { schemaVersion: 1, runId: result.id, history, final: { ...receipt, kind: history.at(-1)!.kind } };
 		writeFileSync(`${path}.tmp`, JSON.stringify(data, null, 2));
 		renameSync(`${path}.tmp`, path);
 		return true;

@@ -26,11 +26,15 @@ function briefReceipt(result: RunResult, notice: string): string {
 		? `/codex-answer ${result.questionId} <answer>`
 		: result.structured?.nextStep || receipt?.next || "无需后续操作";
 	const log = result.runDir ? `/codex-log ${basename(result.runDir)}` : "/codex-log";
+	const repairs = result.reportRepairs ?? receipt?.reportRepairs;
+	const injection = result.injected ?? receipt?.injected;
 	const required = [
 		`状态：${result.status}`,
 		`回执：${path}${result.status === "awaiting" ? "（待终态写入）" : ""}`,
 		notice,
 		reason && `原因：${reason}`,
+		repairs?.attempts && shorten(`重报：${repairs.attempts} 次${repairs.lastError ? `（${repairs.lastError}）` : ""}`, 160),
+		injection && `注入：prompt=${injection.prompt} system=${injection.system ? "on" : "off"} skills=${Number(injection.skills)} mcp=${Number(injection.mcp)}`,
 	].filter(Boolean).join("\n");
 	const logLine = `日志全文：${log}`;
 	// The character budget applies only to the next step and conclusion.

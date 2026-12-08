@@ -58,7 +58,7 @@ function legacyEntry(r: RunResult): string {
 	if (r.status !== "completed" || !r.structured) return "";
 	return [
 		`- ${new Date().toISOString().slice(0, 16)} \`${r.name}\` ${r.agent ?? "codex"} ${(r.durationMs / 1000).toFixed(0)}s：${(r.structured.summary ?? "").replace(/\s+/g, " ").slice(0, 220)}`,
-		r.structured.changedFiles?.length ? `  改动：${r.structured.changedFiles.slice(0, 8).join(", ")}` : "",
+		r.structured.changedFiles?.length ? `  改动：${r.structured.changedFiles.slice(0, 8).map((file) => typeof file === "string" ? file : file.path).join(", ")}` : "",
 		r.structured.tests ? `  验证：${r.structured.tests.replace(/\s+/g, " ").slice(0, 160)}` : "",
 	]
 		.filter(Boolean)

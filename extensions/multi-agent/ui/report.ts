@@ -1,4 +1,4 @@
-import type { AgentReport, ReportEnvelope, ReportRenderOptions, ReportRenderResult, RunResult, Status } from "../core/types.js";
+import type { AgentReport, ReportFile, ReportEnvelope, ReportRenderOptions, ReportRenderResult, RunResult, Status } from "../core/types.js";
 import { MAX_INLINE_REPORT_CHARS, MIN_REPORT_CHARS, OUTPUT_CHARS } from "../core/config.js";
 import { clip, weightOf } from "../core/shell.js";
 import { readReportArtifact, readVerifiedArtifact } from "../store/runs.js";
@@ -12,11 +12,23 @@ import { resolve } from "node:path";
  * 所以让外部 agent 交一份**有 schema 的最终答复**：codex 用 `--output-schema` 强约束，
  * qoder 没有这个选项就走同一份 JSON 的解析兜底。解析失败永远退回原始文本，绝不让 run 挂掉。
  */
+/**
+ * v2 索引同时供 CLI 强约束、编排重报判定和回执消费。
+ * 强约束检查原始答复，因为归一化会抹掉错误字段类型。
+ * 宽容入口用于历史 run 和重报耗尽时，展示仍然可信的字段。
+ */
+const textField = { type: "string" };
+const integerOrNull = { type: ["integer", "null"] };
+const lineRange = { type: ["array", "null"], items: { type: "integer" }, minItems: 2, maxItems: 2 };
+const indexObject = (properties: Record<string, object>) => ({
+	type: "object", additionalProperties: false, required: Object.keys(properties), properties,
+});
+
 export const RESULT_SCHEMA = {
 	type: "object",
 	additionalProperties: false,
-	// OpenAI strict 模式要求 required 列出全部字段（空值用空串/空数组），少一个就会 400
-	required: ["status", "summary", "report", "changedFiles", "tests", "blocker", "nextStep"],
+	// 严格模式要求每层对象列全 required。省略可空字段也会导致 Codex 请求被拒绝。
+	required: ["status", "summary", "report", "changedFiles", "tests", "blocker", "nextStep", "firstError", "evidence", "commands"],
 	properties: {
 		status: {
 			type: "string",
@@ -25,10 +37,13 @@ export const RESULT_SCHEMA = {
 		},
 		summary: { type: "string", description: "1~3 句结论（Pi 先看这个）" },
 		report: { type: "string", description: "完整报告，按 brief 第 7 节的四段格式" },
-		changedFiles: { type: "array", items: { type: "string" }, description: "改过的文件（相对路径）" },
+		changedFiles: { type: "array", items: indexObject({ path: textField, summary: textField, lines: lineRange }) },
 		tests: { type: "string", description: "验证命令 + 关键输出/退出码；没跑就写空串" },
 		blocker: { type: "string", description: "需要 Pi 决定的事；没有就空串" },
 		nextStep: { type: "string", description: "建议的下一步；没有就空串" },
+		firstError: { anyOf: [indexObject({ path: textField, line: integerOrNull, text: textField }), { type: "null" }] },
+		evidence: { type: "array", maxItems: 5, items: indexObject({ path: textField, lines: lineRange, note: textField }) },
+		commands: { type: "array", maxItems: 10, items: indexObject({ cmd: textField, exit: integerOrNull }) },
 	},
 };
 
@@ -42,15 +57,105 @@ function toText(v: unknown): string | undefined {
 	return JSON.stringify(v);
 }
 
-/** changedFiles 只接受 string[]；字符串包成数组，其它情况直接丢掉该字段 */
-function toFileList(v: unknown): string[] | undefined {
-	if (typeof v === "string") return [v];
-	if (!Array.isArray(v)) return undefined;
-	return v.filter((x): x is string => typeof x === "string");
+function toFileList(value: unknown): ReportFile[] | undefined {
+	if (typeof value === "string") return [{ path: value, summary: "" }];
+	if (!Array.isArray(value)) return undefined;
+	return value.flatMap((file) => {
+		if (typeof file === "string") return [{ path: file, summary: "" }];
+		if (!file || typeof file.path !== "string") return [];
+		const entry: ReportFile = { path: file.path, summary: typeof file.summary === "string" ? file.summary : "" };
+		if (file.lines === null || (Array.isArray(file.lines) && file.lines.length === 2 && file.lines.every(Number.isInteger)))
+			entry.lines = file.lines;
+		return [entry];
+	});
 }
 
+type ReportSchema = {
+	type?: string | string[];
+	enum?: string[];
+	anyOf?: ReportSchema[];
+	minItems?: number;
+	maxItems?: number;
+	items?: ReportSchema;
+	required?: string[];
+	properties?: Record<string, ReportSchema>;
+};
+
+function schemaIssue(value: unknown, schema: ReportSchema, path: string): string | undefined {
+	if (schema.anyOf) return schema.anyOf.every((choice) => schemaIssue(value, choice, path)) ? path : undefined;
+	const types = Array.isArray(schema.type) ? schema.type : [schema.type];
+	if (value === null) return types.includes("null") ? undefined : path;
+	if (Array.isArray(value)) {
+		if (!types.includes("array") || value.length < (schema.minItems ?? 0) || value.length > (schema.maxItems ?? Infinity)) return path;
+		for (const [index, item] of value.entries()) {
+			const issue = schemaIssue(item, schema.items!, `${path}[${index}]`);
+			if (issue) return issue;
+		}
+		return undefined;
+	}
+	if (typeof value === "object" && types.includes("object")) {
+		const fields = value as Record<string, unknown>;
+		for (const key of new Set([...schema.required ?? [], ...Object.keys(fields)])) {
+			const field = schema.properties?.[key];
+			const issue = field && Object.hasOwn(fields, key) ? schemaIssue(fields[key], field, `${path}.${key}`) : `${path}.${key}`;
+			if (issue) return issue;
+		}
+		return undefined;
+	}
+	if (types.includes("integer") && Number.isInteger(value)) return undefined;
+	return types.includes(typeof value) && (!schema.enum || schema.enum.includes(value as string)) ? undefined : path;
+}
+
+export function validateReportSchema(value: unknown): string | undefined {
+	return schemaIssue(value, RESULT_SCHEMA, "report");
+}
+
+function isLegacyReport(value: unknown): boolean {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+	const fields = value as Record<string, unknown>;
+	const strings = ["summary", "report", "tests", "blocker", "nextStep"];
+	return Object.keys(fields).length === strings.length + 2 &&
+		RESULT_SCHEMA.properties.status.enum.includes(fields.status as string) &&
+		strings.every((key) => typeof fields[key] === "string") &&
+		Array.isArray(fields.changedFiles) && fields.changedFiles.every((path) => typeof path === "string");
+}
+
+export function reportContractViolations(text: string, acceptLegacy = false): string[] {
+	try {
+		const report = JSON.parse(text);
+		// Older transports can still emit a complete v1 report even after the CLI schema advances.
+		// Partial v1 objects must enter repair, or missing fields would be silently accepted.
+		if (acceptLegacy && isLegacyReport(report)) return [];
+		const issue = validateReportSchema(report);
+		return issue ? [`字段不符合 schema v2：${issue}`] : validateReportRules(report);
+	} catch {
+		return ["最终答复须为一个合法 JSON 对象"];
+	}
+}
+
+export function validateReportRules(report: AgentReport): string[] {
+	const violations: string[] = [];
+	if (report.status !== "completed" && report.firstError == null) violations.push("未完成的报告必须填写 firstError");
+	const failed = report.status !== "completed" || report.firstError ||
+		report.commands?.some((command) => command?.exit != null && command.exit !== 0) ||
+		/^(?:\s*(?:[\w.]*Error:|FAIL(?:ED)?\b)|.*\bexit(?: code)?\s*[:=]?\s*-?[1-9]\d*\b)/mi.test(`${report.tests ?? ""}\n${report.report ?? ""}`);
+	if (failed && !report.evidence?.length) violations.push("失败报告必须提供 evidence");
+	const lines = (report.report ?? "").split(/\r?\n/);
+	if (lines.length > 400) violations.push("report 超过 400 行");
+	let consecutiveLines = 0;
+	for (const line of lines) {
+		consecutiveLines = line.trim() ? consecutiveLines + 1 : 0;
+		if (consecutiveLines > 200) {
+			violations.push("report 含超过 200 行连续文本");
+			break;
+		}
+	}
+	return violations;
+}
+
+// 历史回执必须可读。这里修复表示形式，原始 JSON 的严格判定在 reportContractViolations 中完成。
 export function parseAgentReport(text: string): AgentReport | undefined {
-	const t = (text ?? "").trim();
+	const t = typeof text === "string" ? text.trim() : "";
 	if (!t) return undefined;
 	const start = t.indexOf("{");
 	const end = t.lastIndexOf("}");
@@ -69,6 +174,9 @@ export function parseAgentReport(text: string): AgentReport | undefined {
 			const files = toFileList(out.changedFiles);
 			if (files) out.changedFiles = files;
 			else delete out.changedFiles;
+		}
+		for (const key of ["firstError", "evidence", "commands"] as const) {
+			if (schemaIssue(out[key], RESULT_SCHEMA.properties[key], key)) delete out[key];
 		}
 		return out as AgentReport;
 	} catch {
@@ -195,7 +303,7 @@ function reportWarnings(result: RunResult, envelope: ReportEnvelope, source: Ret
 function renderEvidence(result: RunResult, envelope: ReportEnvelope, budget: number): string {
 	const evidence = [
 		result.structured?.tests ? `验证：${result.structured.tests}` : "",
-		result.structured?.changedFiles?.length ? `改动：${result.structured.changedFiles.join(", ")}` : "",
+		result.structured?.changedFiles?.length ? `改动：${result.structured.changedFiles.map((file) => typeof file === "string" ? file : file.path).join(", ")}` : "",
 		result.worktree ? `worktree ${result.worktree}` : "",
 		result.patchPath ? `patch ${result.patchPath}` : "",
 		result.patchStat ?? "",

@@ -1,3 +1,8 @@
+/**
+ * CLI 帮助随安装版本和子命令变化，维护固定旗标表容易在升级后误判。
+ * 探测结果给 argv 预检使用，落盘缓存把重复派发的探测成本压到零子进程。
+ * 自定义启动器是否允许探测由 argv 入口决定，因为帮助参数可能真启动一次任务。
+ */
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
@@ -106,6 +111,8 @@ export async function probeAgentCapabilities({
 	try {
 		const resolvedBin = await resolveExecutable(bin);
 		const { mtimeMs, size } = await stat(resolvedBin);
+		// 同名命令可指向不同安装，符号链接也可被重定向。按真实路径区分，mtime 与 size 让原地更新失效。
+		// 先查缓存再执行 --version，否则每次命中也会启动子进程。
 		const key = JSON.stringify([2, agent, resolvedBin, mtimeMs, size, versionArgs]);
 		const cached = (await readCached(cachePath))[key];
 		if (cached?.supported === true && validScope(cached.root) && cached.subcommands &&

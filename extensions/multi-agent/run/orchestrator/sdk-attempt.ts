@@ -82,7 +82,7 @@ export async function runSelectedAttempt(
 	}
 
 	const { result } = await runSdkAttempt({ ...spawn, ...context, sandbox, transport: selected.name, loadCodex, loadQoder });
-	if (result.status === "failed" && result.bridgeError && !spawn.signal?.aborted) return exec(result.bridgeError);
+	if (result.status === "failed" && result.bridgeError && !spawn.reportOnly && !spawn.signal?.aborted) return exec(result.bridgeError);
 	return result;
 }
 
@@ -157,6 +157,10 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 					result.lastMessage = event.text;
 					break;
 				case "tool.result":
+					if (options.reportOnly) {
+						void cancel?.().catch(() => {});
+						throw new Error("报告修复派发调用了工具");
+					}
 					result.commands.push({ command: `sdk:${event.id}`, exitCode: event.ok ? 0 : 1 });
 					break;
 				case "usage":
