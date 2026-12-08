@@ -85,7 +85,8 @@ Pi (宿主)
 | M2.12 | **回执瘦身**：`delegate` 默认 ≤250 token，全文走 `/codex-log` 或 `detail:"full"`；记忆块条件注入（SPEC-006） | `ui/tools.ts`、`ui/memory.ts` | 默认回执 token 实测 ≤250；正常会话无记忆块；报告只在显式请求时进上下文 | ⏳ |
 | M2.13 | **统一 provider + 归一化事件流**：`AgentProvider` 接口、`AgentEvent` 映射（codex `--json` / qoder `stream-json`）、事件驱动状态机（SPEC-010） | `bridge/provider.ts`、`bridge/stream.ts`、`bridge/state-machine.ts` | fixture 回放两个方言均到 `done`；未知事件计数不崩 | ⏳ |
 | M2.18a | **SDK 适配器 + 传输选择（默认关闭）**：`selectTransport`（sdk→app-server→exec）、codex/qoder 两个适配器、回执 `transport` 字段 | `bridge/{transport,sdk-codex,sdk-qoder}.ts` | ✅ tsc 通过；verify-by-name 0 新增失败；假 SDK 用例覆盖选择/回退/映射/开关 | ✅ |
-| M2.18b | **接线**：orchestrator 调用 `selectTransport` 并把 `transport/transportFallback` 写进回执；真实 SDK 端到端 | `run/orchestrator/**` | 默认 exec 不变；开 `PI_MULTI_AGENT_SDK=1` 走 SDK 且失败可回退 | ⏳ |
+| M2.18b | **接线**：`runSelectedAttempt` 接进 `execute()`，SDK 失败自动回退 exec，`transport/transportFallback` 写进回执 | `run/orchestrator/sdk-attempt.ts` | ✅ 5 条假 SDK 用例；默认 exec 未变；verify-by-name 0 新增失败 | ✅ |
+| M2.18c | **会话内开关**：profile 级 `transport: sdk|exec` + `/agent-transport` 命令（现在只能靠进程 env，改一次要重启 Pi） | `core/agents-config.ts`、`ui/commands.ts` | 改配置/命令即生效；`--dry-run` 显示当前实际传输 | ⏳ |
 | M2.21 | **跨 agent handoff**：结构化 handoff（claim/evidence 指针/repro/ask/doNot/confidence），禁止全量转发（SPEC-016） | `core/handoff.ts`、`ui/tools.ts` | handoff 无证据被拒；正文 ≤2k token；B 的结论经主 agent 重写回传 | ⏳ |
 | M2.20 | **单一真源挂载**：Pi 的 skills 软链到 codex/qoder，MCP 由 `mcp.json` 生成标记块（幂等/可撤销/秘密只引用）（SPEC-015） | `core/mount.ts` | 临时目录用例：新增/删除/prune/conflict/幂等/unmount 六项 | ⏳ |
 | M2.19 | **注册与登录引导（登录必经）**：provider 注册表、探测 → **登录**（OAuth/PAT，验证通过才算成功）→ 模型发现 → 写配置 → 健康检查；拒绝登录才降到 exec 兜底（SPEC-013） | `ui/setup.ts`、`core/providers.ts` | 未装/未登录阻塞/登录成功/拒绝登录四条路径；拒绝时回执长期标 loginSkipped | ⏳ |

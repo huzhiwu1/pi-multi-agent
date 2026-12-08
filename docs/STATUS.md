@@ -38,9 +38,10 @@
 
 ## 进行中
 
-- **M2.18a 已完成**（`35f1afb`）：`bridge/transport.ts` + `sdk-codex.ts` + `sdk-qoder.ts` + `transport.test.ts`；
-  默认仍走 exec，`PI_MULTI_AGENT_SDK=1` 才启用 SDK，失败自动回退并写 `transportFallback`
-- 下一步 **M2.18b**：orchestrator 接线（调用 selectTransport、把 transport 写进回执），然后真实端到端
+- **M2.18a/b 已完成**：适配器（35f1afb）+ 接线（5181dee）。默认走 exec；`PI_MULTI_AGENT_SDK=1` 时按 SDK 传输，
+  失败/不支持的场景自动回退 exec，回执写 `transport` 与 `transportFallback`
+- 顺手修了 `verify-by-name` 的**假绿灯**：pnpm 报错时曾打印"0 个失败"；现在强制校验测试真的跑过
+- 下一步 **M2.18c**：profile 级开关 + `/agent-transport`（现在只能靠进程 env，改一次要重启 Pi）
 
 - `maf-design-2`：docs/TECHNICAL-DESIGN.md + 6 张图（后台 codex，任务书已核对 cwd/沙箱）
 
