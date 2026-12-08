@@ -191,6 +191,8 @@ export interface TaskSpec {
 }
 
 export interface RunResult {
+	transport?: "exec" | "sdk-codex" | "sdk-qoder";
+	transportFallback?: string;
 	integrity?: ReportEnvelope;
 	questionId?: string;
 	questionRevision?: number;

@@ -15,9 +15,9 @@ import { pickProfile, resolveModelSpec } from "../core/agents-config.js";
 import { homedir } from "node:os";
 import { buildArgv } from "../core/argv.js";
 import { accepted, captureWorkspace, changedSince, resetFinalMessage, verifyResult, writeValidation } from "./validation.js";
-import { createAttemptBudget } from "../bridge/termination.js";
-import type { AttemptKind } from "../bridge/termination.js";
+import { createAttemptBudget, type AttemptKind } from "../bridge/termination.js";
 import { planDag, runDag } from "./dag.js";
+import { runSelectedAttempt } from "./orchestrator/sdk-attempt.js";
 import { finalizeSpawnPhase } from "./orchestrator/finalize.js";
 import { recoverTransportAndReport } from "./orchestrator/recovery.js";
 import { resolveDispatchIntent } from "../core/sandbox.js";
@@ -269,7 +269,7 @@ export function createOrchestrator(
 					didStart = true;
 					onStarted?.();
 				}
-				const result = await runCodex({
+				const result = await runSelectedAttempt({
 					...(lease ? { lease } : {}),
 					...(questions
 						? {
@@ -311,7 +311,7 @@ export function createOrchestrator(
 					planOnly: p.planOnly,
 					signal,
 					onProgress,
-				});
+				}, { spec, resume: resumeThread, forkFrom }, runCodex);
 				if (validationContext) {
 					result.attemptId ??= randomUUID();
 					if (repairBaseline && result.validation) {
