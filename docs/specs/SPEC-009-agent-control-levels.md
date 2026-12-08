@@ -106,9 +106,16 @@ node scripts/verify-by-name.mjs
 
 `PI_MULTI_AGENT_CONTROL=max|auto|off`：`off` 强制 L1（只注入），用于排查"是不是接管惹的祸"。
 
-## 未决
+## 已决议（不再挂未决）
 
-- ~~codex plugin 能否当 skill 用~~ → **已确认**：插件内含 `skills/<name>/SKILL.md`，与 Pi 格式一致，可直接软链
-- ~~隔离 CODEX_HOME 的登录态~~ → **已确认**：`auth.json` 软链可用
-- 本地 marketplace 的 `policy.installation` 取值与自动启用行为（需实测 `codex plugin add <local>`）
-- MCP 去重的粒度：按 server 名还是按 tool 名
+| 问题 | 结论 | 依据 |
+|---|---|---|
+| codex plugin 能否当 skill 用 | ✅ 能。插件内含 `skills/<name>/SKILL.md`，与 Pi 格式一致，可直接软链 | 实测 `plugins/browser/skills/control-in-app-browser/SKILL.md` |
+| 隔离 CODEX_HOME 的登录态 | ✅ `auth.json` 软链可用，不复制凭据 | 实测 `CODEX_HOME=/tmp/...` 调用成功 |
+| qoder skills 有版本号吗 | ❌ 没有。`qoder skills list` 只给 `name`、`[on]`、`[locked by plugin]`、`description`、`location` | 实测输出 |
+| 那怎么判“同版本” | 用 **SKILL.md 内容 hash**（我们自算）+ location 路径；同名不同 hash 即视为版本不同，回执标差异 | hash 不依赖上游是否给版本 |
+| MCP 去重粒度 | **按 server 名**。server 是运行单位（进程/连接）；server 内 tool 差异记在 `allowedTools`，不逐 tool 去重 | 逐 tool 去重无实收益，同名 tool 用 `server/tool` 命名区分 |
+| 本地 marketplace 自动启用 | `policy.installation` 取值需实测 `codex plugin add <local>`；探不到则在 run 的 CODEX_HOME 里直接写 `[plugins."pi-bundle@pi-local"]` 启用 | 待 M2.11 实现时验证 |
+
+附带发现：qoder 的 skill 命名空间形如 `plugin:skill`（如 `better-harness:better-harness`），
+且带 `[locked by plugin]` 标记——对应我们的 `namespace/name` 规则，锁定的不允许被我们覆盖。
