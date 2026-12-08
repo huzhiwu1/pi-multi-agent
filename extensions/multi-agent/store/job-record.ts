@@ -16,10 +16,15 @@ export function recoveredJob(input: {
 	scopeCwd: string;
 }): Job | undefined {
 	const { id, record, runs, status, scopeCwd } = input;
-	const cwd = record?.cwd ?? runs.find(({ meta }) => typeof meta.cwd === "string")?.meta.cwd;
+	// record 来自磁盘（可能是旧版本写的、也可能被人改过），当成 unknown 逐字段校验：
+	// 直接 `record.cwd` 会让一个坏字段（比如数字/对象）覆盖掉 run 里的合法 cwd，然后整条任务被判成"目录不匹配"。
+	const recordedCwd = typeof record?.cwd === "string" ? record.cwd : undefined;
+	const cwd = recordedCwd ?? runs.find(({ meta }) => typeof meta.cwd === "string")?.meta.cwd;
 	if (typeof cwd === "string" && cwd !== scopeCwd) return undefined;
-	const startedAt = record?.startedAt ?? Math.min(...runs.map(({ meta }) => meta.startedAt ?? Date.now()));
-	const results = record?.results && !["running", "awaiting"].includes(String(record.status)) ? record.results : runs.map(({ result }) => result);
+	const recordedStart = typeof record?.startedAt === "number" ? record.startedAt : undefined;
+	const startedAt = recordedStart ?? Math.min(...runs.map(({ meta }) => meta.startedAt ?? Date.now()));
+	const recordedResults = Array.isArray(record?.results) ? (record.results as RunResult[]) : undefined;
+	const results = recordedResults && !["running", "awaiting"].includes(String(record?.status)) ? recordedResults : runs.map(({ result }) => result);
 	return {
 		id,
 		label: record?.label ?? runs[0]?.result.name ?? id,

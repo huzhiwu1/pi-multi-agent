@@ -635,6 +635,100 @@
       "status": "reviewed",
       "reviewedAt": "2026-12-09T00:00:00Z",
       "findings": []
+    },
+    "extensions/multi-agent/store/job-record.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "medium",
+          "line": 19,
+          "issue": "磁盘 record 用 any 直接当 Job，坏 cwd/results 会覆盖合法值",
+          "status": "fixed"
+        }
+      ]
+    },
+    "extensions/multi-agent/run/validation.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "medium",
+          "line": 212,
+          "issue": "警告与格式错误并存时，同一份报告会失去可修复资格（需先在契约层确认）",
+          "status": "pending"
+        },
+        {
+          "severity": "low",
+          "line": 124,
+          "issue": "validateChangedFiles 重复规范化并可能重复生成 outside-whitelist",
+          "status": "pending"
+        },
+        {
+          "severity": "low",
+          "line": 292,
+          "issue": "verifyResult 混合进程生命周期、日志、快照与判定",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/store/checkpoint.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "medium",
+          "line": 88,
+          "issue": "排序器重复 statSync，目录消失会整体失败",
+          "status": "fixed"
+        }
+      ]
+    },
+    "extensions/multi-agent/store/job-query.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "low",
+          "line": 51,
+          "issue": "matchSnapshot 返回类型允许非法组合",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/run/session.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "low",
+          "line": 42,
+          "issue": "steering 结局在消息与映射两处保存，可被调用方改分叉",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/store/heartbeat.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "low",
+          "line": 48,
+          "issue": "refreshRunHeartbeat 混合阶段推导与写盘，传输事件名进存储层",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/store/cost.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": []
+    },
+    "extensions/multi-agent/store/job-snapshots.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": []
     }
   }
 }

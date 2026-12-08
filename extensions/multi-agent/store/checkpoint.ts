@@ -76,16 +76,21 @@ export function findThreadCheckpoint(runsRoot: string, currentRunDir: string, th
 	const current = readCheckpoint(currentRunDir);
 	if (current || !threadId) return current;
 	try {
+		// 一次枚举就把 isDirectory 与 mtime 读出来：排序器里再 statSync 会有两个问题——
+		// 候选目录在排序期间消失会抛出，导致**整个**查找失败（其它有效候选也一起丢掉），而且 O(n log n) 次系统调用。
 		const runDirectories = readdirSync(runsRoot)
-			.map((directory) => join(runsRoot, directory))
-			.filter((directory) => {
+			.map((directory) => {
+				const path = join(runsRoot, directory);
 				try {
-					return statSync(directory).isDirectory();
+					const stat = statSync(path);
+					return stat.isDirectory() ? { path, mtimeMs: stat.mtimeMs } : undefined;
 				} catch {
-					return false;
+					return undefined;
 				}
 			})
-			.sort((left, right) => statSync(right).mtimeMs - statSync(left).mtimeMs);
+			.filter((entry): entry is { path: string; mtimeMs: number } => entry !== undefined)
+			.sort((left, right) => right.mtimeMs - left.mtimeMs)
+			.map((entry) => entry.path);
 		for (const directory of runDirectories) {
 			try {
 				const metadata = JSON.parse(readFileSync(join(directory, "meta.json"), "utf8"));
