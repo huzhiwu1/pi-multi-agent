@@ -970,17 +970,31 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-  subgraph 内部 Status（10）
-    c[completed]; f[failed]; cap[capped]; orp[orphaned]
-    to[timeout]; st[stalled]; ab[aborted]; sk[skipped]
-    run[running]; aw[awaiting]
+  subgraph S1["内部 Status（10 个）"]
+    c[completed]
+    f[failed]
+    cap[capped]
+    orp[orphaned]
+    to[timeout]
+    st[stalled]
+    ab[aborted]
+    sk[skipped]
+    run[running]
+    aw[awaiting]
   end
-  subgraph 回执五态
-    D[done]; F[failed]; S[stalled]; C[cancelled]; B[blocked]
+  subgraph S2["回执五态"]
+    D[done]
+    F[failed]
+    S[stalled]
+    C[cancelled]
+    B[blocked]
   end
   c --> D
-  f --> F; cap --> F; orp --> F
-  to --> S; st --> S
+  f --> F
+  cap --> F
+  orp --> F
+  to --> S
+  st --> S
   ab --> C
   sk --> B
   run -. 非终态 .-> X[不写回执]
