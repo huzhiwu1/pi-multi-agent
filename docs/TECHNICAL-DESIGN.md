@@ -744,7 +744,7 @@ flowchart LR
 |---|---|---|
 | `@openai/codex-sdk` 0.174.0 | ✅ 端到端跑通（**但非常驻**：每次 run 一个 `codex exec --experimental-json` 子进程） | `startThread()` → `runStreamed()` 产出 `thread.started / turn.started / item.completed / turn.completed`；`usage` 结构化（input 18,366 / cached 13,696 / output 5）；`thread.id` 可取；`resumeThread(id).run()` 返回 `"OK"`（上下文确实延续） |
 | codex `app-server` 协议 | ✅ 协议可取 | `generate-json-schema` 导出 331 个 schema；含 `turn/steer`（`threadId` + `expectedTurnId` + `input[]`）与 `turn/interrupt` |
-| `@qoder-ai/qoder-agent-sdk` 1.0.61 | ⚠️ 可装可 import，**daemon 鉴权未过** | `result.subtype=error_during_execution`、`terminal_reason="auth_required"`、`errors:["Authentication required. Log in with qodercli login or provide valid SDK credentials."]` |
+| `@qoder-ai/qoder-agent-sdk` 1.0.61 | ✅ **已跑通**（需显式 `startDaemon` + CN PAT） | `result.subtype=error_during_execution`、`terminal_reason="auth_required"`、`errors:["Authentication required. Log in with qodercli login or provide valid SDK credentials."]` |
 | qoder `qodercliAuth()`（复用本地登录态） | ❌ 未接上 CN 版登录态 | 加 `pathToQoderCLIExecutable` 与 `env.QODERCN_CONFIG_DIR` 仍报同一个鉴权错误 |
 | qoder CLI 中途注入 | ❌ 不支持 | `-i/--prompt-interactive` 明确禁止 stdin 管道；`--input-format stream-json` 需与 output 配对，实测无输出（未确证格式） |
 

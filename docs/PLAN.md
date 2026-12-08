@@ -103,7 +103,7 @@ Pi (宿主)
 | M3.4 | cancel：AbortSignal → SIGTERM 进程组 → SIGKILL，终态 `cancelled` | `bridge/agent-spawn.ts` | 测试：取消后无孤儿进程 | ⏳ |
 | M3.5 | 事件信封 + 五态状态机 + 回执校验（SPEC-001） | `bridge/events.ts`、`run/finalize.ts` | 重复/乱序/缺字段事件 | ⏳ |
 | M3.6 | 心跳 phase 分档 + reconciler 扫 orphan | `run/heartbeat.ts`、`store/reconcile.ts` | 长 finalizing 不误杀 | ⏳ |
-| M3.10 | **qoder SDK daemon 握手与送达验证**：auth/config-dir 接线、协议版本、`error_during_execution` 根因、本轮送达是否真生效（SPEC-014 未决） | `bridge/sdk-qoder.ts` | 能跑通一次多轮（第一轮跑着时喂第二条消息）并用回执证明送达 | ⏳ |
+| M3.10 | **qoder SDK daemon 适配**：`startDaemon`（CN PAT + CN CLI 路径）+ `query({daemon})`；steering 已实测可用，剩 interrupt 取消语义与进程收割 | `bridge/sdk-qoder.ts` | 单轮 + 会话内 steer 已通过；interrupt 用长任务复测；无凭据时回退 exec | 🔨 |
 | M3.9 | **app-server 适配器**：`turn/start`、`turn/steer`（带 expectedTurnId）、`turn/interrupt`、进程收割与握手（SPEC-012） | `bridge/app-server.ts` | 桩回放：steer → applied；turn 不匹配 → 降级 next-turn；进程泄漏检测 | ⏳ |
 
 ### M5 运营与合规（由缺口评审新增）

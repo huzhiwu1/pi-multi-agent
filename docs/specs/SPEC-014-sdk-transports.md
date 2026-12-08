@@ -71,7 +71,9 @@
 | 两个包存在、可安装、可 import | ✅ 已验证 |
 | codex-sdk 的 `Thread.runStreamed` 事件类型 | ✅ 从 `dist/index.d.ts` 读出（ThreadEvent 联合类型） |
 | qoder-sdk 控制面方法清单 | ✅ 从 `dist/types/control.d.ts` 导出列表读出 |
-| qoder-sdk 端到端跑通一次多轮 | ❌ **未通过（鉴权）**：`error_during_execution` + `terminal_reason=auth_required`；`qodercliAuth()` 未接上 CN 版本地登录态，需 PAT 或 Service Account |
+| qoder-sdk 端到端跑通一次多轮 | ✅ **已跑通**（2026-12-08）：必须**显式** `startDaemon({ auth: accessTokenFromEnv("QODERCN_PERSONAL_ACCESS_TOKEN"), pathToQoderCLIExecutable: <CN CLI 路径> })`，再 `query({ prompt, options:{ daemon } })`；只在 query options 里传 auth 会被拒（daemon 复用已启动的实例 / 内置 global CLI） |
+| qoder **会话内 steer**（async iterable） | ✅ **已验证**：同一 daemon 会话喂两条消息，第一条回 `R1`，第二条（3 秒后喂）回 `42` —— 说明第二条在会话运行中被接收并执行 |
+| qoder `interrupt()` 控制面 | ⚠️ 调用成功（`{"still_queued":[]}`），但快任务在中断到达前就跑完，**取消语义待用长任务复测** |
 | codex-sdk 端到端跑通（含 resume） | ✅ 已实测：`runStreamed` 出 4 类事件、`thread.id` 可取、`resumeThread().run()` 返回 "OK"；usage 结构化。**但它是 per-run 子进程，非常驻** |
 | codex-sdk 是否支持 turn 级 steer | ⚠️ 未确证 |
 

@@ -42,7 +42,7 @@
 
 ## 下一步（最多 3 条）
 
-0. 等 PAT：`~/.pi/agent/.qoder-pat` 目前只有 7 字节（不是 PAT），按官方 CN 文档应到 https://qoder.cn/account/integrations 生成，环境变量是 `QODERCN_PERSONAL_ACCESS_TOKEN`
+0. ✅ qoder SDK 已跑通（CN PAT + `startDaemon` + CN CLI 路径）：单轮 OK、**会话内 steer 已验证**（R1 → 42）；剩 interrupt 取消语义与进程收割，见 M3.10
 
 0. 产品口径已定：**登录必经 → SDK 传输；exec 只是兜底**（拒绝登录或 SDK 验证失败时）。见 SPEC-013/014 与 TECHNICAL-DESIGN §9.x
 
