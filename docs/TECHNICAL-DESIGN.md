@@ -755,6 +755,52 @@ flowchart LR
 
 **共同模式就一句话**：结论进上下文，原件留在存储里，指针必须可解析。没有一家把"完整输出"当上下文传。
 
+#### 我们对外部 agent 的具体要求（brief §7 原文）
+
+现在写进 brief 的要求只有四条（`ui/brief.ts:164-171`）：
+
+```text
+## 7 报告格式（必须严格遵守）
+- 结论：1~3 句
+- 变更清单：每行 `文件:行 — 一句话`
+- 新增/改名的公开标识符：逐条列出全名并说明用途
+- 验证：命令 + 关键输出（失败也要贴）
+- 风险/遗留：没做完的、需要 Pi 决定的
+```
+
+加上 §7.1 的机器契约（`STRUCTURED` 时）：最终答复必须是一个 JSON，字段为
+`status / summary / report / changedFiles / tests / blocker / nextStep`。
+
+**它要求的是"结论结构化"，不是"索引"**。索引（bytes/sha256/kind）由我们的 runner 自己算——
+这一点是故意的：**能程序算的东西，不问模型要**（模型给的字节数经常是编的）。
+
+但也因此留下一个缺口：模型只被要求写 `文件:行`，没被要求给**证据指针**和**首个错误行**，
+所以 L1 索引里的 `head/firstError/行区间` 现在只能靠我们事后猜。
+
+#### 应该加的要求（M2.13b，待实现）
+
+在 §7.1 的 JSON 里增加四个字段，并配上拒绝规则：
+
+```jsonc
+{
+  "changedFiles": [{ "path": "src/a.ts", "summary": "一句话", "lines": [12, 40] }],  // 禁止只给字符串数组
+  "firstError": { "path": "logs/b.txt", "line": 37, "text": "TypeError: ..." },      // status!=completed 必填
+  "evidence":   [{ "path": "logs/b.txt", "lines": [37, 41], "note": "为什么这条支撑结论" }], // ≤5 条
+  "commands":   [{ "cmd": "pnpm test", "exit": 1 }]                                  // ≤10 条，不贴输出全文
+}
+```
+
+拒绝规则（在 brief 里写明，让模型知道会被打回）：
+
+1. `status` 不是 `completed` 却没有 `firstError` → 打回
+2. 结论涉及失败/异常却没有 `evidence` → 打回
+3. `report` 超过 400 行，或把日志全文贴进 `report` → 打回（要求改成路径 + 行区间）
+4. `changedFiles` 只有路径、没有 `summary` 或行区间 → 打回
+
+这样 L1 索引的 `firstError`/`lines` 就直接来自模型自报的位置，我们只做一次**校验**
+（路径存在、行号在文件范围内、引用的行确实是那行错误），不通过就退回让模型重报——
+**索引可追溯，但不信任**。
+
 #### 现在缺的三件（已进 PLAN M2.12b / M3.7）
 
 1. `index.json`：每次 run 结束生成 L1 索引（含 `lines/head/firstError`），回执里只放索引 id
