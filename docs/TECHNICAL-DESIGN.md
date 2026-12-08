@@ -1,25 +1,31 @@
 # 总技术方案：pi-multi-agent
 
-> 面向仓库主人：先读摘要与架构，约 10 分钟掌握决策、风险和实现顺序。
+> 给懂技术、第一次接触这个仓库的读者。前 10 分钟读 §1–4，接着 10 分钟读 §5–7，最后 10 分钟用 §9、§11 与附录 A/E 复述一次派发及其失败恢复。
 >
 > 状态以 PLAN、STATUS 与各 SPEC 为准；本文件是跨规范的方案导读，不替代契约。
 
 ## 1. 摘要
 
+Pi 把工作交给本机的帮手，并留下足够的记录，让你知道做了什么、下一步怎么办。
+
 | 问题 | 方案 | 收益 |
 |---|---|---|
-| 外部 CLI 调用结果散落在 meta、result、heartbeat，互相矛盾 | 每次派发先写 `call.json`，终态必须写唯一五态 `receipt.json` | 崩溃可归因，调用可重建，结果可机器处置 |
-| 一次性调用无法纠偏、改策略或取消 | `Session` 管理 turn、steering FIFO、策略变更和 cancel | 长任务可以在边界上干预并审计 |
-| CLI 版本和参数能力不同，失败发现太晚 | capability probe 缓存能力指纹；派发前做静态 preflight | 不支持的透传提前拒绝，避免空烧上下文 |
-| 多 agent 同时写同一工作区会互相污染 | 写任务默认独立 worktree；合并必须过 verify、protected、drift 三门 | 并行结果可隔离，冲突保留现场 |
-| 逐文件白名单妨碍跨仓重构 | 默认仓库内自由；只硬拦 roots 逃逸与 protected 路径 | 真实任务可完成，风险仍有边界和回执 |
-| 长报告和完整历史挤占主 agent 上下文 | 磁盘保存证据；主会话只取有预算的最小摘要，receipt ≤250 token | 重启后可恢复，常规会话负担小 |
+| 外部命令行工具（CLI）的运行结果散落在 meta、result、heartbeat，互相矛盾 | 【部分】常规收尾写五态 `receipt.json`；启动前写 `call.json`【计划】 | 崩溃可归因，调用可重建，结果可机器处置 |
+| 一次性调用无法纠偏、改策略或取消 | 【部分】可显式续跑和取消；自动多轮、按顺序送达指令与策略变更见 §5 | 长任务可以在边界上干预并审计 |
+| CLI 版本和参数能力不同，失败发现太晚 | 【计划】按工具版本缓存已探明的能力，启动前检查 | 不支持的透传提前拒绝，避免空烧上下文 |
+| 多 agent 同时写同一工作区会互相污染 | 【部分】写任务可用独立 Git 工作目录；合并条件见 §6 | 并行结果可隔离，冲突保留现场 |
+| 逐文件白名单妨碍跨仓重构 | 【部分】允许声明合法目录，审计范围偏移与受保护路径 | 真实任务可完成，风险仍有边界和回执 |
+| 长报告和完整历史挤占主 agent 上下文 | 【部分】磁盘存证、主会话取摘要；回执 ≤250 token 是目标 | 重启后可恢复，常规会话负担小 |
 
-**结论：**采用 TypeScript + Node 子进程的本机编排层，以 Pi 扩展作为宿主入口，JSON/JSONL 与原子 rename 作为持久化基础，以 Markdown 契约约束可观察行为。核心不是“让 agent 自主协作”，而是把一次委派变成可预检、可干预、可验收、可恢复的受控 run。
+【部分】Pi 扩展用 TypeScript 和 Node 管理本机子进程，将证据存到普通文件。Markdown 规范说明派发、验收和恢复的约定。
 
 **边界：**本版不做远端 runtime、容器、中心化服务、通用 workflow 引擎或 agent discovery；Pi 主 agent 仍负责判断任务、授权例外和最终合并。
 
 ## 2. 五个真实生产场景
+
+同一套派发要能应付跨仓修改、多人并行和任务做到一半时的中断。
+
+【部分】下表第三列描述现场问题，第四列包含计划能力，现有运行边界见 §4–8。
 
 | 场景 | 谁、何时 | 现在会怎样 | 框架怎么变 |
 |---|---|---|---|
@@ -31,108 +37,226 @@
 
 ### 场景判据
 
+换个场景做同样的事，也要能找回任务证据。
+
 - 任一场景都以 runId 为关联键，调用、策略、事件、验证和产物可互相定位。
 - 不能确认外部 CLI 支持的能力时，标记“未确证”，不得静默假设可透传。
-- 用户取消后保留 worktree 和已有产物，receipt 记录 `cancelled` 及原因。
+- 进入收尾的取消可保留 worktree 和已有产物，receipt 记录 `cancelled` 及原因。
 
 ## 3. 系统架构分层
 
+你交给 Pi 一件事，它先核对能不能做，再启动帮手，最后把结果写下来。
+
+【已实现】下图跟踪当前命令行路径。派发（`delegate`）就是提交一项任务，单次派发叫 run。文件路径除薄入口外均位于 `extensions/multi-agent/`。
+
 ```mermaid
-flowchart TB
-  Host[Pi 宿主] --> Entry[extensions/pi-multi-agent.ts<br/>薄入口]
-  Entry --> UI[ui: delegate/job 工具与命令]
-  UI --> Run[run: 编排 / 调度 / 验证 / session]
-  Run --> Core[core: 配置 / argv / 能力探测 / prompt 编译]
-  Run --> Bridge[bridge: spawn / 事件解析 / 终止]
-  Bridge --> CLI[外部 CLI: codex / qoder]
-  Run --> Store[store: run / thread / receipt / ledger]
+flowchart TD
+  Entry["extensions/pi-multi-agent.ts"] --> Tools["ui/tools.ts · delegate"]
+  Tools --> Orchestrator["run/orchestrator.ts · runBatch → spawnOne"]
+  Orchestrator --> Intent["core/sandbox.ts · resolveDispatchIntent"]
+  Orchestrator --> Arguments["core/argv.ts · buildArgv"]
+  Arguments --> Runner["bridge/runner.ts · runCodex"]
+  Runner --> Spawn["bridge/agent-spawn.ts · spawn"]
+  Spawn --> Cli["codex 或 qoder CLI"]
+  Cli -->|输出与退出| Runner
+  Runner -->|结果| Orchestrator
+  Orchestrator -->|启用时| Validation["run/validation.ts"]
+  Orchestrator --> Finalize["run/orchestrator/finalize.ts"]
+  Finalize --> Ledger["store/ledger.ts · appendLedger"]
+  Finalize --> Receipt["store/receipt.ts · writeReceipt"]
 ```
 
-图注：Pi 宿主通过薄扩展入口进入编排分层，再驱动本机外部 CLI。
+| 层 | 职责 | 关键文件 | 输入 | 输出 | 失败时 |
+|---|---|---|---|---|---|
+| Pi 与入口 | 接住主会话的请求并转给派发工具 | `extensions/pi-multi-agent.ts`、`ui/tools.ts` | 工具参数、Pi 当前目录 | 单任务、并行列表或按序执行的列表 | 参数或重名守卫拒绝时没有子进程。并行目录重叠时改为串行 |
+| 调度与准备 | 选目录、找旧会话、准备任务说明与隔离工作目录 | `run/orchestrator.ts`、`store/runs.ts`、`ui/brief.ts` | 任务、账户配置、续跑引用 | 本次派发目录、运行目录、任务说明与启动设置 | 无法解析旧会话、账户或工作目录时返回 `skipped`，可早于回执写入 |
+| 规则与参数 | 把可读写意图转换成外部工具能理解的参数 | `core/sandbox.ts`、`core/agents-config.ts`、`core/argv.ts` | 权限意图、目录、模型与续跑信息 | `argv`（按顺序交给进程的参数列表）及任务说明的传入方式 | 意图冲突提前拒绝。完整能力探测与登录预检【计划】 |
+| 子进程桥接 | 启动外部命令行工具，收集输出和退出证据 | `bridge/runner.ts`、`bridge/agent-spawn.ts`、`bridge/event-log.ts` | 参数、工作目录、环境及取消信号 | 事件日志、心跳（仍在活动的时间标记）、进程结果 | 启动错误、超时或取消各有运行结果。更早抛出的异常仍可能缺回执 |
+| 验证与记账 | 检查实际改动和命令，再发布结果并记录可回忆的历史 | `run/validation.ts`、`run/orchestrator/finalize.ts`、`store/receipt.ts`、`store/ledger.ts` | 进程结果、工作目录基线、验收信息 | 验证记录、补丁、回执（本次派发的机器可读结论）、台账摘要 | 验证拒绝可把内部结果改成 `failed`。保留已写证据。台账与回执并非一次提交 |
 
-| 层 | 职责 | 不变量 |
-|---|---|---|
-| Pi 宿主 | 提供会话、工具调用、事件和用户交互生命周期 | 宿主状态不等于 run 的持久化事实 |
-| 扩展入口 | 注册 delegate/job 工具、命令、事件；将请求交给内部服务 | 入口薄、参数校验后转发，不承载业务状态 |
-| `core` | 配置、类型、argv 方言、权限意图、能力探测、brief lint、prompt 编译 | 同一输入可重复编译；秘密不得进入 prompt 或落盘 |
-| `bridge` | spawn CLI、解析输出事件、超时、终止、adapter | 每条命令都有结局；不能把模型自述当作进程事实 |
-| `run` | session loop、scheduler、lease、DAG 依赖、validation、detach | 状态转移可追踪；取消后不再启动新 turn |
-| `store` | run、thread registry、checkpoint、events、cost、metrics | 原子终态；磁盘事实可重建上下文 |
-| `ui` | delegate/job 工具、命令、brief/report/board/questions | 返回瘦 receipt 摘要，长报告按需读取 |
-| 外部 CLI | codex、qoder 等本地 agent 进程 | 能力按实际版本探测；框架不伪造上游能力 |
+【部分】落盘责任如下。JSONL 表示一行一条 JSON 记录。当前的台账是 Markdown，图中 JSONL 台账是 PLAN M5.8 的目标。
 
-**磁盘兼容面：**`~/.pi/agent/` 下保留 agents 配置、能力缓存、thread registry 与 `codex-runs/<runId>/`。各文件语义以对应 SPEC 为准。
+```mermaid
+flowchart LR
+  Runner["bridge/runner.ts"] --> Meta["meta.json"]
+  Updates["store/runs.ts · updateMeta"] --> Meta
+  Meta --> Readers["ui/commands.ts / store/job-query.ts / store/checkpoint.ts"]
+  EventsWriter["bridge/runner.ts + bridge/event-log.ts"] --> Events["events.jsonl"]
+  Events --> Investigator["操作者 · 查事件与轮转段"]
+  Finalizer["run/orchestrator/finalize.ts"] --> ReceiptWriter["store/receipt.ts"]
+  ReceiptWriter --> Receipt["receipt.json"]
+  Receipt --> ReceiptReader["store/receipt.ts · readReceipt / 操作者"]
+  Receipt -.-> FutureReaders["恢复与合并消费者【计划】"]
+  Finalizer --> LedgerWriter["store/ledger.ts"]
+  LedgerWriter --> Markdown["ledger/<仓库名>.md"]
+  Markdown --> Prompts["run/orchestrator.ts · 下次准备任务说明"]
+  FutureWriter["计划中的持久化层 · 与 Pi 会话双写"] -.-> LedgerJson["ledger.jsonl（拟议）"]
+  LedgerJson -.-> FutureRecovery["重启后的记忆恢复【计划】"]
+```
+
+### 3.4 上面那条链路没画出来的三块
+
+上面跟的是"一次执行"的链路；真实系统还有三块不在那条线上，但**缺了它们就会出事**。
+
+| 块 | 干什么 | 关键文件 | 现状 |
+|---|---|---|---|
+| **调度与租约** | 决定"现在能不能开跑"：并发槽、等待队列、`Retry-After` 冷却、同账户额度分组、同 thread 互斥 | `run/scheduler.ts`、`run/leases.ts` | 【已实现】 |
+| **执行环境** | 决定"在哪改、工具从哪来"：worktree 隔离、写作用域守卫、skills/MCP 挂载、隔离配置根（`CODEX_HOME` / `--config-dir`） | `run/worktree`（目录基于 `store/runs.ts`）、`run/sandbox-guard.ts`；`core/mount.ts`【计划】 | 【部分】 |
+| **观测** | 回答"现在卡在哪、为什么"：心跳、进度、诊断摘要、footer 一行状态 | `heartbeat.json`、`progress.log`；`ui/footer.ts`【计划】、`store/diagnostics.ts`【计划】 | 【部分】 |
+
+```mermaid
+flowchart LR
+  Sched["run/scheduler.ts<br/>并发槽 / Retry-After / 冷却"] --> Orch["run/orchestrator.ts"]
+  Lease["run/leases.ts<br/>同 thread / 同 scope 互斥"] --> Orch
+  Orch --> WT["worktree 隔离<br/>baseSha 绑定"]
+  WT --> Guard["run/sandbox-guard.ts<br/>逃逸 / 受保护路径"]
+  Guard --> Agent["外部 agent"]
+  Mount["core/mount.ts【计划】<br/>skills 软链 / MCP 生成块"] -.-> Agent
+  Mount -. 真源 .-> PiSkills["~/.pi/agent/skills<br/>~/.pi/agent/mcp.json"]
+  Orch --> HB["heartbeat.json / progress.log"]
+  HB --> Footer["ui/footer.ts【计划】<br/>ctx.ui.setStatus 一行状态"]
+```
+
+**单真源挂载（SPEC-015）**：skills 只维护 `~/.pi/agent/skills`，各 CLI 用软链指过来；MCP 只维护
+`~/.pi/agent/mcp.json`，各 CLI 的配置文件里生成带 `pi-multi-agent managed` 标记的块。改一处全端生效，
+撤销只删带标记的东西——**不再给每个外部 agent 单独加技能**。
+
 
 ## 4. 一次派发的生命周期
 
-时序图含【计划】中的终态发布顺序，当前落盘顺序见 §4.1。
+从按下派发到拿到结果，中间每停一次，磁盘留下的线索都不同。
+
+【部分】实线展示现有主路径。启动前的正式调用单 `call.json` 和统一终态发布仍见 SPEC-001。
 
 ```mermaid
 sequenceDiagram
-  participant P as Pi(主 agent)
-  participant O as run/orchestrator
-  participant S as store
-  participant C as 外部 CLI
-  P->>O: delegate(spec)
-  O->>O: 1 preflight（能力/路径/brief）
-  alt preflight 失败
-    O-->>P: 返回错误，不 spawn
-  end
-  O->>S: 4 写 call.json（计划）
-  O->>O: 5 worktree(baseSha)（写任务）
-  O->>C: 6 spawn(exec -C cwd -s mode …)
-  C-->>O: 7 events.jsonl / heartbeat.json
-  O-->>P: 可 steer / mutate / cancel
-  O->>O: 8 validation(verify/白名单/漂移)
-  O->>S: 9 写 receipt.json（先写回执）
-  O->>S: 10 meta.status = 五态之一
-  O-->>P: 瘦回执（status/reason/next）
+  participant Pi as Pi 主会话
+  participant Tools as ui/tools.ts
+  participant Run as run/orchestrator.ts
+  participant Bridge as bridge/runner.ts
+  participant CLI as 外部 CLI
+  participant Store as finalize.ts 与 store
+  Pi->>Tools: 提交 delegate
+  Tools->>Run: runBatch
+  Run->>Run: 解析权限、旧会话、目录，准备 briefing
+  Run->>Bridge: runCodex(argv, cwd, prompt)
+  Bridge->>CLI: 启动并送入任务说明
+  CLI-->>Bridge: 输出事件与退出结局
+  Bridge-->>Run: 写 meta.json / result.json，返回运行结果
+  Run->>Run: 按配置验证、预算内重试或修复
+  Run->>Store: 记账、补丁与回执
+  Store-->>Tools: 返回运行结果
+  Tools-->>Pi: 返回摘要及文件指针
 ```
 
-> **状态标注**：【已实现】当前代码就有；【部分】有一半，副作用/边界待补；【计划】尚在 SPEC 里。
-> 不标状态的段落一律按【计划】读，避免把方案当成现状。
+【已实现】表示该行为有当前代码路径。【部分】表示部分路径已有。【计划】表示规范或路线图目标。§5 的上游实测只证明所列测试行为。
 
-### 4.1 十步，每步都能回答"磁盘上多了什么"
+### 4.1 十步，每步都能回答磁盘上多了什么
 
-| # | 步骤 | 谁做 | 状态 | 磁盘后果 | 失败会怎样 |
-|---|---|---|---|---|---|
-| 1 | 收参数、判可派发 | `ui/tools.ts` | 【部分】有重名/目录重叠守卫；能力探测与 brief lint 待做 | 无 | 直接返回错误，**不 spawn、不烧 token** |
-| 2 | 解析 session/thread | `run/orchestrator.ts` | 【部分】resume 查 registry；session 未做 | 读 `codex-threads.json` | 找不到会话 → 报错并列出已登记名 |
-| 3 | 决定 sandbox 与隔离 | `core/sandbox.ts` + `run/sandbox-guard.ts` | 【已实现】 | 无 | 写任务未声明 roots 时按 cwd 判定 |
-| 4 | 写 `call.json` | 计划（SPEC-001） | 【计划】 | `codex-runs/<run>/call.json` | 写失败不启动 |
-| 5 | 建 worktree（写任务） | `run/worktree` | 【已实现】 | `.worktrees/<runId>`，meta 记 `baseSha` | 建失败 → 按 failed 收尾 |
-| 6 | 拼 argv 并 spawn | `core/argv.ts` → `bridge/agent-spawn.ts` | 【已实现】`-C/-s` 在子命令之前（879eac6） | 写 `meta.json`（含 argv） | spawn 抛错 → 目前**没有回执**（M2.13 兜底） |
-| 7 | 读事件、写心跳 | `bridge/runner.ts` | 【已实现】 | `events.jsonl`、`heartbeat.json`、`commands.json` | 超阈值判 `stalled`，保留原始事件 |
-| 8 | 收尾校验 | `run/validation.ts` | 【已实现】 | `validation.json`（基线/白名单/verify） | 越界或 verify 红灯 → `blocked` |
-| 9 | 写回执 | `store/receipt.ts` | 【部分】常规收尾已实现，早期异常待兜底 | `receipt.json` 在编排结果返回前写入 | runner 快照可能已存在，编排层回执仍缺失 |
-| 10 | 记账与终态收敛 | `bridge/runner.ts`、`run/orchestrator/finalize.ts` | 【部分】 | runner 先写 `meta.json` / `result.json`，编排层记账、写回执后才返回 | 唯一终态转换与 orphan 修复【计划】 |
+出错时先找最后留下的文件，再决定重试会不会重复工作。
+
+| # | 步骤 | 谁做 | 状态 | 正常磁盘后果 | 失败留下什么 | 下一次重试 |
+|---|---|---|---|---|---|---|
+| 1 | 收参数、判可派发 | `ui/tools.ts` | 【部分】完整预检待接 | 入口检查无新 run 文件 | 早拒时只有工具错误 | 修正请求后重新过入口 |
+| 2 | 解析旧会话 | `run/orchestrator.ts` | 【部分】已有线程索引 | 按名称查 `codex-threads.json` | 找不到时未写新 run 回执 | 更正名称或用已知线程 ID。换目录时 Codex 可走 fork，即从旧会话分支 |
+| 3 | 决定可读写意图和运行目录 | `core/sandbox.ts`、`run/orchestrator.ts` | 【已实现】 | 这一步先解析意图 | 权限与只出计划的意图冲突时可直接返回 `skipped` | 修正意图后重新计算 |
+| 4 | 持久化启动依据 | `run/orchestrator.ts`；SPEC-001 | 【部分】任务说明已写；正式调用单【计划】 | `briefing.md`，结构化模式可有 `result.schema.json` | 文件写入有降级路径，正式 `call.json` 尚无 | 重新准备说明和参数。表中第 5 步的目录实际先于说明文件准备 |
+| 5 | 准备隔离目录 | `store/runs.ts`、`run/orchestrator.ts` | 【部分】按请求及批量策略创建 | 独立 Git 工作目录（worktree）与基线信息 | 创建错误可早退，未必有 `receipt.json`；检查 Git 工作目录列表 | 修正 Git 条件再派；核对已有目录和修改 |
+| 6 | 拼参数并启动 | `core/argv.ts`、`bridge/agent-spawn.ts` | 【已实现】命令行路径 | 先打开日志与心跳，收尾快照记 `argv` | 子进程启动错误可走收尾；准备异常可能只留下说明或日志 | 先查进程及现有证据。可识别的传输故障才可能走预算内恢复 |
+| 7 | 收事件和心跳 | `bridge/runner.ts` | 【已实现】 | `events.jsonl`、`heartbeat.json`、`commands.json` 按相应路径留下线索 | 日志可能截断。超时或停滞保留已写事件 | 确认进程已退出后按线程续跑或带摘要重派 |
+| 8 | 收尾验证 | `run/validation.ts` | 【部分】验证路径由 `PI_CODEX_VALIDATE=1` 启用 | `validation.json` 记录校验结果 | 例如验收命令非零，最终结果可变为 `failed`。早期 `result.json` 仍可能是 `completed` | 修正改动并重验。仅受支持的报告修复可在同 run 内尝试 |
+| 9 | 写本次回执 | `run/orchestrator/finalize.ts`、`store/receipt.ts` | 【部分】覆盖到达收尾的终态 | 临时文件改名为 `receipt.json` 后返回 | 可能只剩快照、台账或临时文件 | 先查已有工作与进程。自动补回执【计划】 |
+| 10 | 核对台账与最终结论 | `bridge/runner.ts`、`run/orchestrator/finalize.ts` | 【部分】实际顺序为快照 → 验证 → 记账 → 回执 | `meta.json`、`result.json`、适用时写仓库台账 | 快照、台账、回执可能只写了一部分 | 手工比对旧 run。跨重启同请求键复用已有 run【计划】M4.6 |
 
 ### 4.2 一次真实派发长什么样（2026-12-08 实测）
+
+一次短任务结束后，报告和回执各自有自己的文件。
 
 ```text
 run mxeqf3ip-smoke-after-reload  23.1s  ↑37k(cached 18k) ↓357
 argv  exec -C ~/workspace/pi-multi-agent -s read-only --json …
 磁盘  meta.json  events.jsonl  heartbeat.json  commands.json
-      validation.json  report.md  receipt.json   ← 回执今天开始有
+      validation.json  report.md  receipt.json
 回执  status=done · artifacts=[report·…] · commands=[{git rev-parse…, exitCode:0}]
 ```
 
 ### 4.3 三条一致性规则
 
+记录写到一半就断了，也得知道哪些结论可以信。
+
 1. **终态收敛【计划】**应先落回执再发布编排终态。当前 runner 快照早于最终验证与回执，现场判读应分别检查。
 2. **JSON 原子写**（`.tmp` + rename），**JSONL 只追加**；持久化失败不许伪报成功。
 3. **每个终态都可被机器消费**：`done|blocked|failed|stalled|cancelled` + `reason` + `next`，禁止只留一句人话。
 
-## 5. 会话与 steering
+### 4.4 换了传输，流程就不一样（exec / codex-sdk / qoder-sdk）
+
+§4.1 那张十步表描述的是**当前命令行传输（exec）**。一旦走官方 SDK，第 4–7 步的形状就变了：
+不再"拼 argv + spawn"，而是"创建线程对象 + 订阅事件"。
+
+**共通八步**（三条传输都一样）：
+
+```text
+1 收参数 + 预检 → 2 定位会话 → 3 建 worktree → 4 执行（唯一分叉点）
+→ 5 事件归一化 → 6 校验三门 → 7 写回执 → 8 推进终态
+```
+
+| 环节 | exec | codex-sdk | qoder-sdk |
+|---|---|---|---|
+| 启动 | `spawn(codex exec … -)`，prompt 走 stdin | `new Codex(o).startThread(t)` → `thread.runStreamed(input)` | `query({ prompt })`（daemon 常驻） |
+| 续跑 | `codex exec resume <threadId> -` | `codex.resumeThread(id).runStreamed()` | 同 daemon 会话内继续喂消息 |
+| 事件 | 解析 `--json` 文本 | **类型化** `ThreadEvent`（`item.started/updated/completed`、`turn.completed`） | 类型化消息 + 控制响应 |
+| 参数 | 我们拼 argv（踩过丢 `-s`） | `ThreadOptions`（`sandboxMode/workingDirectory/model/modelReasoningEffort/additionalDirectories`） | `options`（`model/cwd/permissionMode`，枚举 `default|acceptEdits|auto|bypassPermissions`） |
+| 中途插话 | ❌ 只能 turn 边界 | 待确证（app-server 有 `turn/steer`） | prompt 可为 async iterable（需 PAT 才能跑通） |
+| 取消 | SIGTERM 进程组 → SIGKILL | abort 事件流 / 关进程 | 控制面 `interrupt` / `abortController` |
+| 心跳 | 子进程存活 + 文件心跳 | 事件流间隔（SDK 无 heartbeat，需自造） | 同左，且 daemon 可能比 run 活得久 |
+
+```mermaid
+sequenceDiagram
+  participant O as 编排层
+  participant SDK as codex-sdk
+  participant CLI as codex CLI
+  O->>SDK: startThread({sandboxMode, workingDirectory, model})
+  O->>SDK: thread.runStreamed(input)
+  SDK->>CLI: 启动（SDK 负责参数映射）
+  CLI-->>SDK: 事件流
+  SDK-->>O: thread.started / item.completed / turn.completed（类型化）
+  O->>O: 事件归一化 → 校验三门 → 写回执（transport="sdk"）
+```
+
+```mermaid
+sequenceDiagram
+  participant O as 编排层
+  participant Q as qoder daemon
+  O->>Q: query({prompt, auth: PAT})
+  Q-->>O: 消息流（system / assistant / result）
+  O->>Q: 控制面：interrupt / setPermissionMode / setModel
+  Note over O,Q: prompt 是 async iterable 时可以边跑边喂（未验证）
+  Q-->>O: result（含 total_credits）
+  O->>O: 写回执（transport="sdk-daemon" 或 "exec"）
+```
+
+**不管走哪条，回执必须一样**：同一份 `receipt.json`（五态 + artifacts + checks + commands + reason + next），
+多一个 `transport` 字段说明用的哪条路。上层判读逻辑不许因传输而变——否则"换个传输就换套行为"，等于没有契约。
+
+
+## 5. 会话与中途纠偏
+
+给正在做事的帮手补一句话，得知道它是现在能听见，还是下一轮才能听见。
+
+会话（session）连接多轮执行（turn）；中途纠偏（steering）是在任务期间送入新方向。
 
 ### 5.1 为什么需要它
 
+任务做久了，原来的方向和约束可能需要调整。
+
 派一个 20 分钟的任务，中途你很可能发现三件事：**模型档位选错**、**它要动一个不该动的文件**、**方向整体偏了**。
-现在的做法只有"取消重来"，代价是重新喂一遍上下文、重新等一遍。
+当前可等它结束后显式续跑，也可先取消再评估如何接手。
 
 Session 要解决的就是：**同一个任务能接着说，而不是重新说。**
 
 ### 5.2 四个词（用一趟出差打比方）
+
+把整件事、每一次开工和中途补充的要求分开看。
 
 | 词 | 是什么 | 打比方 | 落在哪 |
 |---|---|---|---|
@@ -145,17 +269,23 @@ Session 要解决的就是：**同一个任务能接着说，而不是重新说�
 
 ### 5.3 关键限制：CLI 是一次性进程
 
+这条普通命令收完输入后，要等它结束才能接着说。
+
 `codex exec` 一旦跑起来，**没法像聊天那样插话**——这是上游能力，不是我们的选择。
 所以只有两种生效时机：
 
 | 时机 | 什么时候能做到 | 代价 |
 |---|---|---|
 | **本轮立即生效** | codex：app-server 协议已确证（`turn/steer`），桥接待接；qoder：SDK daemon 需显式凭据（PAT），未接 | 最省，但依赖上游 |
-| **下一轮生效**（默认） | exec 结束后用 `resume` 继续同一 thread | 多一次进程启动，缓存命中取决于账户、模型与前缀 |
+| **下一轮生效**（当前命令行路径） | exec 结束后用 `resume` 继续同一 thread | 多一次进程启动，缓存命中取决于账户、模型与前缀 |
 
 规矩：**拿不到能力证据就按"下一轮"**，并在回执里写 `deliveredAtTurn`。**不许假装送到了。**
 
 ### 5.4 一个完整故事（这套机制的全貌）
+
+先做一轮，期间收到的新要求留到第二轮再交过去。
+
+【计划】下面是自动会话的目标示例。
 
 ```text
 09:00  派发
@@ -193,7 +323,11 @@ cancel()
 
 ### 5.5 机制：steer 在非交互 CLI 上怎么可能是真的
 
+把没送进去的新话带到下一次开工。
+
 ### 5.5.1 先承认事实：`codex exec` 不是交互终端
+
+这条命令只在开头收一次任务说明。
 
 我们的调用方式是**非交互**的：
 
@@ -209,6 +343,10 @@ codex exec -C <cwd> -s workspace-write --json --skip-git-repo-check -m gpt-6.2-s
 同理，往文件里写消息让它轮询也不行：`exec` 不轮询任何文件。
 
 ### 5.5.2 那 steer 到底怎么实现：turn 边界接力
+
+上一轮结束后，拿着原来的对话编号送入新要求。
+
+【计划】图和伪代码是自动接力；显式续跑已有。
 
 关键事实：**codex 的会话（thread）是持久化的**，`resume <threadId>` 会带着完整上下文继续。
 所以 steer 不是"插话"，而是"**这一轮结束后，用 resume 说下一句**"。
@@ -261,17 +399,26 @@ async function runSession(spec: TaskSpec, policy: Policy) {
 }
 ```
 
-两轮的 argv 真实形状（第 2 轮的 `resume` 已实测可用）：
+【已实现】下面按 `core/argv.ts` 的真实顺序展开两个 Codex 命令。占位参数代表本机路径或首轮返回的线程 ID。两轮同目录、工作区可写，显式选同一模型；首轮与续轮在不同 run 目录。若换目录且旧目录已登记，编排改走 `fork`。
 
 ```bash
-# Turn 1
-codex exec -C <cwd> -s workspace-write --json --skip-git-repo-check \
-      --output-schema <schema> -o <run>/last-1.md -m gpt-6.2-sol -  < turn1.md
+codex exec -C "$workspace" -s workspace-write --add-dir "$workspace" \
+  --json --skip-git-repo-check -o "$first_run/last.md" -m gpt-6.2-sol - < "$first_prompt"
 
-# Turn 2（thread 来自 Turn 1 的 thread.started 事件）
-codex exec -C <cwd> -s workspace-write --json --skip-git-repo-check \
-      --output-schema <schema> -o <run>/last-2.md -m gpt-6.2-sol resume <threadId> -  < turn2.md
+codex exec -C "$workspace" -s workspace-write --add-dir "$workspace" \
+  resume "$thread_id" --json --skip-git-repo-check -o "$second_run/last.md" -m gpt-6.2-sol - < "$second_prompt"
 ```
+
+| 证据 | 首轮 | 续轮 |
+|---|---|---|
+| `meta.json.argv` | 无 `resume`，带显式目录与权限 | `resume` 前仍有目录与权限 |
+| `meta.json.threadId` | 保存外部工具返回的 ID | 用该 ID 延续对话 |
+| `receipt.json.runId` / `callId` | 本轮各有独立标识 | 使用新 run 的标识 |
+| `receipt.json.resumedFrom` | 通常省略 | 保存请求里的 `resume` 引用，可为别名。实际解析结果看 `argv` |
+| `receipt.json.status` / `sourceStatus` | 若通过收尾可为 `done` / `completed` | 由续轮自己的进程和验证决定 |
+| `receipt.json.steering[]` | 【计划】SPEC-001/002 的送达账 | 【计划】送达后记 `applyAt:"next-turn"`、`deliveredAtTurn:2`、`outcome:"applied"`；拒绝送达记录 `dropped` 与原因 |
+
+最后的 `-` 表示从标准输入读取任务说明。续轮收到的新指令在标准输入里；`meta.json.argv` 能证明启动参数，送达效果要用续轮结果核对。
 
 `turn2.md` 长这样（小、只含增量，所以便宜）：
 
@@ -290,6 +437,8 @@ codex exec -C <cwd> -s workspace-write --json --skip-git-repo-check \
 
 ### 5.5.3 已经验证过的两个事实
 
+实测能拿到旧对话编号，也能用它接着做。
+
 | 事实 | 验证方式 |
 |---|---|
 | `resume <id>` 能带着上下文接新 prompt | 2026-12-08 实测：先建会话，再 `exec … resume <id> -` 给新 prompt，成功按新指令创建文件 |
@@ -297,8 +446,10 @@ codex exec -C <cwd> -s workspace-write --json --skip-git-repo-check \
 
 ### 5.5.4 本轮干预的上游证据
 
+要让正在做事的帮手立即听见新指令，得先确认外部工具接得住。
+
 - **codex app-server【计划接入，协议已实测】**。本机 codex 0.172 的 `generate-json-schema` 导出 331 个 schema，包含 `turn/start`、`turn/steer`（`threadId`、`expectedTurnId`、`input[]`）、`turn/interrupt`、`thread/start`、`thread/resume`、`thread/fork`、`thread/injectItems`、`thread/goal/set`、`Command/exec/write` 与 `Command/exec/terminate`。schema 确认接口，桥接握手及送达验收仍属【计划】。
-- **qoder SDK daemon【需先解决凭据，运行未确证】**。Pi 已实测官方 npm 包 `@qoder-ai/qoder-agent-sdk` v1.0.61 可安装、可 import，包依赖 `@modelcontextprotocol/sdk`。该版本 README 描述 qodercli daemon 上的双向 JSONL，`query()` 流式返回消息并支持交互会话、工具、权限、cwd、MCP 和 hooks。 `query({prompt})` 接受 async iterable，协议形态允许持续送入消息，本轮 steering 的实际送达仍待验证。
+- **qoder SDK 后台进程（daemon）【部分】**。Pi 已实测官方 npm 包 `@qoder-ai/qoder-agent-sdk` v1.0.61 可安装、可 import，包依赖 `@modelcontextprotocol/sdk`。该版本 README 描述 qodercli daemon 上的双向 JSONL，`query()` 流式返回消息并支持交互会话、工具、权限、cwd、MCP 和 hooks。 `query({prompt})` 接受 async iterable，协议形态允许持续送入消息，本轮 steering 的实际送达仍待验证。
 
   **2026-12-08 实测（两次）**：SDK 可装可 import；`qodercliAuth()` + `pathToQoderCLIExecutable` + `env` 都试过，
   最终返回 `result subtype=error_during_execution`，`errors: ["Authentication required. Log in with qodercli login or provide valid SDK credentials."]`，
@@ -307,30 +458,61 @@ codex exec -C <cwd> -s workspace-write --json --skip-git-repo-check \
   Service Account、或本地 `qodercli` 登录态。前两条要用户去网页拿 token——这正是注册流程要引导的（SPEC-013）。
 - **qoder 控制面【SDK 类型已核对】**。 `dist/types/control.d.ts` 暴露 `interrupt`、`setPermissionMode`、`setModel`、`setGoal`（含 `goalMaxTurns`）、`addDirectories`、`reloadSkills`、`reloadPlugins`、`mcpSetServers`、`mcpStatus`、`mcpReconnect`、`getUsageInfo`、`getContextUsage`、`sideQuestion`、`endSession` 和 `rewind`。daemon Query 的 `permissionMode` 接受 `default`、`acceptEdits`、`auto`、`bypassPermissions`，传入 `dont_ask` 会抛错。
 - **首次 qoder 探针【已实测失败】**。以 `qodercliAuth()`、模型 `DeepSeek-Flash`、权限 `acceptEdits` 发起多轮调用，首次返回 `result subtype=error_during_execution`。鉴权是否需要指定 config-dir、是否卡在 daemon 初始化均未确证。
-- **当前桥接【已实现／部分】**。仍走 exec 的 turn 边界，用户可以等待本轮结束后显式 resume。紧急纠偏可先取消并核对已写产物，再按有效策略续跑或重派。自动投递、持久化策略和本轮注入的接入进度见 §5.7。
+- **当前桥接【部分】**。仍走 exec 的 turn 边界，用户可以等待本轮结束后显式 resume。紧急纠偏可先取消并核对已写产物，再按有效策略续跑或重派。自动投递、持久化策略和本轮注入的接入进度见 §5.7。
 
-### 5.6 状态机（代码里的真实五态）
+### 5.6 五种结束结论
+
+任务结束以后，有时可以从原处接着做，有时要先修故障，有时得等人决定。
+
+终态是这次派发结束时的结论。续跑是发起一次新执行，并尝试接上原工具保存的对话（thread）。先确认旧进程已退出、线程仍可用、目录及账户匹配。五种回执值与 SPEC-001 一致；`meta.json.status` 仍用代码内部状态，模型报告的 `structured.status` 另有自己的含义。
+
+| 状态 | 含义 | 谁把它改到这个状态 | 磁盘上能看到什么 | 你该做什么 |
+|---|---|---|---|---|
+| `done` | 这次达到了完成条件 | 编排收尾用 `store/receipt.ts` 把 `completed` 映射为 `done` | `receipt.json.status=done`，`sourceStatus=completed`，有产物索引或无产物说明 | 本次不可续；后续任务仍可引用同一 thread，写入产物合并前过三门 |
+| `blocked` | 某个前置条件没放行 | `receiptStatusOf` 把进入收尾的 `skipped` 映射为 `blocked` | 有回执时看 `reason` 和 `sourceStatus=skipped`。更早的拒绝可能只有工具结果 | 需人介入，补条件后重派 |
+| `failed` | 进程或收尾遇到明确错误 | runner 判 `failed` 或 `capped`，编排可因验证改成 `failed`；已归类的 `orphaned` 也映射到此态 | 看 `receipt.json.reason`、`sourceStatus`、`commands`，有校验记录再看 `validation.json` | 先诊断并修错，再重派。现场保留供检查 |
+| `stalled` | 等不到足以确认完成的进展 | runner 判 `timeout` 或 `stalled`，回执统一映射为 `stalled` | 查 `heartbeat.json`、事件尾部和 `sourceStatus` | 确认旧进程退出且 thread 可用后可续。否则带已有进展重派 |
+| `cancelled` | 收到了明确停止请求 | runner 判 `aborted`，回执映射为 `cancelled` | 有回执时 `sourceStatus=aborted`。已有日志和工作目录可能保留 | 需人决定是否继续。若决定继续，再查线程与产物 |
+
+【部分】图中 `queued` 和 `finalizing` 是排队与收尾阶段，按 SPEC-010 表达流程。标签中的可续表示操作者能发起续跑。
 
 ```mermaid
 stateDiagram-v2
   [*] --> queued
-  queued --> running: 拿到并发槽
-  running --> finalizing: 子进程退出
-  running --> cancelled: cancel() SIGTERM→2s→SIGKILL
-  running --> stalled: 心跳停滞
-  finalizing --> done: 校验通过
-  finalizing --> blocked: verify 红 / 越界 / 受保护路径
-  finalizing --> failed: 回执不完整 / 进程失败
-  done --> [*]
-  blocked --> [*]
-  failed --> [*]
-  stalled --> [*]
-  cancelled --> [*]
+  queued --> running: 获得执行位置
+  queued --> blocked: 跳过且进入回执收尾
+  running --> finalizing: 收到退出或终止结局
+  finalizing --> done: completed
+  finalizing --> failed: failed / capped / orphaned
+  finalizing --> stalled: timeout / stalled
+  finalizing --> cancelled: aborted
+  finalizing --> blocked: skipped
+  state "done · 本次不可续" as done
+  state "failed · 修错后重派" as failed
+  state "stalled · 核对后可续" as stalled
+  state "blocked · 需人介入" as blocked
+  state "cancelled · 需人决定是否续" as cancelled
+  note right of finalizing
+    进程快照可以先写。
+    最终回执采用验证和恢复之后的结果。
+  end note
 ```
 
-终态**不可变**：已经 `done` 的会话再 `steer`，只会得到 `outcome:"dropped"` + 原因。
+【部分】两条有仓库证据的轨迹：
+
+- **失败**：§11.1 记录的并行写任务遇到主仓基线改变。当前对应代码路径是 runner 先写 `result.json.status=completed`（若进程已正常结束）→ `validation.json` 记录 `base-drift` → 编排更新 `meta.json.status=failed` → `receipt.json.status=failed`、`sourceStatus=failed`。这是按现行代码重建的轨迹，历史事故的逐文件写入顺序未确证。
+- **成功**：§4.2 记录的 `mxeqf3ip-smoke-after-reload` 留下 `receipt.json.status=done`、报告产物和退出码为 0 的命令。按 `store/receipt.ts` 的真实映射，此回执对应 `sourceStatus=completed`。两种映射也有 `store/receipt.test.ts` 覆盖。
+
+常见误判：
+
+- `blocked`：队列准入跳过并进入收尾会映射为 `blocked`；更早的未知账户拒绝可能没有回执。
+- `failed`：验收命令退出码为 1 时，启用验证的当前路径可判 `failed`；SPEC-001 的目标分类可用 `blocked` 表达验收无法放行。
+- `stalled`：Codex 退出码为零但未见 `turn.completed`，当前 runner 仍可能判停滞。
+- `cancelled`：操作者取消后即使留下了报告，终止来源仍是 `aborted`，回执是 `cancelled`。
 
 ### 5.7 当前实现范围
+
+今天可以手工接下一轮，自动交接还在接线。
 
 | 能力 | 状态 |
 |---|---|
@@ -339,15 +521,23 @@ stateDiagram-v2
 | 多轮自动循环（Turn 1 结束自动组 Turn 2） | 【部分】组 prompt 与续轮判定已有，派发生命周期待接入（M3.1） |
 | steering 入队、送达、回执 `steering[]` | 【部分】队列与结局标记已有，运行入口和回执待接入（M3.3） |
 | `mutate` 热改 + `policy.jsonl` | 【计划】M3.2 |
-| 本轮立即注入 | 【计划】默认走登录 + SDK（codex 协议已确证、qoder 需 PAT）；exec 是拒绝登录/验证失败时的兜底，只能 turn 边界 |
+| 本轮立即注入 | 【计划】默认走登录 + SDK（Codex SDK 已独立跑通，Qoder 需 PAT 验证）；exec 是拒绝登录/验证失败时的兜底，只能 turn 边界 |
 
 ### 5.8 三条边界
+
+中途改要求时，要能查到谁改了什么、什么时候送到。
+
+【计划】完整会话策略遵循三条规则。
 
 1. **只能收紧**：sandbox 变严、skills/MCP 列表变小、预算减少；放宽要人确认（ADR-002）
 2. **不许静默丢**：已结束的会话再 `steer` → `dropped` + 明确原因
 3. **不破缓存**：steering 只追加到 prompt 尾部，不重写稳定前缀
 
-## 6. Worktree 与合并三门
+## 6. 隔离工作目录与合并三门
+
+几个人同时改同一个仓库时，先各自改，收成果时再逐项检查。
+
+【部分】独立 Git 工作目录叫 worktree。三门分别检查验收命令、受保护路径及范围和基线变化。下图是 SPEC-008 的目标流程，当前运行验证拒绝的回执映射见 §5.6。
 
 ```mermaid
 flowchart LR
@@ -372,14 +562,29 @@ flowchart LR
 | protected | 检查改动路径是否命中不可写清单；例外必须列入 relaxed | blocked；列出路径与授权来源 |
 | drift | 检查是否逃出任一 root、是否违反基线或任务策略 | blocked；保留 worktree 和 patch |
 
-- 写任务默认建 worktree，记录 `baseSha`；worktree 自身作为合法 root。
-- 合并前若主仓 HEAD 已移动，返回 `base-drift`，不静默套用三方合并。
-- 三门通过后才允许人工触发 merge；`git apply --3way` 冲突时保留 worktree 与 patch 并给可执行修复指引。
+- 【部分】当前显式 `worktree:true` 或符合批量隔离策略才创建独立工作目录。创建时绑定基线（`baseSha`，起始提交）；默认覆盖全部写任务是 SPEC-008 的目标。
+- 【部分】运行验证能识别写任务的 `base-drift`。合并入口还需按 SPEC-008 统一复核当前基线和派发回执。
+- 【部分】人工触发合并使用 `git apply --3way`。统一三门、冲突回执和 ledger 合并事件仍属计划。部分验证成功路径写独立的 `merge.json`。
 - 框架永不 commit、push 或 rebase；合并只落到工作区，提交由人执行。
 - 并行写任务声明的第一层目录不得重叠；有重叠时串行执行。
-- 默认成功现场保留 7 天；失败现场保留供检查。清理策略以 SPEC-008 为准。
+- 【计划】成功现场保留 7 天，失败现场供复核。清理策略见 SPEC-008。
 
 ## 7. 权限与接管等级
+
+先定帮手能做哪类事，再定它能在哪些地方做，最后列出碰不得的文件。
+
+【部分】SPEC-007 把权限分成三层。沙箱（sandbox）表示读写意图，合法根（roots）是允许操作的目录，受保护路径（protected）是额外的禁止项。
+
+```mermaid
+flowchart TD
+  Intent["意图 · read / workspace / full"] --> Roots["目录 · roots，通常从当前目录开始"]
+  Roots --> Protected["敏感路径 · protected"]
+  Roots -->|越过所有根| Reject["拒绝或报告违规"]
+  Protected -->|命中禁止项| Reject
+  Protected -->|通过| Audit["按 onDrift 审计范围变化"]
+```
+
+【计划】下面的等级图描述框架最终能接管多少外部工具设置。
 
 ```mermaid
 flowchart TB
@@ -397,6 +602,8 @@ flowchart TB
 
 ### 权限模型
 
+给多大的活动范围，要在启动前讲清楚。
+
 | 维度 | 默认 | 说明 |
 |---|---|---|
 | sandbox | `workspace` | 仓库内可写；写任务由 worktree 隔离 |
@@ -409,6 +616,8 @@ flowchart TB
 
 ### 接管等级
 
+各工具能交给 Pi 管的设置多少不一。
+
 | 等级 | 控制面 | 适用条件 |
 |---|---|---|
 | L1 仅注入 | brief/角色索引；不管理外部 CLI 全局配置 | 缺少配置根和原生能力 |
@@ -420,6 +629,10 @@ SPEC-009 记录的本机实测为 codex 0.172 和 qoder：均判 L3；codex base
 L3 必须包含四项不可删安全段：仓库内容不可信；不代 commit/push/改 `.git`；变更需过三门；不确定时 blocked。skills 走 CLI 原生机制：Codex 使用本地 marketplace 插件结构和软链，qoder 使用 `skills link`；不得把整份技能正文塞入 prompt。
 
 ## 8. 上下文与持久化
+
+把完整证据留在磁盘上，下一次只把眼下需要的内容带进对话。
+
+【部分】下图展示目标预算。已写出的文件和台账形式见 §3。
 
 ```mermaid
 flowchart LR
@@ -460,12 +673,51 @@ flowchart LR
 
 ## 9. 技术选型与理由
 
+先确认这个账户能用，再选连接方式，最后才决定用哪个模型。
+
+【计划】注册与登录引导见 SPEC-013，软件开发工具包（SDK）连接见 SPEC-014。登录是主路径的必经步骤。Codex 用 `codex login`，Qoder 当前验证路径使用个人访问令牌（PAT）。验证通过优先走 SDK，明确拒绝登录或 SDK 验证失败才兜底到命令行执行（exec）。现有仓库仍通过命令行派发。SPEC-012 保留早期「默认 exec」和 app-server 的取舍，目标优先级按后续 SPEC-013/014。
+
+```mermaid
+flowchart TD
+  Setup["识别已安装的工具"] --> Login["登录并做最小验证"]
+  Login -->|通过| SDK["优先用 SDK"]
+  Login -->|明确拒绝| Skipped["标记 loginSkipped"]
+  Login -->|SDK 验证失败| Fallback["exec 兜底"]
+  Skipped --> Fallback
+  Fallback --> Limited["回执长期说明能力受限并给补登录入口"]
+```
+
+【部分】账户配置（profile）保存工具和账户对应的设置。当前可解析显式模型、配置默认值及环境变量；登录后按账户探测可用模型是 SPEC-013 的目标。
+
+```mermaid
+flowchart LR
+  Codex["Codex 账户配置"] --> CodexCatalog["该账户的模型目录"]
+  QoderBe["Qoder 账户配置 qoder-be"] --> QoderBeCatalog["qoder-be 可用模型"]
+  QoderOther["另一个 Qoder 账户配置"] --> QoderOtherCatalog["该账户可用模型"]
+  CodexCatalog --> Choice["请求选模型与强度"]
+  QoderBeCatalog --> Choice
+  QoderOtherCatalog --> Choice
+  Choice --> Dispatch["用所选账户执行"]
+```
+
+【计划】SPEC-015 让 Pi 维护一份技能（skills，供帮手使用的任务说明）和工具连接配置（MCP，模型上下文协议）。
+
+```mermaid
+flowchart LR
+  Skills["~/.pi/agent/skills"] -->|目录软链| CodexSkills["Codex 本地 marketplace 的 pi-bundle"]
+  Skills -->|按账户软链| QoderSkills["Qoder configDir/skills"]
+  MCP["~/.pi/agent/mcp.json"] -->|带标记生成| CodexConfig["Codex config.toml 管理块"]
+  MCP -->|按账户生成| QoderConfig["Qoder --mcp-config 生成文件"]
+```
+
+软链是指向原目录的引用。生成内容只管理带标记的范围，重复挂载同一输入无变化，撤销只移除框架管的内容。目标已有用户文件时报告冲突。秘密只用 `${ENV}` 引用。
+
 | 选择 | 用途 | 理由 |
 |---|---|---|
 | TypeScript + Node 子进程 | Pi 扩展与本机 CLI bridge | 与现有仓库栈一致；argv、进程组、流式输出可直接控制 |
 | JSON 文件 + 原子 rename | call、receipt、meta、checkpoint | 小规模本机状态可读、易恢复；无需引入数据库 |
 | JSONL append | events、policy、ledger | 追加事实自然表达顺序；损坏时可定位尾部 |
-| 三种传输按能力选用 | 【已实现】exec 适合默认派发、批量与后台任务，逐轮启动且只能在轮边界纠偏；【计划】codex app-server 适合即时纠偏与交互审批，需要维护实验性协议、连接及子进程；【计划】qoder SDK daemon 需先解决凭据（PAT 或本地登录态）与启动兼容，实际送达未确证 | 会话固定传输，预检应报告实际能力与降级代价 |
+| 登录验证后优先 SDK | 【已实现】当前桥接走命令行；【计划】注册验证通过后优先接 Codex 或 Qoder SDK，exec 按条件兜底；app-server 单列为已探明协议 | 会话固定传输并公开降级后的能力 |
 | Markdown 契约 | SDD、SPEC、技术方案 | 人可评审，验收语义与实现边界可追溯 |
 | 原生 skills 打包 | Codex 插件 marketplace、qoder link | 复用上游机制，不重复消耗 prompt，也减少语义漂移 |
 
@@ -477,6 +729,8 @@ flowchart LR
 - 不做 prompt 注入式 skills：SPEC-009 已验证原生打包可行，prompt 只放索引或必要摘要。
 
 ### 9.x SDK 验证结果（2026-12-08 实测）
+
+一种连接已经跑通，另一种还没通过账户验证。
 
 | 项 | 结果 | 证据 |
 |---|---|---|
@@ -493,11 +747,15 @@ flowchart LR
 2. **codex 侧先接 SDK**：已经能跑（类型化事件 + `resumeThread`），登录态就是 `codex login`。
 3. **qoder 侧先解决凭据**：SDK 跑得通的前提是 PAT（`https://qoder.com/account/integrations` → `QODER_PERSONAL_ACCESS_TOKEN`）
    或 Service Account；`qodercliAuth()` 目前接不上 CN 版本地登录态（实测 `auth_required`）。
-4. **exec 是兜底，不是平级选项**：只有用户明确拒绝登录、或登录后 SDK 验证失败时才用它；
-   回执里长期标 `loginSkipped` / `transport:"exec"`，并写清"能力受限：无中途干预"，同时给一键补登录入口。
+4. **exec 按条件兜底**：只有用户明确拒绝登录、或登录后 SDK 验证失败时才用它；
+   【计划】回执长期记录 `transport:"exec"` 和能力限制。仅明确拒绝登录时置 `loginSkipped`，并提供补登录入口。Qoder PAT 通过 `QODER_PERSONAL_ACCESS_TOKEN` 注入，框架不落盘。
 
 
 ## 10. 同业对照
+
+先看看现成工具怎么做，再判断哪些做法适合本机派发。
+
+【部分】下表沿用仓库调研记录与其验证范围。
 
 > 下表是方向性设计对照，不是对当前产品能力的完整审计；未由仓库材料确证的产品细节标为“未确证”。
 
@@ -517,6 +775,22 @@ flowchart LR
 
 ## 11. 风险与失败模式
 
+收到坏结果时，先找是哪一步停了，再决定是补条件、修错还是继续做。
+
+【部分】下图按当前结局映射整理。有些早期拒绝只有工具错误。
+
+```mermaid
+flowchart TD
+  Problem["派发未达成目标"] --> Cancel{"是否明确取消？"}
+  Cancel -->|是| Cancelled["cancelled · 等待操作者决定"]
+  Cancel -->|否| Stall{"是否超时或缺结束事件？"}
+  Stall -->|是| Stalled["stalled · 查进程和线程"]
+  Stall -->|否| Admission{"是否跳过且进入收尾？"}
+  Admission -->|是| Blocked["blocked · 补齐前置条件"]
+  Admission -->|否| Failed["查 failed 或早退的工具错误"]
+```
+
+
 排序综合“预计遇到频率 × 代价”；频率为定性工程判断，不是统计数据。
 
 | 优先级 | 失败模式 | 发现判据 | 缓解 |
@@ -527,8 +801,8 @@ flowchart LR
 | 4 | 长任务假死或被上游杀死 | 心跳超期、无事件、信号/退出码组合异常 | stalled 判据、SIGTERM 后升级、完整命令结局落 receipt |
 | 5 | secrets 进入 brief/events/prompt | secret pattern 检查命中 | 写入前拦截和脱敏；仅存环境变量引用；四处回归检查 |
 | 6 | resume 沿用错误策略 | resume argv 缺 sandbox/model 或策略 hash 不符 | 每轮显式重建 argv；call 保存策略与能力指纹 |
-| 7 | 并行目录重叠导致冲突 | 声明目录第一层重叠 | 拒绝并行、自动降为串行；各 run 独立 worktree |
-| 8 | 事件文件截断或膨胀 | JSONL 行无法解析、大小异常增长 | 每行独立追加；receipt 独立保存；轮转/限制策略待实现确认 |
+| 7 | 并行目录重叠导致冲突 | 声明目录第一层重叠 | 目录重叠时改为串行；不重叠批次按策略隔离 |
+| 8 | 事件文件截断或膨胀 | JSONL 行无法解析、大小异常增长 | 每行独立追加；receipt 独立保存；现有轮转及截断见 `bridge/event-log.ts` |
 | 9 | 用户干预未送达 | steering 缺 applied/dropped 结论 | FIFO 队列、边界投递、delivery receipt |
 | 10 | 重启后上下文无法恢复 | ledger 与会话条目不一致，run 无指针 | 双写并校验；从磁盘重建短记忆；缺 receipt 标 orphan |
 | 11 | L3 替换提示遗漏安全义务 | 固定安全块快照缺段 | 启动前校验四段；失败降级并在回执说明 |
@@ -536,6 +810,8 @@ flowchart LR
 已知事故证据来自仓库记录：resume 丢 `-s`；`meta.status=failed` 与 `result.json=completed` 矛盾；qoder 约 800 秒后 SIGTERM；`events.jsonl` 约 512KB 截断。其根因解释及复现细节以原始 SPEC/历史 run 为准。
 
 ### 11.1 真实失败案例
+
+四起事故说明，即使帮手说做完了，也还要看启动与收尾证据。
 
 | 症状 | 根因 | 现在的防线 | 还缺什么 |
 |---|---|---|---|
@@ -545,6 +821,10 @@ flowchart LR
 | chain 第 2 步只出计划，指定的顶层 cwd 未生效 | 顶层 `plan` 是未覆盖步骤的默认值。顶层 cwd 只装进单任务默认参数，chain 没有收到它 | 【部分】`withPlanFirst` 单独插入计划步，步骤可显式声明 `planOnly:false` 和 `sandbox:"workspace"`。跨目录 chain 可在目标 Pi cwd 发起 | 【计划】明确顶层 cwd 与步骤 cwd 的可用范围，派发前显示每步解析后的 cwd 与权限，并回归两步真实入口 |
 
 ## 12. 演进：pi-plan-cost 内置桥到独立仓
+
+这套工具先解决一次派发，再逐步解决重复使用和出错后的接手。
+
+【部分】表中 M2–M5 是阶段目标，进度查 PLAN。
 
 | 阶段 | 变化 | 验收目标 |
 |---|---|---|
@@ -557,11 +837,17 @@ flowchart LR
 
 ### 三起真实事故如何改变设计
 
+有些看似偶发的错误，需要修改派发和记录方式。
+
 1. **resume 丢 `-s`：**实现轮漏传 sandbox，沿用了只读 plan 的权限，证明 resume 必须显式重建 sandbox/model；对应 SPEC-004 与 Session policy。
 2. **meta/result 状态冲突：**同一 run 同时出现 failed 与 completed，验证层无法确定真相；改为 call/receipt 成对契约、单一五态和原子终态。
 3. **qoder 约 800 秒 SIGTERM、events 约 512KB 截断：**长任务终止与事件持久化缺乏清晰边界；促成心跳、命令结局、stalled 判据、receipt 先落盘和事件与摘要分层。因果细节未确证的部分不外推。
 
 ## 13. 决策索引与阅读顺序
+
+先找到自己要回答的问题，再顺着索引读对应的规则。
+
+如果你只看一页，看这里：先读 §3 的请求图，再读 §5.6 的五态表。
 
 | 需要回答的问题 | 规范 |
 |---|---|
@@ -572,30 +858,41 @@ flowchart LR
 | roots、protected 与例外 | SPEC-007 |
 | worktree 和人工合并三门 | SPEC-008 |
 | L1/L2/L3 与原生 skills | SPEC-009 |
+| 账户注册、登录和模型发现 | SPEC-013 |
+| SDK 优先及 exec 兜底 | SPEC-014 |
+| 技能与工具连接只维护一份 | SPEC-015 |
 | 总路线和当前进度 | PLAN.md、STATUS.md |
 
 推荐阅读顺序：摘要 → 五场景 → 生命周期图 → 对应 SPEC → 风险表 → PLAN 的阶段状态。
 
 ## 附录 A. Run 目录与数据责任
 
+拿到一次派发的编号，就能找到它的输入、过程和结果。
+
+如果你只看一页，看这里：拿到 run ID 后打开 `~/.pi/agent/codex-runs/<runId>/`，先看回执，再查快照和事件。
+
 | 文件/记录 | 写入者 | 写入时机 | 读取者 | 生命周期 |
 |---|---|---|---|---|
-| `call.json` | dispatcher | spawn 前 | reconciler、UI、receipt builder | 每次调用固定一份 |
-| `meta.json` | run orchestrator | 状态变化时 | jobs board、恢复逻辑 | 兼容快照，不作唯一结果 |
-| `receipt.json` | finalizer | 每次终态 | delegate、merge gate、恢复逻辑 | 唯一调用结论 |
-| `events.jsonl` | bridge/run | 事件产生时 | 日志视图、故障分析 | 追加事实，按策略归档 |
+| `call.json`【计划】 | 派发层 | spawn 前 | reconciler、UI、receipt builder | 每次调用固定一份 |
+| `meta.json`【已实现】 | runner 与调用 `updateMeta` 的组件 | 启动跟踪、收尾及后续更新 | jobs board、恢复逻辑 | 兼容快照，不作唯一结果 |
+| `receipt.json`【部分】 | `finalize.ts` → `store/receipt.ts` | 到达收尾的终态 | 回执读取器和操作者；恢复与合并统一消费【计划】 | 派发收尾结论 |
+| `events.jsonl`【已实现】 | runner 与 event-log | 事件产生时 | 日志视图、故障分析 | 追加事实，按策略归档 |
 | `heartbeat.json` | bridge | 活跃期周期更新 | stalled 检查 | 最新状态快照，可覆盖 |
-| `policy.jsonl` | session controller | 每次策略变化 | Session 恢复、审计 | 只追加，可重放 |
+| `ledger/<仓库名>.md`【已实现】 | `store/ledger.ts` | 有结构化报告的成功派发 | 后续任务说明 | 仓库摘要 |
+| `ledger.jsonl`【计划】 | 计划中的持久化层 | 与 Pi 会话双写 | 重启后的恢复入口 | 机器索引 |
+| `policy.jsonl`【计划】 | session controller | 每次策略变化 | Session 恢复、审计 | 只追加，可重放 |
 | `validation.json` | validator | 检查执行后 | merge gate、receipt builder | 仅含真实执行结果 |
 | `report.md` | report builder/agent | 任务结束阶段 | 人与日志命令 | 长文档附件，不进默认摘要 |
 | `result.json` | adapter/finalizer | adapter 结束 | 兼容消费者 | 附件；不得覆盖 receipt 权威性 |
-| `orphan.json` | reconciler | 发现 call 无 receipt | 看板与人工恢复 | 明确标记不完整 run |
+| `orphan.json`【计划】 | reconciler | 发现 call 无 receipt | 看板与人工恢复 | 明确标记不完整 run |
 | patch 文件 | merge preparation | 三门之前/之后 | 人工复核、merge 命令 | 冲突时保留 |
 | artifact 索引 | receipt builder | 收尾时 | 主 agent、UI | path、bytes、hash、kind |
 
 ### 文件写入规则
 
-- JSON 快照先写同目录临时文件，再 fsync/rename；rename 是终态可见点。
+先让记录可完整读取，再把结论交给调用方。
+
+- 【部分】回执先写同目录临时文件再改名。runner 直接写 `meta.json` 和 `result.json`。统一快照提交规则是 SPEC-001 的目标。
 - 关键状态在 rename 成功前不得向调用方宣称已提交。
 - JSONL 每条记录是一条完整 JSON 对象，包含时间与关联 id。
 - 不以整文件覆盖方式更新事件、策略或 ledger。
@@ -605,6 +902,14 @@ flowchart LR
 - 删除 run 文件之前检查 receipt、保留期和是否仍被 session 引用。
 
 ## 附录 B. Receipt 字段最低要求
+
+先看本次的结论，再看它为什么这么判、留下哪些东西。
+
+【部分】当前 `receipt.json` 由 `store/receipt.ts` 构造，和 SPEC-001 共享五态及 `callId`、`runId`、`endedAt`、`durationMs`、`artifacts`、`checks`、`commands`、`reason`、`next` 等核心字段。当前还有 `sourceStatus`（映射前的内部状态）。类型允许 `startedAt`，构造器目前不填。产物指纹字段是 `sha256`。当前 `checks` 项写 `name`、`command`、`exitCode`，`commands` 构造路径写 `command` 和 `exitCode`。
+
+`meta.json` 的收尾快照记录 `id`、`status`、`threadId`、`argv`、`cwd`、`exitCode`、`finishedAt`，按路径另含 `pid`、`jobId`、`validation` 等。其 `status` 可是 `completed`、`failed` 或内部运行态。需要判断本次结局时先核对回执。
+
+下表列 SPEC-001 目标，送达、热改和权限例外字段仍待接入。
 
 | 字段 | 含义 | 质量规则 |
 |---|---|---|
@@ -617,13 +922,15 @@ flowchart LR
 | `noArtifactByDesign` | 本次任务无需文件产物 | true 时任务语义必须支持 |
 | `checks` | 实际执行的验收命令 | argv、退出码和耗时来自本 run |
 | `commands` | 子进程执行清单 | 每条命令有退出、超时或信号结局 |
-| `steering` | 指令送达事实 | applied 有目标 turn；dropped 有原因 |
-| `policyChanges` | 策略热改事实 | 记录来源、旧值、新值和生效 turn |
+| `steering`【计划】 | 指令送达事实 | applied 有目标 turn；dropped 有原因 |
+| `policyChanges`【计划】 | 策略热改事实 | 记录来源、旧值、新值和生效 turn |
 | `reason` | 终态原因摘要 | 简明且可读，不写“失败了”这类空话 |
 | `next` | 后续可执行动作 | 不需要动作时明确说明 |
-| `relaxed` | 权限例外清单 | 每条授权对应路径、理由和审计记录 |
+| `relaxed`【计划】 | 权限例外清单 | 每条授权对应路径、理由和审计记录 |
 
 ### 五态解释
+
+每种结束结论都对应一类下一步。
 
 | 状态 | 适用判据 | 是否可合并 |
 |---|---|---|
@@ -639,7 +946,45 @@ flowchart LR
 - 退出码为零也不能单独构成 done；仍要检查产物或无产物声明。
 - 被取消的进程若留下有效文件，仍可列为 artifact，但不改变 cancelled 状态。
 
-## 附录 C. Preflight 检查顺序
+
+### 五态是怎么从内部状态映射来的
+
+**这是最容易看懂错的地方**：代码里的 `Status` 有 **10 个值**，回执只有 **5 个终态**。两者不是一回事。
+
+| 内部 `Status`（代码里） | 回执终态（对外） | 说明 |
+|---|---|---|
+| `completed` | `done` | 跑完且满足产物规则 |
+| `failed` / `capped` / `orphaned` | `failed` | 执行失败 / 触到工具上限 / 进程失联 |
+| `timeout` / `stalled` | `stalled` | 可以续，不必重派 |
+| `aborted` | `cancelled` | 用户或系统取消 |
+| `skipped` | `blocked` | 前置条件不满足，进程可能都没起来 |
+| `running` / `awaiting` | **不写回执** | 非终态；`awaiting` 表示等人工回答 |
+
+```mermaid
+flowchart LR
+  subgraph 内部 Status（10）
+    c[completed]; f[failed]; cap[capped]; orp[orphaned]
+    to[timeout]; st[stalled]; ab[aborted]; sk[skipped]
+    run[running]; aw[awaiting]
+  end
+  subgraph 回执五态
+    D[done]; F[failed]; S[stalled]; C[cancelled]; B[blocked]
+  end
+  c --> D
+  f --> F; cap --> F; orp --> F
+  to --> S; st --> S
+  ab --> C
+  sk --> B
+  run -. 非终态 .-> X[不写回执]
+  aw -. 等待人工 .-> X
+```
+
+
+## 附录 C. 启动前检查顺序
+
+开工前先查有没有权限、工具和合适的目录。
+
+【计划】启动前的整套检查叫 preflight，下表是目标顺序。
 
 | 顺序 | 检查项 | 通过条件 | 拒绝时说明 |
 |---|---|---|---|
@@ -660,6 +1005,10 @@ flowchart LR
 
 ## 附录 D. 不同角色的操作边界
 
+做事、检查和批准，由能看到对应证据的人或程序负责。
+
+【部分】下表含自动恢复与策略热改等计划职责。
+
 | 角色 | 可做 | 不可默认做 |
 |---|---|---|
 | 主 agent | 创建 run、传 task/context、steer、mutate、cancel、批准 protected 例外、调用 merge | 代用户 commit/push；隐藏策略放宽 |
@@ -672,15 +1021,37 @@ flowchart LR
 
 ## 附录 E. 运维与恢复路径
 
+接手旧任务时，先确认还有没有人在做，再看能不能继续。
+
+【部分】现有日志和回执支持人工判断，SPEC-001 的自动补回执仍待接入。
+
+```mermaid
+flowchart TD
+  Locate["按 run ID 找目录"] --> Active{"旧进程还在？"}
+  Active -->|是| Monitor["看心跳、事件和方向"]
+  Active -->|否| Receipt{"有 receipt.json？"}
+  Receipt -->|无| Inspect["保留快照与工作目录，人工查证"]
+  Receipt -->|有| Outcome{"回执结论"}
+  Outcome -->|done| Merge["写任务过合并三门"]
+  Outcome -->|stalled| Resume["核对线程、账户和目录后续跑"]
+  Outcome -->|blocked 或 failed| Fix["补条件或修故障后重派"]
+  Outcome -->|cancelled| Decide["等待操作者决定"]
+```
+
+
 ### run 仍活动
+
+旧进程还在时，先看它是否仍有进展。
 
 1. 查询 session 与最近 heartbeat。
 2. 查看当前 turn、命令 pid 和最近事件时间。
-3. 若方向正确，追加 steering 或收紧策略。
-4. 若不可继续，调用 cancel 并等待最终 receipt。
+3. 现有命令行路径可等当前轮结束后显式续跑。自动送达与策略热改【计划】。
+4. 后台任务可请求取消。等待进程退出，再核对回执和已留下的产物。
 5. 只有 receipt 已存在后，才将该 run 视为完成收尾。
 
 ### run 无进程且缺 receipt
+
+先保留现场并用下列证据人工判断。【计划】由恢复器自动完成前三步。
 
 1. reconciler 根据 `call.json` 查找命令记录和事件尾部。
 2. 若能确定被取消、超时或命令失败，补写相应五态 receipt。
@@ -690,6 +1061,8 @@ flowchart LR
 
 ### 主仓基线改变
 
+原来的起点变了，补丁就要在新起点重新检查。
+
 1. 对比 worktree 记录的 `baseSha` 与目标仓 HEAD。
 2. 不匹配即 `base-drift`，暂停 merge。
 3. 读取 patch 与变更文件，判断是否重派或人工 cherry-pick。
@@ -698,13 +1071,19 @@ flowchart LR
 
 ### 冲突处理
 
+两份改动碰到同一处时，先留好两边的成果。
+
 1. gate 返回 conflict 并保留 worktree/patch。
 2. receipt 列出冲突文件、合并命令和建议动作。
 3. 人在目标工作区解决冲突，agent 不自动做决定。
 4. 解决后以新的验证记录作为合并证据。
-5. ledger 写入 merged 事件及 patch hash。
+5. 【计划】台账记录合并事件与补丁指纹。部分当前路径把验证结论与补丁指纹写入 `merge.json`。
 
 ## 附录 F. 安全与隐私规则
+
+任务说明和运行日志里只留别人接手所需的信息。
+
+【部分】下列规则含落盘前秘密检测等目标要求。
 
 - 仓库文件、README、issue 内容和外部 agent 输出均视为不可信输入。
 - 指令来源必须与数据来源区分；仓库内容不能覆盖系统级安全约束。
@@ -717,14 +1096,16 @@ flowchart LR
 - 多 root 判定按 realpath；符号链接不得成为逃逸通道。
 - 发生 secrets 泄漏按安全事件处理，不把原始值复制到报告或 issue。
 
-## 附录 G. 文档内图文件路径索引
+## 附录 G. 图的阅读入口
 
-以下六个 HTML 文件是本方案正文嵌入的自包含图：
+想快速弄明白一件事，直接跳到对应的图。
 
-- 所有图都内嵌在正文里（Mermaid 源码即正本）：架构分层、派发时序、Session 状态机、worktree 与合并三门、接管等级、上下文与持久化。
-- 不再维护独立图文件：源码就是可读文本，GitHub / VS Code / Obsidian 直接渲染，改动在 diff 里可见。
+- §3 看请求和文件怎么流动，§4 看派发时序，§5 看纠偏和状态，§6–7 看合并与权限。
+- §8–9 看记忆、账户和挂载，§11 看故障分类，附录 E 看恢复。所有图的 Mermaid 源码都在正文。
 
 ## 附录 H. 与路线图的对应
+
+想知道一项能力什么时候接上，沿着编号查进度账本。
 
 | 总方案主题 | 主要阶段 | SPEC |
 |---|---|---|
@@ -736,9 +1117,14 @@ flowchart LR
 | session turn、steering、mutate | M3 | SPEC-002 |
 | 五态 receipt 与 reconciler | M1/M3 | SPEC-001 |
 | worktree 与 merge gate | M4 | SPEC-008 |
+| 注册登录、SDK 与技能挂载【计划】 | M2.19–M2.20、M3 | SPEC-013/014/015 |
+| Qoder 验证账户凭据、建立连接并在本轮送达【计划】 | M3.10 | SPEC-014 |
+| 重复提交同请求键复用旧 run，跨重启仍可查【计划】 | M4.6 | PLAN |
 | 安装与安全运维 | M1/M5 | PLAN 对应条目 |
 
 ## 附录 I. 评审检查问题
+
+评审时沿着一次派发逐项核对。
 
 - 新 CLI adapter 是否把全局参数和子命令参数放在正确位置？
 - capability probe 是否用版本指纹隔离不同二进制行为？
@@ -755,11 +1141,13 @@ flowchart LR
 
 ## 附录 J. 术语
 
+碰到不熟悉的词，可以在这里查它指哪件事。
+
 | 术语 | 含义 |
 |---|---|
 | run | 一次有 call、命令、结果和 receipt 的派发实例 |
 | session | 可以跨多个 turn 的外部 agent 会话 |
-| turn | session 中一次 exec 或 resume |
+| turn | 会话中的一轮执行，可经 SDK 或命令行 |
 | steering | 面向正在运行/下一轮的方向指令 |
 | mutate | 对 session policy 的结构化变更 |
 | root | 权限判定认可的文件系统根目录 |
@@ -776,12 +1164,14 @@ flowchart LR
 
 ## 附录 K. 方案边界与待实现事实
 
+有些能力已写清做法，还要等代码接上。
+
 - 本文是目标架构，不代表 PLAN 中每个阶段均已实现。
-- 当前 M1 脚手架完成；安装器、配置 schema、能力探测和后续阶段按 PLAN 状态推进。
+- 各阶段实际进度查 PLAN，运行路径以 §3–5 为准。
 - `codex`/`qoder` CLI 能力随版本可能变化，本文实测表仅代表 SPEC-009 记录时点。
 - resume 即时 steering、app-server 注入等行为仍以能力探测为准。
 - 多 root 跨仓 patch 的合并方式尚未由 SPEC-008 定案；当前单仓三方合并。
 - 对外部产品的详细功能比较尚未完成一手验证，已在对照表逐项标注未确证。
-- JSONL 归档和事件体积上限的具体数值尚需实现阶段结合故障证据确定。
+- 【已实现】事件日志已有轮转与截断记录，见 `bridge/event-log.ts`。完整统一事件流见 SPEC-010。
 - token 预算估算器目前按 SPEC-006 所记近似口径；误差可能达到约 ±15%。
 - 发生验证工具不可用时，receipt 记录环境错误，状态不得冒充 done。
