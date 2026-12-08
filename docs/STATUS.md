@@ -42,6 +42,8 @@
 
 ## 下一步（最多 3 条）
 
+0. **SDK 传输验证中**：`@openai/codex-sdk` 已确认可装可 import（导出 `Codex, Thread`），端到端 `runStreamed` 与 qoder daemon `error_during_execution` 仍在验；验证完回来补 TECHNICAL-DESIGN 的遗漏
+
 1. **M2.7 prompt 编译器**（五层 + stablePrefix hash + 预算裁切）；基线快照已就位（`ui/brief.baseline.test.ts`）
 2. **M2.13/M2.14 provider + 事件流 + footer**（SPEC-010）
 3. **M5.8/M5.9 持久化 + 分界落地**（ledger 双写、secret 拦截）

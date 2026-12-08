@@ -85,6 +85,7 @@ Pi (宿主)
 | M2.12 | **回执瘦身**：`delegate` 默认 ≤250 token，全文走 `/codex-log` 或 `detail:"full"`；记忆块条件注入（SPEC-006） | `ui/tools.ts`、`ui/memory.ts` | 默认回执 token 实测 ≤250；正常会话无记忆块；报告只在显式请求时进上下文 | ⏳ |
 | M2.13 | **统一 provider + 归一化事件流**：`AgentProvider` 接口、`AgentEvent` 映射（codex `--json` / qoder `stream-json`）、事件驱动状态机（SPEC-010） | `bridge/provider.ts`、`bridge/stream.ts`、`bridge/state-machine.ts` | fixture 回放两个方言均到 `done`；未知事件计数不崩 | ⏳ |
 | M2.18 | **SDK 传输适配**：codex-sdk（`startThread`/`runStreamed` 类型化事件）与 qoder-agent-sdk（daemon + 控制面），optional peer dep + 动态探测 + 回退（SPEC-014） | `bridge/sdk-codex.ts`、`bridge/sdk-qoder.ts` | 假 SDK fixture：事件映射 / 版本不兼容回退 / permissionMode 映射不含 dont_ask | ⏳ |
+| M2.20 | **单一真源挂载**：Pi 的 skills 软链到 codex/qoder，MCP 由 `mcp.json` 生成标记块（幂等/可撤销/秘密只引用）（SPEC-015） | `core/mount.ts` | 临时目录用例：新增/删除/prune/conflict/幂等/unmount 六项 | ⏳ |
 | M2.19 | **注册与登录引导**：provider 注册表、探测/登录/模型发现/写配置/健康检查五步（SPEC-013） | `ui/setup.ts`、`core/providers.ts` | 干净 HOME 模拟：未装/未登录/已登录三条路径都给可操作提示 | ⏳ |
 | M2.17 | **传输抽象**：`Transport = exec | app-server`，能力探测（`app-server generate-json-schema` 是否可用）、不可用自动回退 exec，回执写 `transport`（SPEC-012） | `bridge/transport.ts` | 握手失败回退用例；回执含 transport 字段 | ⏳ |
 | M2.16 | **账户×模型二维**：profile 内 `models` 别名目录、strictModels、按账户算并发（SPEC-011） | `core/agents-config.ts`、`core/types.ts` | 别名展开/覆盖/透传/多账户隔离 6 条用例已过；maxParallel 接入留待 M3.1 | ✅ |
@@ -151,6 +152,7 @@ Pi (宿主)
 | ADR-016 | 接管分 L1/L2/L3，**先探测再决定注入**；native 已有的一律不重复注入（SPEC-009） | 双份 skill/MCP = 双倍 token + 语义漂移；接管层级必须可降级、可回滚 |
 | ADR-017 | **默认最大权限**（workspace + audit，`.git`/凭据除外）+ **回执瘦身**（默认 ≤250 token） | 权限收紧会逼人绕过框架；把长报告返回主会话会让成本随轮数倍增 |
 | ADR-021 | **SDK 优先传输**：能 import 官方 SDK 就用（类型化事件/参数映射/控制面），否则 app-server，最后 exec；SDK 是 optional peer dep（SPEC-014） | 手拼 argv 会持续复现"参数假设"类事故；官方 SDK 已有验证过的映射 |
+| ADR-023 | **skills/MCP 单真源**：只维护 Pi 侧，外部 agent 位置全部派生（skills 软链、MCP 生成带标记的配置块）（SPEC-015） | 两份账必然漂移；软链让改一处全端生效，生成块保证不动用户内容 |
 | ADR-022 | Provider 注册表是唯一事实源，注册流程必须能引导登录并在成功后自检（SPEC-013） | 现在配错只有派发时才炸；用户不知道支持谁、装没装、登没登 |
 | ADR-020 | **双传输**：默认 `exec`（简单可续），需要中途干预时用 `app-server`（`turn/steer`/`turn/interrupt`），传输是实现细节（SPEC-012） | exec 没有中途注入；app-server 虽 experimental 但上游确实提供 `turn/steer`，比解析 TUI 稳得多 |
 | ADR-019 | **账户与模型解耦**：账户决定预算与并发，模型是任务级选择，别名在 profile 内定义（SPEC-011） | 绑死会让"一个账户多个模型"和"多个账户"互相打架；换模型=冷缓存，必须显式 |
