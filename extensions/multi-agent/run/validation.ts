@@ -1,4 +1,4 @@
-import { parseAgentReport, validateReportRules, validateReportSchema } from "../ui/report.js";
+import { parseAgentReport, validateReportRules, validateReportSchema } from "../core/report.js";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";

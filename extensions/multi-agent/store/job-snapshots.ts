@@ -1,9 +1,11 @@
 import { mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { identityAlive, processStart } from "../run/leases.js";
+import { identityAlive, processStart } from "../core/sys.js";
 import type { Job } from "../core/types.js";
 
+// The disk index lets job listings survive the owning Pi process.
+// Results stay in the run directory so listing jobs remains a bounded read.
 export interface JobSnapshotLoad {
 	jobs: Job[];
 	skipped: number;
@@ -29,6 +31,7 @@ export function persistJobSnapshot(root: string, job: Job, runDirs: string[] = j
 		};
 		const path = join(root, `${job.id}.json`),
 			tmp = `${path}.tmp`;
+		// Readers may list from another process while the owner updates a job.
 		writeFileSync(tmp, JSON.stringify(record));
 		renameSync(tmp, path);
 		const keepDays = Number(process.env.PI_CODEX_JOB_KEEP_DAYS ?? 14);
@@ -68,6 +71,7 @@ export function loadJobSnapshots(root: string): JobSnapshotLoad {
 			const validStatuses: Job["status"][] = ["orphaned", "running", "done", "failed", "awaiting"];
 			if (!validStatuses.includes(r.status)) throw new Error("invalid snapshot status");
 			let status = r.status as Job["status"];
+			// Only a definitive local identity mismatch is enough to mark a run orphaned.
 			if (
 				status === "running" &&
 				r.hostname === hostname() &&

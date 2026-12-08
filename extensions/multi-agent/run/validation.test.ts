@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 import { accepted, captureWorkspace, readFinalMessage, validateReport, verifyResult, writeValidation } from "./validation.js";
 import { skipResult } from "../ui/report.js";
 import { createRunner } from "../bridge/runner.js";
-import { createExtensionState } from "../core/state.js";
+import { createExtensionState } from "../app/state.js";
 import type { RunResult, TaskSpec } from "../core/types.js";
 
 const report = {

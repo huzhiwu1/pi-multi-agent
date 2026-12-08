@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createExtensionState } from "../core/state.js";
+import { createExtensionState } from "../app/state.js";
 import { createOrchestrator } from "../run/orchestrator.js";
 import { buildBriefing } from "../ui/brief.js";
 import { applyInjection, resolveInjection } from "./injection.js";

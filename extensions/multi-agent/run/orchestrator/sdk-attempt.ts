@@ -10,7 +10,8 @@ import { loadCodexSdk, runCodexSdk } from "../../bridge/sdk-codex.js";
 import { loadQoderSdk, runQoderSdk } from "../../bridge/sdk-qoder.js";
 import { selectTransport, type Sandbox, type SdkRunSpec, type TransportOptions } from "../../bridge/transport.js";
 import { loadThreads, saveThreads, updateMeta, writeReportArtifact, writeRunningMeta } from "../../store/runs.js";
-import { parseAgentReport, skipResult } from "../../ui/report.js";
+import { parseAgentReport } from "../../core/report.js";
+import { skipResult } from "../report.js";
 import { readFinalMessage } from "../validation.js";
 
 type SdkTransport = "sdk-codex" | "sdk-qoder";

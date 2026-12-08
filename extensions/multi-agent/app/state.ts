@@ -1,10 +1,15 @@
+/**
+ * 装配根负责选择会话服务并把同一实例注入各层。
+ * 依赖 UI、run、bridge 和 store 是此处的职责，业务层无需导入装配根。
+ * 初始化顺序保留恢复任务先于看板订阅，首次展示即可读取恢复后的状态。
+ */
 import { createQuestions } from "../ui/questions.js";
-import type { Board, ExtensionState } from "./types.js";
+import type { Board, ExtensionState } from "../core/types.js";
 import { createBoard, subscribeBoard } from "../ui/board.js";
 import { createScheduler } from "../run/scheduler.js";
 import { createBridgeEvents } from "../bridge/bridge-events.js";
 import { createCostLedger } from "../store/cost.js";
-import { MAX_PARALLEL } from "./config.js";
+import { MAX_PARALLEL } from "../core/config.js";
 import { createSharedLeases, type SharedLeases } from "../run/leases.js";
 import { createRunRecovery } from "../store/runs.js";
 import { createMemory } from "../store/memory.js";

@@ -1,7 +1,7 @@
 import type { InjectionPolicy, ResolvedInjection } from "../prompt/injection.js";
 import type { Questions } from "../ui/questions.js";
 import type { FileMemory } from "../store/memory.js";
-import type { Lease, SharedLeases } from "../run/leases.js";
+import type { ProcessIdentity } from "./sys.js";
 import type { RunRecovery } from "../store/runs.js";
 import type { ValidationContext, ValidationResult } from "../run/validation.js";
 import type { Scheduler, Feedback } from "../run/scheduler.js";
@@ -11,6 +11,21 @@ import type { CostMetrics } from "../store/metrics.js";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 export type AgentName = "codex" | "qoder";
+// Recovery and scheduling share the lease contract without loading the lease service.
+export interface Lease {
+	id: string;
+	owner: ProcessIdentity;
+	hostname: string;
+	healthy(): boolean;
+	launching(): void;
+	spawned(pid: number | undefined): void;
+	spawnFailed(): void;
+	release(): void;
+}
+export interface SharedLeases {
+	acquire(request: { cwd: string; quotaGroup: string; threadKey?: string }): Lease | undefined;
+	alive(id: string): boolean | undefined;
+}
 export interface MergeReceipt {
 	schemaVersion: 1;
 	runId: string;

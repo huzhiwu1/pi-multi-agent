@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createBoard } from "./board.js";
-import { createExtensionState } from "../core/state.js";
+import { createExtensionState } from "../app/state.js";
 import type { BoardState } from "../core/types.js";
 
 test("board renders active, silent and completed rows through injected context", () => {

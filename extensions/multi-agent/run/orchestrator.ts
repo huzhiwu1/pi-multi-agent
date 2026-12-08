@@ -12,10 +12,11 @@ import { createWorktree, loadThreads, saveThreads, updateMeta } from "../store/r
 import { BRIEF_INLINE_CHARS, CODEX_EFFORT, CODEX_MODEL, DEFAULT_TIMEOUT_SEC, MAX_PARALLEL, QODER_EFFORT, QODER_MAX_SEC, QODER_MAX_TOOLS, QODER_MODEL, RETRY_TRANSPORT, RUNS_DIR, SANDBOX, STRUCTURED, UUID_RE} from "../core/config.js";
 import { join, resolve } from "node:path";
 import { isGitRepo, slug } from "../core/shell.js";
-import { RESULT_SCHEMA, parseAgentReport, pool, reportContractViolations, skipResult } from "../ui/report.js";
+import { RESULT_SCHEMA, parseAgentReport, reportContractViolations } from "../core/report.js";
+import { pool, skipResult } from "./report.js";
 import { recordSkippedReceipt } from "../store/receipt.js";
 import { readLedger } from "../store/ledger.js";
-import { buildBriefing, compileBriefing } from "../ui/brief.js";
+import { buildBriefing, compileBriefing } from "./brief.js";
 import { resolveDelegationRole, type LoadedRole } from "../prompt/role-loader.js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { pickProfile, resolveModelSpec } from "../core/agents-config.js";

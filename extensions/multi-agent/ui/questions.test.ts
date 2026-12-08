@@ -7,7 +7,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createQuestions, questionJobStatus, registerAnswerCommand } from "./questions.js";
-import { createExtensionState } from "../core/state.js";
+import { createExtensionState } from "../app/state.js";
 import { createOrchestrator } from "../run/orchestrator.js";
 import { isTransportFailure } from "../bridge/runner.js";
 import { registerCommands } from "./commands.js";

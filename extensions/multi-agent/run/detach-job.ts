@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { slug } from "../core/shell.js";
 import { persistJobSnapshot } from "../store/job-snapshots.js";
 import { pruneRuns } from "../store/runs.js";
-import { renderReports } from "../ui/report.js";
+import { renderReports } from "./report.js";
 
 type DetachedOptions = { name?: string; task?: string; tasks?: unknown[]; chain?: unknown[]; wakeOn?: string };
 type DetachedDeps = {

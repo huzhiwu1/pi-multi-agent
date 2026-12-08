@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AdmissionError, createScheduler, failureFeedback, retryAfterMs } from "./scheduler.js";
-import { createExtensionState } from "../core/state.js";
+import { createExtensionState } from "../app/state.js";
 import { createOrchestrator } from "./orchestrator.js";
 const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
 function gate() {

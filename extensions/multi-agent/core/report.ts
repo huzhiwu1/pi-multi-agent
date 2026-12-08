@@ -1,0 +1,185 @@
+/**
+ * CLI 强约束、重报和历史回执共用一份报告契约。
+ * 契约层只检查和归一化输入，渲染与报告产物读取由调用方负责。
+ * 这让编排可在选择展示方式之前判断是否需要重报。
+ */
+import type { AgentReport, ReportFile } from "./types.js";
+
+/**
+ * 为什么要有：多 agent 协作最贵的失败不是"agent 答错"，而是**回传格式飘**——
+ * Pi 拿到一段散文，要么再花一次请求追问，要么只好自己重新验证一遍。
+ * 所以让外部 agent 交一份**有 schema 的最终答复**：codex 用 `--output-schema` 强约束，
+ * qoder 没有这个选项就走同一份 JSON 的解析兜底。解析失败永远退回原始文本，绝不让 run 挂掉。
+ */
+/**
+ * v2 索引同时供 CLI 强约束、编排重报判定和回执消费。
+ * 强约束检查原始答复，因为归一化会抹掉错误字段类型。
+ * 宽容入口用于历史 run 和重报耗尽时，展示仍然可信的字段。
+ */
+const textField = { type: "string" };
+const integerOrNull = { type: ["integer", "null"] };
+const lineRange = { type: ["array", "null"], items: { type: "integer" }, minItems: 2, maxItems: 2 };
+const indexObject = (properties: Record<string, object>) => ({
+	type: "object", additionalProperties: false, required: Object.keys(properties), properties,
+});
+
+export const RESULT_SCHEMA = {
+	type: "object",
+	additionalProperties: false,
+	// 严格模式要求每层对象列全 required。省略可空字段也会导致 Codex 请求被拒绝。
+	required: ["status", "summary", "report", "changedFiles", "tests", "blocker", "nextStep", "firstError", "evidence", "commands"],
+	properties: {
+		status: {
+			type: "string",
+			enum: ["completed", "partial", "blocked"],
+			description: "completed=验收全过；partial=做了一部分；blocked=做不下去",
+		},
+		summary: { type: "string", description: "1~3 句结论（Pi 先看这个）" },
+		report: { type: "string", description: "完整报告，按 brief 第 7 节的四段格式" },
+		changedFiles: { type: "array", items: indexObject({ path: textField, summary: textField, lines: lineRange }) },
+		tests: { type: "string", description: "验证命令 + 关键输出/退出码；没跑就写空串" },
+		blocker: { type: "string", description: "需要 Pi 决定的事；没有就空串" },
+		nextStep: { type: "string", description: "建议的下一步；没有就空串" },
+		firstError: { anyOf: [indexObject({ path: textField, line: integerOrNull, text: textField }), { type: "null" }] },
+		evidence: { type: "array", maxItems: 5, items: indexObject({ path: textField, lines: lineRange, note: textField }) },
+		commands: { type: "array", maxItems: 10, items: indexObject({ cmd: textField, exit: integerOrNull }) },
+	},
+};
+
+// Codex 严格输出用 null 表示没有行号。本地报告来自不同传输，也接受省略该定位字段。
+const changedFilesSchema = RESULT_SCHEMA.properties.changedFiles;
+const localReportSchema = {
+	...RESULT_SCHEMA,
+	properties: {
+		...RESULT_SCHEMA.properties,
+		changedFiles: { ...changedFilesSchema, items: { ...changedFilesSchema.items, required: ["path", "summary"] } },
+	},
+};
+
+/** 契约字段的类型收敛：模型偶尔用别的类型回同一个 key（qoder 实测会回 `"tests": []`），
+ * 下游是 `tests.replace()` / `changedFiles.join()`，类型一飘就抛 TypeError，
+ * 把一次**已经成功的派发**整条打掉（报告不显示、台账不落盘）。这里收敛，不做严格拒绝。 */
+function toText(v: unknown): string | undefined {
+	if (typeof v === "string") return v;
+	if (v === undefined || v === null) return undefined;
+	if (Array.isArray(v)) return v.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join("\n");
+	return JSON.stringify(v);
+}
+
+function toFileList(value: unknown): ReportFile[] | undefined {
+	if (typeof value === "string") return [{ path: value, summary: "" }];
+	if (!Array.isArray(value)) return undefined;
+	return value.flatMap((file) => {
+		if (!file || typeof file.path !== "string") return [];
+		const entry: ReportFile = { path: file.path, summary: typeof file.summary === "string" ? file.summary : "" };
+		if (file.lines === null || (Array.isArray(file.lines) && file.lines.length === 2 && file.lines.every(Number.isInteger)))
+			entry.lines = file.lines;
+		return [entry];
+	});
+}
+
+type ReportSchema = {
+	type?: string | string[];
+	enum?: string[];
+	anyOf?: ReportSchema[];
+	minItems?: number;
+	maxItems?: number;
+	items?: ReportSchema;
+	required?: string[];
+	properties?: Record<string, ReportSchema>;
+};
+
+function schemaIssue(value: unknown, schema: ReportSchema, path: string): string | undefined {
+	if (schema.anyOf) return schema.anyOf.every((choice) => schemaIssue(value, choice, path)) ? path : undefined;
+	const types = Array.isArray(schema.type) ? schema.type : [schema.type];
+	if (value === null) return types.includes("null") ? undefined : path;
+	if (Array.isArray(value)) {
+		if (!types.includes("array") || value.length < (schema.minItems ?? 0) || value.length > (schema.maxItems ?? Infinity)) return path;
+		for (const [index, item] of value.entries()) {
+			const issue = schemaIssue(item, schema.items!, `${path}[${index}]`);
+			if (issue) return issue;
+		}
+		return undefined;
+	}
+	if (typeof value === "object" && types.includes("object")) {
+		const fields = value as Record<string, unknown>;
+		for (const key of new Set([...schema.required ?? [], ...Object.keys(fields)])) {
+			const field = schema.properties?.[key];
+			const issue = field && Object.hasOwn(fields, key) ? schemaIssue(fields[key], field, `${path}.${key}`) : `${path}.${key}`;
+			if (issue) return issue;
+		}
+		return undefined;
+	}
+	if (types.includes("integer") && Number.isInteger(value)) return undefined;
+	return types.includes(typeof value) && (!schema.enum || schema.enum.includes(value as string)) ? undefined : path;
+}
+
+export function validateReportSchema(value: unknown): string | undefined {
+	return schemaIssue(value, localReportSchema, "report");
+}
+
+export function reportContractViolations(text: string): string[] {
+	try {
+		const report = JSON.parse(text);
+		const issue = validateReportSchema(report);
+		return issue ? [`字段不符合 schema v2：${issue}`] : validateReportRules(report);
+	} catch (error) {
+		// 只有 JSON.parse 失败才算"不是 JSON"；schema/规则自己抛错说明是我们的 bug，必须原样暴露。
+		if (error instanceof SyntaxError) return ["最终答复须为一个合法 JSON 对象"];
+		throw error;
+	}
+}
+
+export function validateReportRules(report: AgentReport): string[] {
+	const violations: string[] = [];
+	// blocked 是"人要做决定"，它需要的是 blocker 文案，不是错误行号——把人工升级判成违约，
+	// 会让每个正常的提问都被逼着重报三次。firstError 只在"确实有命令失败"时强制。
+	if (report.status === "blocked" && !report.blocker?.trim()) violations.push("blocked 报告必须填写 blocker");
+	const failedCommand = report.commands?.some((command) => command?.exit != null && command.exit !== 0) === true;
+	if (failedCommand && report.firstError == null) violations.push("有失败命令时必须填写 firstError");
+	const failed = report.status !== "completed" || report.firstError != null || failedCommand ||
+		/^(?:\s*(?:[\w.]*Error:|FAIL(?:ED)?\b)|.*\bexit(?: code)?\s*[:=]?\s*-?[1-9]\d*\b)/mi.test(`${report.tests ?? ""}\n${report.report ?? ""}`);
+	if (failed && !report.evidence?.length) violations.push("失败报告必须提供 evidence");
+	const lines = (report.report ?? "").split(/\r?\n/);
+	if (lines.length > 400) violations.push("report 超过 400 行");
+	let consecutiveLines = 0;
+	for (const line of lines) {
+		consecutiveLines = line.trim() ? consecutiveLines + 1 : 0;
+		if (consecutiveLines > 200) {
+			violations.push("report 含超过 200 行连续文本");
+			break;
+		}
+	}
+	return violations;
+}
+
+// 历史回执必须可读。这里修复表示形式，原始 JSON 的严格判定在 reportContractViolations 中完成。
+export function parseAgentReport(text: string): AgentReport | undefined {
+	const t = typeof text === "string" ? text.trim() : "";
+	if (!t) return undefined;
+	const start = t.indexOf("{");
+	const end = t.lastIndexOf("}");
+	if (start < 0 || end <= start) return undefined;
+	try {
+		const o = JSON.parse(t.slice(start, end + 1));
+		if (!o || typeof o !== "object" || Array.isArray(o)) return undefined;
+		if (typeof o.summary !== "string" && typeof o.report !== "string") return undefined;
+		const out: Record<string, unknown> = { ...o };
+		for (const key of ["summary", "report", "tests", "blocker", "nextStep"]) {
+			const text = toText(out[key]);
+			if (text === undefined) delete out[key];
+			else if (out[key] !== text) out[key] = text;
+		}
+		if (out.changedFiles !== undefined) {
+			const files = toFileList(out.changedFiles);
+			if (files) out.changedFiles = files;
+			else delete out.changedFiles;
+		}
+		for (const key of ["firstError", "evidence", "commands"] as const) {
+			if (schemaIssue(out[key], RESULT_SCHEMA.properties[key], key)) delete out[key];
+		}
+		return out as AgentReport;
+	} catch {
+		return undefined;
+	}
+}

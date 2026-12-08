@@ -3,6 +3,18 @@
 > 每条：意图 → 改了什么 → 验证 → 偏离/裁决 → 下一步。
 > 判定标准只有一个：**说的和代码一致**。
 
+## 2026-12-09 · 重构 R1：契约下沉 + 装配根独立
+
+- **意图**：消掉架构地图里的反向依赖（run→ui、store→run、core→上层）。
+- **改动**：`ui/report.ts` 契约 → `core/report.ts`（渲染留在 `run/report.ts`）；`run/session.ts` 的 steering 纯函数 → `core/steering.ts`；
+  `run/leases.ts` 系统原语 → `core/sys.ts`；`ui/brief.ts` 组装 → `run/brief.ts`；**装配根 `core/state.ts` → `app/state.ts`**；
+  旧文件保留薄转发，15 个测试与入口改指向新位置。
+- **验证**：`arch-map` 反向依赖 10→3（8→3 运行时口径）、目录环 9→2；`tsc` 通过；`verify-by-name` 7 个 knownFlaky、0 新增；
+  `check-comments` 21 文件通过；brief 字节基线通过。
+- **偏离/裁决**：`arch-map` 原来把**纯类型导入**也算依赖，导致 `core/types.ts` 这种类型枢纽把图判成全红 →
+  改为**运行时依赖才计违规**，类型耦合单列为信息项（类型契约共享是合理的）。
+- **下一步**：剩余 3 条反向依赖全部来自 `bridge/runner.ts`（470 行），留 R2 拆职责。
+
 ## 2026-12-09 · 严格 v2 报告契约（无兼容层）
 
 - **意图**：按用户裁决，v2 是全新能力，不留 v1 兼容；迁移的是测试数据，不是契约。

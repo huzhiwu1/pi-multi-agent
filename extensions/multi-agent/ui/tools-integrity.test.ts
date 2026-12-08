@@ -11,7 +11,7 @@ process.env.PI_AGENT_DIR = agentDirectory;
 process.env.PI_CODEX_RUNS_DIR = join(agentDirectory, "runs");
 process.env.PI_CODEX_WORKTREE_DIR = join(agentDirectory, "worktrees");
 after(() => rmSync(agentDirectory, { recursive: true, force: true }));
-const { createExtensionState } = await import("../core/state.js");
+const { createExtensionState } = await import("../app/state.js");
 const { readReportArtifact } = await import("../store/runs.js");
 const { renderReports } = await import("./report.js");
 

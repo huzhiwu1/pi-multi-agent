@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { planDag } from "./dag.js";
-import { createExtensionState } from "../core/state.js";
+import { createExtensionState } from "../app/state.js";
 import { createScheduler } from "./scheduler.js";
 import { createOrchestrator } from "./orchestrator.js";
 import { buildBriefing } from "../ui/brief.js";

@@ -8,17 +8,18 @@
  *
  * 输出：docs/ARCH-MAP.md（目录级 Mermaid 图 + 反向依赖清单 + 规模表 + 扇入扇出）。
  */
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 
-const files = execFileSync("git", ["ls-files", "extensions/multi-agent"], { encoding: "utf8" })
-	.split("\n")
-	.filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"));
+const tracked = execFileSync("git", ["ls-files", "extensions/multi-agent"], { encoding: "utf8" });
+const untracked = execFileSync("git", ["ls-files", "--others", "--exclude-standard", "extensions/multi-agent"], { encoding: "utf8" });
+const files = [...new Set([...tracked.split("\n"), ...untracked.split("\n")])]
+	.filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts") && existsSync(f));
 
 const layerOf = (file) => {
 	const rel = file.replace("extensions/multi-agent/", "");
 	const dir = rel.includes("/") ? rel.split("/")[0] : "(root)";
-	return ["core", "run", "bridge", "store", "ui", "prompt", "roles"].includes(dir) ? dir : "(root)";
+	return ["core", "run", "bridge", "store", "ui", "prompt", "roles", "app"].includes(dir) ? dir : "(root)";
 };
 
 // 允许的依赖方向：ui → run → {core, bridge, store, prompt}；bridge → core；store → core；core 不依赖任何上层
@@ -28,34 +29,41 @@ const ALLOWED = {
 	bridge: ["core", "prompt"],
 	store: ["core"],
 	prompt: ["core"],
+	app: ["ui", "run", "core", "bridge", "store", "prompt"],
 	roles: [],
 	"(root)": ["ui", "run", "core", "bridge", "store", "prompt"],
 };
 
-const imports = new Map(); // file -> [imported files]
-const layers = new Map(); // layer -> Set(layer)
+const imports = new Map(); // file -> [被运行时依赖的文件]
+const layers = new Map(); // 运行时：layer -> Set(layer)
+const typeLayers = new Map(); // 纯类型：layer -> Set(layer)
+const resolveDep = (file, spec) => {
+	const parts = file.split("/");
+	parts.pop();
+	for (const seg of spec.split("/")) {
+		if (seg === "..") parts.pop();
+		else if (seg !== ".") parts.push(seg);
+	}
+	return parts.join("/").replace(/\.js$/, ".ts");
+};
 for (const file of files) {
 	const text = readFileSync(file, "utf8");
-	const deps = [...text.matchAll(/from\s+"([^"]+)"/g)]
-		.map((m) => m[1])
-		.filter((p) => p.startsWith("."))
-		.map((p) => {
-			const parts = file.split("/");
-			parts.pop();
-			for (const seg of p.split("/")) {
-				if (seg === "..") parts.pop();
-				else if (seg !== ".") parts.push(seg);
-			}
-			return parts.join("/").replace(/\.js$/, ".ts");
-		})
-		.filter((p) => files.includes(p));
-	imports.set(file, deps);
+	// 区分「运行时依赖」与「纯类型依赖」：类型可以在层间共享（契约），
+	// 只有运行时依赖才决定真实耦合方向；否则 core/types.ts 这类类型枢纽会把图判成全红。
+	const specs = [...text.matchAll(/import\s+(type\s+)?[^;]*?from\s+"([^"]+)"/g)]
+		.map((m) => ({ typeOnly: Boolean(m[1]), spec: m[2] }))
+		.filter((d) => d.spec.startsWith("."))
+		.map((d) => ({ typeOnly: d.typeOnly, path: resolveDep(file, d.spec) }))
+		.filter((d) => files.includes(d.path));
+	const valueDeps = specs.filter((d) => !d.typeOnly).map((d) => d.path);
+	imports.set(file, valueDeps);
 	const from = layerOf(file);
-	for (const dep of deps) {
-		const to = layerOf(dep);
+	for (const dep of specs) {
+		const to = layerOf(dep.path);
 		if (to === from) continue;
-		if (!layers.has(from)) layers.set(from, new Set());
-		layers.get(from).add(to);
+		const bucket = dep.typeOnly ? typeLayers : layers;
+		if (!bucket.has(from)) bucket.set(from, new Set());
+		bucket.get(from).add(to);
 	}
 }
 
@@ -99,6 +107,8 @@ const dfs = (node) => {
 	stack.pop();
 	state.set(node, 2);
 };
+
+for (const node of layerNodes) if ((state.get(node) ?? 0) === 0) dfs(node);
 
 const md = `# 架构地图（脚本生成，勿手改）
 

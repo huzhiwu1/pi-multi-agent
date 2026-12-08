@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { loadRoles, parseRoleFile, resolveDelegationRole } from "./role-loader.js";
 import { compileBriefing } from "../ui/brief.js";
 import { readReceipt } from "../store/receipt.js";
-import { createExtensionState } from "../core/state.js";
+import { createExtensionState } from "../app/state.js";
 import { createOrchestrator } from "../run/orchestrator.js";
 
 const reviewerRole = `---

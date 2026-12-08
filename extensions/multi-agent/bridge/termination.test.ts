@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { createAttemptBudget } from "./termination.js";
-import { createExtensionState } from "../core/state.js";
+import { createExtensionState } from "../app/state.js";
 import { createScheduler } from "../run/scheduler.js";
 import { createOrchestrator } from "../run/orchestrator.js";
 import { createBridgeEvents } from "./bridge-events.js";

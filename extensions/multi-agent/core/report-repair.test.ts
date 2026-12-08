@@ -49,7 +49,7 @@ test("orchestrator events show one task turn, read-only resume, and one host ver
 	const { tmpdir } = await import("node:os");
 	const { join } = await import("node:path");
 	const { spawnSync } = await import("node:child_process");
-	const { createExtensionState } = await import("./state.js");
+	const { createExtensionState } = await import("../app/state.js");
 	const { createOrchestrator } = await import("../run/orchestrator.js");
 	const root = mkdtempSync(join(tmpdir(), "report-repair-test-"));
 	const cwd = join(root, "repo");

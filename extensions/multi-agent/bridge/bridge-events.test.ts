@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { createBridgeEvents } from "./bridge-events.js";
 import { createCostLedger } from "../store/cost.js";
 import { createScheduler } from "../run/scheduler.js";
-import { createExtensionState } from "../core/state.js";
+import { createExtensionState } from "../app/state.js";
 import { createRunner } from "./runner.js";
 import { createOrchestrator } from "../run/orchestrator.js";
 import { skipResult } from "../ui/report.js";

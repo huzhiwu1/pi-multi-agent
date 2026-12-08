@@ -21,9 +21,8 @@ import type { Job, ReportArtifact, RunResult, SpawnArgs, ThreadRecord } from "..
 import { spawnSync } from "node:child_process";
 import { hostname } from "node:os";
 import { createHash, randomUUID } from "node:crypto";
-import type { MergeReceipt } from "../core/types.js";
-import { atomicJson, identityAlive, processAlive, processStart } from "../run/leases.js";
-import type { Lease, ProcessIdentity, SharedLeases } from "../run/leases.js";
+import type { Lease, MergeReceipt, SharedLeases } from "../core/types.js";
+import { atomicJson, identityAlive, processAlive, processStart, type ProcessIdentity } from "../core/sys.js";
 
 function reportPath(runDir: string, reference: string): string {
 	if (!runDir || !reference) throw new Error("Missing report directory/reference");

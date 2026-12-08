@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "no
 import { createHash, randomUUID } from "node:crypto";
 import { isAbsolute, join, resolve } from "node:path";
 import type { AgentReport, RunResult, Status, TaskSpec } from "../core/types.js";
-import { compactSteeringReceipt } from "../run/session.js";
+import { compactSteeringReceipt } from "../core/steering.js";
 
 /**
  * 调用契约（SPEC-001）：每次派发都必须落到一条回执。

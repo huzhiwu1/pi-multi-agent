@@ -11,7 +11,7 @@ import { createMemory, MEMORY_CONTEXT_CHARS } from "./memory.js";
 import { appendLedger, ledgerPath, readLedger } from "./ledger.js";
 import { makePatch } from "./runs.js";
 import { buildBriefing } from "../ui/brief.js";
-import { createExtensionState } from "../core/state.js";
+import { createExtensionState } from "../app/state.js";
 import { createOrchestrator } from "../run/orchestrator.js";
 import { registerCommands } from "../ui/commands.js";
 import { RUNS_DIR } from "../core/config.js";

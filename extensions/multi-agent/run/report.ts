@@ -1,0 +1,214 @@
+/**
+ * 前台回传和后台任务通知共用报告渲染，避免正文与完整性索引分叉。
+ * 这里可读取 store 校验过的产物，core 仍只负责报告契约。
+ * UI 从这里转发，后台完成流程因此无需加载 UI 层。
+ */
+import type { ReportEnvelope, ReportRenderOptions, ReportRenderResult, RunResult, Status } from "../core/types.js";
+import { MAX_INLINE_REPORT_CHARS, MIN_REPORT_CHARS, OUTPUT_CHARS } from "../core/config.js";
+import { clip, weightOf } from "../core/shell.js";
+import { readReportArtifact, readVerifiedArtifact } from "../store/runs.js";
+import { resolve } from "node:path";
+
+import { parseAgentReport } from "../core/report.js";
+
+export function skipResult(name: string, error: string): RunResult {
+	return {
+		id: "n/a",
+		name,
+		status: "skipped" as Status,
+		exitCode: null,
+		durationMs: 0,
+		usage: { input: 0, cached: 0, output: 0, reasoning: 0 },
+		commands: [],
+		messages: [],
+		lastMessage: "",
+		error,
+		runDir: "",
+		truncated: false,
+	};
+}
+export async function pool<T, R>(items: T[], limit: number, fn: (item: T, i: number) => Promise<R>): Promise<R[]> {
+	const out: R[] = new Array(items.length);
+	let idx = 0;
+	const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+		while (true) {
+			const i = idx++;
+			if (i >= items.length) return;
+			out[i] = await fn(items[i], i);
+		}
+	});
+	await Promise.all(workers);
+	return out;
+}
+
+function canonicalReport(text: string): string {
+	const parsed = parseAgentReport(text);
+	return typeof parsed?.report === "string" ? parsed.report : text;
+}
+
+function reportSource(result: RunResult) {
+	const stored = readReportArtifact(result);
+	const registered = result.integrity?.artifacts.find((artifact) => artifact.kind === "report");
+	const restored = registered || stored === undefined ? stored : canonicalReport(stored);
+	const received =
+		typeof result.structured?.report === "string"
+			? result.structured.report
+			: result.lastMessage
+				? canonicalReport(result.lastMessage)
+				: undefined;
+	// report.md is the host's canonical body; structured may be a legacy stdout preview.
+	const body = (registered ? stored : undefined) ?? received ?? restored ?? "";
+	const reference =
+		restored !== undefined && restored === body
+			? (registered?.path ?? resolve(result.runDir, result.reportRef || "last.md"))
+			: undefined;
+	return { body, reference, mismatch: restored !== undefined && received !== undefined && restored !== received };
+}
+
+/** A fresh presentation receipt; never mutate the runner's persisted evidence. */
+export function createReportEnvelope(r: RunResult): ReportEnvelope {
+	const source = reportSource(r);
+	const persisted = r.integrity;
+	const artifacts = (persisted?.artifacts ?? [])
+		.filter((artifact) => readVerifiedArtifact(r.runDir, artifact) !== undefined)
+		.map((artifact) => ({ ...artifact }));
+	const complete =
+		!!persisted?.complete &&
+		!persisted.partial &&
+		!source.mismatch &&
+		!!source.reference &&
+		!!artifacts.find((artifact) => artifact.kind === "report" && artifact.complete) &&
+		["completed", "awaiting"].includes(r.status) &&
+		r.exitCode === 0 &&
+		r.structured?.status !== "partial" &&
+		persisted.reportChars === [...source.body].length;
+	const truncatedFields = (persisted?.truncatedFields ?? []).filter((field) => !field.startsWith("presentation."));
+	if (r.truncated && !truncatedFields.includes("diagnostics.events")) truncatedFields.push("diagnostics.events");
+	return {
+		schemaVersion: 1,
+		status: r.status,
+		summary: r.structured?.summary ?? persisted?.summary ?? r.error ?? `${r.name}: ${r.status}`,
+		reportChars: [...source.body].length,
+		artifacts,
+		truncatedFields,
+		partial: !complete,
+		complete,
+	};
+}
+
+function renderHeader(result: RunResult, envelope: ReportEnvelope): string {
+	// 效率线索：Pi 靠它判断这次派发值不值。只有耗时看不出「模型慢」还是「在重复重读上下文」，
+	// 所以把缓存占比一起打出来（实测一次 5.6min / 9 次工具 / 1.66M 输入，95% 命中）。
+	const cachedRatio = result.usage.input > 0 ? Math.round((result.usage.cached / result.usage.input) * 100) : 0;
+	const usage =
+		result.agent === "qoder"
+			? `qoder ${(result.credits ?? 0).toFixed(2)} credits ↓${result.usage.output}`
+			: `${result.agent ?? "codex"} ↑${Math.round(result.usage.input / 1000)}k(cached ${Math.round(result.usage.cached / 1000)}k ${cachedRatio}%) ↓${result.usage.output}`;
+	return [
+		`[${result.name}] ${result.status === "completed" ? "✓" : "✗"} ${result.status} · ${(result.durationMs / 1000).toFixed(1)}s`,
+		usage,
+		result.threadId ? `thread ${result.threadId.slice(0, 8)}` : "",
+		result.runDir ? `run ${result.runDir}` : "",
+		`摘要：${envelope.summary}`,
+		result.structured?.status && result.structured.status !== result.status ? `模型自报：${result.structured.status}` : "",
+	]
+		.filter(Boolean)
+		.join(" · ");
+}
+
+function reportWarnings(result: RunResult, envelope: ReportEnvelope, source: ReturnType<typeof reportSource>): string[] {
+	return [
+		result.error ? `⚠ ${result.error}` : "",
+		result.bridgeError ? `⚠ ${result.bridgeError}` : "",
+		envelope.truncatedFields.includes("diagnostics.events") ? "⚠ diagnostics.events：诊断事件已截断，正文完整性单独判断。" : "",
+		envelope.partial ? "⚠ 已保存收到的部分，不能证明最终报告完整。" : "",
+		!result.integrity ? "⚠ 历史记录缺少完整性回执，完整性未知。" : "",
+		!source.reference ? "⚠ 报告产物缺失或核验失败，无法提供可恢复引用。" : "",
+		source.mismatch ? `⚠ 报告正文与磁盘副本不一致；${source.reference ? "使用已核验的权威正文" : "保留收到的正文"}。` : "",
+	].filter(Boolean);
+}
+
+function renderEvidence(result: RunResult, envelope: ReportEnvelope, budget: number): string {
+	const evidence = [
+		result.structured?.tests ? `验证：${result.structured.tests}` : "",
+		result.structured?.changedFiles?.length ? `改动：${result.structured.changedFiles.map((file) => file.path).join(", ")}` : "",
+		result.worktree ? `worktree ${result.worktree}` : "",
+		result.patchPath ? `patch ${result.patchPath}` : "",
+		result.patchStat ?? "",
+	]
+		.filter(Boolean)
+		.join("\n");
+	const commands = envelope.artifacts.find((artifact) => artifact.kind === "commands");
+	const commandNotice = result.commands.length
+		? `命令 ${result.commands.length} 条：${commands ? commands.path : "命令明细产物缺失；未内联"}`
+		: "";
+	if (result.commands.length) envelope.truncatedFields.push("presentation.commands");
+	const preview = clip(evidence, budget);
+	if (preview !== evidence) envelope.truncatedFields.push("presentation.evidence");
+	return [
+		preview,
+		commandNotice,
+		result.structured?.blocker ? `阻断：${result.structured.blocker}` : "",
+		result.structured?.nextStep ? `下一步：${result.structured.nextStep}` : "",
+	]
+		.filter(Boolean)
+		.join("\n");
+}
+
+function reportSectionIndex(body: string): string {
+	const lines = body.split("\n");
+	const sections: { title: string; offset: number; line: number }[] = [];
+	let offset = 0;
+	for (let index = 0; index < lines.length; index++) {
+		const heading = lines[index].match(/^#{1,6}\s+(.+?)\s*#*$/);
+		if (heading) sections.push({ title: heading[1], offset, line: index + 1 });
+		offset += lines[index].length + 1;
+	}
+	if (!sections.length) sections.push({ title: "报告正文", offset: 0, line: 1 });
+	return `章节索引（字符偏移 / 行号）：\n${sections.map((section) => `- ${section.title}: ${section.offset} / ${section.line}`).join("\n")}`;
+}
+
+/** Render whole reports or verified artifacts, with one envelope per input. */
+export function renderReports(results: RunResult[], options: ReportRenderOptions = {}): ReportRenderResult {
+	const maximum = options.maxInlineReportChars ?? MAX_INLINE_REPORT_CHARS;
+	const minimum = options.minReportChars ?? Math.min(MIN_REPORT_CHARS, maximum);
+	const auxiliaryBudget = options.maxOutputChars ?? OUTPUT_CHARS;
+	if (!Number.isSafeInteger(maximum) || !Number.isSafeInteger(minimum) || minimum <= 0 || maximum < minimum)
+		throw new RangeError("Report budgets must be positive safe integers with minReportChars <= maxInlineReportChars");
+	const sources = results.map(reportSource);
+	const envelopes = results.map(createReportEnvelope);
+	const weights = sources.map((source) => weightOf(source.body));
+	const reservations = weights.map((weight) => Math.min(weight, minimum));
+	let reserved = reservations.reduce((total, weight) => total + weight, 0);
+	const canGuarantee = reserved <= maximum;
+	let remaining = maximum;
+	const sections = results.map((result, index) => {
+		const source = sources[index],
+			envelope = envelopes[index];
+		reserved -= reservations[index];
+		const available = remaining - (canGuarantee ? reserved : 0);
+		const artifactMode = ((results.length === 1 && source.body.length > OUTPUT_CHARS) || weights[index] > available) && !!source.reference;
+		let body = source.body || "(报告缺失或无最终答复)";
+		if (artifactMode) {
+			envelope.truncatedFields.push("presentation.report");
+			body = [
+				reportSectionIndex(source.body),
+				`完整正文：${source.reference}`,
+				"需要细节就 read 这一段，别整篇贴回来。",
+			].join("\n");
+		} else {
+			remaining -= weights[index];
+		}
+		const warnings = reportWarnings(result, envelope, source);
+		if (!artifactMode && weights[index] > available) warnings.push("⚠ 无可核验副本，保留收到的正文并超出展示预算。");
+		const evidence = renderEvidence(result, envelope, Math.max(0, Math.floor(auxiliaryBudget / Math.max(1, results.length))));
+		return [renderHeader(result, envelope), ...warnings, "---", body, evidence].filter(Boolean).join("\n");
+	});
+	return { text: sections.join("\n\n"), envelopes };
+}
+
+export function fmtResult(r: RunResult, maxChars = OUTPUT_CHARS, options?: ReportRenderOptions): string {
+	return renderReports([r], { ...options, maxOutputChars: maxChars }).text;
+}
+
+export const summarize = (results: RunResult[], options?: ReportRenderOptions): string => renderReports(results, options).text;

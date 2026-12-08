@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createCostMetrics, formatCostMetrics, rebuildCostMetrics } from "./metrics.js";
-import { createExtensionState } from "../core/state.js";
+import { createExtensionState } from "../app/state.js";
 import { registerCommands } from "../ui/commands.js";
 import { createOrchestrator } from "../run/orchestrator.js";
 import { makePatch, readMergeReceipt, writeMergeReceipt } from "./runs.js";

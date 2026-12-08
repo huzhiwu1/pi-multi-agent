@@ -96,6 +96,83 @@
           "status": "pending"
         }
       ]
+    },
+    "extensions/multi-agent/bridge/sdk-qoder.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "medium",
+          "line": 97,
+          "issue": "envExtra 后展开会覆盖注释承诺保留的 QODERCN_CONFIG_DIR",
+          "status": "accepted"
+        }
+      ]
+    },
+    "extensions/multi-agent/bridge/termination.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "medium",
+          "line": 61,
+          "issue": "appendRetryDetail 在 bridge 直接写 progress.log，越过存储边界",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/bridge/transport.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "medium",
+          "line": 92,
+          "issue": "runTransport 丢弃 Qoder 初始化异常，回退原因只剩通用文案",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/core/argv-guard.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "low",
+          "line": 15,
+          "issue": "ArgvValidation 允许跳过缺 reason、通过带 reason",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/core/agents-config.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "low",
+          "line": 175,
+          "issue": "resolveBin 对同一入口重复探测",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/core/brief-lint.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "low",
+          "line": 38,
+          "issue": "lintDelegationBrief 84 行混合四类校验，可拆阶段",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/core/argv.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": []
     }
   }
 }

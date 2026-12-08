@@ -9,7 +9,7 @@ import { once } from "node:events";
 import { createSharedLeases, processAlive, processStart, repositoryKey } from "./leases.js";
 import { createScheduler } from "./scheduler.js";
 import { createRunRecovery, writeRunningMeta } from "../store/runs.js";
-import { createExtensionState } from "../core/state.js";
+import { createExtensionState } from "../app/state.js";
 import { createOrchestrator } from "./orchestrator.js";
 import { registerCommands } from "../ui/commands.js";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";

@@ -3,9 +3,11 @@ import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { RunResult, TaskSpec } from "../core/types.js";
 import { RUNS_DIR } from "../core/config.js";
-import { skipResult } from "../ui/report.js";
+import { skipResult } from "./report.js";
 import { accepted, captureWorkspace } from "./validation.js";
 
+// Planning rejects invalid dependency graphs before a batch gets a durable manifest.
+// Runtime skips use the same RunResult shape as an early orchestration rejection.
 export interface DagPlan {
 	tasks: (TaskSpec & { id: string; needs: string[] })[];
 	hasEdges: boolean;
@@ -28,6 +30,7 @@ export function planDag(tasks: TaskSpec[], enabled: boolean, prerequisites: bool
 	for (const task of plan.tasks) {
 		if (task.needs.some((id) => !ids.has(id) || id === task.id)) return reject(`Missing or self dependency for ${task.id}`);
 	}
+	// A node may be reached from several descendants, so distinguish a shared ancestor from a cycle.
 	const byId = new Map(plan.tasks.map((task) => [task.id, task]));
 	const visiting = new Set<string>(),
 		visited = new Set<string>();
@@ -65,6 +68,7 @@ export async function runDag(
 		reportRef: "",
 		validationRef: "",
 	}));
+	// Rename keeps readers from seeing a partial batch manifest.
 	const persist = () => {
 		mkdirSync(dir, { recursive: true });
 		writeFileSync(`${manifestRef}.tmp`, JSON.stringify({ schemaVersion: 1, batchId, baseCommit: base.head, nodes }, null, 2));
@@ -77,6 +81,7 @@ export async function runDag(
 		storageError = String(error);
 	}
 	if (storageError) return plan.tasks.map((task) => ({ ...skipResult(task.name ?? task.id, storageError), taskId: task.id }));
+	// Share one launch promise per node even when multiple children await it.
 	const promises = new Map<string, Promise<RunResult>>();
 	const byId = new Map(plan.tasks.map((task) => [task.id, task]));
 	const launch = (id: string): Promise<RunResult> => {
@@ -85,6 +90,7 @@ export async function runDag(
 		const promise = (async () => {
 			const parents = await Promise.all(task.needs.map(launch));
 			let result: RunResult;
+			// Recheck after waiting on ancestors because the original baseline may have drifted.
 			const current = captureWorkspace(resolve(opts.baseCwd, task.cwd ?? "."));
 			if (current.error || current.head !== base.head || current.root !== base.root) storageError = "DAG baseCommit/root drift";
 			const blocked = task.needs.filter((_id, i) => !accepted(parents[i]));

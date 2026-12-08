@@ -1,5 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { createExtensionState } from "./multi-agent/core/state.js";
+import { createExtensionState } from "./multi-agent/app/state.js";
 import { registerTools } from "./multi-agent/ui/tools.js";
 import { registerCommands } from "./multi-agent/ui/commands.js";
 import { registerEvents } from "./multi-agent/ui/events.js";

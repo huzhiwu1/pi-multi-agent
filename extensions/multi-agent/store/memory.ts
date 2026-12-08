@@ -15,7 +15,7 @@ import {
 import { hostname } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { AGENT_DIR, RUNS_DIR } from "../core/config.js";
-import { atomicJson, identityAlive, processStart, repositoryKey } from "../run/leases.js";
+import { atomicJson, identityAlive, processStart, repositoryKey } from "../core/sys.js";
 import { archiveMemoryReceipt, memoryReceipt, writeMemoryReceipt } from "./runs.js";
 import type { RunResult } from "../core/types.js";
 
