@@ -807,6 +807,84 @@ flowchart LR
 2. `--range` / `--grep` 读取：让 L2 窗口可执行，而不是"你自己去 cat"
 3. `summarySource` 字段：区分"程序抽取"与"模型写的"，避免把模型措辞当事实
 
+### 8.5 机器契约怎么强制：JSON Schema + 宽容解析 + 独立判定
+
+外部 agent 的回传**不靠"请按格式回答"，靠 schema 强约束**。整条链路四段，只有第一段是"交给上游"：
+
+```mermaid
+flowchart LR
+  S["RESULT_SCHEMA<br/>ui/report.ts（draft 子集）"] --> W["写进 run 目录<br/>result.schema.json<br/>orchestrator.ts:150"]
+  W -->|codex| A["--output-schema 强约束<br/>argv.ts:42（OpenAI strict 模式）"]
+  W -->|qoder| B["无此选项：同一份 JSON 靠 prompt 约定"]
+  A --> P["parseAgentReport<br/>宽容解析 + 类型收敛"]
+  B --> P
+  P --> V["完整性判定<br/>report-not-completed / integrity"]
+  V --> R["回执 + 报告渲染"]
+```
+
+#### ① schema 本身（`ui/report.ts:RESULT_SCHEMA`）
+
+用的是 **JSON Schema 的一个小子集**，不是完整规范：
+
+```jsonc
+{
+  "type": "object",
+  "additionalProperties": false,          // 多一个字段就报错（strict 模式要求）
+  "required": ["status","summary","report","changedFiles","tests","blocker","nextStep"],
+  "properties": {
+    "status": { "type": "string", "enum": ["completed","partial","blocked"] },
+    "summary": { "type": "string" },
+    "report": { "type": "string" },
+    "changedFiles": { "type": "array", "items": { "type": "string" } },
+    "tests": { "type": "string" },
+    "blocker": { "type": "string" },
+    "nextStep": { "type": "string" }
+  }
+}
+```
+
+三条硬约束，都是被 400 打出来才写进去的：
+
+- **`required` 必须列全部字段**：OpenAI strict 模式要求全量必填，空值用空串/空数组
+- **`additionalProperties: false`**：否则 strict 模式拒绝
+- **不用 `$ref` / `oneOf` / 复杂嵌套**：子集越大越容易在某些 provider 上不生效
+
+#### ② 怎么交给上游
+
+| agent | 手段 | 强度 |
+|---|---|---|
+| codex | `--output-schema <runDir>/result.schema.json`（`core/argv.ts:42`） | **强约束**：不符合 schema 的答复由 CLI 直接拒绝/修正 |
+| qoder | 没有这个选项 → 同一份 JSON 写进 brief §7.1 靠约定 | **弱约束**：只能事后解析 |
+
+这就是为什么 codex 的回传质量明显更稳——不是模型更强，是**有 schema 强约束**。
+
+#### ③ 解析：宽容收敛，不做严格校验
+
+`parseAgentReport()` 的策略是 **"能救就救"**，不是"错一个字就丢"：
+
+- 从文本里截第一个 `{` 到最后一个 `}`（模型爱在外面包 ```json 或加解释）
+- 字段类型漂移就收敛：`"tests": []` → 拼成字符串；`changedFiles` 是字符串 → 包成数组；无法收敛就**丢该字段**而不是丢整条
+- 理由来自真实事故：一次**已经成功**的派发，因为 qoder 把 `tests` 回成数组，`tests.replace()` 抛 TypeError，整条结果被判失败、报告不显示、台账不落盘
+
+所以这里的原则是：**解析层永不拒绝，判定层才拒绝**。
+
+#### ④ 判定：独立于解析
+
+| 判定 | 在哪 | 结果 |
+|---|---|---|
+| 是否拿到结构化答复 | `parseAgentReport` 返回 undefined | 回退渲染原始文本，`report-not-completed` 标记 |
+| 报告是否完整 | `integrity` 检查（产物 + 渲染完整性） | 短回执显示"⚠ 报告不完整"，不隐藏 |
+| 结论与事实是否一致 | 回执五态 + verify 结果 | 以回执为准，报告只是附件 |
+
+#### ⑤ 加新字段（M2.13b）时的规矩
+
+新字段（`firstError` / `evidence` / `changedFiles[{path,summary,lines}]`）按同一套路加：
+
+1. schema 里加，`required` 一起加（strict 模式要求全量必填，空值给 `null`/空数组）
+2. **解析层仍然宽容**：老会话/老 run 没有这些字段 → 用 `null` 补，不报错
+3. **判定层严格**：`status != completed` 但 `firstError == null` → 打回（这是业务规则，不是解析规则）
+4. 每条新规则都要有一个正例 + 一个反例 fixture，否则规则会在下次重构里悄悄失效
+
 
 ## 9. 技术选型与理由
 
