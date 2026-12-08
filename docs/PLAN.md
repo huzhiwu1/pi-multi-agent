@@ -22,6 +22,17 @@
 - 不做 A2A 网络服务与 agent discovery
 - 不替上游 CLI 造功能；上游没有的能力明确报「不支持透传」，不静默降级
 
+**永久不做（评审过，别再提）**：
+
+| 建议 | 为什么不做 |
+|---|---|
+| 多层 manager-of-managers / 自动编排 DAG | 异常归因、取消、权限传播随层数爆炸；现有单层 + DAG 依赖足够 |
+| 自动选模型 / 自动换档 | 可用性与计费随 CLI·账户变化，自动切换让审计与复现不可做；分层配置已够用 |
+| 全量 prompt injection 智能检测并改写仓库内容 | 误报漏报都致命，且不能替代 sandbox；只做信任边界说明 + 泄露测试 |
+| 云端统一事件 / 跨机账户池 / 中心化成本平台 | 敏感 brief 与 events 外传，合规与并发争用都不可控 |
+| IDE 插件矩阵（VS Code/JetBrains…） | 每个宿主生命周期、身份、UI 都不同，维护面远超收益；先证明真实用户再议 |
+| 多 agent 互评 / 辩论 / 无限修正循环 | 同源错误 + 重复前缀，延迟与成本翻倍；verify 与人工复核更可执行 |
+
 ## 2. 架构总览
 
 ```
@@ -78,6 +89,19 @@ Pi (宿主)
 | M3.5 | 事件信封 + 五态状态机 + 回执校验（SPEC-001） | `bridge/events.ts`、`run/finalize.ts` | 重复/乱序/缺字段事件 | ⏳ |
 | M3.6 | 心跳 phase 分档 + reconciler 扫 orphan | `run/heartbeat.ts`、`store/reconcile.ts` | 长 finalizing 不误杀 | ⏳ |
 
+### M5 运营与合规（由缺口评审新增）
+
+| # | 任务 | 产物 | 验收 | 状态 |
+|---|---|---|---|---|
+| M5.1 | **5 分钟失败定位表**：按阶段（准入/启动/传输/限流/模型/回执校验/verify）合成单页诊断 | `docs/DIAGNOSTICS.md` | 注入 CLI 不存在、429、非法 JSON、verify 非零 4 种 fixture，5 分钟内指到阶段与证据文件 | ⏳ |
+| M5.2 | **状态判读**：runner 终态 × 结构化报告 × 验证是否运行 三维表 | 同上 | blocked+未验证 / completed+验证通过 / runner failed 三种样例判读一致 | ⏳ |
+| M5.3 | **信任边界与保密**：仓库内容是不可信数据、secrets 不得进 task/context、brief/events 落盘与清理 | `docs/SECURITY.md` | 虚构 token 走查：briefing/events/progress/meta 均不含原值，命中只显示掩码 | ⏳ |
+| M5.4 | **审计留痕**：`{ts, actor(本地 user@host), profile, runId, approvalSource, changedFiles, verify, merge}` 一条链 | `store/audit.ts` + 文档 | 一次派发合并后，单条记录可回答"谁在何时让哪个 agent 改了什么" | ⏳ |
+| M5.5 | **接手与跨机迁移清单**：可迁移（run 产物/thread 索引/配置）与不可迁移（活进程、凭据） | `docs/HANDOVER.md` | 干净第二台机器按清单完成一次摘要接手 | ⏳ |
+| M5.6 | **稳定性基准集**：传输断开/429/重复任务/resume-sandbox/验证失败/非法回执 6 类 fixture | `test/fixtures/**` + 报告模板 | 连续两个版本跑同一集合，输出成功率与恢复率，分母口径固定 | ⏳ |
+| M5.7 | **adapter 契约**（贡献者向）：argv/能力/resume/取消/成本/报告 schema 的适配清单 + stub fixture | `docs/ADAPTER.md` | stub adapter 通过契约 fixture；缺能力时 preflight 给明确拒绝 | ⏳ |
+| M5.8 | **持久化与记忆**：派发台账写进 Pi 会话 JSONL（`pi.appendEntry`）+ ledger.jsonl 双写，重启后重建记忆块（SPEC-005） | `store/persist.ts`、`ui/memory.ts` | 重启后首条消息能说出最近派发与未结算 run；虚构 secret 被脱敏 | ⏳ |
+
 ### M4 并行调度 + 文档全量
 
 | # | 任务 | 产物 | 验收 | 状态 |
@@ -95,6 +119,10 @@ Pi (宿主)
 | ADR-003 | 回执是唯一真相，report/result/validation 降级为附件 | 同一 run 出现 `completed` 与 `failed` 两个真相，任何自动处置都失效 |
 | ADR-004 | 不假设外部 CLI 会读 Pi 的 skills 目录 | 上游没有该机制就明确报不支持，不伪造透传 |
 | ADR-005 | 磁盘契约沿用 `~/.pi/agent/*` 路径与字段名 | 升级不能丢会话索引与历史 run |
+| ADR-006 | **中途要扩大白名单/放宽沙箱 → 必须停旧 run、建关联新 run** | 与 ADR-002 同源：静默扩权比返工贵得多；需要时人显式确认 |
+| ADR-007 | 审计身份取本机 `user@host` + profile + git user.email，不做中心化身份 | 不做云服务前提下这是最强可得证据；缺字段标"未知"而非推断 |
+| ADR-008 | 审计记录独立保留期（默认 90 天，可配），run 产物仍按 7 天/200MB 清理 | 复盘与合规问询的窗口长于一次性排查 |
+| ADR-009 | 持久化双写：Pi 会话 JSONL（`appendEntry`，不进上下文）+ `codex-ledger.jsonl`（机器索引） | 重启后人能看到历史，机器能重建索引；两者任缺一方可互校 |
 
 ## 5. 里程碑验收
 

@@ -20,6 +20,9 @@
 | SPEC-002 会话/steering/热改策略 | `docs/specs/SPEC-002-*` | — |
 | SPEC-003 角色/prompt/skills/MCP 注入（草案） | `docs/specs/SPEC-003-*` | — |
 | SPEC-004 能力探测与预检 | `docs/specs/SPEC-004-*` | — |
+| SPEC-005 持久化与记忆（Pi 会话 JSONL + ledger 双写） | `docs/specs/SPEC-005-*` | API 取证：`pi.appendEntry` / `sessionManager.getEntries` / `sendMessage(deliverAs:steer)` |
+| 缺口评审并入计划：14 条场景缺口 / 6 条永久不做 / 10 篇文档缺口 | `docs/PLAN.md` §1、M5 | — |
+| 修正 `pi-plan-cost` 中「resume 不带 -C/-s」过期断言 | 旧仓 `802af16` | — |
 
 ## 进行中
 
@@ -27,9 +30,11 @@
 
 ## 下一步（最多 3 条）
 
-1. **M1.7 `install.sh`**：`curl|bash` 幂等安装 + 自检 + 失败回滚（再 `--check` 只读模式）
-2. **M1.8 旧仓兼容**：`pi-plan-cost` 的 `codex.ts` 改为转发到新包，或明确弃用窗口
-3. **M2.2/M2.4**：`probeAgentCapabilities` + `lintDelegationBrief`（这两项决定"首次调用成功率"）
+1. **M1.7 `install.sh`**：`curl|bash` 幂等安装 + `--check` 只读模式 + 失败回滚
+2. **M5.1/M5.2 诊断与状态判读**（P0，成本最低、直接降"失败后 5 分钟定位"）：`docs/DIAGNOSTICS.md`
+3. **M5.8 持久化**：派发台账进 Pi 会话 JSONL + 重启记忆块（SPEC-005）
+
+> 注：M2.2/M2.4（能力探测 + brief 预检）紧随其后，与上面三项同一批次。
 
 ## 已知问题
 
@@ -43,6 +48,12 @@
 ## 未决问题（等研究结果或实测）
 
 1. maf-prompt：角色/prompt/skills/MCP 的同业做法与 schema 细节（回来后补 SPEC-003）
-2. maf-gaps：我们漏掉的能力与文档清单（回来后并入 PLAN）
-3. codex `app-server` / `remote-control` 能否支持**本轮**steering（决定 SPEC-002 的"即时注入"分支）
-4. 兼容窗口：旧 `codex.ts` 入口保留到 M3 完成，还是 M1 完成后立刻弃用
+2. codex `app-server` / `remote-control` 能否支持**本轮** steering（决定 SPEC-002 的"即时注入"分支）
+3. 兼容窗口：旧 `codex.ts` 入口保留到 M3 完成，还是 M1 完成后立刻弃用
+4. 审计保留期是否要按公司合规要求上调（当前提案 90 天）
+
+## 已裁决（不再是未决）
+
+- 中途要改白名单/放宽沙箱 → 停旧 run、建关联新 run（ADR-006）
+- 审计身份来源 → 本机 `user@host` + profile + git email（ADR-007）
+- 跨机共享 profile / 复制凭据 → 不做（M5.5 文档说清可迁移与不可迁移）
