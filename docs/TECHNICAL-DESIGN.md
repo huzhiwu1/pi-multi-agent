@@ -45,82 +45,90 @@ Pi 把工作交给本机的帮手，并留下足够的记录，让你知道做�
 
 ## 3. 系统架构分层
 
-你交给 Pi 一件事，它先核对能不能做，再启动帮手，最后把结果写下来。
+你交给 Pi 一件事：先判断能不能做、在哪做、用谁做，再启动帮手，最后把结论和证据写下来。
+**下面这张图就是全部结构**——调度、执行环境、观测都在里面，没有"另外还有三块"。
 
-【已实现】下图跟踪当前命令行路径。派发（`delegate`）就是提交一项任务，单次派发叫 run。文件路径除薄入口外均位于 `extensions/multi-agent/`。
+### 3.1 一条请求穿过所有层
 
 ```mermaid
 flowchart TD
-  Entry["extensions/pi-multi-agent.ts"] --> Tools["ui/tools.ts · delegate"]
-  Tools --> Orchestrator["run/orchestrator.ts · runBatch → spawnOne"]
-  Orchestrator --> Intent["core/sandbox.ts · resolveDispatchIntent"]
-  Orchestrator --> Arguments["core/argv.ts · buildArgv"]
-  Arguments --> Runner["bridge/runner.ts · runCodex"]
-  Runner --> Spawn["bridge/agent-spawn.ts · spawn"]
-  Spawn --> Cli["codex 或 qoder CLI"]
-  Cli -->|输出与退出| Runner
-  Runner -->|结果| Orchestrator
-  Orchestrator -->|启用时| Validation["run/validation.ts"]
-  Orchestrator --> Finalize["run/orchestrator/finalize.ts"]
-  Finalize --> Ledger["store/ledger.ts · appendLedger"]
-  Finalize --> Receipt["store/receipt.ts · writeReceipt"]
+  Pi["Pi 主会话"] --> Entry["extensions/pi-multi-agent.ts<br/>薄入口：只注册"]
+  Entry --> UI["1 接入层 · ui/*<br/>tools / commands / board / questions"]
+  UI --> Orch["2 编排层 · run/orchestrator.ts<br/>prepareSpec → spawnOne → finalize"]
+  Orch --> Sess["run/session.ts<br/>多轮循环 / steering / cancel"]
+  Orch --> Sched["3 调度与租约<br/>run/scheduler.ts · run/leases.ts<br/>并发槽 / Retry-After / 同 thread 互斥"]
+  Orch --> Pol["4 策略层 · core/*<br/>sandbox 意图 / 账户与模型 / 补丁白名单"]
+  Orch --> Tr["5 传输层 · bridge/*<br/>argv 或 SDK · 事件归一化"]
+  Orch --> Env["6 执行环境<br/>worktree · 写守卫 · 单真源挂载 · 隔离配置根"]
+  Tr --> CLI["外部 agent：codex / qoder"]
+  Env --> CLI
+  Orch --> Fact["7 事实层 · store/*<br/>meta / receipt / ledger / checkpoint"]
+  Orch --> Obs["8 观测层<br/>heartbeat.json · progress.log · footer【计划】"]
+  Fact -. 回执契约 .-> Obs
+  Pol -. 能力与权限契约 .-> Tr
 ```
 
-| 层 | 职责 | 关键文件 | 输入 | 输出 | 失败时 |
-|---|---|---|---|---|---|
-| Pi 与入口 | 接住主会话的请求并转给派发工具 | `extensions/pi-multi-agent.ts`、`ui/tools.ts` | 工具参数、Pi 当前目录 | 单任务、并行列表或按序执行的列表 | 参数或重名守卫拒绝时没有子进程。并行目录重叠时改为串行 |
-| 调度与准备 | 选目录、找旧会话、准备任务说明与隔离工作目录 | `run/orchestrator.ts`、`store/runs.ts`、`ui/brief.ts` | 任务、账户配置、续跑引用 | 本次派发目录、运行目录、任务说明与启动设置 | 无法解析旧会话、账户或工作目录时返回 `skipped`，可早于回执写入 |
-| 规则与参数 | 把可读写意图转换成外部工具能理解的参数 | `core/sandbox.ts`、`core/agents-config.ts`、`core/argv.ts` | 权限意图、目录、模型与续跑信息 | `argv`（按顺序交给进程的参数列表）及任务说明的传入方式 | 意图冲突提前拒绝。完整能力探测与登录预检【计划】 |
-| 子进程桥接 | 启动外部命令行工具，收集输出和退出证据 | `bridge/runner.ts`、`bridge/agent-spawn.ts`、`bridge/event-log.ts` | 参数、工作目录、环境及取消信号 | 事件日志、心跳（仍在活动的时间标记）、进程结果 | 启动错误、超时或取消各有运行结果。更早抛出的异常仍可能缺回执 |
-| 验证与记账 | 检查实际改动和命令，再发布结果并记录可回忆的历史 | `run/validation.ts`、`run/orchestrator/finalize.ts`、`store/receipt.ts`、`store/ledger.ts` | 进程结果、工作目录基线、验收信息 | 验证记录、补丁、回执（本次派发的机器可读结论）、台账摘要 | 验证拒绝可把内部结果改成 `failed`。保留已写证据。台账与回执并非一次提交 |
+### 3.2 每层职责（一句话 + 关键文件 + 失败时）
 
-【部分】落盘责任如下。JSONL 表示一行一条 JSON 记录。当前的台账是 Markdown，图中 JSONL 台账是 PLAN M5.8 的目标。
+| # | 层 | 干什么（人话） | 关键文件 | 失败时 |
+|---|---|---|---|---|
+| 1 | **接入** | 人怎么用：派发、看板、查日志、注册登录 | `ui/tools.ts`、`ui/commands.ts`、`ui/board.ts`、`ui/questions.ts`；`ui/setup.ts`【计划】、`ui/footer.ts`【计划】 | 参数或守卫拒绝 → **不 spawn**，直接返回可操作错误 |
+| 2 | **编排** | 一次委托跑几轮、什么时候停、谁先谁后 | `run/orchestrator.ts` + `orchestrator/{policies,recovery,finalize}.ts`、`run/session.ts`、`run/dag.ts`、`run/validation.ts`、`run/detach-job.ts` | 解析失败 → `skipped`（可能早于回执）；中途异常 → 走收尾补回执 |
+| 3 | **调度与租约** | 现在能不能开跑：并发槽、排队、`Retry-After` 冷却、同 thread 互斥 | `run/scheduler.ts`、`run/leases.ts` | 排队或拒绝，**不消耗额度** |
+| 4 | **策略** | 用谁的钱/哪个模型/什么提示词/能碰哪些文件 | `core/sandbox.ts`、`core/agents-config.ts`、`core/dispatch-guard.ts`；`core/permissions.ts`【计划】、`core/providers.ts`【计划】、`prompt/*`+`roles/*`【计划】 | 意图冲突/未登记模型 → 派发前拒绝 |
+| 5 | **传输** | 怎么把任务交给外部 agent、怎么读回事件 | `core/argv.ts`、`bridge/runner.ts`、`bridge/agent-spawn.ts`、`bridge/event-log.ts`、`bridge/codex-stream.ts`、`bridge/qoder-stream.ts`；`bridge/transport.ts`+`sdk-*`【计划】 | 启动错/超时/取消各有终态；更早的异常可能缺回执（M2.13 补） |
+| 6 | **执行环境** | 在哪改、改完怎么合、技能和工具从哪来 | `run/sandbox-guard.ts`、worktree（由 `store/runs.ts` 记录）、`CODEX_HOME`/`--config-dir` 隔离；`core/mount.ts`【计划】 | 逃逸/受保护路径 → `blocked`，保留 worktree |
+| 7 | **事实** | 磁盘上谁说了算：回执、台账、检查点、会话索引 | `store/runs.ts`、`store/receipt.ts`、`store/ledger.ts`、`store/checkpoint.ts`、`store/memory.ts`、`store/metrics.ts`、`store/job-query.ts`；`store/reconcile.ts`、`store/policy.ts`、`store/audit.ts`【计划】 | 写失败不推进终态；缺失由 reconciler 补 orphan【计划】 |
+| 8 | **观测** | 现在卡在哪、为什么、谁在动 | `heartbeat.json`、`progress.log`（`bridge/runner.ts` 写）；`store/diagnostics.ts`【计划】、`ui/footer.ts`【计划】 | 停滞 → `stalled`（可续，不判失败） |
+
+### 3.3 谁写哪些文件（事实的归属）
 
 ```mermaid
 flowchart LR
-  Runner["bridge/runner.ts"] --> Meta["meta.json"]
-  Updates["store/runs.ts · updateMeta"] --> Meta
-  Meta --> Readers["ui/commands.ts / store/job-query.ts / store/checkpoint.ts"]
-  EventsWriter["bridge/runner.ts + bridge/event-log.ts"] --> Events["events.jsonl"]
-  Events --> Investigator["操作者 · 查事件与轮转段"]
-  Finalizer["run/orchestrator/finalize.ts"] --> ReceiptWriter["store/receipt.ts"]
-  ReceiptWriter --> Receipt["receipt.json"]
-  Receipt --> ReceiptReader["store/receipt.ts · readReceipt / 操作者"]
-  Receipt -.-> FutureReaders["恢复与合并消费者【计划】"]
-  Finalizer --> LedgerWriter["store/ledger.ts"]
-  LedgerWriter --> Markdown["ledger/<仓库名>.md"]
-  Markdown --> Prompts["run/orchestrator.ts · 下次准备任务说明"]
-  FutureWriter["计划中的持久化层 · 与 Pi 会话双写"] -.-> LedgerJson["ledger.jsonl（拟议）"]
-  LedgerJson -.-> FutureRecovery["重启后的记忆恢复【计划】"]
+  Runner["bridge/runner.ts"] --> Meta["meta.json<br/>argv / pid / status / threadId"]
+  Runs["store/runs.ts · updateMeta"] --> Meta
+  Runner --> Events["events.jsonl<br/>逐行追加，可轮转"]
+  Runner --> HB["heartbeat.json<br/>phase / 最后活动"]
+  Runner --> Prog["progress.log<br/>人看的阶段摘要"]
+  Final["orchestrator/finalize.ts"] --> Rec["store/receipt.ts"]
+  Rec --> Receipt["receipt.json<br/>五态 + 产物 + 命令 + next"]
+  Final --> Led["store/ledger.ts"]
+  Led --> Md["ledger/<仓库>.md<br/>人读的台账；JSONL 双写【计划】"]
+  Meta --> Readers["ui/commands.ts · store/job-query.ts · checkpoint"]
+  Receipt --> Reader2["readReceipt / 合并消费者【计划】"]
+  Md --> Brief["下一次 brief 的上下文"]
 ```
 
-### 3.4 上面那条链路没画出来的三块
-
-上面跟的是"一次执行"的链路；真实系统还有三块不在那条线上，但**缺了它们就会出事**。
-
-| 块 | 干什么 | 关键文件 | 现状 |
+| 文件 | 谁写 | 谁读 | 一句话 |
 |---|---|---|---|
-| **调度与租约** | 决定"现在能不能开跑"：并发槽、等待队列、`Retry-After` 冷却、同账户额度分组、同 thread 互斥 | `run/scheduler.ts`、`run/leases.ts` | 【已实现】 |
-| **执行环境** | 决定"在哪改、工具从哪来"：worktree 隔离、写作用域守卫、skills/MCP 挂载、隔离配置根（`CODEX_HOME` / `--config-dir`） | `run/worktree`（目录基于 `store/runs.ts`）、`run/sandbox-guard.ts`；`core/mount.ts`【计划】 | 【部分】 |
-| **观测** | 回答"现在卡在哪、为什么"：心跳、进度、诊断摘要、footer 一行状态 | `heartbeat.json`、`progress.log`；`ui/footer.ts`【计划】、`store/diagnostics.ts`【计划】 | 【部分】 |
+| `meta.json` | runner（启动时）、`updateMeta`（收尾） | 看板、`/codex-log`、checkpoint | 这次跑的"身份证"（argv、pid、threadId、终态） |
+| `events.jsonl` | runner 逐行追加 | 人（排障）、诊断【计划】 | 过程流水，只追加不改写 |
+| `heartbeat.json` | runner | 停滞判定、看板 | 还活着的证据（phase 分档，`finalizing` 静默不算卡死） |
+| `progress.log` | runner | 人 | 阶段摘要，模型不看 |
+| `receipt.json` | `store/receipt.ts`（先写回执再改终态） | 人、合并门、恢复逻辑 | **唯一结论**：五态 + 产物 + 命令 + `next` |
+| `ledger/<仓库>.md` | `store/ledger.ts` | 下一次 brief | 人读的历史（JSONL 双写属 M5.8） |
 
-```mermaid
-flowchart LR
-  Sched["run/scheduler.ts<br/>并发槽 / Retry-After / 冷却"] --> Orch["run/orchestrator.ts"]
-  Lease["run/leases.ts<br/>同 thread / 同 scope 互斥"] --> Orch
-  Orch --> WT["worktree 隔离<br/>baseSha 绑定"]
-  WT --> Guard["run/sandbox-guard.ts<br/>逃逸 / 受保护路径"]
-  Guard --> Agent["外部 agent"]
-  Mount["core/mount.ts【计划】<br/>skills 软链 / MCP 生成块"] -.-> Agent
-  Mount -. 真源 .-> PiSkills["~/.pi/agent/skills<br/>~/.pi/agent/mcp.json"]
-  Orch --> HB["heartbeat.json / progress.log"]
-  HB --> Footer["ui/footer.ts【计划】<br/>ctx.ui.setStatus 一行状态"]
-```
+### 3.4 两条横切：契约与治理
 
-**单真源挂载（SPEC-015）**：skills 只维护 `~/.pi/agent/skills`，各 CLI 用软链指过来；MCP 只维护
-`~/.pi/agent/mcp.json`，各 CLI 的配置文件里生成带 `pi-multi-agent managed` 标记的块。改一处全端生效，
-撤销只删带标记的东西——**不再给每个外部 agent 单独加技能**。
+**契约**（层与层只通过这些说话）：
 
+- **回执**：五态 `done|blocked|failed|stalled|cancelled` + `artifacts/checks/commands/reason/next`（SPEC-001）
+- **事件**：`AgentEvent` 归一化，未知类型记 `unknown` 不静默丢（SPEC-010）
+- **能力**：`capabilities.json`（版本 + 支持的 flag + SDK 版本），探测不到就不传（SPEC-004）
+- **权限**：意图 → 方言映射 → 运行期写守卫，三层缺一不可（SPEC-007）
+
+**治理**：SPEC/ADR 先行（`docs/SDD.md`）、派发期间冻结提交、可写白名单。
+
+**单真源挂载（SPEC-015）** 属于第 6 层：skills 只维护 `~/.pi/agent/skills`，各 CLI 用软链指过来；
+MCP 只维护 `~/.pi/agent/mcp.json`，各 CLI 配置里生成带 `pi-multi-agent managed` 标记的块。
+改一处全端生效，撤销只删带标记的东西——**不再给每个外部 agent 单独加技能**。
+
+### 3.5 四条边界约束（防止层与层串味）
+
+1. **传输层不写盘**：只产出事件流；落盘一律走事实层
+2. **事实层不起进程**：只记事实，不 spawn
+3. **策略层是纯函数**：同一输入必得同一输出（可单测、可快照）
+4. **接入层不写业务磁盘**：命令只调编排层 API
 
 ## 4. 一次派发的生命周期
 
