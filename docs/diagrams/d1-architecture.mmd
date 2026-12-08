@@ -1,8 +1,0 @@
-flowchart TB
-  Host[Pi 宿主] --> Entry[extensions/pi-multi-agent.ts<br/>薄入口]
-  Entry --> UI[ui: delegate/job 工具与命令]
-  UI --> Run[run: 编排 / 调度 / 验证 / session]
-  Run --> Core[core: 配置 / argv / 能力探测 / prompt 编译]
-  Run --> Bridge[bridge: spawn / 事件解析 / 终止]
-  Bridge --> CLI[外部 CLI: codex / qoder]
-  Run --> Store[store: run / thread / receipt / ledger]

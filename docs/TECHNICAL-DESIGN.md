@@ -48,8 +48,6 @@ flowchart TB
   Run --> Store[store: run / thread / receipt / ledger]
 ```
 
-<sub>美化版：[d1-architecture.html](diagrams/d1-architecture.html) · 源码：[d1-architecture.mmd](diagrams/d1-architecture.mmd)</sub>
-
 图注：Pi 宿主通过薄扩展入口进入编排分层，再驱动本机外部 CLI。
 
 | 层 | 职责 | 不变量 |
@@ -88,8 +86,6 @@ sequenceDiagram
   O->>S: 10 meta.status = 五态之一
   O-->>P: 瘦回执（status/reason/next）
 ```
-
-<sub>美化版：[d2-dispatch-sequence.html](diagrams/d2-dispatch-sequence.html) · 源码：[d2-dispatch-sequence.mmd](diagrams/d2-dispatch-sequence.mmd)</sub>
 
 > **状态标注**：【已实现】当前代码就有；【部分】有一半，副作用/边界待补；【计划】尚在 SPEC 里。
 > 不标状态的段落一律按【计划】读，避免把方案当成现状。
@@ -143,6 +139,74 @@ argv  exec -C ~/workspace/pi-multi-agent -s read-only --json …
 
 ## 5. 会话与 steering
 
+### 5.1 为什么需要它
+
+派一个 20 分钟的任务，中途你很可能发现三件事：**模型档位选错**、**它要动一个不该动的文件**、**方向整体偏了**。
+现在的做法只有"取消重来"，代价是重新喂一遍上下文、重新等一遍。
+
+Session 要解决的就是：**同一个任务能接着说，而不是重新说。**
+
+### 5.2 四个词（用一趟出差打比方）
+
+| 词 | 是什么 | 打比方 | 落在哪 |
+|---|---|---|---|
+| **Session** | 一次完整委托，跨多轮 | 一次出差 | `sessionId`，贯穿多个 run |
+| **Turn** | 真正启动一次 CLI（`exec` 或 `resume`） | 出差里的一趟航班 | `codex-runs/<runId>/` |
+| **Policy** | 这一轮用的角色/模型/边界/skills | 这趟航班的行李规定 | `policy.jsonl`（一行一次变更） |
+| **Steering** | 中途插进去的话 | 途中给同事发微信 | 回执的 `steering[]` |
+
+一句话：**Session 装多个 Turn，每个 Turn 用一份 Policy，Steering 是 Policy 之外追加的话。**
+
+### 5.3 关键限制：CLI 是一次性进程
+
+`codex exec` 一旦跑起来，**没法像聊天那样插话**——这是上游能力，不是我们的选择。
+所以只有两种生效时机：
+
+| 时机 | 什么时候能做到 | 代价 |
+|---|---|---|
+| **本轮立即生效** | CLI 支持运行中注入（qoder 的 `-i` 待验证、codex 的 `app-server` 待探测） | 最省，但依赖上游 |
+| **下一轮生效**（默认） | 任何 CLI，靠 `resume` 同一 thread | 多一次 exec，但前缀缓存不丢 |
+
+规矩：**拿不到能力证据就按"下一轮"**，并在回执里写 `deliveredAtTurn`。**不许假装送到了。**
+
+### 5.4 一个完整故事（这套机制的全貌）
+
+```text
+09:00  派发
+       delegate({ task:"按计划写 12 个文件", sandbox:"workspace" })
+       → Turn 1 开始，argv: exec -C … -s workspace-write -m gpt-6.1-sol
+
+09:03  发现模型选错 → mutate({ model:"gpt-6.2-sol" })
+       → 入队 + 写 policy.jsonl
+       → Turn 1 不打断（已经在跑），记录 effectiveAtTurn=2
+
+09:05  发现它要动不该动的文件 → steer("只新增 docs/changes/，不许改 current-architecture.md")
+       → 入队（FIFO），等 Turn 1 收尾
+
+09:20  Turn 1 结束（写完 6 个文件）→ 组 Turn 2：
+       resume 同一 thread + 追加 steering 到 prompt 尾部 + 应用新 model
+       → 稳定前缀不变，缓存继续命中
+
+09:38  Turn 2 结束 → 全部完成
+       → receipt: status=done
+         steering[] = [{text:"只新增…", applyAt:"next-turn", deliveredAtTurn:2, outcome:"applied"}]
+         policyChanges[] = [{field:"model", from:"gpt-6.1-sol", to:"gpt-6.2-sol", effectiveAtTurn:2}]
+
+09:40  你决定不再继续 → 什么都不用做，Session 自然结束
+```
+
+反例：如果 09:15 你判断方向彻底错了：
+
+```text
+cancel()
+  → 置标志：不再启动新 turn
+  → SIGTERM 进程组 → 等 2s → SIGKILL
+  → 保留 worktree / events.jsonl / 已产出的文件
+  → receipt: status=cancelled, next="resume 同一 thread，或带 handoff 摘要重派"
+```
+
+### 5.5 状态机（代码里的真实五态）
+
 ```mermaid
 stateDiagram-v2
   [*] --> queued
@@ -151,80 +215,33 @@ stateDiagram-v2
   running --> cancelled: cancel() SIGTERM→2s→SIGKILL
   running --> stalled: 心跳停滞
   finalizing --> done: 校验通过
-  finalizing --> blocked: verify 红 / 越界 / 受保护
+  finalizing --> blocked: verify 红 / 越界 / 受保护路径
   finalizing --> failed: 回执不完整 / 进程失败
   done --> [*]
   blocked --> [*]
   failed --> [*]
   stalled --> [*]
   cancelled --> [*]
-  note right of running
-    steer / mutate 在这里排队
-    送达时机：本轮（能力支持）或下一 turn
-  end note
 ```
 
-<sub>美化版：[d3-session-state.html](diagrams/d3-session-state.html) · 源码：[d3-session-state.mmd](diagrams/d3-session-state.mmd)</sub>
+终态**不可变**：已经 `done` 的会话再 `steer`，只会得到 `outcome:"dropped"` + 原因。
 
-> 先分清四个词，否则这段永远看不懂：
-> **Session**（一次委托，跨多轮）→ **Turn**（一次 `exec`/`resume` 子进程）→ **Policy**（这一轮用的提示词/模型/边界）→ **Steering**（中途插的话）。
+### 5.6 现在到底能跑什么（别被上面的故事骗了）
 
-### 5.1 状态机（当前实现 = 只有单轮 + 取消）
+| 能力 | 状态 |
+|---|---|
+| 单轮派发 + `resume` 同一 thread | ✅ 已有 |
+| 取消（`/codex-jobs cancel`） | ✅ 已有 |
+| 多轮自动循环（Turn 1 结束自动组 Turn 2） | ⏳ M3.1 |
+| steering 入队、送达、回执 `steering[]` | ⏳ M3.3 |
+| `mutate` 热改 + `policy.jsonl` | ⏳ M3.2 |
+| 本轮立即注入 | ❓ 待探测（codex `app-server` / qoder `-i`） |
 
-| 当前 | 事件 | 下一状态 | 状态 |
-|---|---|---|---|
-| queued | 拿到并发槽 | running | 【已实现】 |
-| running | 子进程退出 | finalizing（校验中） | 【已实现】 |
-| running | `cancel()` | cancelled（SIGTERM→2s→SIGKILL） | 【已实现】 |
-| running | 心跳停滞 | stalled | 【已实现】 |
-| finalizing | 校验通过 | done | 【已实现】 |
-| finalizing | verify 红 / 越界 | blocked | 【已实现】 |
-| finalizing | 报告不完整且不满足契约 | failed | 【已实现】 |
-| done/failed/blocked/stalled/cancelled | 任何事件 | 拒绝（终态不可变） | 【已实现】 |
-| done | `steer(text)` | 不变，`dropped` + reason | 【计划】 |
-| running | `steer(text)` | 本轮送达或排到 turn 边界 | 【计划】 |
-| 任意 | `mutate(policyΔ)` | 下一个 turn 生效 + `policy.jsonl` | 【计划】 |
-| running（多轮） | turn 结束且还有预算 | 新 turn（resume 同一 thread） | 【部分】resume 已实现，循环未做 |
+### 5.7 三条边界
 
-### 5.2 两种生效时机（这是最容易搞混的地方）
-
-| 时机 | 前提 | 代价 | 例子 |
-|---|---|---|---|
-| **本轮立即生效** | CLI 支持运行中注入（codex 未确证、qoder 有 `-i`） | 最省，但依赖上游 | "别动 migrations" 立刻送达 |
-| **turn 边界生效**（默认） | 任何 CLI | 多一次 exec，但前缀缓存不丢 | 换模型、加 skill、改 sandbox |
-
-规则：**拿不到能力证据就按 turn 边界**，并在回执里写 `deliveredAtTurn`，不许假装送达。
-
-### 5.3 一条 steering 的完整生命周期
-
-```text
-steer("不要改 docs/current-architecture.md")
-  ├─ 入队（FIFO），写 policy 日志（source=user, applyAt=next-turn）
-  ├─ 当前 turn 结束 → 组下一轮 argv：追加 steering 到 prompt 尾部（不重写 stable 前缀）
-  ├─ 送达 → 回执 steering[] = {ts, text, applyAt, deliveredAtTurn:2, outcome:"applied"}
-  └─ 会话已结束 → outcome:"dropped" + droppedReason:"session finished"
-```
-
-### 5.4 单向收紧（防"写错想补救"变成提权）
-
-| 字段 | 允许 | 必须人工确认 |
-|---|---|---|
-| sandbox | workspace → read | read → workspace、任何 → full |
-| skills / MCP 允许列表 | 变小 | 变大 |
-| 预算（剩余轮次/token） | 减少 | 增加 |
-| protectedAllow（如 `.env.local`） | — | 每次逐路径授权，写 `policy.jsonl` + 回执 `relaxed[]` |
-
-`.git/**`、私钥、凭据**永不可放行**。
-
-### 5.5 取消的精确语义
-
-```text
-cancel()
-  ├─ 置标志：不再启动新 turn（即使队列里还有）
-  ├─ SIGTERM 进程组 → 等 2s → SIGKILL
-  ├─ 保留现场：worktree、events.jsonl、已产出的 artifacts
-  └─ 回执 status=cancelled · next="resume 同一 thread 或带 handoff 重派"
-```
+1. **只能收紧**：sandbox 变严、skills/MCP 列表变小、预算减少；放宽要人确认（ADR-002）
+2. **不许静默丢**：已结束的会话再 `steer` → `dropped` + 明确原因
+3. **不破缓存**：steering 只追加到 prompt 尾部，不重写稳定前缀
 
 ## 6. Worktree 与合并三门
 
@@ -242,8 +259,6 @@ flowchart LR
   M --> H[人执行 commit + push]
   H --> L[ledger 记 merged]
 ```
-
-<sub>美化版：[d4-worktree-merge.html](diagrams/d4-worktree-merge.html) · 源码：[d4-worktree-merge.mmd](diagrams/d4-worktree-merge.mmd)</sub>
 
 图注：verify、protected、drift 全部通过后才进入人工合并，失败时 worktree 保留。
 
@@ -273,8 +288,6 @@ flowchart TB
   C --> R
   L1 --> R
 ```
-
-<sub>美化版：[d5-control-levels.html](diagrams/d5-control-levels.html) · 源码：[d5-control-levels.mmd](diagrams/d5-control-levels.mmd)</sub>
 
 图注：运行时依据已探测能力选择接管等级，能力不足时降级并在回执中明示。
 
@@ -323,8 +336,6 @@ flowchart LR
   F -->|按需取| R
   E -->|显式请求 /codex-log| R
 ```
-
-<sub>美化版：[d6-context-persistence.html](diagrams/d6-context-persistence.html) · 源码：[d6-context-persistence.mmd](diagrams/d6-context-persistence.mmd)</sub>
 
 图注：磁盘保留完整可审计事实，上下文只接收有预算的恢复摘要。
 
@@ -575,12 +586,8 @@ flowchart LR
 
 以下六个 HTML 文件是本方案正文嵌入的自包含图：
 
-- `docs/diagrams/d1-architecture.html`：Pi 宿主、扩展入口、分层编排和外部 CLI。
-- `docs/diagrams/d2-dispatch-sequence.html`：派发时序与 receipt 原子落盘点。
-- `docs/diagrams/d3-session-state.html`：turn、steering、mutate、cancel 和终态。
-- `docs/diagrams/d4-worktree-merge.html`：隔离 worktree 与合并三门。
-- `docs/diagrams/d5-control-levels.html`：L1/L2/L3 接管能力边界。
-- `docs/diagrams/d6-context-persistence.html`：持久化事实、恢复与上下文预算。
+- 所有图都内嵌在正文里（Mermaid 源码即正本）：架构分层、派发时序、Session 状态机、worktree 与合并三门、接管等级、上下文与持久化。
+- 不再维护独立图文件：源码就是可读文本，GitHub / VS Code / Obsidian 直接渲染，改动在 diff 里可见。
 
 ## 附录 H. 与路线图的对应
 
