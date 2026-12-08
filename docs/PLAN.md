@@ -101,6 +101,7 @@ Pi (宿主)
 | M3.4 | cancel：AbortSignal → SIGTERM 进程组 → SIGKILL，终态 `cancelled` | `bridge/agent-spawn.ts` | 测试：取消后无孤儿进程 | ⏳ |
 | M3.5 | 事件信封 + 五态状态机 + 回执校验（SPEC-001） | `bridge/events.ts`、`run/finalize.ts` | 重复/乱序/缺字段事件 | ⏳ |
 | M3.6 | 心跳 phase 分档 + reconciler 扫 orphan | `run/heartbeat.ts`、`store/reconcile.ts` | 长 finalizing 不误杀 | ⏳ |
+| M3.10 | **qoder SDK daemon 握手与送达验证**：auth/config-dir 接线、协议版本、`error_during_execution` 根因、本轮送达是否真生效（SPEC-014 未决） | `bridge/sdk-qoder.ts` | 能跑通一次多轮（第一轮跑着时喂第二条消息）并用回执证明送达 | ⏳ |
 | M3.9 | **app-server 适配器**：`turn/start`、`turn/steer`（带 expectedTurnId）、`turn/interrupt`、进程收割与握手（SPEC-012） | `bridge/app-server.ts` | 桩回放：steer → applied；turn 不匹配 → 降级 next-turn；进程泄漏检测 | ⏳ |
 
 ### M5 运营与合规（由缺口评审新增）
@@ -125,6 +126,7 @@ Pi (宿主)
 | M4.2 | 四张图（架构 / 执行流程 / resume-fallback 时序 / brief-lint DAG） | `docs/flows/*.mmd` | 渲染通过 | ⏳ |
 | M4.3 | TECHNICAL-DESIGN / EVOLUTION / COMPARISON / REFERENCES / ROADMAP | `docs/**` | 每个引用有一手 URL 或标「未确证」 | ⏳ |
 | M4.4 | **worktree 生命周期**：默认隔离、baseSha 绑定、基线漂移检测、并行目录所有权、7 天清理（SPEC-008） | `run/worktree.ts` | 两个并行 worktree 互不可见；HEAD 移动后报 base-drift | ⏳ |
+| M4.6 | **重复派发幂等**：请求键（idempotency key）+ 查询已存在 run，跨重启防重复派同一任务 | `store/idempotency.ts` | 同一请求键重复提交返回已存在 run；重启后仍可查 | ⏳ |
 | M4.5 | **合并三门**：verify + protected + drift 前置，3way 失败保留现场，ledger 记 merged（SPEC-008） | `ui/merge-gate.ts` | 三门各自失败用例 + 冲突用例均给可执行指引 | ⏳ |
 
 ## 4. 关键决策（ADR 索引）
@@ -153,6 +155,10 @@ Pi (宿主)
 | ADR-020 | **双传输**：默认 `exec`（简单可续），需要中途干预时用 `app-server`（`turn/steer`/`turn/interrupt`），传输是实现细节（SPEC-012） | exec 没有中途注入；app-server 虽 experimental 但上游确实提供 `turn/steer`，比解析 TUI 稳得多 |
 | ADR-019 | **账户与模型解耦**：账户决定预算与并发，模型是任务级选择，别名在 profile 内定义（SPEC-011） | 绑死会让"一个账户多个模型"和"多个账户"互相打架；换模型=冷缓存，必须显式 |
 | ADR-018 | 每个厂商一个 `AgentProvider`，事件归一化成 `AgentEvent`，状态机只由事件推进；resume 只读持久化状态（SPEC-010） | "靠模型记住怎么调"是事故源头；footer 只能读投影，不能写状态 |
+
+## 4.5 需求来源：生产场景走查
+
+`docs/PRODUCTION-CASES.md` 用 20 个七栏场景（谁/现状/期望/缺口/严重度/最小修法/验收）走了一遍全生命周期，并给出 11 条能力缺口排序（1–9 已对应到 M2.13/M2.15/M3.1–3.6/M4.1/M4.4/M4.5/M5.1–5.9；第 10、11 条新增 M3.10 与 M4.6）。
 
 ## 5. 里程碑验收
 
