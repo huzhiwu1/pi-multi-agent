@@ -42,6 +42,8 @@
 
 ## 下一步（最多 3 条）
 
+0. 等 PAT：`~/.pi/agent/.qoder-pat` 目前只有 7 字节（不是 PAT），按官方 CN 文档应到 https://qoder.cn/account/integrations 生成，环境变量是 `QODERCN_PERSONAL_ACCESS_TOKEN`
+
 0. 产品口径已定：**登录必经 → SDK 传输；exec 只是兜底**（拒绝登录或 SDK 验证失败时）。见 SPEC-013/014 与 TECHNICAL-DESIGN §9.x
 
 0. **SDK 传输验证中**：`@openai/codex-sdk` 已确认可装可 import（导出 `Codex, Thread`），端到端 `runStreamed` 与 qoder daemon `error_during_execution` 仍在验；验证完回来补 TECHNICAL-DESIGN 的遗漏

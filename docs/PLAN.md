@@ -85,6 +85,7 @@ Pi (宿主)
 | M2.12 | **回执瘦身**：`delegate` 默认 ≤250 token，全文走 `/codex-log` 或 `detail:"full"`；记忆块条件注入（SPEC-006） | `ui/tools.ts`、`ui/memory.ts` | 默认回执 token 实测 ≤250；正常会话无记忆块；报告只在显式请求时进上下文 | ⏳ |
 | M2.13 | **统一 provider + 归一化事件流**：`AgentProvider` 接口、`AgentEvent` 映射（codex `--json` / qoder `stream-json`）、事件驱动状态机（SPEC-010） | `bridge/provider.ts`、`bridge/stream.ts`、`bridge/state-machine.ts` | fixture 回放两个方言均到 `done`；未知事件计数不崩 | ⏳ |
 | M2.18 | **SDK 传输适配**：codex-sdk（已实测可跑）优先；qoder-agent-sdk 依赖 PAT 凭据（未通过）→ 无凭据一律 exec（SPEC-014） | `bridge/sdk-codex.ts`、`bridge/sdk-qoder.ts` | codex：事件映射 + resume；qoder：无凭据时明确回退 exec 并在回执标注 | ⏳ |
+| M2.21 | **跨 agent handoff**：结构化 handoff（claim/evidence 指针/repro/ask/doNot/confidence），禁止全量转发（SPEC-016） | `core/handoff.ts`、`ui/tools.ts` | handoff 无证据被拒；正文 ≤2k token；B 的结论经主 agent 重写回传 | ⏳ |
 | M2.20 | **单一真源挂载**：Pi 的 skills 软链到 codex/qoder，MCP 由 `mcp.json` 生成标记块（幂等/可撤销/秘密只引用）（SPEC-015） | `core/mount.ts` | 临时目录用例：新增/删除/prune/conflict/幂等/unmount 六项 | ⏳ |
 | M2.19 | **注册与登录引导（登录必经）**：provider 注册表、探测 → **登录**（OAuth/PAT，验证通过才算成功）→ 模型发现 → 写配置 → 健康检查；拒绝登录才降到 exec 兜底（SPEC-013） | `ui/setup.ts`、`core/providers.ts` | 未装/未登录阻塞/登录成功/拒绝登录四条路径；拒绝时回执长期标 loginSkipped | ⏳ |
 | M2.17 | **传输抽象**：`Transport = exec | app-server`，能力探测（`app-server generate-json-schema` 是否可用）、不可用自动回退 exec，回执写 `transport`（SPEC-012） | `bridge/transport.ts` | 握手失败回退用例；回执含 transport 字段 | ⏳ |
@@ -152,6 +153,7 @@ Pi (宿主)
 | ADR-016 | 接管分 L1/L2/L3，**先探测再决定注入**；native 已有的一律不重复注入（SPEC-009） | 双份 skill/MCP = 双倍 token + 语义漂移；接管层级必须可降级、可回滚 |
 | ADR-017 | **默认最大权限**（workspace + audit，`.git`/凭据除外）+ **回执瘦身**（默认 ≤250 token） | 权限收紧会逼人绕过框架；把长报告返回主会话会让成本随轮数倍增 |
 | ADR-021 | **SDK 优先传输**：能 import 官方 SDK 就用（类型化事件/参数映射/控制面），否则 app-server，最后 exec；SDK 是 optional peer dep（SPEC-014） | 手拼 argv 会持续复现"参数假设"类事故；官方 SDK 已有验证过的映射 |
+| ADR-024 | **跨 agent 传「结论 + 证据指针」，不传 transcript**（SPEC-016）：claim 必须可追、suspected 不得当事实、单次正文 ≤2k token | 全量转贴会把 token 与错误假设一起传染；只给摘要会让对方无法定位 |
 | ADR-023 | **skills/MCP 单真源**：只维护 Pi 侧，外部 agent 位置全部派生（skills 软链、MCP 生成带标记的配置块）（SPEC-015） | 两份账必然漂移；软链让改一处全端生效，生成块保证不动用户内容 |
 | ADR-022 | Provider 注册表是唯一事实源，注册流程必须能引导登录并在成功后自检（SPEC-013） | 现在配错只有派发时才炸；用户不知道支持谁、装没装、登没登 |
 | ADR-020 | **双传输**：默认 `exec`（简单可续），需要中途干预时用 `app-server`（`turn/steer`/`turn/interrupt`），传输是实现细节（SPEC-012） | exec 没有中途注入；app-server 虽 experimental 但上游确实提供 `turn/steer`，比解析 TUI 稳得多 |
