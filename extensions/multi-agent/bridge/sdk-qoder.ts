@@ -1,3 +1,4 @@
+import type { MountedMcpServers } from "../core/mount.js";
 import type { AgentEvent, SdkRunSpec } from "./transport.js";
 
 const permissionModes = {
@@ -39,6 +40,8 @@ export interface QoderSdkLike {
 			resume?: string;
 			forkSession?: boolean;
 			env?: Record<string, string | undefined>;
+			mcpServers?: MountedMcpServers;
+			strictMcpConfig?: boolean;
 			extraArgs?: Record<string, string | null>;
 			allowedTools?: string[];
 			disallowedTools?: string[];
@@ -58,6 +61,8 @@ export interface QoderRunOptions {
 	fork?: boolean;
 	/** 隔离配置根，映射到 QODERCN_CONFIG_DIR（官方文档字段） */
 	configDir?: string;
+	/** The run snapshot keeps SDK and exec fallback on the same reviewed servers. */
+	mcpServers?: MountedMcpServers;
 	/** 额外环境变量（不覆盖 configDir 推导出的 QODERCN_CONFIG_DIR） */
 	envExtra?: Record<string, string>;
 	/** 推理强度：走 extraArgs 的 --reasoning-effort（官方 CLI flag） */
@@ -98,6 +103,11 @@ export function buildQoderQueryOptions(
 			...options.envExtra,
 			...(options.configDir ? { QODERCN_CONFIG_DIR: options.configDir } : {}),
 		};
+	}
+	// SDK options preserve the transport boundary and match the exec strict-config policy.
+	if (options.mcpServers) {
+		queryOptions.mcpServers = options.mcpServers;
+		queryOptions.strictMcpConfig = true;
 	}
 	if (options.effort) queryOptions.extraArgs = { "reasoning-effort": options.effort };
 	if (options.maxTurns && options.maxTurns > 0) queryOptions.maxTurns = options.maxTurns;

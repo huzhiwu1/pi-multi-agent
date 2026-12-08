@@ -9,7 +9,7 @@ import type { AgentName, Board, ExtensionState, PrepOk, RunResult, TaskSpec, Thr
 import { AdmissionError } from "./scheduler.js";
 import { createSettledRunner } from "./runner-settlement.js";
 import { createWorktree, loadThreads, saveThreads, updateMeta } from "../store/runs.js";
-import { BRIEF_INLINE_CHARS, CODEX_EFFORT, CODEX_MODEL, DEFAULT_TIMEOUT_SEC, MAX_PARALLEL, QODER_EFFORT, QODER_MAX_SEC, QODER_MAX_TOOLS, QODER_MODEL, RETRY_TRANSPORT, RUNS_DIR, SANDBOX, STRUCTURED, UUID_RE} from "../core/config.js";
+import { AGENT_DIR, BRIEF_INLINE_CHARS, CODEX_EFFORT, CODEX_MODEL, DEFAULT_TIMEOUT_SEC, MAX_PARALLEL, QODER_EFFORT, QODER_MAX_SEC, QODER_MAX_TOOLS, QODER_MODEL, RETRY_TRANSPORT, RUNS_DIR, SANDBOX, STRUCTURED, UUID_RE} from "../core/config.js";
 import { join, resolve } from "node:path";
 import { isGitRepo, slug } from "../core/shell.js";
 import { RESULT_SCHEMA, parseAgentReport, reportContractViolations } from "../core/report.js";
@@ -21,6 +21,7 @@ import { resolveDelegationRole, type LoadedRole } from "../prompt/role-loader.js
 import { mkdirSync, writeFileSync } from "node:fs";
 import { pickProfile, resolveModelSpec } from "../core/agents-config.js";
 import { homedir } from "node:os";
+import { prepareQoderMcp, resolveMountedCodexHome } from "../core/mount.js";
 import { buildArgv } from "../core/argv.js";
 import { accepted, captureWorkspace, checkRepairWorkspace, resetFinalMessage, verifyResult, writeValidation } from "./validation.js";
 import { createAttemptBudget, type AttemptKind } from "../bridge/termination.js";
@@ -242,18 +243,15 @@ export function createOrchestrator(
 		const injected = resolveInjection(spec.inject);
 		const requested: TaskSpec & DelegationPreflightOptions = spec;
 		spec = { ...requested, ...(!injected.skills && { skills: undefined }), ...(!injected.mcp && { mcp: undefined }) } as TaskSpec;
-		const prep = prepareSpec(spec, baseCwd);
-		if ("error" in prep) return skipResult(spec.name ?? "run", prep.error);
-		const p = prep;
+		const p = prepareSpec(spec, baseCwd);
+		if ("error" in p) return skipResult(spec.name ?? "run", p.error);
 		const phase = prepareSpawnPhase(spec, p);
 		if (!("agent" in phase)) {
 			const skipped = skipResult(p.name, phase.error);
 			return spec.role === undefined && spec.inject === undefined ? skipped : recordSkippedReceipt(skipped, RUNS_DIR, spec);
 		}
-		const { wt, runCwd, validationContext, budget, prof, agent, configDir, sandboxMode, maxTools, outputSchema } = phase;
+		const { wt, runCwd, validationContext, budget, prof, agent, configDir, sandboxMode, maxTools, outputSchema, model, effort } = phase;
 		let prompt = phase.prompt;
-		const model = phase.model;
-		const effort = phase.effort;
 		let didStart = false;
 		let attemptCount = 0;
 		const quotaGroup = prof.profile.quotaGroup?.trim() || "default";
@@ -262,21 +260,23 @@ export function createOrchestrator(
 			const attemptPrompt = repair?.prompt ?? (STRUCTURED && phase.repairReports ?
 				`${prompt}\n\n${REPORT_INDEX_INSTRUCTIONS}` : prompt);
 			/* Separate repair artifacts preserve the original attempt’s evidence. */ const attemptDir = repair ? join(p.runDir, `report-repair-${repair.attempt}`) : p.runDir;
-			const built = buildArgv(agent, {
-				cwd: runCwd,
-				sandboxKey: repairing ? "read" : sandboxMode === "read-only" ? "read" : wt ? "workspace" : p.sandboxKey,
-				sandboxMode: repairing ? SANDBOX.read : sandboxMode,
-				resumeThread,
-				/* Repair needs the completed attempt’s conversation to rewrite its report. */ forkFrom: repairing ? undefined : forkFrom,
-				/* Codex forks plan-only continuations to keep planning out of the source thread’s history. */ planOnly: repairing ? false : p.planOnly,
-				model, effort,
-				runDir: attemptDir, prompt: attemptPrompt,
-				worktree: repairing ? false : !!wt,
-				configDir: agent === "qoder" ? configDir : undefined,
-				outputSchema,
-			});
 			const execute = async (lease?: Lease) => {
 				if (!repairing && budget && !budget.take(kind)) return skipResult(p.name, "attempt-cap");
+				// Pin the MCP artifact after admission so cancelled queue entries leave no mount output.
+				const mountedMcp = agent === "qoder" ? prepareQoderMcp(AGENT_DIR, prof.name, attemptDir) : undefined;
+				const built = buildArgv(agent, { mountedMcpConfig: mountedMcp?.path,
+					cwd: runCwd,
+					sandboxKey: repairing ? "read" : sandboxMode === "read-only" ? "read" : wt ? "workspace" : p.sandboxKey,
+					sandboxMode: repairing ? SANDBOX.read : sandboxMode,
+					resumeThread,
+					/* Repair needs the completed attempt’s conversation to rewrite its report. */ forkFrom: repairing ? undefined : forkFrom,
+					/* Codex forks plan-only continuations to keep planning out of the source thread’s history. */ planOnly: repairing ? false : p.planOnly,
+					model, effort,
+					runDir: attemptDir, prompt: attemptPrompt,
+					worktree: repairing ? false : !!wt,
+					configDir: agent === "qoder" ? configDir : undefined,
+					outputSchema,
+				});
 				/* A fresh baseline attributes workspace changes specifically to the report rewrite. */ const repairBaseline = repairing ? captureWorkspace(runCwd) : undefined;
 				if (validationContext || (questions && spec.answer)) resetFinalMessage(attemptDir);
 				attemptCount++;
@@ -306,7 +306,7 @@ export function createOrchestrator(
 					promptViaStdin: built.promptViaStdin, agent,
 					verify: repairing ? undefined : spec.verify,
 					binPath: spec.binPath ?? prof.profile.bin,
-					configDir: agent === "qoder" ? configDir : undefined,
+					configDir: agent === "qoder" ? configDir : resolveMountedCodexHome(configDir), mountedMcp,
 					envExtra: prof.profile.env,
 					profileName: prof.name,
 					modelSpec: { model, effort },

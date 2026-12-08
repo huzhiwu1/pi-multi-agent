@@ -2,6 +2,7 @@ import { mkdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { DelegationPreflightOptions } from "../../core/brief-lint.js";
 import { resolveBin } from "../../core/agents-config.js";
+import type { PreparedQoderMcp } from "../../core/mount.js";
 import { STRUCTURED } from "../../core/config.js";
 import type { RunResult, SpawnArgs, TaskSpec } from "../../core/types.js";
 import { cancellationReason } from "../../bridge/termination.js";
@@ -17,7 +18,8 @@ import { readFinalMessage } from "../validation.js";
 type SdkTransport = "sdk-codex" | "sdk-qoder";
 type SdkLoaders = Pick<TransportOptions, "loadCodex" | "loadQoder">;
 type AttemptContext = { spec: TaskSpec & DelegationPreflightOptions; resume?: string; forkFrom?: string };
-type SdkAttemptOptions = SpawnArgs & AttemptContext & SdkLoaders & {
+type MountedAttempt = SpawnArgs & { mountedMcp?: PreparedQoderMcp };
+type SdkAttemptOptions = MountedAttempt & AttemptContext & SdkLoaders & {
 	transport: SdkTransport;
 	sandbox: Sandbox;
 };
@@ -43,7 +45,7 @@ function fallbackReason(spawn: SpawnArgs, context: AttemptContext, sandbox: Sand
 }
 
 export async function runSelectedAttempt(
-	spawn: SpawnArgs,
+	spawn: MountedAttempt,
 	context: AttemptContext,
 	runCodex: (spawn: SpawnArgs) => Promise<RunResult>,
 	options: Omit<TransportOptions, "agent"> = {},
@@ -165,6 +167,8 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 				...(options.resume ? { resume: options.resume } : {}),
 				...(options.forkFrom ? { fork: true } : {}),
 				...(options.configDir ? { configDir: options.configDir } : {}),
+				// SDK consumes the exact artifact selected for the exec fallback of this attempt.
+				...(options.mountedMcp ? { mcpServers: options.mountedMcp.servers } : {}),
 				...(options.envExtra ? { envExtra: options.envExtra } : {}),
 				...(options.modelSpec?.effort ? { effort: options.modelSpec.effort } : {}),
 				...(options.maxTools ? { maxTurns: options.maxTools } : {}),

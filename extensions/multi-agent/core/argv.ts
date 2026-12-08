@@ -8,12 +8,14 @@ import { join } from "node:path";
  *            -C/-s/--add-dir 是 exec 级选项，必须在子命令**之前**，否则 resume/fork 会报 unexpected argument；
  *  qoder —— `-p -o stream-json --permission-mode <mode> -w <cwd> [-r <id>] <prompt>`（prompt 是位置参数）
  */
-export function buildArgv(agent: AgentName, c: ArgvCfg): { argv: string[]; promptViaStdin: boolean } {
+export function buildArgv(agent: AgentName, c: ArgvCfg & { mountedMcpConfig?: string }): { argv: string[]; promptViaStdin: boolean } {
 	if (agent === "qoder") {
 		// qoder 没有 OS 级 sandbox，只有 permission-mode
 		const mode = c.sandboxKey === "read" ? "dont_ask" : c.sandboxKey === "full" ? "bypass_permissions" : "accept_edits";
 		const argv = ["-p", "-o", "stream-json", "--permission-mode", mode, "-w", c.cwd];
 		if (c.configDir) argv.push("--config-dir", c.configDir);
+		// Strict mode keeps the reviewed run snapshot from merging with ambient MCP settings.
+		if (c.mountedMcpConfig) argv.push("--mcp-config", c.mountedMcpConfig, "--strict-mcp-config");
 		if (mode === "bypass_permissions") argv.push("--dangerously-skip-permissions");
 		if (c.resumeThread) argv.push("-r", c.resumeThread);
 		// 显式值 > 环境变量；都没有就交给 qoder 自身配置（不加 -m / --reasoning-effort）

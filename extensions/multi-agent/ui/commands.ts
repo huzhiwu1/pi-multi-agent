@@ -6,6 +6,7 @@
  * 2. **派发前先预检**：brief 五项 + 配置 schema，在 spawn 之前拒绝（避免白烧额度）；
  * 3. **答案先落盘再执行**：`/codex-answer` 的预检失败必须让问题留在 open 状态，不能吞答复。
  */
+import { registerMountCommand } from "./mount-command.js";
 import { lintDelegateTasks } from "../core/brief-lint.js";
 import { registerAnswerCommand } from "./questions.js";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -93,11 +94,8 @@ export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
 	});
 
 	registerJobsCommand(pi, state);
-
 	registerRunsCommand(pi);
-
 	registerLogCommand(pi, state);
-
 	registerBudgetCommand(pi, state);
 
 	registerOpenCommand(pi);
@@ -106,6 +104,7 @@ export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
 
 	registerAgentCommands(pi, state);
 	registerTransportCommand(pi);
+	registerMountCommand(pi);
 }
 
 function registerJobsCommand(pi: ExtensionAPI, state: ExtensionState) {
