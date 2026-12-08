@@ -182,6 +182,26 @@ delegate({
 /agent-transport codex sdk           # 写入，下一次派发生效
 ```
 
+
+### 公司机 / 多账户
+
+同一台机器上多个 qoder 账户、且沙箱受限时：
+
+```bash
+# 每个账户一个 profile，各自的 config-dir 与 bin 互不干扰
+/agent-profile add qoder-a --dir ~/.qoder-cn-a
+/agent-profile add qoder-b --dir ~/.qoder-cn-b
+/agent-profile add qoder-c --dir ~/.qoder-cn-c
+
+# 受限环境禁止 full 沙箱：桥会拒绝 sandbox:"full" 并说明原因
+export PI_AGENT_FORBID_FULL=1
+
+# 单真源挂载一次，三个账户共用同一份 skills/MCP
+/agent-mount --apply
+```
+
+PAT 走环境变量（不落盘、不进仓库）：`QODERCN_PERSONAL_ACCESS_TOKEN`（CN）/ `QODER_PERSONAL_ACCESS_TOKEN`（国际版）。
+
 ## 命令速查
 
 | 命令 | 作用 |
