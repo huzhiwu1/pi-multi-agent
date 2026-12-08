@@ -339,7 +339,7 @@ stateDiagram-v2
 | 多轮自动循环（Turn 1 结束自动组 Turn 2） | 【部分】组 prompt 与续轮判定已有，派发生命周期待接入（M3.1） |
 | steering 入队、送达、回执 `steering[]` | 【部分】队列与结局标记已有，运行入口和回执待接入（M3.3） |
 | `mutate` 热改 + `policy.jsonl` | 【计划】M3.2 |
-| 本轮立即注入 | 【计划】codex：协议已确证；qoder：SDK 需 PAT 才能跑，送达未确证 |
+| 本轮立即注入 | 【计划】默认走登录 + SDK（codex 协议已确证、qoder 需 PAT）；exec 是拒绝登录/验证失败时的兜底，只能 turn 边界 |
 
 ### 5.8 三条边界
 
@@ -488,10 +488,13 @@ flowchart LR
 
 **结论（决定实现顺序）**：
 
-1. **codex 侧先接 SDK**：已经能跑，事件比 `--json` 更结构化，`resumeThread` 也工作。
-2. **qoder 侧先解决凭据**：SDK 跑得通的前提是 PAT（`https://qoder.com/account/integrations` → `QODER_PERSONAL_ACCESS_TOKEN`）
-   或 Service Account，或本地登录态能真正被 SDK 读到。**取 PAT 是注册流程的一步**（SPEC-013），不是边缘情况。
-3. **在凭据解决前，qoder 一律走 exec**（`-p` + `-r`），steering 只能 turn 边界——这条维持现状，不吹能力。
+1. **登录是默认路径，不是可选项**：注册流程把登录摆在必经步骤（本地 OAuth 或 PAT），登录后立刻跑一次最小调用验证；
+   验证没过不算成功。**先登录，再谈能力。**
+2. **codex 侧先接 SDK**：已经能跑（类型化事件 + `resumeThread`），登录态就是 `codex login`。
+3. **qoder 侧先解决凭据**：SDK 跑得通的前提是 PAT（`https://qoder.com/account/integrations` → `QODER_PERSONAL_ACCESS_TOKEN`）
+   或 Service Account；`qodercliAuth()` 目前接不上 CN 版本地登录态（实测 `auth_required`）。
+4. **exec 是兜底，不是平级选项**：只有用户明确拒绝登录、或登录后 SDK 验证失败时才用它；
+   回执里长期标 `loginSkipped` / `transport:"exec"`，并写清"能力受限：无中途干预"，同时给一键补登录入口。
 
 
 ## 10. 同业对照

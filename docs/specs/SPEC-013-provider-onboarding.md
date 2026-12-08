@@ -25,10 +25,14 @@
 1) 探测       扫 PATH + 已知安装位置 → 列出：已安装（版本）/ 未安装 / 版本过低
 2) 选 provider 用户选一个（或 --provider 指定）
 3) 装/升级    未安装 → 给出官方安装命令（不代装，除非用户确认）
-4) 认证       两条路，让用户选：
-               ① 本地登录：打印 `qoderclicn --config-dir <dir> login`（或 `codex login`），轮询 auth 状态
-               ② PAT（SDK 传输必需）：引导到 https://qoder.com/account/integrations 生成 →
-                  `export QODER_PERSONAL_ACCESS_TOKEN=…`（写进 shell rc 或 secret manager，**我们不落盘**）→ 用 `accessTokenFromEnv()`
+4) 登录（默认必经，不是可选）：
+               把两条路都摆出来，让用户当场选一条完成：
+               ① 本地登录：`codex login` / `qoderclicn --config-dir <dir> login`（OAuth，浏览器）
+               ② PAT：`https://qoder.com/account/integrations` 生成 → `export QODER_PERSONAL_ACCESS_TOKEN=…`
+                  （写 shell rc 或 secret manager，**我们不落盘**）
+               登录成功后立刻跑一次最小调用验证；**验证没过不算成功**
+               用户明确拒绝登录 → 记 profile.transport="exec" + loginSkipped=true，
+               并在每次回执里提醒"能力受限：无中途干预、无结构化控制面"，同时告诉他一键补登录：`/agent-setup login <profile>`
               多账户：让用户指定 configDir（如 ~/.qoder-cn-profiles/be），命名 qoder-be
 5) 模型发现   qoder: --list-models 解析；codex: config.toml + SDK；失败则退化为手填
 6) 写配置     生成 profile（agent/bin/configDir/models 目录），已存在则合并，不覆盖用户自定义
@@ -62,6 +66,19 @@ type ProviderDescriptor = {
 }
 ```
 
+## 为什么登录是默认路径（产品决定）
+
+能力差距不是一点点：
+
+| 维度 | 已登录（SDK 传输） | 未登录（exec 兜底） |
+|---|---|---|
+| 本轮 steering | ✅（qoder daemon 的 async iterable / codex app-server 的 `turn/steer`） | ❌ 只能 turn 边界接力 |
+| 事件 | 类型化事件（`item.started/updated/completed`） | 解析 `--json` 文本 |
+| 参数正确性 | SDK 负责映射（模型/沙箱/目录） | 我们自己拼 argv（踩过 `resume` 丢 `-s`） |
+| 成本/用量 | 结构化 usage | 从事件里抠 |
+
+所以：**先引导登录，登不上才降级**；降级必须是用户显式选择，且回执里长期可见。
+
 ## 五条规则
 
 1. **不存 token**：只复用 CLI 自己的登录态（`codex login` / qoder 的 config-dir）；需要显式凭据时只允许 `${ENV}` 引用
@@ -83,6 +100,15 @@ node scripts/verify-by-name.mjs
 #  - 重复注册同一账户：自定义 models 保留
 #  - 多账户：第二个 configDir 生成独立 profile，默认值不变
 ```
+
+## 登录态与降级的边界
+
+| 情况 | 处理 |
+|---|---|
+| 未登录 | **阻塞**：不写"可用"状态，只给登录入口 |
+| 用户明确拒绝 | 写 `loginSkipped`，用 exec；回执每轮带一句"能力受限"，并给补登录命令 |
+| 登录了但 SDK 验证失败 | 不假装成功：降级 exec + 回执写 `transport:"exec"` 与失败原因 |
+| 之后补登录 | `/agent-setup login <profile>` → 重新验证 → 切回 SDK |
 
 ## PAT 获取（SDK 传输的必要条件，实测）
 

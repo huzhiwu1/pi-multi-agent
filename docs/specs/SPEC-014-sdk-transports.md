@@ -78,9 +78,10 @@ node scripts/verify-by-name.mjs
 ## 凭据是传输选择的前置条件（实测结论）
 
 ```
-qoder 凭据可得性
-  ├─ QODER_PERSONAL_ACCESS_TOKEN 存在（或 Service Account）→ 可尝试 sdk-daemon（先跑一次最小 query 验证）
-  └─ 无凭据，仅本地 CLI 登录态 → 一律 exec（-p + -r），steering 只能 turn 边界
+默认：先完成登录（本地 OAuth 或 PAT），走 SDK 传输
+  ├─ 登录成功且最小调用通过 → sdk（本轮 steer / 类型化事件 / SDK 参数映射）
+  └─ 登录成功但 SDK 验证失败 → 不假装成功：降级 exec，回执写 transport 与失败原因
+用户明确拒绝登录 → exec（-p + -r），回执长期标 loginSkipped + "能力受限：无中途干预"
 ```
 
 codex 不需要额外凭据（复用 `codex login` 的 ChatGPT 会话），所以 **codex 侧可以先接 SDK**。
