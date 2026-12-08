@@ -321,7 +321,7 @@ export function createOrchestrator(
 					if (!argvPreflight.ok) return skipResult(p.name, argvPreflight.errors.join("\n"));
 					const runner = repairing ? createSettledRunner(board, reportRepairBridgeEvents(bridgeEvents, p), undefined, services?.runnerHooks).runCodex : runCodex;
 					return { ...await runner(spawn), argvPreflight };
-				}, { transport: prof.profile.transport as TransportName | undefined });
+				}, { transport: prof.profile.transport as TransportName | undefined, loginSkipped: prof.profile.loginSkipped });
 				if (phase.promptHash) updateMeta(p.runDir, { promptHash: phase.promptHash });
 				if (validationContext) result.attemptId ??= randomUUID();
 				if (repairBaseline && !repairBaseline.error) checkRepairWorkspace(result, runCwd, repairBaseline);

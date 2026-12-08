@@ -44,6 +44,8 @@ export interface MergeReceipt {
  * 家机只有 codex 就只配一个 profile；公司机可以 codex + 多个 qoder 账户。
  */
 export interface AgentProfile {
+	/** Explicit onboarding bypass, so exec receipts can distinguish it from deliberate transport selection. */
+	loginSkipped?: boolean;
 	/** Same credentials share a group; unknown mappings default to one group. */
 	quotaGroup?: string;
 	agent: AgentName;
@@ -247,6 +249,7 @@ export interface RunResult {
 	injected?: ResolvedInjection;
 	transport?: "exec" | "sdk-codex" | "sdk-qoder";
 	transportFallback?: string;
+	loginSkipped?: boolean;
 	/** 取消原因（abort/timeout/user/sigterm）。终态仍是 aborted，回执映射成 cancelled。 */
 	cancelReason?: string;
 	/** 本轮插话结局（applied/dropped）。≤50 条，超出由 session 折叠成汇总。 */

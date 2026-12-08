@@ -51,6 +51,7 @@ export interface Receipt {
 	exitCode?: number | null;
 	transport?: string;
 	transportFallback?: string;
+	loginSkipped?: boolean;
 	cancelReason?: string;
 	steering?: { turn: number; status: "applied" | "dropped"; reason?: string }[];
 	artifacts: ReceiptArtifact[];
@@ -161,6 +162,7 @@ export function buildReceipt(
 		agent: result.agent,
 		resumedFrom: spec?.resume,
 		...(extra?.transport === undefined ? {} : { transport: extra.transport }),
+		...(result.loginSkipped === true ? { loginSkipped: true } : {}),
 		...(extra?.transportFallback === undefined ? {} : { transportFallback: extra.transportFallback }),
 		sandbox: spec?.sandbox,
 		model: spec?.model,

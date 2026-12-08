@@ -17,7 +17,10 @@ import { homedir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 
+import { registerSetupCommand } from "./setup.js";
+
 export function registerAgentCommands(pi: ExtensionAPI, _state: ExtensionState) {
+	registerSetupCommand(pi);
 	pi.registerCommand("agent-bin", {
 		description: "查看/保存外部 agent 的二进制路径：/agent-bin [codex|qoder] [--detect | <绝对路径>]",
 		handler: async (args, ctx) => {

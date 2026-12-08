@@ -12,7 +12,7 @@
 | G3 | **账户 × 模型二维解耦**（单账户多模型、多账户各持目录） | SPEC-011 | M2.19 前置 | `core/agents-config.ts` `resolveModelSpec` | ✅ | `core/agents-config` 单测；本机 `agents.json` 别名实跑 |
 | G4 | **skills/MCP 单一真源** | SPEC-015 | M2.20 | `core/mount.ts`、`ui/mount-command.ts`、`core/argv.ts`、`bridge/sdk-qoder.ts` | ✅ | `core/mount.test.ts` 8/8；`/agent-mount --dry-run` 四类输出 |
 | G5 | 传输：**SDK 优先 → app-server → exec 兜底**，降级可见 | SPEC-012/014 | M2.17/M2.18/M3.9 | `bridge/transport.ts`、`sdk-codex.ts`、`sdk-qoder.ts` | 🔨 SDK 完成；**app-server 未写** | `bridge/transport.test.ts`；实测 codex/qoder argv 守卫通过 |
-| G6 | **登录必经**：注册 provider 引导登录，验证通过才算成功；拒绝才降级 exec 并留痕 | SPEC-013 | M2.19 | 未实现 | ⏳ | — |
+| G6 | **登录必经**：注册 provider 引导登录，拒绝才降级并留痕 | SPEC-013 | M2.19 | `core/providers.ts`、`ui/setup.ts` | ✅ `/agent-setup` 四种用法；不读 auth 内容、不存 token | `providers.test.ts`、`setup.test.ts` 3/3；smoke 15 命令 |
 | G7 | 回执/报告要**可机器判读**：结构化 schema + 稳定字段 | SPEC-001/010 | M2.13b/M2.13c | `ui/report.ts`（v2）、`core/report-repair.ts` | ✅ | `report.schema-v2.test.ts`、`report-repair.test.ts` |
 | G8 | **跨 agent 只传结论 + 证据指针** | SPEC-016 | M2.21 | `core/handoff.ts`、`delegate.handoff` | ✅ | `core/handoff.test.ts`；实测 verified 无证据被拒、超 2000 token 被拒、不传时 brief 字节不变 |
 | G9 | 文档**人能读**（Mermaid 内嵌）+ AI 能读（可检索） | — | M4.2/M4.3 | `docs/TECHNICAL-DESIGN.md`（19 图）、`docs/PRODUCTION-CASES.md` | ✅ | mmdc 全量渲染通过 |

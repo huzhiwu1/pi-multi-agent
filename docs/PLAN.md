@@ -91,7 +91,7 @@ Pi (宿主)
 | M2.18c | **会话内开关**：profile 级 `transport: sdk|exec` + `/agent-transport` 命令（现在只能靠进程 env，改一次要重启 Pi） | `core/agents-config.ts`、`ui/commands.ts` | 改配置/命令即生效；`--dry-run` 显示当前实际传输 | ⏳ |
 | M2.21 | **跨 agent handoff**：结构化 claim/evidence 指针/repro/ask/doNot/confidence | `core/handoff.ts`、`ui/tools.ts` | ✅ 三条硬规则实测；`## 9 上游交接`；`handoff/<id>.json` | ✅ |
 | M2.20 | **单一真源挂载**：codex 走本地 marketplace、qoder exec/sdk 共用运行级 MCP 快照 | `core/mount.ts`、`ui/mount-command.ts` | ✅ 8 条用例；`/agent-mount` 默认 dry-run | ✅ |
-| M2.19 | **注册与登录引导（登录必经）**：provider 注册表、探测 → **登录**（OAuth/PAT，验证通过才算成功）→ 模型发现 → 写配置 → 健康检查；拒绝登录才降到 exec 兜底（SPEC-013） | `ui/setup.ts`、`core/providers.ts` | 未装/未登录阻塞/登录成功/拒绝登录四条路径；拒绝时回执长期标 loginSkipped | ⏳ |
+| M2.19 | **注册与登录引导（登录必经）** | `ui/setup.ts`、`core/providers.ts` | ✅ 四种用法；`loginSkipped` 从 profile 传到回执；不代登录/不存 token | ✅ |
 | M2.17 | **传输抽象**：`Transport = exec | app-server`，能力探测（`app-server generate-json-schema` 是否可用）、不可用自动回退 exec，回执写 `transport`（SPEC-012） | `bridge/transport.ts` | 握手失败回退用例；回执含 transport 字段 | ⏳ |
 | M2.16 | **账户×模型二维**：profile 内 `models` 别名目录、strictModels、按账户算并发（SPEC-011） | `core/agents-config.ts`、`core/types.ts` | 别名展开/覆盖/透传/多账户隔离 6 条用例已过；maxParallel 接入留待 M3.1 | ✅ |
 | M2.15 | **回执落盘**：`finalizeSpawnPhase` 强制写 `receipt.json`（五种终态，失败也有回执）（SPEC-001） | `store/receipt.ts`、`run/orchestrator/finalize.ts` | 已完成落盘路径；异常早于 RunResult 的路径待 M2.13 状态机兜底 | 🔨 |

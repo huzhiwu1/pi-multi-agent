@@ -48,16 +48,22 @@ export async function runSelectedAttempt(
 	spawn: MountedAttempt,
 	context: AttemptContext,
 	runCodex: (spawn: SpawnArgs) => Promise<RunResult>,
-	options: Omit<TransportOptions, "agent"> = {},
+	options: Omit<TransportOptions, "agent"> & { loginSkipped?: boolean } = {},
 ): Promise<RunResult> {
 	const env = options.env ?? process.env;
 	const transport = context.spec.transport ?? options.transport;
-	const exec = async (reason?: string) => {
+	const exec = async (reason?: string): Promise<RunResult> => {
 		if (transport === "app-server") return skipResult(spawn.label, "当前派发入口不支持 app-server，请调整派发要求");
 		const result = await runCodex(spawn);
 		const reasonForCancellation = cancellationReason(result.status, spawn.signal);
 		if (reasonForCancellation !== undefined) result.cancelReason ??= reasonForCancellation;
-		return reason === undefined ? result : { ...result, transport: "exec" as const, transportFallback: reason };
+		// The bypass belongs on exec results even when there is no transport failure to report.
+		if (reason === undefined && options.loginSkipped !== true) return result;
+		return {
+			...result, transport: "exec",
+			...(options.loginSkipped === true ? { loginSkipped: true } : {}),
+			...(reason === undefined ? {} : { transportFallback: reason }),
+		};
 	};
 	if (env.PI_MULTI_AGENT_SDK !== "1" && !transport) return exec();
 

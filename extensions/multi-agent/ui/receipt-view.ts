@@ -34,6 +34,7 @@ function briefReceipt(result: RunResult, notice: string): string {
 		`状态：${result.status}`,
 		`回执：${path}${result.status === "awaiting" ? "（待终态写入）" : ""}`,
 		notice,
+		(result.loginSkipped === true || receipt?.loginSkipped === true) && "⚠ 未登录，能力受限（/agent-setup 可修复）",
 		steering && shorten(`插话：${steering.applied} 次生效 / ${steering.dropped} 次丢弃${steering.reasons.length ? `（${steering.reasons.join("；")}）` : ""}`, 160),
 		reason && `原因：${reason}`,
 		repairs?.attempts && shorten(`重报：${repairs.attempts} 次${repairs.lastError ? `（${repairs.lastError}）` : ""}`, 160),
