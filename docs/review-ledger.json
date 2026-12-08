@@ -448,6 +448,105 @@
       "status": "reviewed",
       "reviewedAt": "2026-12-09T00:00:00Z",
       "findings": []
+    },
+    "extensions/multi-agent/run/dag.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "medium",
+          "line": 124,
+          "issue": "清单节点先置 accepted，写盘失败只改返回值，后续可能持久化 accepted",
+          "status": "pending"
+        },
+        {
+          "severity": "medium",
+          "line": 53,
+          "issue": "runDag 混合基线/调度/上游引用/清单写盘且绑死 RUNS_DIR",
+          "status": "pending"
+        },
+        {
+          "severity": "low",
+          "line": 66,
+          "issue": "status: \"pending\" as string 放宽了类型",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/run/detach-job.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "medium",
+          "line": 121,
+          "issue": "共用 catch 把报告渲染异常也算成任务失败",
+          "status": "pending"
+        },
+        {
+          "severity": "medium",
+          "line": 20,
+          "issue": "runBatch/runOptions 用 any，边界无类型检查",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/prompt/role-loader.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "low",
+          "line": 8,
+          "issue": "TaskSpec.role 由 loader 用模块扩充声明",
+          "status": "fixed"
+        },
+        {
+          "severity": "low",
+          "line": 24,
+          "issue": "parseRoleFile 三类规则交织",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/bridge/runner-hooks.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "low",
+          "line": 15,
+          "issue": "RunnerLifecycle.a 单字母字段",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/run/brief.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "low",
+          "line": 83,
+          "issue": "excerpt 的 range 两侧生成完全相同字符串（死分支）",
+          "status": "fixed"
+        }
+      ]
+    },
+    "extensions/multi-agent/prompt/role.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": []
+    },
+    "extensions/multi-agent/prompt/snapshot.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": []
+    },
+    "extensions/multi-agent/prompt/types.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": []
     }
   }
 }

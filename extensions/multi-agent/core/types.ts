@@ -187,6 +187,8 @@ export interface UpstreamReport {
 }
 
 export interface TaskSpec {
+	/** 指定的角色名（roles/*.md）；不填则按自动路由 */
+	role?: string;
 	inject?: InjectionPolicy;
 	/** Internal, disk-validated human answer; never accepted from the tool schema. */
 	answer?: { runId: string; revision: number; prompt: string; worktree?: string };

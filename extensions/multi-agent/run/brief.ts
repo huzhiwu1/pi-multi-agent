@@ -80,7 +80,7 @@ export function excerpt(path: string, from: number | undefined, to: number | und
 	const end = Math.min(all.length, to ?? start + MAX_EXCERPT_LINES - 1);
 	const body = all.slice(start - 1, end).join("\n");
 	const more = all.length > end ? `\n …（还有 ${all.length - end} 行未显示，需要就自己 read）` : "";
-	const range = from || to ? `${start}-${end}` : `${start}-${end}`;
+	const range = `${start}-${end}`;
 	return `### ${path}:${range}\n\`\`\`\n${body}${more}\n\`\`\``;
 }
 

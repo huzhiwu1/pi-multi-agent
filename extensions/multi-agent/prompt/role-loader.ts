@@ -1,15 +1,18 @@
+/**
+ * 角色（roles/*.md）加载与解析。
+ *
+ * 为什么需要 loader 而不是把角色写死成常量：角色是"可改的策略"，不是代码——
+ * 用户要能在 ~/.pi/agent/roles/ 里加一个 reviewer 角色，不改仓库、不重新发布。
+ *
+ * 解析规则很窄（frontmatter + 正文），刻意不引入 YAML 库：角色文件是我们自己写的，
+ * 多一个依赖换来的是更宽的语法、更多"为什么这个字段没生效"的困惑。
+ */
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AGENT_DIR } from "../core/config.js";
 import { resolveRoleForTask } from "./role.js";
 import type { RoleDefinition } from "./types.js";
-
-declare module "../core/types.js" {
-	interface TaskSpec {
-		role?: string;
-	}
-}
 
 export type LoadedRole = RoleDefinition & { profile?: string; body: string; source: string };
 
@@ -21,6 +24,7 @@ function scalar(value: string): string {
 }
 
 /** Read the scalar and string-list fields used by the role frontmatter. */
+// 逐行解析 frontmatter：只认 `key: value`，未知键直接报错（静默忽略会让人以为自己配上了）。
 export function parseRoleFile(content: string, source: string): LoadedRole {
 	const match = content.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").match(/^---[ \t]*\n([\s\S]*?)^---[ \t]*(?:\n|$)/m);
 	if (!match || match.index !== 0) throw new Error(`${source}: missing role frontmatter`);
