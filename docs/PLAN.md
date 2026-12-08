@@ -84,7 +84,7 @@ Pi (宿主)
 | M2.11 | **接管等级与去重注入**：L1/L2/L3 探测、native skills/MCP 对齐、不重复注入（SPEC-009） | `core/control.ts`、`capabilities/probe.ts` | qoder 有 native skill 时不注入；codex 走 L3（本地 marketplace）；L3 四段安全块缺失 → 拒绝启动 | ⏳ |
 | M2.12 | **回执瘦身**：`delegate` 默认 ≤250 token，全文走 `/codex-log` 或 `detail:"full"`；记忆块条件注入（SPEC-006） | `ui/tools.ts`、`ui/memory.ts` | 默认回执 token 实测 ≤250；正常会话无记忆块；报告只在显式请求时进上下文 | ⏳ |
 | M2.13 | **统一 provider + 归一化事件流**：`AgentProvider` 接口、`AgentEvent` 映射（codex `--json` / qoder `stream-json`）、事件驱动状态机（SPEC-010） | `bridge/provider.ts`、`bridge/stream.ts`、`bridge/state-machine.ts` | fixture 回放两个方言均到 `done`；未知事件计数不崩 | ⏳ |
-| M2.18 | **SDK 传输适配**：codex-sdk（`startThread`/`runStreamed` 类型化事件）与 qoder-agent-sdk（daemon + 控制面），optional peer dep + 动态探测 + 回退（SPEC-014） | `bridge/sdk-codex.ts`、`bridge/sdk-qoder.ts` | 假 SDK fixture：事件映射 / 版本不兼容回退 / permissionMode 映射不含 dont_ask | ⏳ |
+| M2.18 | **SDK 传输适配**：codex-sdk（已实测可跑）优先；qoder-agent-sdk 依赖 PAT 凭据（未通过）→ 无凭据一律 exec（SPEC-014） | `bridge/sdk-codex.ts`、`bridge/sdk-qoder.ts` | codex：事件映射 + resume；qoder：无凭据时明确回退 exec 并在回执标注 | ⏳ |
 | M2.20 | **单一真源挂载**：Pi 的 skills 软链到 codex/qoder，MCP 由 `mcp.json` 生成标记块（幂等/可撤销/秘密只引用）（SPEC-015） | `core/mount.ts` | 临时目录用例：新增/删除/prune/conflict/幂等/unmount 六项 | ⏳ |
 | M2.19 | **注册与登录引导**：provider 注册表、探测/登录/模型发现/写配置/健康检查五步（SPEC-013） | `ui/setup.ts`、`core/providers.ts` | 干净 HOME 模拟：未装/未登录/已登录三条路径都给可操作提示 | ⏳ |
 | M2.17 | **传输抽象**：`Transport = exec | app-server`，能力探测（`app-server generate-json-schema` 是否可用）、不可用自动回退 exec，回执写 `transport`（SPEC-012） | `bridge/transport.ts` | 握手失败回退用例；回执含 transport 字段 | ⏳ |

@@ -72,7 +72,7 @@
 
 ## 未决问题（等研究结果或实测）
 
-- SDK 传输：`@openai/codex-sdk` 0.174.0 与 `@qoder-ai/qoder-agent-sdk` 1.0.61 均已确认存在并读到 API；qoder 首次多轮实测返回 `error_during_execution`（未确证根因），归入 M2.18 专项
+- SDK 验证结果（2026-12-08）：**codex-sdk 已端到端跑通**（类型化事件 + threadId + resumeThread）；**qoder-sdk daemon 卡在鉴权**（`auth_required`，`qodercliAuth()` 接不上 CN 本地登录态）→ 需 PAT（`https://qoder.com/account/integrations`），已写进 SPEC-013 注册流程
 - 厂商 SDK 会话能力：qoder 的 prompt 可为 async iterable（可边跑边喂）；codex-sdk 是否支持 turn 级注入未确证
 
 - ~~codex 能否支持本轮 steering~~ → **已确认**：`codex app-server` 协议有 `turn/steer`（带 `expectedTurnId`）与 `turn/interrupt`；`generate-json-schema` 实测导出 331 个 schema。落地见 SPEC-012 / M2.17 / M3.9

@@ -150,7 +150,7 @@ Session 要解决的就是：**同一个任务能接着说，而不是重新说�
 
 | 时机 | 什么时候能做到 | 代价 |
 |---|---|---|
-| **本轮立即生效** | codex app-server 协议已确证，qoder SDK daemon 运行未确证，桥接均待接入 | 最省，但依赖上游 |
+| **本轮立即生效** | codex：app-server 协议已确证（`turn/steer`），桥接待接；qoder：SDK daemon 需显式凭据（PAT），未接 | 最省，但依赖上游 |
 | **下一轮生效**（默认） | exec 结束后用 `resume` 继续同一 thread | 多一次进程启动，缓存命中取决于账户、模型与前缀 |
 
 规矩：**拿不到能力证据就按"下一轮"**，并在回执里写 `deliveredAtTurn`。**不许假装送到了。**
@@ -298,7 +298,13 @@ codex exec -C <cwd> -s workspace-write --json --skip-git-repo-check \
 ### 5.5.4 本轮干预的上游证据
 
 - **codex app-server【计划接入，协议已实测】**。本机 codex 0.172 的 `generate-json-schema` 导出 331 个 schema，包含 `turn/start`、`turn/steer`（`threadId`、`expectedTurnId`、`input[]`）、`turn/interrupt`、`thread/start`、`thread/resume`、`thread/fork`、`thread/injectItems`、`thread/goal/set`、`Command/exec/write` 与 `Command/exec/terminate`。schema 确认接口，桥接握手及送达验收仍属【计划】。
-- **qoder SDK daemon【计划接入，运行未确证】**。Pi 已实测官方 npm 包 `@qoder-ai/qoder-agent-sdk` v1.0.61 可安装、可 import，包依赖 `@modelcontextprotocol/sdk`。该版本 README 描述 qodercli daemon 上的双向 JSONL，`query()` 流式返回消息并支持交互会话、工具、权限、cwd、MCP 和 hooks。 `query({prompt})` 接受 async iterable，协议形态允许持续送入消息，本轮 steering 的实际送达仍待验证。
+- **qoder SDK daemon【需先解决凭据，运行未确证】**。Pi 已实测官方 npm 包 `@qoder-ai/qoder-agent-sdk` v1.0.61 可安装、可 import，包依赖 `@modelcontextprotocol/sdk`。该版本 README 描述 qodercli daemon 上的双向 JSONL，`query()` 流式返回消息并支持交互会话、工具、权限、cwd、MCP 和 hooks。 `query({prompt})` 接受 async iterable，协议形态允许持续送入消息，本轮 steering 的实际送达仍待验证。
+
+  **2026-12-08 实测（两次）**：SDK 可装可 import；`qodercliAuth()` + `pathToQoderCLIExecutable` + `env` 都试过，
+  最终返回 `result subtype=error_during_execution`，`errors: ["Authentication required. Log in with qodercli login or provide valid SDK credentials."]`，
+  `terminal_reason: "auth_required"`。也就是说：**daemon 起得来，但没拿到凭据**；`qodercliAuth()` 没有接上本机 CN 版的登录态。
+  官方 README 给出的三条路是：PAT（`https://qoder.com/account/integrations` → `QODER_PERSONAL_ACCESS_TOKEN`）、
+  Service Account、或本地 `qodercli` 登录态。前两条要用户去网页拿 token——这正是注册流程要引导的（SPEC-013）。
 - **qoder 控制面【SDK 类型已核对】**。 `dist/types/control.d.ts` 暴露 `interrupt`、`setPermissionMode`、`setModel`、`setGoal`（含 `goalMaxTurns`）、`addDirectories`、`reloadSkills`、`reloadPlugins`、`mcpSetServers`、`mcpStatus`、`mcpReconnect`、`getUsageInfo`、`getContextUsage`、`sideQuestion`、`endSession` 和 `rewind`。daemon Query 的 `permissionMode` 接受 `default`、`acceptEdits`、`auto`、`bypassPermissions`，传入 `dont_ask` 会抛错。
 - **首次 qoder 探针【已实测失败】**。以 `qodercliAuth()`、模型 `DeepSeek-Flash`、权限 `acceptEdits` 发起多轮调用，首次返回 `result subtype=error_during_execution`。鉴权是否需要指定 config-dir、是否卡在 daemon 初始化均未确证。
 - **当前桥接【已实现／部分】**。仍走 exec 的 turn 边界，用户可以等待本轮结束后显式 resume。紧急纠偏可先取消并核对已写产物，再按有效策略续跑或重派。自动投递、持久化策略和本轮注入的接入进度见 §5.7。
@@ -333,7 +339,7 @@ stateDiagram-v2
 | 多轮自动循环（Turn 1 结束自动组 Turn 2） | 【部分】组 prompt 与续轮判定已有，派发生命周期待接入（M3.1） |
 | steering 入队、送达、回执 `steering[]` | 【部分】队列与结局标记已有，运行入口和回执待接入（M3.3） |
 | `mutate` 热改 + `policy.jsonl` | 【计划】M3.2 |
-| 本轮立即注入 | 【计划】codex app-server 协议已确证，qoder SDK daemon 实际送达未确证 |
+| 本轮立即注入 | 【计划】codex：协议已确证；qoder：SDK 需 PAT 才能跑，送达未确证 |
 
 ### 5.8 三条边界
 
@@ -459,7 +465,7 @@ flowchart LR
 | TypeScript + Node 子进程 | Pi 扩展与本机 CLI bridge | 与现有仓库栈一致；argv、进程组、流式输出可直接控制 |
 | JSON 文件 + 原子 rename | call、receipt、meta、checkpoint | 小规模本机状态可读、易恢复；无需引入数据库 |
 | JSONL append | events、policy、ledger | 追加事实自然表达顺序；损坏时可定位尾部 |
-| 三种传输按能力选用 | 【已实现】exec 适合默认派发、批量与后台任务，逐轮启动且只能在轮边界纠偏；【计划】codex app-server 适合即时纠偏与交互审批，需要维护实验性协议、连接及子进程；【计划】qoder SDK daemon 适合验证 qoder 双向输入及控制面，需要先解决鉴权、启动和版本兼容，实际送达未确证 | 会话固定传输，预检应报告实际能力与降级代价 |
+| 三种传输按能力选用 | 【已实现】exec 适合默认派发、批量与后台任务，逐轮启动且只能在轮边界纠偏；【计划】codex app-server 适合即时纠偏与交互审批，需要维护实验性协议、连接及子进程；【计划】qoder SDK daemon 需先解决凭据（PAT 或本地登录态）与启动兼容，实际送达未确证 | 会话固定传输，预检应报告实际能力与降级代价 |
 | Markdown 契约 | SDD、SPEC、技术方案 | 人可评审，验收语义与实现边界可追溯 |
 | 原生 skills 打包 | Codex 插件 marketplace、qoder link | 复用上游机制，不重复消耗 prompt，也减少语义漂移 |
 
@@ -469,6 +475,24 @@ flowchart LR
 - 不做服务端：目标是本机 Pi 扩展和本地 CLI；中心服务会增加账户、并发、敏感数据外传和运维边界。
 - 不用容器：当前非目标明确排除远程/容器 runtime；本机 worktree 与命令守卫先解决隔离和可审计。
 - 不做 prompt 注入式 skills：SPEC-009 已验证原生打包可行，prompt 只放索引或必要摘要。
+
+### 9.x SDK 验证结果（2026-12-08 实测）
+
+| 项 | 结果 | 证据 |
+|---|---|---|
+| `@openai/codex-sdk` 0.174.0 | ✅ 端到端跑通 | `startThread()` → `runStreamed()` 产出 `thread.started / turn.started / item.completed / turn.completed`；`usage` 结构化（input 18,366 / cached 13,696 / output 5）；`thread.id` 可取；`resumeThread(id).run()` 返回 `"OK"`（上下文确实延续） |
+| codex `app-server` 协议 | ✅ 协议可取 | `generate-json-schema` 导出 331 个 schema；含 `turn/steer`（`threadId` + `expectedTurnId` + `input[]`）与 `turn/interrupt` |
+| `@qoder-ai/qoder-agent-sdk` 1.0.61 | ⚠️ 可装可 import，**daemon 鉴权未过** | `result.subtype=error_during_execution`、`terminal_reason="auth_required"`、`errors:["Authentication required. Log in with qodercli login or provide valid SDK credentials."]` |
+| qoder `qodercliAuth()`（复用本地登录态） | ❌ 未接上 CN 版登录态 | 加 `pathToQoderCLIExecutable` 与 `env.QODERCN_CONFIG_DIR` 仍报同一个鉴权错误 |
+| qoder CLI 中途注入 | ❌ 不支持 | `-i/--prompt-interactive` 明确禁止 stdin 管道；`--input-format stream-json` 需与 output 配对，实测无输出（未确证格式） |
+
+**结论（决定实现顺序）**：
+
+1. **codex 侧先接 SDK**：已经能跑，事件比 `--json` 更结构化，`resumeThread` 也工作。
+2. **qoder 侧先解决凭据**：SDK 跑得通的前提是 PAT（`https://qoder.com/account/integrations` → `QODER_PERSONAL_ACCESS_TOKEN`）
+   或 Service Account，或本地登录态能真正被 SDK 读到。**取 PAT 是注册流程的一步**（SPEC-013），不是边缘情况。
+3. **在凭据解决前，qoder 一律走 exec**（`-p` + `-r`），steering 只能 turn 边界——这条维持现状，不吹能力。
+
 
 ## 10. 同业对照
 

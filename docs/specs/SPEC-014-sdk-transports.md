@@ -60,8 +60,8 @@
 | 两个包存在、可安装、可 import | ✅ 已验证 |
 | codex-sdk 的 `Thread.runStreamed` 事件类型 | ✅ 从 `dist/index.d.ts` 读出（ThreadEvent 联合类型） |
 | qoder-sdk 控制面方法清单 | ✅ 从 `dist/types/control.d.ts` 导出列表读出 |
-| qoder-sdk 端到端跑通一次多轮 | ⚠️ **未确证**：首次实测返回 `result subtype=error_during_execution`（疑似 auth/config-dir 未接到 daemon），需要专项排查 |
-| codex-sdk 端到端跑通（含 resume） | ⚠️ 未实测 |
+| qoder-sdk 端到端跑通一次多轮 | ❌ **未通过（鉴权）**：`error_during_execution` + `terminal_reason=auth_required`；`qodercliAuth()` 未接上 CN 版本地登录态，需 PAT 或 Service Account |
+| codex-sdk 端到端跑通（含 resume） | ✅ 已实测：`runStreamed` 出 4 类事件、`thread.id` 可取、`resumeThread().run()` 返回 "OK"；usage 结构化 |
 | codex-sdk 是否支持 turn 级 steer | ⚠️ 未确证 |
 
 ## 验收
@@ -74,6 +74,16 @@ node scripts/verify-by-name.mjs
 #  - qoder permissionMode 映射：workspace → acceptEdits（绝不传 dont_ask）
 #  - SDK import 抛错 → 不崩，回退 exec
 ```
+
+## 凭据是传输选择的前置条件（实测结论）
+
+```
+qoder 凭据可得性
+  ├─ QODER_PERSONAL_ACCESS_TOKEN 存在（或 Service Account）→ 可尝试 sdk-daemon（先跑一次最小 query 验证）
+  └─ 无凭据，仅本地 CLI 登录态 → 一律 exec（-p + -r），steering 只能 turn 边界
+```
+
+codex 不需要额外凭据（复用 `codex login` 的 ChatGPT 会话），所以 **codex 侧可以先接 SDK**。
 
 ## 未决
 

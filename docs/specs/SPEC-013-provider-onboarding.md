@@ -14,7 +14,7 @@
 | id | 展示名 | 探测方式 | 登录方式 | 模型发现 | 传输 |
 |---|---|---|---|---|---|
 | `codex` | Codex CLI（ChatGPT 账户） | `command -v codex` + `codex --version` | `codex login`（OAuth，浏览器） | `~/.codex/config.toml` + SDK | sdk → app-server → exec |
-| `qoder-cn` | Qoder CLI（国内版，多账户） | `command -v qoderclicn` | `qoderclicn --config-dir <dir> login` | `qoderclicn --list-models` | sdk-daemon → exec |
+| `qoder-cn` | Qoder CLI（国内版，多账户） | `command -v qoderclicn` | `qoderclicn --config-dir <dir> login`；**SDK 需 PAT** | `qoderclicn --list-models` | sdk-daemon（需 PAT）→ exec |
 | `qoder-intl` | Qoder CLI（国际版） | `command -v qodercli` | 同上 | 同上 | sdk-daemon → exec |
 
 > 表是**唯一事实源**：UI、文档、安装脚本都从这里读，不允许各自维护一份。
@@ -25,7 +25,10 @@
 1) 探测       扫 PATH + 已知安装位置 → 列出：已安装（版本）/ 未安装 / 版本过低
 2) 选 provider 用户选一个（或 --provider 指定）
 3) 装/升级    未安装 → 给出官方安装命令（不代装，除非用户确认）
-4) 登录       auth 状态未知/未登录 → 打印确切命令并等他完成；轮询 auth 状态（超时可跳过）
+4) 认证       两条路，让用户选：
+               ① 本地登录：打印 `qoderclicn --config-dir <dir> login`（或 `codex login`），轮询 auth 状态
+               ② PAT（SDK 传输必需）：引导到 https://qoder.com/account/integrations 生成 →
+                  `export QODER_PERSONAL_ACCESS_TOKEN=…`（写进 shell rc 或 secret manager，**我们不落盘**）→ 用 `accessTokenFromEnv()`
               多账户：让用户指定 configDir（如 ~/.qoder-cn-profiles/be），命名 qoder-be
 5) 模型发现   qoder: --list-models 解析；codex: config.toml + SDK；失败则退化为手填
 6) 写配置     生成 profile（agent/bin/configDir/models 目录），已存在则合并，不覆盖用户自定义
@@ -80,6 +83,23 @@ node scripts/verify-by-name.mjs
 #  - 重复注册同一账户：自定义 models 保留
 #  - 多账户：第二个 configDir 生成独立 profile，默认值不变
 ```
+
+## PAT 获取（SDK 传输的必要条件，实测）
+
+qoder-agent-sdk 的 daemon **不接受匿名**：没有凭据时会返回
+`auth_required` / `Authentication required. Log in with qodercli login or provide valid SDK credentials.`
+（实测两次，连 `pathToQoderCLIExecutable` + `env.QODERCN_CONFIG_DIR` 都试过，本地登录态没被接上）。
+
+官方 README 给的三条路：
+
+| 方式 | 适用 | 我们要做的 |
+|---|---|---|
+| **PAT** | 个人账户，自动化 | 引导用户开 `https://qoder.com/account/integrations` 生成 → 写进 `QODER_PERSONAL_ACCESS_TOKEN` |
+| Service Account | 组织工作负载 | 只支持显式传入（secret manager），不做默认 |
+| 本地 `qodercli` 登录态 | 开发机交互 | 目前 CN 版未接上；继续作为待验证项 |
+
+UI 上必须把这条写成**可选步骤**：只想要 exec 传输（够用）就不用 PAT；想要 sdk-daemon 的本轮 steering 才需要。
+接入后立刻用一次最小 query 验证，并把 `transport` 写进回执。
 
 ## 未决
 
