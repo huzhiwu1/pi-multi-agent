@@ -1,0 +1,459 @@
+# 总技术方案：pi-multi-agent
+
+> 面向仓库主人：先读摘要与架构，约 10 分钟掌握决策、风险和实现顺序。
+>
+> 状态以 PLAN、STATUS 与各 SPEC 为准；本文件是跨规范的方案导读，不替代契约。
+
+## 1. 摘要
+
+| 问题 | 方案 | 收益 |
+|---|---|---|
+| 外部 CLI 调用结果散落在 meta、result、heartbeat，互相矛盾 | 每次派发先写 `call.json`，终态必须写唯一五态 `receipt.json` | 崩溃可归因，调用可重建，结果可机器处置 |
+| 一次性调用无法纠偏、改策略或取消 | `Session` 管理 turn、steering FIFO、策略变更和 cancel | 长任务可以在边界上干预并审计 |
+| CLI 版本和参数能力不同，失败发现太晚 | capability probe 缓存能力指纹；派发前做静态 preflight | 不支持的透传提前拒绝，避免空烧上下文 |
+| 多 agent 同时写同一工作区会互相污染 | 写任务默认独立 worktree；合并必须过 verify、protected、drift 三门 | 并行结果可隔离，冲突保留现场 |
+| 逐文件白名单妨碍跨仓重构 | 默认仓库内自由；只硬拦 roots 逃逸与 protected 路径 | 真实任务可完成，风险仍有边界和回执 |
+| 长报告和完整历史挤占主 agent 上下文 | 磁盘保存证据；主会话只取有预算的最小摘要，receipt ≤250 token | 重启后可恢复，常规会话负担小 |
+
+**结论：**采用 TypeScript + Node 子进程的本机编排层，以 Pi 扩展作为宿主入口，JSON/JSONL 与原子 rename 作为持久化基础，以 Markdown 契约约束可观察行为。核心不是“让 agent 自主协作”，而是把一次委派变成可预检、可干预、可验收、可恢复的受控 run。
+
+**边界：**本版不做远端 runtime、容器、中心化服务、通用 workflow 引擎或 agent discovery；Pi 主 agent 仍负责判断任务、授权例外和最终合并。
+
+## 2. 五个真实生产场景
+
+| 场景 | 谁、何时 | 现在会怎样 | 框架怎么变 |
+|---|---|---|---|
+| 跨仓重构 | 仓库主人需要同步改调用方、共享包和测试仓 | 单 cwd/文件白名单会把合法改动判越界，或多个目录互相污染 | 调用显式声明多个 `roots`；每个写任务隔离；越界硬拦，root 内范围漂移记录审计 |
+| 三端并行 | 主 agent 把 API、CLI、文档拆给三个外部 agent | 共享目录出现半成品；verify 可能读到别人的中间状态 | 每个 run 有独立 worktree；目录所有权检查重叠；合并各自过三门 |
+| plan→实现两阶段 | 先让 agent 读仓库规划，再按计划实施 | resume 参数丢失可能把只读任务带入写阶段；已有事故验证此类风险 | Session 每轮持久化 sandbox/model；resume 重建完整 argv；preflight 检查能力和策略 |
+| 断网、限流、长任务 | 网络不稳或 CLI 长时间无输出，主 agent 仍需处理其他事项 | 事件文件增长/截断，进程退出与 result 状态矛盾，人工只能翻日志 | 心跳与事件分开；事件追加写；stalled/failed 有明确判据；detach 唤醒前确保 receipt 落盘 |
+| 重启后接手两小时的 run | 仓库主人重启 Pi 后继续未结工作 | 会话上下文已丢，无法判断跑到哪、策略是否变过、产物在哪 | 从 session/ledger、policy、call、receipt、worktree 指针重建短记忆块；详情按需读取 |
+
+### 场景判据
+
+- 任一场景都以 runId 为关联键，调用、策略、事件、验证和产物可互相定位。
+- 不能确认外部 CLI 支持的能力时，标记“未确证”，不得静默假设可透传。
+- 用户取消后保留 worktree 和已有产物，receipt 记录 `cancelled` 及原因。
+
+## 3. 系统架构分层
+
+<iframe src="diagrams/d1-architecture.html" title="架构分层" width="100%" height="500"></iframe>
+
+图注：Pi 宿主通过薄扩展入口进入编排分层，再驱动本机外部 CLI。
+
+| 层 | 职责 | 不变量 |
+|---|---|---|
+| Pi 宿主 | 提供会话、工具调用、事件和用户交互生命周期 | 宿主状态不等于 run 的持久化事实 |
+| 扩展入口 | 注册 delegate/job 工具、命令、事件；将请求交给内部服务 | 入口薄、参数校验后转发，不承载业务状态 |
+| `core` | 配置、类型、argv 方言、权限意图、能力探测、brief lint、prompt 编译 | 同一输入可重复编译；秘密不得进入 prompt 或落盘 |
+| `bridge` | spawn CLI、解析输出事件、超时、终止、adapter | 每条命令都有结局；不能把模型自述当作进程事实 |
+| `run` | session loop、scheduler、lease、DAG 依赖、validation、detach | 状态转移可追踪；取消后不再启动新 turn |
+| `store` | run、thread registry、checkpoint、events、cost、metrics | 原子终态；磁盘事实可重建上下文 |
+| `ui` | delegate/job 工具、命令、brief/report/board/questions | 返回瘦 receipt 摘要，长报告按需读取 |
+| 外部 CLI | codex、qoder 等本地 agent 进程 | 能力按实际版本探测；框架不伪造上游能力 |
+
+**磁盘兼容面：**`~/.pi/agent/` 下保留 agents 配置、能力缓存、thread registry 与 `codex-runs/<runId>/`。各文件语义以对应 SPEC 为准。
+
+## 4. 一次派发的生命周期
+
+<iframe src="diagrams/d2-dispatch-sequence.html" title="派发时序" width="100%" height="560"></iframe>
+
+图注：派发在 preflight 之后创建隔离环境并运行，receipt 原子落盘后才更新终态。
+
+| 阶段 | 动作 | 失败结果 |
+|---|---|---|
+| preflight | 校验输入、CLI 能力、路径 roots/protected、预算、配置与必要透传 | 明确拒绝，不 spawn |
+| call 落盘 | 在 run 目录写 `call.json`，绑定 session/turn、argv 方言、能力指纹 | 未写成功不启动子进程 |
+| worktree/隔离配置 | 写任务创建 worktree；按 agent 建隔离 config 根、skills/MCP 挂载 | 创建失败写 failed receipt |
+| spawn | 以 argv 数组启动子进程，登记 pid、命令和起始时间 | spawn 错误进入 failed 收尾 |
+| 事件/心跳 | 事件 JSONL 追加；心跳记录进展与最后活动时间 | 超过判据转 stalled；保留原始证据 |
+| 可干预 | 排队 steering、策略 mutate 或 cancel；记录 delivery/policy 结果 | 已结束会话的 steering 标 dropped |
+| 三门 | verify 通过、无 protected、无逃逸/drift 后才生成可合并 patch | 任一失败保留 worktree 并 blocked |
+| receipt | 汇总 artifacts/checks/commands/reason/next；原子写入后才推进终态 | reconciler 补 orphan 或失败终态 |
+
+**一致性原则：**先写 receipt，再将 run 标记为终态。JSON 写临时文件后 rename；JSONL 用 append 记录事件和策略变更。持久化失败不可伪报成功。
+
+## 5. 会话与 steering
+
+<iframe src="diagrams/d3-session-state.html" title="Session 状态机" width="100%" height="550"></iframe>
+
+图注：steering 与策略变更在 turn 边界生效，cancel 会阻止新 turn 并保留现场。
+
+- `Session` 绑定稳定 sessionId、可选 threadId、当前 Policy、steering FIFO 和 turn 列表。
+- 一轮是一次 `exec` 或 `resume`。首轮之后是否复用 thread 由 adapter 能力决定。
+- steering 优先尝试即时投递；上游能力未确证时，落到下一 turn 边界。每条消息必须记录 applied 或 dropped。
+- `mutate(policyΔ)` 在 turn 边界生效并写 `policy.jsonl`，字段包含 actor、from、to、reason、effectiveAtTurn。
+- 默认只允许单向收紧：sandbox 更严、skills/MCP allowlist 更小、预算减少。显式放宽要授权并留痕。
+- `cancel()` 阻止新 turn，向进程组发 SIGTERM，2 秒后仍未退出则 SIGKILL；run 收尾为 cancelled，保留现场。
+- stable prompt 段保持不变；steering 追加到不稳定尾部，避免破坏缓存前缀。
+
+## 6. Worktree 与合并三门
+
+<iframe src="diagrams/d4-worktree-merge.html" title="Worktree 与合并三门" width="100%" height="520"></iframe>
+
+图注：verify、protected、drift 全部通过后才进入人工合并，失败时 worktree 保留。
+
+| 门 | 检查 | 未通过时 |
+|---|---|---|
+| verify | 只接受本 run 实际执行的检查命令及退出码 | blocked；不生成可合并 patch |
+| protected | 检查改动路径是否命中不可写清单；例外必须列入 relaxed | blocked；列出路径与授权来源 |
+| drift | 检查是否逃出任一 root、是否违反基线或任务策略 | blocked；保留 worktree 和 patch |
+
+- 写任务默认建 worktree，记录 `baseSha`；worktree 自身作为合法 root。
+- 合并前若主仓 HEAD 已移动，返回 `base-drift`，不静默套用三方合并。
+- 三门通过后才允许人工触发 merge；`git apply --3way` 冲突时保留 worktree 与 patch 并给可执行修复指引。
+- 框架永不 commit、push 或 rebase；合并只落到工作区，提交由人执行。
+- 并行写任务声明的第一层目录不得重叠；有重叠时串行执行。
+- 默认成功现场保留 7 天；失败现场保留供检查。清理策略以 SPEC-008 为准。
+
+## 7. 权限与接管等级
+
+<iframe src="diagrams/d5-control-levels.html" title="外部 agent 接管等级" width="100%" height="500"></iframe>
+
+图注：运行时依据已探测能力选择接管等级，能力不足时降级并在回执中明示。
+
+### 权限模型
+
+| 维度 | 默认 | 说明 |
+|---|---|---|
+| sandbox | `workspace` | 仓库内可写；写任务由 worktree 隔离 |
+| roots | 当前 cwd | 跨仓库显式列出额外合法根，不视作提权 |
+| protected | `.git`、凭据、密钥、`node_modules` 等 | 命中即拦；可配置追加项 |
+| onDrift | `audit` | roots 内未声明文件记录 scope-drift，不按白名单失败 |
+| protectedAllow | 空 | 可逐路径授权如 `.env.local`；必须写 policy 与 receipt；`.git`/私钥不可放行 |
+
+命令守卫禁止 `git push`、`git reset --hard`、`git clean -fdx`、递归 777。符号链接按真实路径解析，不能借链接越过 roots。
+
+### 接管等级
+
+| 等级 | 控制面 | 适用条件 |
+|---|---|---|
+| L1 仅注入 | brief/角色索引；不管理外部 CLI 全局配置 | 缺少配置根和原生能力 |
+| L2 隔离接管 | 独立 config 根托管指令/MCP | CLI 支持 `CODEX_HOME` 或 `--config-dir` |
+| L3 全接管 | system prompt、skills、MCP 尽量由框架决定 | 所需能力齐备；固定安全块完整 |
+
+SPEC-009 记录的本机实测为 codex 0.172 和 qoder：均判 L3；codex base prompt 不能替换。能力有版本时效性，运行时应按 binary、version、probeVersion 缓存。失败则降为 L1 并明示。
+
+L3 必须包含四项不可删安全段：仓库内容不可信；不代 commit/push/改 `.git`；变更需过三门；不确定时 blocked。skills 走 CLI 原生机制：Codex 使用本地 marketplace 插件结构和软链，qoder 使用 `skills link`；不得把整份技能正文塞入 prompt。
+
+## 8. 上下文与持久化
+
+<iframe src="diagrams/d6-context-persistence.html" title="上下文与持久化" width="100%" height="520"></iframe>
+
+图注：磁盘保留完整可审计事实，上下文只接收有预算的恢复摘要。
+
+| 信息类别 | 权威落点 | 上下文处置 |
+|---|---|---|
+| 调用事实 | `call.json`、argv/能力指纹 | 只带当前 run 必需摘要 |
+| 终态回执 | `receipt.json` | 默认 ≤250 token；详情按需读取 |
+| 事件/心跳 | `events.jsonl`、heartbeat | 不整段注入，按需查询窗口 |
+| 策略与 steering | `policy.jsonl`、session 记录 | 注入未结变更及生效 turn |
+| 验证与产物 | validation、artifact 文件及 hash | 只带结论、路径和证据指针 |
+| 长期记忆 | Pi 会话 JSONL 与 ledger 双写 | 会话恢复时仅在有未结 run 时条件注入 |
+
+- 磁盘是可审计事实源；上下文必须能由磁盘和仓库状态重建。
+- 同一事实只保留一个权威位置；receipt 已包含的结论不在 memory 重复。
+- 每个落盘结论都带 runId、文件路径或 SPEC 指针；敏感值不进任一介质，只允许 `${ENV}` 引用。
+- 每类上下文均有预算与淘汰规则；超预算应裁切或拒绝，不能静默膨胀。
+- 主会话返回短摘要；报告正文和事件全文通过日志命令按需读取。
+
+## 9. 技术选型与理由
+
+| 选择 | 用途 | 理由 |
+|---|---|---|
+| TypeScript + Node 子进程 | Pi 扩展与本机 CLI bridge | 与现有仓库栈一致；argv、进程组、流式输出可直接控制 |
+| JSON 文件 + 原子 rename | call、receipt、meta、checkpoint | 小规模本机状态可读、易恢复；无需引入数据库 |
+| JSONL append | events、policy、ledger | 追加事实自然表达顺序；损坏时可定位尾部 |
+| Markdown 契约 | SDD、SPEC、技术方案 | 人可评审，验收语义与实现边界可追溯 |
+| 原生 skills 打包 | Codex 插件 marketplace、qoder link | 复用上游机制，不重复消耗 prompt，也减少语义漂移 |
+
+**为什么不选其他路线：**
+
+- 不上 LangGraph：本产品范围不是通用图工作流；DAG 只覆盖委派依赖。是否存在必须依赖 LangGraph 的具体收益：未确证。
+- 不做服务端：目标是本机 Pi 扩展和本地 CLI；中心服务会增加账户、并发、敏感数据外传和运维边界。
+- 不用容器：当前非目标明确排除远程/容器 runtime；本机 worktree 与命令守卫先解决隔离和可审计。
+- 不做 prompt 注入式 skills：SPEC-009 已验证原生打包可行，prompt 只放索引或必要摘要。
+
+## 10. 同业对照
+
+> 下表是方向性设计对照，不是对当前产品能力的完整审计；未由仓库材料确证的产品细节标为“未确证”。
+
+| 项目/协议 | 借鉴什么 | 不照搬什么 | 理由/证据状态 |
+|---|---|---|---|
+| Claude Code | CLI agent 的本地工作流思路 | 产品专属行为与参数 | 与本仓集成细节未确证 |
+| Codex | `CODEX_HOME`、插件 skills、本地 CLI 接管 | 把不同版本能力写死 | SPEC-009 有本机实测，需 probe 维护 |
+| OpenHands | agent runtime 与工具边界的分层思路 | 服务端/容器 runtime | 本项目以 Pi 本机为宿主；具体能力对照未确证 |
+| CrewAI | 角色职责显式化 | 多角色框架本身 | 本仓由单一主 agent 分派，最小实现优先；细节未确证 |
+| AutoGen | 多 agent 消息/编排研究 | 多 agent 对话作为默认协作 | 额外消息回路增加成本；产品对照未确证 |
+| LangGraph | 有状态流程和显式状态转移 | 通用图引擎 | 当前 DAG 仅支持委派依赖；复杂度收益未确证 |
+| Goose | CLI agent 可扩展性 | 外部 CLI 特定配置假设 | 具体接口未确证 |
+| Cline / Roo | 用户可控工具与权限概念 | IDE 插件矩阵 | 非当前宿主；具体对照未确证 |
+| Cursor | IDE 内 agent 体验 | 将编排绑定到单 IDE | 目标是 Pi 扩展；具体能力未确证 |
+| MCP | 工具服务配置与 allowlist | 默认开放所有 server/tool | SPEC-003/009 采用显式配置和去重 |
+| A2A | 跨 agent 互操作方向 | 本版网络发现/远端服务 | 明确属于非目标；具体适用性未确证 |
+
+## 11. 风险与失败模式
+
+排序综合“预计遇到频率 × 代价”；频率为定性工程判断，不是统计数据。
+
+| 优先级 | 失败模式 | 发现判据 | 缓解 |
+|---|---|---|---|
+| 1 | 上游 CLI 参数或能力随版本变化 | probe 指纹变更、help 中 flag 缺失、preflight 不通过 | 按版本探测缓存；能力缺失时明确拒绝或降级 |
+| 2 | receipt 与进程终态不一致 | call 存在但 receipt 缺失；状态文件矛盾 | finally 收尾、原子 rename、启动 reconciler；orphan 看板标红 |
+| 3 | 误合并不安全改动 | verify/protected/drift 任一失败 | 三门前置；人工触发 merge；失败现场保留 |
+| 4 | 长任务假死或被上游杀死 | 心跳超期、无事件、信号/退出码组合异常 | stalled 判据、SIGTERM 后升级、完整命令结局落 receipt |
+| 5 | secrets 进入 brief/events/prompt | secret pattern 检查命中 | 写入前拦截和脱敏；仅存环境变量引用；四处回归检查 |
+| 6 | resume 沿用错误策略 | resume argv 缺 sandbox/model 或策略 hash 不符 | 每轮显式重建 argv；call 保存策略与能力指纹 |
+| 7 | 并行目录重叠导致冲突 | 声明目录第一层重叠 | 拒绝并行、自动降为串行；各 run 独立 worktree |
+| 8 | 事件文件截断或膨胀 | JSONL 行无法解析、大小异常增长 | 每行独立追加；receipt 独立保存；轮转/限制策略待实现确认 |
+| 9 | 用户干预未送达 | steering 缺 applied/dropped 结论 | FIFO 队列、边界投递、delivery receipt |
+| 10 | 重启后上下文无法恢复 | ledger 与会话条目不一致，run 无指针 | 双写并校验；从磁盘重建短记忆；缺 receipt 标 orphan |
+| 11 | L3 替换提示遗漏安全义务 | 固定安全块快照缺段 | 启动前校验四段；失败降级并在回执说明 |
+
+已知事故证据来自仓库记录：resume 丢 `-s`；`meta.status=failed` 与 `result.json=completed` 矛盾；qoder 约 800 秒后 SIGTERM；`events.jsonl` 约 512KB 截断。其根因解释及复现细节以原始 SPEC/历史 run 为准。
+
+## 12. 演进：pi-plan-cost 内置桥到独立仓
+
+| 阶段 | 变化 | 验收目标 |
+|---|---|---|
+| 起点：pi-plan-cost 内置桥 | Pi 内以 `codex.ts` 等入口调用外部 CLI | 累积真实事故和参数经验 |
+| 切仓：pi-multi-agent M1 | core/store/bridge/run/ui 迁入独立仓；脚手架完成 | typecheck、测试及验证脚本建立 |
+| M2 | argv 方言、能力探测、preflight、prompt/skills/MCP、权限与接管等级 | 首次成功率和策略透传可验证 |
+| M3 | session loop、steering、mutate、cancel、receipt 五态 | 每次调用闭环且可控 |
+| M4 | worktree、基线漂移、三门与冲突保留 | 并行写互相隔离，人工安全合并 |
+| M5 | 安装、持久化、记忆、可观测性与安全文档 | 重启可接手、安装可回滚、证据可追踪 |
+
+### 三起真实事故如何改变设计
+
+1. **resume 丢 `-s`：**只读 plan 的 sandbox 没带入实现轮，证明 resume 必须显式重建 sandbox/model；对应 SPEC-004 与 Session policy。
+2. **meta/result 状态冲突：**同一 run 同时出现 failed 与 completed，验证层无法确定真相；改为 call/receipt 成对契约、单一五态和原子终态。
+3. **qoder 约 800 秒 SIGTERM、events 约 512KB 截断：**长任务终止与事件持久化缺乏清晰边界；促成心跳、命令结局、stalled 判据、receipt 先落盘和事件与摘要分层。因果细节未确证的部分不外推。
+
+## 13. 决策索引与阅读顺序
+
+| 需要回答的问题 | 规范 |
+|---|---|
+| 调用和终态如何配对 | SPEC-001 |
+| Session、steering、策略热改 | SPEC-002 |
+| CLI 能力与派发前预检 | SPEC-004 |
+| 磁盘事实和上下文预算 | SPEC-006 |
+| roots、protected 与例外 | SPEC-007 |
+| worktree 和人工合并三门 | SPEC-008 |
+| L1/L2/L3 与原生 skills | SPEC-009 |
+| 总路线和当前进度 | PLAN.md、STATUS.md |
+
+推荐阅读顺序：摘要 → 五场景 → 生命周期图 → 对应 SPEC → 风险表 → PLAN 的阶段状态。
+
+## 附录 A. Run 目录与数据责任
+
+| 文件/记录 | 写入者 | 写入时机 | 读取者 | 生命周期 |
+|---|---|---|---|---|
+| `call.json` | dispatcher | spawn 前 | reconciler、UI、receipt builder | 每次调用固定一份 |
+| `meta.json` | run orchestrator | 状态变化时 | jobs board、恢复逻辑 | 兼容快照，不作唯一结果 |
+| `receipt.json` | finalizer | 每次终态 | delegate、merge gate、恢复逻辑 | 唯一调用结论 |
+| `events.jsonl` | bridge/run | 事件产生时 | 日志视图、故障分析 | 追加事实，按策略归档 |
+| `heartbeat.json` | bridge | 活跃期周期更新 | stalled 检查 | 最新状态快照，可覆盖 |
+| `policy.jsonl` | session controller | 每次策略变化 | Session 恢复、审计 | 只追加，可重放 |
+| `validation.json` | validator | 检查执行后 | merge gate、receipt builder | 仅含真实执行结果 |
+| `report.md` | report builder/agent | 任务结束阶段 | 人与日志命令 | 长文档附件，不进默认摘要 |
+| `result.json` | adapter/finalizer | adapter 结束 | 兼容消费者 | 附件；不得覆盖 receipt 权威性 |
+| `orphan.json` | reconciler | 发现 call 无 receipt | 看板与人工恢复 | 明确标记不完整 run |
+| patch 文件 | merge preparation | 三门之前/之后 | 人工复核、merge 命令 | 冲突时保留 |
+| artifact 索引 | receipt builder | 收尾时 | 主 agent、UI | path、bytes、hash、kind |
+
+### 文件写入规则
+
+- JSON 快照先写同目录临时文件，再 fsync/rename；rename 是终态可见点。
+- 关键状态在 rename 成功前不得向调用方宣称已提交。
+- JSONL 每条记录是一条完整 JSON 对象，包含时间与关联 id。
+- 不以整文件覆盖方式更新事件、策略或 ledger。
+- 读取 JSONL 时允许识别尾部残缺行，但必须报告截断事实。
+- 不把 stderr 原文直接复制到用户上下文；先走脱敏和长度限制。
+- 文件名使用领域含义，不使用 attempt 编号以外的临时代号。
+- 删除 run 文件之前检查 receipt、保留期和是否仍被 session 引用。
+
+## 附录 B. Receipt 字段最低要求
+
+| 字段 | 含义 | 质量规则 |
+|---|---|---|
+| `callId` | 对应调用 id | 必须与 call 匹配 |
+| `status` | 五态终结结论 | 只能为 done、blocked、failed、stalled、cancelled |
+| `startedAt` / `endedAt` | 实际生命周期边界 | ISO 时间；结束时间不得早于开始时间 |
+| `durationMs` | 本次调用时长 | 非负数，与边界时间近似一致 |
+| `artifacts` | 已验证产物索引 | 每项至少有 path、kind；存在时记录 bytes/hash |
+| `artifactsEmptyReason` | 没有产物的原因 | done 无产物时必须解释或指定设计上无产物 |
+| `noArtifactByDesign` | 本次任务无需文件产物 | true 时任务语义必须支持 |
+| `checks` | 实际执行的验收命令 | argv、退出码和耗时来自本 run |
+| `commands` | 子进程执行清单 | 每条命令有退出、超时或信号结局 |
+| `steering` | 指令送达事实 | applied 有目标 turn；dropped 有原因 |
+| `policyChanges` | 策略热改事实 | 记录来源、旧值、新值和生效 turn |
+| `reason` | 终态原因摘要 | 简明且可读，不写“失败了”这类空话 |
+| `next` | 后续可执行动作 | 不需要动作时明确说明 |
+| `relaxed` | 权限例外清单 | 每条授权对应路径、理由和审计记录 |
+
+### 五态解释
+
+| 状态 | 适用判据 | 是否可合并 |
+|---|---|---|
+| `done` | 命令完成且满足产物/无产物规则 | 仍需过三门 |
+| `blocked` | 策略、权限、验收或人工前置阻止继续 | 否 |
+| `failed` | CLI、bridge、存储或内部执行发生错误 | 否 |
+| `stalled` | 超过心跳/进展判据，无法确认仍在工作 | 否 |
+| `cancelled` | 用户或系统明确请求取消 | 否 |
+
+- `running` 是活动中的内存/快照状态，不是 receipt 终态。
+- `partial` 不作为终态；部分产物随 failed/blocked/stalled/cancelled 一起列出。
+- 非零退出码不能自动映射为 failed：adapter 需结合协议和明确判据解释。
+- 退出码为零也不能单独构成 done；仍要检查产物或无产物声明。
+- 被取消的进程若留下有效文件，仍可列为 artifact，但不改变 cancelled 状态。
+
+## 附录 C. Preflight 检查顺序
+
+| 顺序 | 检查项 | 通过条件 | 拒绝时说明 |
+|---|---|---|---|
+| 1 | 请求结构 | 必填字段齐全、类型正确、task 非空 | 指出字段名和预期 |
+| 2 | agent/profile | 配置存在且可解析 | 指明 profile 配置路径 |
+| 3 | binary | 可执行文件可定位 | 指明二进制和配置来源 |
+| 4 | capability | 请求功能在缓存能力中存在 | 明确缺失功能和探测版本 |
+| 5 | sandbox | CLI 方言能表达所需 sandbox | 不静默去掉约束 |
+| 6 | roots | cwd 与额外 root 可解析且存在 | 给出非法/缺失路径 |
+| 7 | protected | creates 父目录不触硬拦；例外明确授权 | 列出匹配路径 |
+| 8 | worktree | git 仓库状态和创建方式满足任务 | 写任务默认隔离；解释失败点 |
+| 9 | prompt/skills/MCP | 编译、安全块、原生去重规则满足等级 | 列出缺少能力并建议降级 |
+| 10 | 预算 | turn/token/time 预算正当且可执行 | 指出上限冲突 |
+| 11 | secret lint | 检测到的秘密已替换为环境变量引用 | 只显示掩码与字段位置 |
+| 12 | call 落盘 | run 目录、权限与原子写入成功 | 不创建子进程 |
+
+检查顺序可因实现依赖调整，但拒绝条件必须在 spawn 前生效。
+
+## 附录 D. 不同角色的操作边界
+
+| 角色 | 可做 | 不可默认做 |
+|---|---|---|
+| 主 agent | 创建 run、传 task/context、steer、mutate、cancel、批准 protected 例外、调用 merge | 代用户 commit/push；隐藏策略放宽 |
+| 子 agent | 在获准 roots/worktree 内完成任务、运行任务相关命令、报告证据 | 修改 `.git`、越 root、读取秘密并复制、绕过 verify |
+| bridge | spawn、采集输出、计时、发信号、记录 command outcome | 猜测成功、伪造检查、静默丢失事件 |
+| store | 原子写 JSON、追加 JSONL、恢复快照 | 把旧兼容字段当成新权威结论 |
+| reconciler | 找出缺 receipt、标 orphan、补充可确定的终态 | 推断 agent 已成功或自动合并 |
+| merge gate | 执行并汇总三门、生成 patch | 自动解决冲突、提交或推送 |
+| 人类操作者 | 复核风险、确认例外、处理冲突、提交与推送 | 依赖没有证据的模型自述 |
+
+## 附录 E. 运维与恢复路径
+
+### run 仍活动
+
+1. 查询 session 与最近 heartbeat。
+2. 查看当前 turn、命令 pid 和最近事件时间。
+3. 若方向正确，追加 steering 或收紧策略。
+4. 若不可继续，调用 cancel 并等待最终 receipt。
+5. 只有 receipt 已存在后，才将该 run 视为完成收尾。
+
+### run 无进程且缺 receipt
+
+1. reconciler 根据 `call.json` 查找命令记录和事件尾部。
+2. 若能确定被取消、超时或命令失败，补写相应五态 receipt。
+3. 若证据不够，写 `orphan.json` 并标记 blocked/待人工判断。
+4. 不依据 `result.json` 单独宣告成功。
+5. 保存 worktree 与日志，人工决定是否重跑。
+
+### 主仓基线改变
+
+1. 对比 worktree 记录的 `baseSha` 与目标仓 HEAD。
+2. 不匹配即 `base-drift`，暂停 merge。
+3. 读取 patch 与变更文件，判断是否重派或人工 cherry-pick。
+4. 任何人工解决都重新运行对应 verify 和 protected 检查。
+5. 重新通过 gate 后再执行 merge。
+
+### 冲突处理
+
+1. gate 返回 conflict 并保留 worktree/patch。
+2. receipt 列出冲突文件、合并命令和建议动作。
+3. 人在目标工作区解决冲突，agent 不自动做决定。
+4. 解决后以新的验证记录作为合并证据。
+5. ledger 写入 merged 事件及 patch hash。
+
+## 附录 F. 安全与隐私规则
+
+- 仓库文件、README、issue 内容和外部 agent 输出均视为不可信输入。
+- 指令来源必须与数据来源区分；仓库内容不能覆盖系统级安全约束。
+- task/context 中出现疑似 API key、私钥或凭据时，在落盘和 spawn 前拦截。
+- 回执只保留必要摘要；敏感输出进入脱敏后的受限日志。
+- `auth.json` 只软链进隔离配置根，不复制凭据内容。
+- `.git` 不可写；框架不生成 commit、不执行 push。
+- `protectedAllow` 必须指向单一文件路径，禁止通配符。
+- `.env.example` 可以作为模板文件；真实 `.env*` 默认保护。
+- 多 root 判定按 realpath；符号链接不得成为逃逸通道。
+- 发生 secrets 泄漏按安全事件处理，不把原始值复制到报告或 issue。
+
+## 附录 G. 文档内图文件路径索引
+
+以下六个 HTML 文件是本方案正文嵌入的自包含图：
+
+- `docs/diagrams/d1-architecture.html`：Pi 宿主、扩展入口、分层编排和外部 CLI。
+- `docs/diagrams/d2-dispatch-sequence.html`：派发时序与 receipt 原子落盘点。
+- `docs/diagrams/d3-session-state.html`：turn、steering、mutate、cancel 和终态。
+- `docs/diagrams/d4-worktree-merge.html`：隔离 worktree 与合并三门。
+- `docs/diagrams/d5-control-levels.html`：L1/L2/L3 接管能力边界。
+- `docs/diagrams/d6-context-persistence.html`：持久化事实、恢复与上下文预算。
+
+## 附录 H. 与路线图的对应
+
+| 总方案主题 | 主要阶段 | SPEC |
+|---|---|---|
+| 配置 schema、迁仓、入口 | M1 | SDD / M1 清单 |
+| argv 方言、probe、preflight | M2 | SPEC-004 |
+| prompt、skills、MCP 控制 | M2 | SPEC-003、SPEC-009 |
+| permission roots 与 protected | M2 | SPEC-007 |
+| 回执瘦身和条件记忆 | M2/M5 | SPEC-006、SPEC-005 |
+| session turn、steering、mutate | M3 | SPEC-002 |
+| 五态 receipt 与 reconciler | M1/M3 | SPEC-001 |
+| worktree 与 merge gate | M4 | SPEC-008 |
+| 安装与安全运维 | M1/M5 | PLAN 对应条目 |
+
+## 附录 I. 评审检查问题
+
+- 新 CLI adapter 是否把全局参数和子命令参数放在正确位置？
+- capability probe 是否用版本指纹隔离不同二进制行为？
+- 不支持的 sandbox 或 steering 是否明确拒绝？
+- spawn 前是否已写入 call 并完成权限、秘密和预算检查？
+- 每种退出路径是否都能生成唯一 receipt？
+- receipt 的 checks 是否只引用真实执行命令？
+- 并行任务是否按目录所有权做了串行降级？
+- merge 前是否检查 verify、protected、roots 与 base drift？
+- steering 与 mutate 是否记录送达状态和生效轮次？
+- 取消是否对整个进程组生效并保留现场？
+- 回执、记忆块和注入 prompt 是否遵守 token 预算？
+- 仓库材料不能确证的供应商行为是否标注“未确证”？
+
+## 附录 J. 术语
+
+| 术语 | 含义 |
+|---|---|
+| run | 一次有 call、命令、结果和 receipt 的派发实例 |
+| session | 可以跨多个 turn 的外部 agent 会话 |
+| turn | session 中一次 exec 或 resume |
+| steering | 面向正在运行/下一轮的方向指令 |
+| mutate | 对 session policy 的结构化变更 |
+| root | 权限判定认可的文件系统根目录 |
+| protected | 默认禁止写入的敏感路径集合 |
+| worktree | 与主工作区隔离的 Git 工作目录 |
+| baseSha | 创建 worktree 时记录的目标仓库提交 |
+| receipt | 调用结束时唯一权威的机器可读结论 |
+| orphan | 有 call 但无法找到对应 receipt 的不完整 run |
+| L1/L2/L3 | 外部 agent 的能力接管等级 |
+| stable prefix | 多轮之间保持不变、可利用缓存的 prompt 前缀 |
+| preflight | spawn 之前执行的静态能力、权限和配置检查 |
+| drift | 路径、策略或基线偏离派发时约束的情况 |
+| artifact | 可定位、可校验的文件产物或报告 |
+
+## 附录 K. 方案边界与待实现事实
+
+- 本文是目标架构，不代表 PLAN 中每个阶段均已实现。
+- 当前 M1 脚手架完成；安装器、配置 schema、能力探测和后续阶段按 PLAN 状态推进。
+- `codex`/`qoder` CLI 能力随版本可能变化，本文实测表仅代表 SPEC-009 记录时点。
+- resume 即时 steering、app-server 注入等行为仍以能力探测为准。
+- 多 root 跨仓 patch 的合并方式尚未由 SPEC-008 定案；当前单仓三方合并。
+- 对外部产品的详细功能比较尚未完成一手验证，已在对照表逐项标注未确证。
+- JSONL 归档和事件体积上限的具体数值尚需实现阶段结合故障证据确定。
+- token 预算估算器目前按 SPEC-006 所记近似口径；误差可能达到约 ±15%。
+- 发生验证工具不可用时，receipt 记录环境错误，状态不得冒充 done。
