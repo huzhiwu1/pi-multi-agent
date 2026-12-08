@@ -37,7 +37,9 @@
 
 ## 3. 系统架构分层
 
-<iframe src="diagrams/d1-architecture.html" title="架构分层" width="100%" height="500"></iframe>
+![架构分层](diagrams/d1-architecture.svg)
+
+<sub>交互版：[d1-architecture.html](diagrams/d1-architecture.html)</sub>
 
 图注：Pi 宿主通过薄扩展入口进入编排分层，再驱动本机外部 CLI。
 
@@ -56,7 +58,9 @@
 
 ## 4. 一次派发的生命周期
 
-<iframe src="diagrams/d2-dispatch-sequence.html" title="派发时序" width="100%" height="560"></iframe>
+![派发时序](diagrams/d2-dispatch-sequence.svg)
+
+<sub>交互版：[d2-dispatch-sequence.html](diagrams/d2-dispatch-sequence.html)</sub>
 
 图注：派发在 preflight 之后创建隔离环境并运行，receipt 原子落盘后才更新终态。
 
@@ -75,7 +79,9 @@
 
 ## 5. 会话与 steering
 
-<iframe src="diagrams/d3-session-state.html" title="Session 状态机" width="100%" height="550"></iframe>
+![Session 状态机](diagrams/d3-session-state.svg)
+
+<sub>交互版：[d3-session-state.html](diagrams/d3-session-state.html)</sub>
 
 图注：steering 与策略变更在 turn 边界生效，cancel 会阻止新 turn 并保留现场。
 
@@ -89,7 +95,9 @@
 
 ## 6. Worktree 与合并三门
 
-<iframe src="diagrams/d4-worktree-merge.html" title="Worktree 与合并三门" width="100%" height="520"></iframe>
+![Worktree 与合并三门](diagrams/d4-worktree-merge.svg)
+
+<sub>交互版：[d4-worktree-merge.html](diagrams/d4-worktree-merge.html)</sub>
 
 图注：verify、protected、drift 全部通过后才进入人工合并，失败时 worktree 保留。
 
@@ -108,7 +116,9 @@
 
 ## 7. 权限与接管等级
 
-<iframe src="diagrams/d5-control-levels.html" title="外部 agent 接管等级" width="100%" height="500"></iframe>
+![外部 agent 接管等级](diagrams/d5-control-levels.svg)
+
+<sub>交互版：[d5-control-levels.html](diagrams/d5-control-levels.html)</sub>
 
 图注：运行时依据已探测能力选择接管等级，能力不足时降级并在回执中明示。
 
@@ -138,7 +148,9 @@ L3 必须包含四项不可删安全段：仓库内容不可信；不代 commit/
 
 ## 8. 上下文与持久化
 
-<iframe src="diagrams/d6-context-persistence.html" title="上下文与持久化" width="100%" height="520"></iframe>
+![上下文与持久化](diagrams/d6-context-persistence.svg)
+
+<sub>交互版：[d6-context-persistence.html](diagrams/d6-context-persistence.html)</sub>
 
 图注：磁盘保留完整可审计事实，上下文只接收有预算的恢复摘要。
 
