@@ -306,3 +306,53 @@ export function registerAgentCommands(pi: ExtensionAPI, _state: ExtensionState) 
 		},
 	});
 }
+
+/**
+ * `/agent-transport`：查看/设置某个 profile 的传输偏好。
+ *
+ * 为什么需要这个命令：传输开关如果只能靠进程环境变量（PI_MULTI_AGENT_SDK），
+ * 试一次 SDK 就要重启 Pi——等于这个能力在日常里不可用。这里把偏好落到 profile 上，
+ * 改完下一次派发即生效（选择器每次派发都会重新读配置）。
+ *
+ * 取值说明：
+ *   sdk    = 走该 agent 的 SDK（codex-sdk / qoder-agent-sdk），不可用则回退 exec
+ *   exec   = 强制命令行路径
+ *   auto   = 不写偏好（沿用环境变量与默认规则）
+ */
+export function registerTransportCommand(pi: ExtensionAPI): void {
+	pi.registerCommand("agent-transport", {
+		description: "查看/设置 profile 传输：/agent-transport [profile] [sdk|exec|auto] [--dry-run]",
+		handler: async (args, ctx) => {
+			const tokens = (args ?? "").trim().split(/\s+/).filter(Boolean);
+			const dryRun = tokens.includes("--dry-run");
+			const rest = tokens.filter((t) => t !== "--dry-run");
+			const [profileArg, mode] = rest;
+			const config = loadAgentsConfig();
+			const profiles = Object.entries(config.profiles ?? {});
+			if (!profiles.length) return ctx.ui.notify("agents.json 里还没有 profile，先跑 /agent-setup 或手写一个。", "warning");
+
+			// 只带一个参数且它像模式时，视为"未指定 profile：作用于唯一/默认 profile"。
+			const MODES = ["sdk", "exec", "auto"];
+			const target = profileArg && !MODES.includes(profileArg) ? profileArg : undefined;
+			const action = target ? mode : profileArg;
+			const envFlag = process.env.PI_MULTI_AGENT_SDK === "1" ? "sdk" : process.env.PI_MULTI_AGENT_SDK === "0" ? "exec" : "auto";
+			const render = (name: string, value: string | undefined) =>
+				`${name}: transport=${value ?? "auto"}（环境变量 ${envFlag}${value ? `，profile 优先` : ""}）`;
+
+			if (!action) {
+				return ctx.ui.notify(profiles.map(([name, p]) => render(name, (p as { transport?: string }).transport)).join("\n"), "info");
+			}
+			if (!MODES.includes(action)) {
+				return ctx.ui.notify(`用法：/agent-transport [profile] sdk|exec|auto [--dry-run]\n已知 profile：${profiles.map(([n]) => n).join(", ")}`, "warning");
+			}
+			const name = target ?? String(profiles[0][0]);
+			const current = (config.profiles as Record<string, { transport?: string }>)[name];
+			if (!current) return ctx.ui.notify(`没有 profile ${name}；已知：${profiles.map(([n]) => n).join(", ")}`, "warning");
+			if (dryRun) return ctx.ui.notify(`${name}: ${current.transport ?? "auto"} → ${action}（dry-run，未写入）`, "info");
+			if (action === "auto") delete current.transport;
+			else current.transport = action;
+			saveAgentsConfig(config as never);
+			ctx.ui.notify(`${name}: transport 已设为 ${action}（下一次派发生效）`, "info");
+		},
+	});
+}

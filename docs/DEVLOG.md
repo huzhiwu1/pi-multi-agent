@@ -10,6 +10,15 @@
 - `bridge/transport.ts:92`：Qoder 初始化异常被 `.catch(() => undefined)` 吞掉，回退原因只剩通用文案 → 保留真实异常并写进 reason。
 - 验证：tsc 通过；verify-by-name 7 个 knownFlaky、0 新增；check-comments 通过；arch-map 仍 3 条反向依赖（全部 runner.ts）。
 
+## 2026-12-09 · M2.18c 传输开关（profile + `/agent-transport`）
+
+- **意图**：此前只能用进程环境变量 `PI_MULTI_AGENT_SDK` 切传输，改一次就要重启 Pi，等于日常不可用。
+- **改动**：`agents.json` 的 profile 支持 `transport: sdk|exec|app-server`（也可写 `sdk-codex/sdk-qoder`）；
+  选择器把 `"sdk"` 归一成按 agent 的 `sdk-codex`/`sdk-qoder`；新增 `/agent-transport`（查看/设置/`--dry-run`）。
+- **验证**：smoke 从 12 命令变 **13 命令**；`tsc` 通过；`verify-by-name` 7 knownFlaky 0 新增；`check-comments` 通过。
+- **偏离**：`profile.transport` 之前就被传进选择器，但写 `"sdk"` 会命中"这个传输跑不了该 agent"而静默回退 exec——已修。
+- **下一步**：M2.20 skills/MCP 单一真源（`core/mount.ts`）。
+
 ## 2026-12-09 · 重构 R2：拆 runner（470→263），bridge 反向依赖归零
 
 - **意图**：`bridge/runner.ts` 是最后 3 条反向依赖 + 2 个目录环的唯一来源。

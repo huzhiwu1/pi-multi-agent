@@ -65,6 +65,7 @@
           "transport": {
             "enum": [
               "exec",
+              "sdk",
               "sdk-codex",
               "sdk-qoder",
               "app-server"

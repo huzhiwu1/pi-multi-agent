@@ -1,3 +1,11 @@
+/**
+ * 斜杠命令注册入口（`/codex`、`/qoder`、`/codex-jobs`、`/codex-log`、`/codex-answer`、`/agent-*`…）。
+ *
+ * 这一层只做三件事：解析人话参数 → 交给编排层 → 把结果渲染给人。三条边界：
+ * 1. **不直接落盘**：命令只调编排/存储的公开函数，否则 UI 里会长出第二套真相；
+ * 2. **派发前先预检**：brief 五项 + 配置 schema，在 spawn 之前拒绝（避免白烧额度）；
+ * 3. **答案先落盘再执行**：`/codex-answer` 的预检失败必须让问题留在 open 状态，不能吞答复。
+ */
 import { lintDelegateTasks } from "../core/brief-lint.js";
 import { registerAnswerCommand } from "./questions.js";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -19,14 +27,16 @@ import {
 	setMaxDelegations,
 } from "../core/config.js";
 import { spawnSync } from "node:child_process";
-import { registerAgentCommands } from "./agent-commands.js";
+import { registerAgentCommands, registerTransportCommand } from "./agent-commands.js";
 import { registerCostCommand } from "../store/metrics.js";
 import { jobSnapshotWriteFailures, loadJobSnapshots } from "../store/job-snapshots.js";
 import { findRunsByJobId, matchSnapshot, orderAndLimitJobSnapshots } from "../store/job-query.js";
 
+// 命令层共享同一个 orchestrator 实例：它是"派发"的唯一入口，重复创建会让调度/租约各算各的。
 export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
 	const { runBatch, spawnOne } = createOrchestrator(state.board, state);
 	registerCostCommand(pi, state.metrics);
+	// 答复续跑也要过 brief 预检：否则用户回答完才发现派发不可能成立，答案已经消费掉了。
 	registerAnswerCommand(pi, state, (spec, cwd) => {
 		const diagnostics = lintDelegateTasks([spec], cwd);
 		if (diagnostics.errors.length) throw new Error(diagnostics.errors.join("\n"));
@@ -95,6 +105,7 @@ export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
 	registerMergeCommand(pi, state);
 
 	registerAgentCommands(pi, state);
+	registerTransportCommand(pi);
 }
 
 function registerJobsCommand(pi: ExtensionAPI, state: ExtensionState) {

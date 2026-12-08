@@ -40,14 +40,19 @@ export interface TransportSelection {
 export interface TransportOptions {
 	agent: AgentName;
 	env?: NodeJS.ProcessEnv;
-	transport?: TransportName;
+	/** profile 里可以用人话 "sdk"（按 agent 归一成 sdk-codex / sdk-qoder） */
+	transport?: TransportName | "sdk";
 	loadCodex?: typeof loadCodexSdk;
 	loadQoder?: typeof loadQoderSdk;
 }
 
 async function resolveTransport(options: TransportOptions) {
-	const { agent, transport, env = process.env } = options;
+	const { agent, env = process.env } = options;
 	const flag = env.PI_MULTI_AGENT_SDK;
+	// profile 里写的是人话（"sdk"/"exec"），而传输名是按 agent 分的（sdk-codex / sdk-qoder）。
+	// 这里做一次归一：否则 profile 写 "sdk" 会被当成"这个传输跑不了该 agent"而静默退回 exec。
+	const sdkName = agent === "codex" ? "sdk-codex" : "sdk-qoder";
+	const transport = options.transport === "sdk" ? sdkName : options.transport;
 	// Keep the CLI path independent of SDK loading until a caller opts in.
 	if (flag === "0" || transport === "exec" || (flag !== "1" && !transport)) {
 		return { selection: { name: "exec" } as const };
@@ -55,7 +60,6 @@ async function resolveTransport(options: TransportOptions) {
 	if (transport === "app-server") {
 		return { selection: { name: "exec", reason: "app-server is not implemented" } as const };
 	}
-	const sdkName = agent === "codex" ? "sdk-codex" : "sdk-qoder";
 	if (transport && transport !== sdkName) {
 		return { selection: { name: "exec", reason: `${transport} cannot run ${agent}` } as const };
 	}
