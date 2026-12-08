@@ -8,8 +8,10 @@ import { BRIEF_INLINE_CHARS, CODEX_EFFORT, CODEX_MODEL, DEFAULT_TIMEOUT_SEC, MAX
 import { join, resolve } from "node:path";
 import { isGitRepo, slug } from "../core/shell.js";
 import { RESULT_SCHEMA, pool, skipResult } from "../ui/report.js";
+import { recordSkippedReceipt } from "../store/receipt.js";
 import { readLedger } from "../store/ledger.js";
-import { buildBriefing } from "../ui/brief.js";
+import { buildBriefing, compileBriefing } from "../ui/brief.js";
+import { resolveDelegationRole, type LoadedRole } from "../prompt/role-loader.js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { pickProfile, resolveModelSpec } from "../core/agents-config.js";
 import { homedir } from "node:os";
@@ -20,7 +22,7 @@ import { planDag, runDag } from "./dag.js";
 import { runSelectedAttempt } from "./orchestrator/sdk-attempt.js";
 import { finalizeSpawnPhase } from "./orchestrator/finalize.js";
 import { recoverTransportAndReport } from "./orchestrator/recovery.js";
-import { resolveDispatchIntent } from "../core/sandbox.js";
+import { resolveDispatchIntent, type SandboxKey } from "../core/sandbox.js";
 import { findThreadCheckpoint, prepareCheckpointPrompts } from "../store/checkpoint.js";
 export function createOrchestrator(
 	board: Board,
@@ -72,24 +74,7 @@ export function createOrchestrator(
 		return { cwd, sandboxKey: dispatchIntent.intent.sandbox, planOnly: dispatchIntent.intent.planOnly, runId, runDir, name, resumeThread, resumeRecord, forkFrom, note };
 	};
 	type PreparedSpawnPhaseOk = {
-		wt: string | undefined;
-		runCwd: string;
-		validationContext: { spec: TaskSpec; cwd: string; baseline: ReturnType<typeof captureWorkspace> } | undefined;
-		budget: ReturnType<typeof createAttemptBudget> | undefined;
-		prof: ReturnType<typeof pickProfile>;
-		agent: AgentName;
-		prompt: string;
-		continuePrompt: string;
-		model: string | undefined;
-		effort: string | undefined;
-		configDir: string | undefined;
-		sandboxMode: string;
-		maxTools: number;
-		outputSchema: string | undefined;
-	};
-	type PreparedSpawnPhase = {
-		error: string;
-	} | {
+		promptHash?: string;
 		wt: string | undefined;
 		runCwd: string;
 		validationContext: { spec: TaskSpec; cwd: string; baseline: ReturnType<typeof captureWorkspace> } | undefined;
@@ -126,10 +111,12 @@ export function createOrchestrator(
 		runCwd: string,
 		wt: string | undefined,
 		agent: AgentName,
-	): { prompt: string; continuePrompt: string } => {
+		role?: LoadedRole,
+	): { prompt: string; continuePrompt: string; promptHash?: string } => {
 		const eff: TaskSpec = memory || spec.context?.trim() ? spec : { ...spec, context: readLedger(p.cwd) || spec.context };
 		const memoryContext = memory && !spec.context?.trim() ? readLedger(p.cwd, 30, memory, p.runId) : undefined;
-		const brief = spec.answer && questions ? "" : buildBriefing({ ...eff, agent }, runCwd, p.resumeThread, wt, memoryContext);
+		const { brief, promptHash } = spec.answer && questions ? { brief: "" } :
+			compileBriefing(buildBriefing({ ...eff, agent }, runCwd, p.resumeThread, wt, memoryContext), role);
 		const briefPath = join(p.runDir, "briefing.md");
 		try {
 			mkdirSync(p.runDir, { recursive: true });
@@ -141,11 +128,11 @@ export function createOrchestrator(
 		const rel = join(RUNS_DIR, p.runId, "briefing.md");
 		const pointer = `Read the delegation brief at ${rel} and follow it exactly. Only touch paths listed under section 3. Report in the section 7 / 7.1 format at the end. If the brief and the repository disagree, trust the repository and say so. (run ${p.runId})`;
 		const prompt = small ? brief : pointer;
-		return prepareCheckpointPrompts(
+		return { promptHash, ...prepareCheckpointPrompts(
 			questions && spec.answer ? spec.answer.prompt : prompt,
 			`继续上一次未完成的同一任务：你已有完整上下文，不要重新通读仓库、不要重读 brief。上次被中止是上游传输层卡住，不是你的判断错误；把剩下的部分做完，并按 brief 第 7 / 7.1 节格式给出最终答复。(run ${p.runId})`,
 			findThreadCheckpoint(RUNS_DIR, p.runDir, p.resumeThread),
-		);
+		) };
 	};
 	const resolveRunSpec = (spec: TaskSpec, p: PrepOk, prof: ReturnType<typeof pickProfile>, wt: string | undefined, agent: AgentName) => {
 		const chosen = resolveModelSpec(
@@ -155,7 +142,7 @@ export function createOrchestrator(
 			agent === "codex" ? { model: CODEX_MODEL, effort: CODEX_EFFORT } : { model: QODER_MODEL, effort: QODER_EFFORT },
 		);
 		const configDir = prof.profile.configDir ? resolve(homedir(), prof.profile.configDir.replace(/^~(?=\/|$)/, homedir())) : undefined;
-		const sandboxMode = p.planOnly ? "read-only" : wt ? "workspace-write" : SANDBOX[p.sandboxKey];
+		const sandboxMode = p.planOnly || (spec.role !== undefined && p.sandboxKey === "read") ? "read-only" : wt ? "workspace-write" : SANDBOX[p.sandboxKey];
 		const structured = spec.structured === false ? false : STRUCTURED && agent === "codex";
 		const maxTools = spec.maxTools ?? (agent === "qoder" ? QODER_MAX_TOOLS : 0);
 		let outputSchema: string | undefined;
@@ -169,13 +156,22 @@ export function createOrchestrator(
 		}
 		return { model: chosen.model, effort: chosen.effort, configDir, sandboxMode, maxTools, outputSchema };
 	};
-	const prepareSpawnPhase = (spec: TaskSpec, p: PrepOk): PreparedSpawnPhase => {
-		const prof = pickProfile(spec.profile ?? spec.agent);
+	const prepareSpawnPhase = (spec: TaskSpec, p: PrepOk): { error: string } | PreparedSpawnPhaseOk => {
+		let role: LoadedRole | undefined;
+		if (spec.role !== undefined) {
+			try {
+				role = resolveDelegationRole(p.cwd, spec.role, p.sandboxKey as SandboxKey);
+				p.sandboxKey = role.defaultSandbox;
+			} catch (error) {
+				return { error: error instanceof Error ? error.message : String(error) };
+			}
+		}
+		const prof = pickProfile(spec.profile ?? role?.profile ?? spec.agent);
 		if (prof.error) return { error: prof.error };
 		const agent: AgentName = prof.profile.agent === "qoder" ? "qoder" : "codex";
-		const ws = prepareWorkspace(spec, p);
+		const ws = prepareWorkspace(role?.defaultSandbox === "read" ? { ...spec, worktree: false } : spec, p);
 		if ("error" in ws) return ws;
-		const prompts = preparePrompts(spec, p, ws.runCwd, ws.wt, agent);
+		const prompts = preparePrompts(spec, p, ws.runCwd, ws.wt, agent, role);
 		const runSpec = resolveRunSpec(spec, p, prof, ws.wt, agent);
 		return { ...ws, prof, agent, ...prompts, ...runSpec };
 	};
@@ -235,7 +231,10 @@ export function createOrchestrator(
 		if ("error" in prep) return skipResult(spec.name ?? "run", prep.error);
 		const p = prep;
 		const phase = prepareSpawnPhase(spec, p);
-		if (!("agent" in phase)) return skipResult(p.name, phase.error);
+		if (!("agent" in phase)) {
+			const skipped = skipResult(p.name, phase.error);
+			return spec.role === undefined ? skipped : recordSkippedReceipt(skipped, RUNS_DIR, spec);
+		}
 		const { wt, runCwd, validationContext, budget, prof, agent, configDir, sandboxMode, maxTools, outputSchema } = phase;
 		let prompt = phase.prompt;
 		const model = phase.model;
@@ -247,7 +246,7 @@ export function createOrchestrator(
 			const repairing = kind === "repair";
 			const built = buildArgv(agent, {
 				cwd: runCwd,
-				sandboxKey: repairing ? "read" : p.planOnly ? "read" : wt ? "workspace" : p.sandboxKey,
+				sandboxKey: repairing ? "read" : sandboxMode === "read-only" ? "read" : wt ? "workspace" : p.sandboxKey,
 				sandboxMode: repairing ? SANDBOX.read : sandboxMode,
 				resumeThread: repairing ? undefined : resumeThread,
 				forkFrom: repairing ? undefined : forkFrom,
@@ -312,6 +311,7 @@ export function createOrchestrator(
 					signal,
 					onProgress,
 				}, { spec, resume: resumeThread, forkFrom }, runCodex);
+				if (phase.promptHash) updateMeta(p.runDir, { promptHash: phase.promptHash });
 				if (validationContext) {
 					result.attemptId ??= randomUUID();
 					if (repairBaseline && result.validation) {
@@ -351,7 +351,7 @@ export function createOrchestrator(
 		};
 		const firstResult = await runOnce(p.resumeThread, p.forkFrom);
 		const res = await retryAndValidatePhase(firstResult, p, phase, signal, budget, () => prompt, (value) => (prompt = value), runOnce, () => attemptCount);
-		return finalizeSpawnPhase(spec, p, res, wt, { bridgeEvents, costs, questions, memory });
+		return finalizeSpawnPhase(spec.role === undefined ? spec : { ...spec, sandbox: p.sandboxKey }, p, res, wt, { bridgeEvents, costs, questions, memory });
 	};
 	const runBatch = async (opts: {
 		task?: TaskSpec;

@@ -210,22 +210,25 @@ export function createQuestions(root = RUNS_DIR) {
 			throw new Error(`${error instanceof Error ? error.message : error}；可用 questionId：\n${listing()}`);
 		}
 	}
-	function claimNotifications(results: RunResult[]): string {
-		return results
-			.filter((r) => r.status === "awaiting" && r.questionId)
-			.flatMap((r) =>
-				locked(r.id, () => {
-					const file = load(r.id);
-					const q = file.questions.find((item) => item.questionId === r.questionId);
-					if (!q || q.notifiedAt || q.state !== "open") return [];
-					q.notifiedAt = Date.now();
-					atomic(path(r.id), file);
-					return [`待人工回答 ${q.questionId} (revision=${q.revision})：${q.question}\n/codex-answer ${q.questionId} <answer>`];
-				}),
-			)
-			.join("\n");
+	function renderNotification(result: RunResult, render: (notice: string) => string): string {
+		if (result.status !== "awaiting" || !result.questionId) return render("");
+		return locked(result.id, () => {
+			const file = load(result.id);
+			const question = file.questions.find((item) => item.questionId === result.questionId);
+			if (!question || question.notifiedAt || question.state !== "open") return render("");
+			const notice = `待人工回答 ${question.questionId} (revision=${question.revision})：${question.question}\n/codex-answer ${question.questionId} <answer>`;
+			const text = render(notice);
+			if (text.trim() && text.includes(notice)) {
+				question.notifiedAt = Date.now();
+				atomic(path(result.id), file);
+			}
+			return text;
+		});
 	}
-	return { finish, consume, open, listing, claimNotifications, recover: () => recoverQuestions(root), settleDag };
+	function claimNotifications(results: RunResult[]): string {
+		return results.map((result) => renderNotification(result, (notice) => notice)).filter(Boolean).join("\n");
+	}
+	return { finish, consume, open, listing, claimNotifications, renderNotification, recover: () => recoverQuestions(root), settleDag };
 }
 export type Questions = ReturnType<typeof createQuestions>;
 

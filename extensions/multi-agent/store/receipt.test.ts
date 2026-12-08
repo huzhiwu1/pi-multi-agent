@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RunResult, Status } from "../core/types.js";
-import { buildReceipt, readReceipt, receiptStatusOf, validateReceipt, writeReceipt } from "./receipt.js";
+import { buildReceipt, readReceipt, receiptStatusOf, recordSkippedReceipt, validateReceipt, writeReceipt } from "./receipt.js";
 
 function run(status: Status, extra: Partial<RunResult> = {}): RunResult {
 	return {
@@ -108,4 +109,26 @@ test("原子写 + 可读回；不残留 .tmp", (context) => {
 	assert.equal(back?.status, "done");
 	assert.equal(readdirSync(dir).filter((f) => f.endsWith(".tmp")).length, 0);
 	assert.ok(existsSync(join(dir, "receipt.json")));
+});
+
+test("skipped receipt is never written when writing meta.json throws", (context) => {
+	const runsDirectory = mkdtempSync(join(tmpdir(), "skipped-receipt-meta-"));
+	context.after(() => rmSync(runsDirectory, { recursive: true, force: true }));
+	const result = run("skipped", { runDir: "", error: "Blocked before spawn" });
+	const originalWrite = fs.writeFileSync;
+	const write = context.mock.method(fs, "writeFileSync", (...args: Parameters<typeof fs.writeFileSync>) => {
+		if (String(args[0]).endsWith("/meta.json")) throw new Error("metadata write failed");
+		return originalWrite(...args);
+	});
+	syncBuiltinESMExports();
+	try {
+		assert.equal(recordSkippedReceipt(result, runsDirectory), result);
+		assert.equal(write.mock.callCount(), 1);
+		for (const runId of readdirSync(runsDirectory)) {
+			assert.ok(!existsSync(join(runsDirectory, runId, "receipt.json")));
+		}
+	} finally {
+		write.mock.restore();
+		syncBuiltinESMExports();
+	}
 });

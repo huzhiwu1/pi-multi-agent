@@ -1,3 +1,7 @@
+import { compileDelegationPrompt } from "../prompt/compile.js";
+import type { LoadedRole } from "../prompt/role-loader.js";
+import { snapshotCompiledPrompt } from "../prompt/snapshot.js";
+import type { PromptLayer } from "../prompt/types.js";
 import { sh } from "../core/shell.js";
 import { resolve } from "node:path";
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -169,4 +173,29 @@ export function buildBriefing(spec: TaskSpec, cwd: string, resumeThread?: string
 		resumeThread ? `\n## 8 会话\n这是既有会话 \`${resumeThread}\` 的后续；已有上下文直接沿用，不要重复通读。` : "",
 	];
 	return out.join("\n").trim();
+}
+
+/** Compile the canonical snapshot while preserving the legacy brief contract. */
+export function compileBriefing(legacyBrief: string, role?: LoadedRole): { brief: string; promptHash: string } {
+	const layers: PromptLayer[] = [{ name: "task", source: "delegation brief", stable: false, text: legacyBrief }];
+	if (role) {
+		layers.push({
+			name: "role", source: role.source, stable: true,
+			text: [
+				`Role: ${role.name} — ${role.description}`,
+				...role.responsibilities.map((responsibility) => `- Responsibility: ${responsibility}`),
+				...role.forbiddenActions.map((action) => `- Forbidden: ${action}`),
+				role.body,
+			].filter(Boolean).join("\n"),
+		});
+		if (role.allowedSkills.length) layers.push({
+			name: "skills", source: role.source, stable: true,
+			text: role.allowedSkills.map((skill) => `- ${skill}`).join("\n"),
+		});
+	}
+	const canonical = compileDelegationPrompt(layers);
+	return {
+		brief: role ? compileDelegationPrompt(layers, { preserveText: true }).text : legacyBrief,
+		promptHash: snapshotCompiledPrompt(canonical).hash,
+	};
 }

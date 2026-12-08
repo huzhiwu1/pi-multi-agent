@@ -12,6 +12,7 @@ import { createOrchestrator } from "../run/orchestrator.js";
 import { isTransportFailure } from "../bridge/runner.js";
 import { registerCommands } from "./commands.js";
 import { skipResult } from "./report.js";
+import { renderDelegateReceipts } from "./receipt-view.js";
 import type { RunResult, SpawnArgs } from "../core/types.js";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
@@ -40,7 +41,7 @@ function flags(t: TestContext, values: Record<string, string>) {
 		});
 	}
 }
-function fixture(t: TestContext) {
+function fixture(t: TestContext, report = blocked) {
 	const root = temp(t),
 		runDir = join(root, "run-one");
 	mkdirSync(runDir);
@@ -52,7 +53,7 @@ function fixture(t: TestContext) {
 		status: "completed",
 		threadId,
 		agent: "codex",
-		lastMessage: JSON.stringify(blocked),
+		lastMessage: JSON.stringify(report),
 	};
 	const args = { agent: "codex", cwd: root, questionTask: { task: "original goal", cwd: root, sandbox: "read" } } as SpawnArgs;
 	const persist = () =>
@@ -379,4 +380,27 @@ test("codex-jobs and codex-answer rebuild pending list from disk without in-memo
 	await handlers.get("codex-answer")("", ctx);
 	assert.equal(notices.length, 2);
 	assert.ok(notices.every((text) => text.includes(f.result.questionId!)));
+});
+
+
+test("question notification remains pending when rendering is empty, incomplete, or throws", (context) => {
+	const { questions, result } = fixture(context);
+	assert.equal(questions.renderNotification(result, () => ""), "");
+	assert.equal(questions.renderNotification(result, () => "Missing question"), "Missing question");
+	assert.throws(() => questions.renderNotification(result, () => { throw new Error("render failed"); }), /render failed/);
+	assert.equal(questions.open()[0].notifiedAt, undefined);
+	assert.match(questions.claimNotifications([result]), /Which option\?/);
+	assert.equal(questions.claimNotifications([result]), "");
+});
+
+test("brief receipt displays an oversized human question verbatim before marking it notified", (context) => {
+	const questionText = "第一行\n  保留缩进与间距  \n" + "人工问题".repeat(700);
+	const { questions, result } = fixture(context, { ...blocked, blocker: questionText });
+	const { text } = renderDelegateReceipts([result], { questions });
+	const receiptPath = join(result.runDir, "receipt.json");
+	assert.ok(text.indexOf("状态：awaiting") < text.indexOf(receiptPath));
+	assert.ok(text.indexOf(receiptPath) < text.indexOf(`待人工回答 ${result.questionId}`));
+	assert.ok(text.includes(`${questionText}\n/codex-answer ${result.questionId} <answer>`));
+	assert.ok(questions.open()[0].notifiedAt);
+	assert.equal(questions.claimNotifications([result]), "");
 });

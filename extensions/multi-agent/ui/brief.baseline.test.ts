@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TaskSpec } from "../core/types.js";
-import { buildBriefing } from "./brief.js";
+import { buildBriefing, compileBriefing } from "./brief.js";
 
 /**
  * brief 的 byte-for-byte 基线（ADR-013）。
@@ -81,4 +81,14 @@ test("brief 基线：四个必需段落都在", (context) => {
 	for (const marker of ["## 1 目标", "## 2 验收标准", "## 3 约束", "## 4 工作区事实", "## 6 文件", "## 7 报告格式", "a.txt", "b.txt"]) {
 		assert.ok(text.includes(marker), `brief 里缺少 ${marker}`);
 	}
+});
+test("compiled dispatch brief without a role retains every legacy byte and produces a canonical hash", (context) => {
+	const dir = makeRepo();
+	context.after(() => rmSync(dir, { recursive: true, force: true }));
+	const legacy = buildBriefing(SPEC, dir);
+	const compiled = compileBriefing(legacy);
+	assert.equal(compiled.brief, legacy);
+	assert.equal(createHash("sha256").update(normalize(compiled.brief, dir)).digest("hex"), BASELINE_SHA256);
+	assert.match(compiled.promptHash, /^[a-f0-9]{64}$/);
+	assert.notEqual(compiled.promptHash, compileBriefing(`${legacy}\nNew task contract.`).promptHash);
 });

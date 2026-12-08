@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { resolveDispatchIntent } from "../core/sandbox.js";
 import { compileDelegationPrompt } from "./compile.js";
 import { resolveRoleForTask } from "./role.js";
 import type { PromptLayer, RoleDefinition } from "./types.js";
@@ -84,4 +85,31 @@ test("resolveRoleForTask reports ambiguity for equally ranked routing matches", 
 		}),
 		/Ambiguous role routing: worker-a, worker-b/,
 	);
+});
+
+
+test("role routing rejects missing and invalid runtime profile sandbox values", () => {
+	const role = makeRole("worker", "full");
+	for (const value of [undefined, "invalid", "toString", null, ["full"]]) {
+		assert.throws(
+			() => resolveRoleForTask([role], { role: role.name, defaultRole: role.name, profileSandbox: value as unknown as RoleDefinition["defaultSandbox"] }),
+			{ message: `Invalid profileSandbox for role worker: received ${JSON.stringify(value)}` },
+		);
+	}
+});
+
+test("role routing honors the default, plan-only, and explicit full dispatch boundaries", () => {
+	const defaultDispatch = resolveDispatchIntent(undefined, false);
+	const planDispatch = resolveDispatchIntent("full", true);
+	const fullDispatch = resolveDispatchIntent("full", false);
+	assert.ok(defaultDispatch.ok && planDispatch.ok && fullDispatch.ok);
+	const worker = makeRole("worker");
+	const full = makeRole("full-worker", "full");
+	const route = (role: RoleDefinition, profileSandbox: RoleDefinition["defaultSandbox"]) =>
+		resolveRoleForTask([role], { defaultRole: role.name, profileSandbox });
+	assert.equal(route(worker, defaultDispatch.intent.sandbox).role, worker);
+	assert.throws(() => route(full, defaultDispatch.intent.sandbox), /widens sandbox from workspace to full/);
+	assert.throws(() => route(worker, planDispatch.intent.sandbox), /widens sandbox from read to workspace/);
+	assert.throws(() => route(full, planDispatch.intent.sandbox), /widens sandbox from read to full/);
+	assert.equal(route(full, fullDispatch.intent.sandbox).role, full);
 });

@@ -19,7 +19,7 @@ export function applyLayerBudget(layer: PromptLayer, budget = PROMPT_CHARACTER_B
 	if (!Number.isFinite(budget) || budget < 0) throw new Error(`Invalid character budget for ${layer.name}: ${budget}`);
 	const sections = layer.sections?.length
 		? layer.sections.map((section) => ({ ...section }))
-		: [{ text: layer.text, protected: true, label: "layer text" }];
+		: [];
 	const assemble = () => [layer.text, ...sections.map((section) => section.text)].filter(Boolean).join("\n");
 	let text = assemble();
 	const trims: string[] = [];

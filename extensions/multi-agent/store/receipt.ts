@@ -1,5 +1,5 @@
-import { readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
 import { isAbsolute, join, resolve } from "node:path";
 import type { RunResult, Status, TaskSpec } from "../core/types.js";
 
@@ -184,4 +184,19 @@ export function validateReceipt(r: Receipt): string[] {
 	for (const c of r.commands) if (c.exitCode === undefined) errors.push(`命令缺少结局：${c.command}`);
 	if (!r.reason) errors.push("缺少 reason");
 	return errors;
+}
+/** Persist a terminal outcome that was rejected before the runner could write its artifacts. */
+export function recordSkippedReceipt(result: RunResult, runsDirectory: string, spec?: TaskSpec): RunResult {
+	if (result.status !== "skipped" || result.runDir) return result;
+	const runId = `${Date.now().toString(36)}-skipped-${randomUUID()}`;
+	const runDir = join(runsDirectory, runId);
+	const persisted = { ...result, id: runId, runDir };
+	try {
+		mkdirSync(runDir, { recursive: true });
+		writeFileSync(join(runDir, "meta.json"), JSON.stringify({ id: runId, name: result.name, status: result.status, error: result.error }));
+		writeReceipt(runDir, buildReceipt(runId, persisted, spec)!);
+		return persisted;
+	} catch {
+		return result;
+	}
 }

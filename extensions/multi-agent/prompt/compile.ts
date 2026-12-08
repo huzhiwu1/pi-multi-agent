@@ -7,6 +7,7 @@ const STABLE_LAYERS = new Set<PromptLayerName>(["global", "profile", "role", "sk
 
 export type CompileDelegationPromptOptions = {
 	budgets?: Partial<Record<PromptLayerName, number>>;
+	preserveText?: boolean;
 };
 
 export function normalizePromptText(text: string): string {
@@ -65,8 +66,9 @@ export function compileDelegationPrompt(layers: PromptLayer[], options: CompileD
 		trims.push(...budgeted.trims);
 		layerHashes[layer.name] = hash(normalized);
 		layerBytes[layer.name] = Buffer.byteLength(normalized, "utf8");
-		if (!normalized) continue;
-		const rendered = `## ${layer.name}\n${normalized}`;
+		const text = options.preserveText ? budgeted.text : normalized;
+		if (!text) continue;
+		const rendered = `## ${layer.name}\n${text}`;
 		promptParts.push(rendered);
 		if (layer.stable && STABLE_LAYERS.has(layer.name)) stableParts.push(rendered);
 	}

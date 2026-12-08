@@ -1,0 +1,80 @@
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { loadRoles, parseRoleFile, resolveDelegationRole } from "./role-loader.js";
+import { compileBriefing } from "../ui/brief.js";
+import { readReceipt } from "../store/receipt.js";
+import { createExtensionState } from "../core/state.js";
+import { createOrchestrator } from "../run/orchestrator.js";
+
+const reviewerRole = `---
+name: fixture-reviewer
+description: "Review a focused change"
+sandbox: read
+profile: codex
+skills:
+  - local/review
+---
+Assess correctness and identify regressions.
+`;
+
+function roleDirectories(context: TestContext) {
+	const cwd = mkdtempSync(join(tmpdir(), "delegate-role-"));
+	context.after(() => rmSync(cwd, { recursive: true, force: true }));
+	const agentDir = join(cwd, "agent");
+	mkdirSync(join(cwd, "roles"));
+	mkdirSync(join(agentDir, "roles"), { recursive: true });
+	return { cwd, agentDir };
+}
+
+test("role loader reads repository and user frontmatter with profile and skills", (context) => {
+	const { cwd, agentDir } = roleDirectories(context);
+	writeFileSync(join(cwd, "roles", "reviewer.md"), reviewerRole);
+	writeFileSync(join(agentDir, "roles", "auditor.md"), reviewerRole.replace("fixture-reviewer", "fixture-auditor"));
+	const roles = loadRoles(cwd, agentDir);
+	const reviewer = roles.find((role) => role.name === "fixture-reviewer");
+	assert.ok(reviewer);
+	assert.equal(reviewer.description, "Review a focused change");
+	assert.equal(reviewer.profile, "codex");
+	assert.equal(reviewer.defaultSandbox, "read");
+	assert.deepEqual(reviewer.allowedSkills, ["local/review"]);
+	assert.ok(roles.some((role) => role.name === "fixture-auditor"));
+	const legacy = "## 3 约束\n- only /tmp/example\n- then check\n\n## 7 报告格式";
+	const compiled = compileBriefing(legacy, reviewer);
+	assert.equal(compiled.brief.split(legacy).length, 2);
+	assert.match(compiled.brief, /Assess correctness and identify regressions\./);
+	assert.match(compiled.brief, /## skills\n- local\/review/);
+	assert.notEqual(compiled.promptHash, compileBriefing(legacy).promptHash);
+});
+
+test("role loader accepts the repository's existing role frontmatter", () => {
+	const source = resolve("extensions/multi-agent/roles/worker.md");
+	const role = parseRoleFile(readFileSync(source, "utf8"), source);
+	assert.equal(role.name, "worker");
+	assert.equal(role.defaultSandbox, "workspace");
+	assert.deepEqual(role.allowedSkills, []);
+	assert.equal(role.responsibilities.length, 2);
+	assert.equal(role.forbiddenActions.length, 1);
+});
+
+test("role loader reports missing frontmatter, unknown names, and ambiguous names", (context) => {
+	const { cwd } = roleDirectories(context);
+	const roleDir = join(cwd, "roles");
+	assert.throws(() => parseRoleFile("Instructions only.", "broken.md"), /broken\.md: missing role frontmatter/);
+	writeFileSync(join(roleDir, "first.md"), reviewerRole);
+	assert.throws(() => resolveDelegationRole(cwd, "missing", "read"), /Unknown explicit role: missing\. Available roles: .*fixture-reviewer/);
+	writeFileSync(join(roleDir, "second.md"), reviewerRole);
+	assert.throws(() => resolveDelegationRole(cwd, "fixture-reviewer", "read"), /Ambiguous role: fixture-reviewer/);
+});
+
+test("orchestrator rejects a role that widens the task sandbox before starting an agent", async (context) => {
+	const { cwd } = roleDirectories(context);
+	writeFileSync(join(cwd, "roles", "reviewer.md"), reviewerRole.replace("sandbox: read", "sandbox: workspace"));
+	const { runBatch } = createOrchestrator(createExtensionState().board);
+	const results = await runBatch({ task: { task: "Review local source", role: "fixture-reviewer", sandbox: "read" }, baseCwd: cwd });
+	assert.equal(results[0].status, "skipped");
+	assert.match(results[0].error ?? "", /widens sandbox from read to workspace/);
+	assert.match(readReceipt(results[0].runDir)?.reason ?? "", /widens sandbox from read to workspace/);
+});

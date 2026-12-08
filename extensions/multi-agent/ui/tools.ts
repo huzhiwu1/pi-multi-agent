@@ -18,8 +18,10 @@ import {
 import { resolve } from "node:path";
 import { ownershipDirs, slug, weightOf } from "../core/shell.js";
 import { loadAgentsConfig } from "../core/agents-config.js";
-import { renderReports, summarize } from "./report.js";
-import { pruneRuns, readReportArtifact } from "../store/runs.js";
+import { summarize } from "./report.js";
+import { renderDelegateReceipts, type ReceiptDetail } from "./receipt-view.js";
+import { recordSkippedReceipt } from "../store/receipt.js";
+import { pruneRuns } from "../store/runs.js";
 import { recentRuns } from "../store/recent-runs.js";
 import { duplicateRunWarning } from "../core/dispatch-guard.js";
 import { resolveDispatchIntent, resolveTaskDispatch, sandboxFor } from "../core/sandbox.js";
@@ -77,6 +79,8 @@ function delegateDefinition() {
 			"creates 必须列出任务里要求新建的每一个文件：brief §3 的「允许新建」直接取自它，漏了会导致 §1 目标与 §3 白名单冲突，外部 agent 会按规矩停工（已发生过两次）。",
 		],
 		parameters: Type.Object({
+			role: Type.Optional(Type.String({ description: "Named delegation role" })),
+			detail: Type.Optional(Type.Union([Type.Literal("brief"), Type.Literal("full")], { description: "Receipt detail (default brief)" })),
 			task: Type.Optional(Type.String({ description: "Single task to delegate (the goal, not the method)" })),
 			acceptance: Type.Optional(
 				Type.Array(Type.String(), { description: "How the result will be verified (commands / expected diff)" }),
@@ -181,7 +185,7 @@ function delegateDefinition() {
 			inlineBriefing: Type.Optional(
 				Type.Boolean({ description: "Send the brief inline instead of a file path (default: inline when tiny)" }),
 			),
-			maxOutputChars: Type.Optional(Type.Number({ description: `Report budget in characters (default ${OUTPUT_CHARS})` })),
+			maxOutputChars: Type.Optional(Type.Number({ description: `Full report budget in characters (default ${OUTPUT_CHARS}); implies full when detail is omitted` })),
 		}),
 	};
 }
@@ -215,14 +219,14 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 			? { ...base, task: p.task, name: p.name, resume: p.resume, sandbox: topIntent.intent.sandbox, planOnly: topIntent.intent.planOnly }
 			: undefined;
 		const tasks = hasTasks
-			? (p.tasks as TaskSpec[]).map((task) => resolveTaskDispatch(task, p.sandbox, Boolean(p.plan)))
+			? (p.tasks as TaskSpec[]).map((task) => resolveTaskDispatch(p.role === undefined ? task : { ...task, role: p.role }, p.sandbox, Boolean(p.plan)))
 			: undefined;
 		const invalidTask = tasks?.find((result) => !result.ok);
 		if (invalidTask && !invalidTask.ok) return { ...refuse(invalidTask.error), isError: true };
 		const normalizedTasks = tasks?.map((result: any) => result.spec);
 		const chain = hasChain
 			? withPlanFirst(p.chain, { name: p.name, planFirst: Boolean(p.planFirst) }).map((step: TaskSpec & { plan?: boolean }) =>
-					resolveTaskDispatch(step, p.sandbox, Boolean(p.plan)),
+					resolveTaskDispatch(p.role === undefined ? step : { ...step, role: p.role }, p.sandbox, Boolean(p.plan)),
 				)
 			: undefined;
 		const invalidChainStep = chain?.find((result) => !result.ok);
@@ -285,9 +289,10 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 			});
 		}
 
-		const results = await runBatch(opts);
+		const detail = p.detail ?? (p.maxOutputChars === undefined ? "brief" : "full");
+		const results = (await runBatch(opts)).map((result) => detail === "full" ? result : recordSkippedReceipt(result, RUNS_DIR));
 		pruneRuns();
-		return delegateResult(results, state, p, guardNote, serialize);
+		return delegateResult(results, state, { detail, maxOutputChars: p.maxOutputChars }, guardNote, serialize);
 	};
 	return execute;
 }
@@ -393,40 +398,21 @@ function delegateTaskDefaults(p: any) {
 		verify: p.verify,
 		binPath: p.binPath,
 		profile: p.profile,
+		role: p.role,
 	};
 }
 
-/** Preserve renderer output; any additional recovery references must be verified. */
-function withReportPointers(text: string, budget: number, results: RunResult[]): string {
-	if (weightOf(text) <= budget) return text;
-	const references = results.flatMap((result) => {
-		const stored = readReportArtifact(result);
-		if (stored === undefined) return [];
-		const reference =
-			result.integrity?.artifacts.find((artifact) => artifact.kind === "report")?.path ??
-			resolve(result.runDir, result.reportRef || "last.md");
-		return text.includes(reference) ? [] : [reference];
-	});
-	return references.length ? `${text}\n[已核验报告产物] ${references.join(" · ")}` : text;
-}
-
-function delegateResult(results: RunResult[], state: ExtensionState, p: any, guardNote: string, serialize: boolean) {
-	const rendered = renderReports(results, { maxOutputChars: p.maxOutputChars ?? OUTPUT_CHARS });
-	const text = [
+function delegateResult(results: RunResult[], state: ExtensionState, p: { detail?: ReceiptDetail; maxOutputChars?: number }, guardNote: string, serialize: boolean) {
+	const rendered = renderDelegateReceipts(results, {
+		detail: p.detail,
+		maxOutputChars: p.maxOutputChars,
 		guardNote,
-		state.questions?.claimNotifications(results),
-		rendered.text,
-		`\n派发 #${state.delegations}/${getMaxDelegations()} · 产物 ${results.find((r) => r.runDir)?.runDir ?? RUNS_DIR}`,
-	]
-		.filter(Boolean)
-		.join("\n");
+		questions: state.questions,
+		footer: `
+派发 #${state.delegations}/${getMaxDelegations()} · 产物 ${results.find((result) => result.runDir)?.runDir ?? RUNS_DIR}`,
+	});
 	return {
-		content: [
-			{
-				type: "text" as const,
-				text: withReportPointers(text, Math.max(p.maxOutputChars ?? OUTPUT_CHARS, 500) * (results.length + 1), results),
-			},
-		],
+		content: [{ type: "text" as const, text: rendered.text }],
 		details: {
 			delegations: state.delegations,
 			serialized: serialize,
