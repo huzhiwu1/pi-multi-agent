@@ -101,6 +101,7 @@ Pi (宿主)
 | M5.6 | **稳定性基准集**：传输断开/429/重复任务/resume-sandbox/验证失败/非法回执 6 类 fixture | `test/fixtures/**` + 报告模板 | 连续两个版本跑同一集合，输出成功率与恢复率，分母口径固定 | ⏳ |
 | M5.7 | **adapter 契约**（贡献者向）：argv/能力/resume/取消/成本/报告 schema 的适配清单 + stub fixture | `docs/ADAPTER.md` | stub adapter 通过契约 fixture；缺能力时 preflight 给明确拒绝 | ⏳ |
 | M5.8 | **持久化与记忆**：派发台账写进 Pi 会话 JSONL（`pi.appendEntry`）+ ledger.jsonl 双写，重启后重建记忆块（SPEC-005） | `store/persist.ts`、`ui/memory.ts` | 重启后首条消息能说出最近派发与未结算 run；虚构 secret 被脱敏 | ⏳ |
+| M5.9 | **落盘/上下文分界落地**：按 SPEC-006 实现六类信息处置、预算校验与 secret 拦截 | `core/policy-context.ts`、`store/redact.ts` | 预算超限报错；secret 在 brief/receipt/ledger/会话条目四处均 [redacted] | ⏳ |
 
 ### M4 并行调度 + 文档全量
 
@@ -123,6 +124,7 @@ Pi (宿主)
 | ADR-007 | 审计身份取本机 `user@host` + profile + git user.email，不做中心化身份 | 不做云服务前提下这是最强可得证据；缺字段标"未知"而非推断 |
 | ADR-008 | 审计记录独立保留期（默认 90 天，可配），run 产物仍按 7 天/200MB 清理 | 复盘与合规问询的窗口长于一次性排查 |
 | ADR-009 | 持久化双写：Pi 会话 JSONL（`appendEntry`，不进上下文）+ `codex-ledger.jsonl`（机器索引） | 重启后人能看到历史，机器能重建索引；两者任缺一方可互校 |
+| ADR-010 | 落盘与上下文分界：磁盘记「可审计事实 + 指针」，上下文只放「本轮决策必需的最小信息」（SPEC-006） | 可重算的不进上下文；进上下文的必有预算；秘密两边都不进 |
 
 ## 5. 里程碑验收
 

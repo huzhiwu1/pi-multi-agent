@@ -21,6 +21,7 @@
 | SPEC-003 角色/prompt/skills/MCP 注入（草案） | `docs/specs/SPEC-003-*` | — |
 | SPEC-004 能力探测与预检 | `docs/specs/SPEC-004-*` | — |
 | SPEC-005 持久化与记忆（Pi 会话 JSONL + ledger 双写） | `docs/specs/SPEC-005-*` | API 取证：`pi.appendEntry` / `sessionManager.getEntries` / `sendMessage(deliverAs:steer)` |
+| SPEC-006 落盘与上下文分界（六类信息 + 预算 + 反模式） | `docs/specs/SPEC-006-*` | ADR-010 |
 | 缺口评审并入计划：14 条场景缺口 / 6 条永久不做 / 10 篇文档缺口 | `docs/PLAN.md` §1、M5 | — |
 | 修正 `pi-plan-cost` 中「resume 不带 -C/-s」过期断言 | 旧仓 `802af16` | — |
 
@@ -32,7 +33,7 @@
 
 1. **M1.7 `install.sh`**：`curl|bash` 幂等安装 + `--check` 只读模式 + 失败回滚
 2. **M5.1/M5.2 诊断与状态判读**（P0，成本最低、直接降"失败后 5 分钟定位"）：`docs/DIAGNOSTICS.md`
-3. **M5.8 持久化**：派发台账进 Pi 会话 JSONL + 重启记忆块（SPEC-005）
+3. **M5.8/M5.9 持久化 + 分界落地**：ledger 双写、重启记忆块、六类信息处置与 secret 拦截（SPEC-005/006）
 
 > 注：M2.2/M2.4（能力探测 + brief 预检）紧随其后，与上面三项同一批次。
 
