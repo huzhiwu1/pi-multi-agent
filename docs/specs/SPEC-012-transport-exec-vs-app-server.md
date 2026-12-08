@@ -133,7 +133,7 @@ stdin.write(JSON.stringify({ id: 1, method: "initialize",
 立刻收到响应：
 
 ```json
-{"id":1,"result":{"userAgent":"...","codexHome":"/Users/huzhiwu/.codex","platformFamily":"unix","platformOs":"macos"}}
+{"id":1,"result":{"userAgent":"...","codexHome":"~/.codex","platformFamily":"unix","platformOs":"macos"}}
 ```
 
 **结论**：

@@ -1,46 +1,279 @@
 # pi-multi-agent
 
-**Pi 优先的多 agent 编排框架**：把活派给 codex / qoder，带派发前预检、能力探测、worktree 隔离、验收门禁和**可干预的会话**（取消 / steering / 热改策略）。
+**把 Pi 变成一个会调度外部 agent 的主控台**——派发、追踪、验收、合并，全程有回执、有边界、可撤销。
 
-> 状态：M1 脚手架完成，尚未发布。安装脚本与文档正在补齐，见 [`docs/STATUS.md`](docs/STATUS.md)。
+[![License: MIT](https://img.shields.io/badge/License-MIT-black.svg)](LICENSE)
+[![Node](https://img.shields.io/badge/node-%E2%89%A522-black)](https://nodejs.org)
+[![Pi](https://img.shields.io/badge/pi-%E2%89%A51.7-black)](https://github.com/earendil-works/pi)
 
-## 为什么
+> 这套框架解决一个具体问题：**你不想让主对话被外部 agent 的输出淹没，也不想失去对它们的控制。**
+> 于是每次派发都产出可机器判读的回执，大材料留在磁盘用指针引用，跨 agent 只传"结论 + 证据"。
 
-- `delegate` 一把派出去就没法管：派错模型、发现方向错、想加一条约束，只能取消重来
-- 上游 CLI 的坑不探测就踩：`resume` 不接受 `-C/-s`，于是 plan 阶段的只读被带进实现阶段，两次派发白烧 1.5M token
-- 一次调用失败后，磁盘上同时存在 `completed` 和 `failed` 两个真相，自动处置无从谈起
+---
 
-## 三条设计主线
+## 目录
 
-1. **调用 ↔ 回执成对闭环**：每次派发一份 `call.json` + `receipt.json`，五态终态，commands/checks/artifacts 全部落盘 —— [`SPEC-001`](docs/specs/SPEC-001-invocation-contract.md)
-2. **会话而不是一次性调用**：可取消、可插话、可热改模型/工具/边界/提示词，策略只允许单调收紧 —— [`SPEC-002`](docs/specs/SPEC-002-session-steering.md)
-3. **先探测再派发**：CLI 方言能力探测 + argv 预检 + brief 五项检查，把失败挡在启动之前 —— [`SPEC-004`](docs/specs/SPEC-004-capability-probe-preflight.md)
+- [它做什么](#它做什么)
+- [核心概念](#核心概念)
+- [要求](#要求)
+- [安装](#安装)
+- [五分钟上手](#五分钟上手)
+- [配置](#配置)
+- [命令速查](#命令速查)
+- [传输：exec / SDK / app-server](#传输exec--sdk--app-server)
+- [安全模型](#安全模型)
+- [常见问题](#常见问题)
+- [开发](#开发)
+- [文档地图](#文档地图)
 
-## 文档
+---
 
-| 文件 | 内容 |
+## 它做什么
+
+Pi 是主控台，`codex` / `qoder` 是干活的手。框架负责三件事：
+
+| 关注点 | 做法 |
 |---|---|
-| [`docs/PLAN.md`](docs/PLAN.md) | M1–M4 分期、文件级任务、状态账本（唯一进度来源） |
-| [`docs/STATUS.md`](docs/STATUS.md) | 现在在哪、下一步做什么、未决问题 |
-| [`docs/SDD.md`](docs/SDD.md) | 规范驱动开发：spec 先行、压缩协议、验收与提交规范 |
-| `docs/specs/SPEC-*.md` | 接口与不变量（001 回执 / 002 会话 / 003 注入 / 004 预检） |
+| **不被输出淹没** | 默认回执 ≤1000 字符，只给状态 / 回执路径 / 原因 / 下一步；全文留在磁盘 |
+| **不失去控制** | 五态回执（`done` / `blocked` / `failed` / `stalled` / `cancelled`）+ 可取消 + 可中途插话 |
+| **不重复烧钱** | 派发前预检（brief / 能力 / 配置）、额度冷却、结构化重报最多 3 次、跨 agent 只传指针 |
 
-## 安装（未发布，当前用本地路径）
+一句话：**结论进上下文，原件留在存储，指针必须可解析。**
+
+## 核心概念
+
+| 概念 | 含义 |
+|---|---|
+| **run** | 一次派发（一个任务 = 一个 run 目录） |
+| **回执 `receipt.json`** | 唯一结论：五态 + 产物（含 sha256）+ 命令 + 原因 + 下一步 |
+| **worktree** | 写任务在独立检出里做，补丁落盘，不直接动你的工作区 |
+| **transport** | 任务怎么交给外部 agent：`exec`（命令行）/ `sdk`（官方 SDK）/ `app-server`（常驻 JSON-RPC） |
+| **steering** | 在 turn 边界给同一个会话追加一句话（不是往运行中的进程里插话） |
+| **handoff** | 跨 agent 交接：`claim` + 证据指针 + 复现步骤 + 禁区，**禁止转贴全文** |
+
+## 要求
+
+- Node.js ≥ 22
+- [Pi](https://github.com/earendil-works/pi) ≥ 1.7
+- 至少一个外部 agent CLI：`codex` 或 `qoderclicn`（官方 SDK 为可选依赖）
+
+## 安装
+
+**一行装（推荐）：**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/huzhiwu1/pi-multi-agent/main/install.sh | bash
+```
+
+**或手动：**
 
 ```bash
 git clone https://github.com/huzhiwu1/pi-multi-agent.git ~/workspace/pi-multi-agent
-cd ~/workspace/pi-multi-agent && pnpm install && pi install .
+cd ~/workspace/pi-multi-agent
+bash install.sh            # 幂等，可重复执行
 ```
+
+**自检：**
+
+```bash
+bash install.sh --check    # 仓库是否最新 / Pi 是否加载
+bash scripts/smoke.sh      # 真实加载扩展：2 tools + 15 commands
+```
+
+装完在 Pi 里 `/reload`（或新开会话）生效。
+
+> 卸载：`bash install.sh --uninstall`（不动仓库，也不删历史 run 数据）
+
+## 五分钟上手
+
+### 1. 让 Pi 认识你的 agent
+
+```bash
+/agent-setup              # 四列状态：安装 / 登录 / 模型数 / 健康
+/agent-setup qoder        # 未登录会打印具体步骤（PAT 页 + 环境变量名）
+```
+
+不想登录也可以，但能力受限——这时用降级路径，回执会长期标记：
+
+```bash
+/agent-setup qoder --exec-fallback   # 写 loginSkipped:true + transport:exec
+```
+
+### 2. 派第一个任务
+
+```
+delegate({ task: "把这仓库的 CI 配置从 pnpm 9 升到 10，跑通测试" })
+```
+
+默认给你一条短回执：
+
+```
+状态：completed
+回执：~/.pi/agent/codex-runs/<run-id>/receipt.json
+下一步：无需操作
+日志全文：/codex-log <run-id>
+```
+
+要看细节：`/codex-log <run-id>`、`/codex-open`、`detail: "full"`。
+
+### 3. 需要多轮 / 中途补话
+
+```
+delegate({
+  task: "重构 auth 模块",
+  steer: ["顺便把单测补上", "不要动 public API 的签名"]
+})
+```
+
+这两句话会在**每轮结束的边界**投递给同一个会话（最多 4 轮、8 条），没送到的会记 `dropped` + 原因。
+
+### 4. 跨 agent 交接
+
+```
+delegate({
+  task: "确认 /api/orders 的 total 类型",
+  handoff: {
+    from: "pi", to: "qoder-be", kind: "contract",
+    claim: "total 从 number 变成了 string",
+    impact: ["订单列表页"],
+    evidence: [{ path: "logs/b.txt", lines: [37,41], summary: "第 37 行是首错" }],
+    ask: ["确认是否有意改类型"],
+    doNot: ["不要改字段名"],
+    confidence: "verified"
+  }
+})
+```
+
+规则是硬的：`verified` 但既无 `evidence` 也无 `repro` → **直接拒绝**；正文超 2000 token → 拒绝并让你改成指针。
+
+## 配置
+
+配置在 `~/.pi/agent/agents.json`：
+
+```jsonc
+{
+  "profiles": {
+    "codex": {
+      "agent": "codex",
+      "bin": "/usr/local/bin/codex",
+      "model": "gpt-6.2-sol",
+      "effort": "low",
+      "transport": "sdk",              // exec | sdk | app-server（不写=auto）
+      "models": {                       // 账户 × 模型：一个账户挂多个模型
+        "sol":  { "model": "gpt-6.2-sol",  "effort": "low",  "label": "写码/重活" },
+        "luna": { "model": "gpt-6-luna",   "effort": "high", "label": "轻活/长文" }
+      }
+    }
+  },
+  "limits": {                           // 缺省值如下，都可省略
+    "briefBytes": 262144,
+    "contextBytes": 65536,
+    "filesBytes": 131072,
+    "maxFiles": 20
+  }
+}
+```
+
+传输不用手改文件：
+
+```bash
+/agent-transport                     # 看每个 profile 当前生效的传输
+/agent-transport codex sdk --dry-run # 只看会怎么改
+/agent-transport codex sdk           # 写入，下一次派发生效
+```
+
+## 命令速查
+
+| 命令 | 作用 |
+|---|---|
+| `/agent-setup [provider] [--check\|--exec-fallback]` | 注册/登录引导、能力状态 |
+| `/agent-transport [profile] [sdk\|exec\|auto] [--dry-run]` | 查看/切换传输 |
+| `/agent-mount [--apply\|--check\|--prune\|--unmount]` | skills/MCP 单真源挂载（**默认 dry-run**） |
+| `/agent-bin [codex\|qoder] [--detect\|<path>]` | 外部 CLI 路径 |
+| `/agent-model <profile> <model> [--effort <档>]` | 模型与思考强度 |
+| `/agent-profile` | 账户/实例注册 |
+| `/codex` `/qoder` | 直接派发（等价于 delegate） |
+| `/codex-jobs` `/codex-log` `/codex-runs` `/codex-open` | 后台任务、日志、历史、产物目录 |
+| `/codex-answer <id> <答复>` | 回答 agent 的追问（`awaiting` 状态） |
+| `/codex-merge` | 把 worktree 补丁合回工作区（过三门：状态/验证/漂移） |
+| `/codex-budget [n\|reset]` | 本会话派发上限 |
+| `/codex-cost` | 成本统计 |
+
+## 传输：exec / SDK / app-server
+
+| 传输 | 形态 | 能做什么 | 状态 |
+|---|---|---|---|
+| `exec` | 每次派发一个子进程 | 最兼容；参数我们拼 | 默认，永远兜底 |
+| `sdk` | codex-sdk 每次一个子进程；qoder-sdk 常驻 daemon | 类型化事件、参数映射、qoder 可**会话内**插话 | 可用 |
+| `app-server` | codex 常驻 JSON-RPC（stdin 长连） | codex 也可**本轮 steer** | 见 `docs/specs/SPEC-012` |
+
+选择顺序：**SDK → app-server → exec**。不可用会**自动回退 exec 并写 `transportFallback`**，回执里能看到为什么降级。
+
+## 安全模型
+
+- **权限默认给满但在边界硬拦**：逃出 `roots`、命中 `protected`（`.git`、`.env`、密钥）直接拒绝；write guard 在运行期校验
+- **不代登录、不存 token**：只打印登录步骤与 URL；凭据只以 `${ENV}` 引用出现在子进程环境里
+- **合并只落工作区**：桥**永不** commit / push / rebase
+- **派发期间不要提交**：基线快照以 run 开始时的 HEAD 为准，中途提交会让 run 判 `base-drift`
+
+## 常见问题
+
+<details>
+<summary><b>派发立刻返回 <code>queue-timeout</code></b></summary>
+
+两种可能：① 额度耗尽后的冷却中（页脚会显示 `⏳冷却 Nm`）；② 并发满且排队超时。
+冷却到点会自动解封（旧版本是永久封锁，需要重载）。
+</details>
+
+<details>
+<summary><b>回执说 <code>stalled</code>，但进程还在</b></summary>
+
+`stalled` 表示**心跳超时**，不是失败——可以 `resume` 续跑，不必重派。看 `heartbeat.json` 的 `phase` 判断卡在哪一档。
+</details>
+
+<details>
+<summary><b>为什么回执只有一行？我要看完整报告</b></summary>
+
+默认 `detail: "brief"`（≤1000 字符，必保状态/路径/原因/下一步）。
+要全文用 `detail: "full"`，或 `/codex-log <run-id>`。
+</details>
+
+<details>
+<summary><b><code>/agent-mount</code> 会不会覆盖我自己的 MCP 配置？</b></summary>
+
+不会。只动**带标记**的块/软链；没有标记的既有一律报 `conflict` 跳过。默认 dry-run，`--apply` 才写。
+</details>
 
 ## 开发
 
 ```bash
-pnpm run typecheck     # tsc
-pnpm run test          # 编译到 /tmp/pi-multi-agent-test 后跑 node:test
-pnpm run verify        # typecheck → lint → format:check → test
-node scripts/verify-by-name.mjs   # 按失败用例名验收（失败数会漂移）
+pnpm install
+pnpm run verify          # typecheck → lint → 注释守门 → format → test
+node scripts/arch-map.mjs        # 架构地图（反向依赖/目录环/规模）
+node scripts/review-chunks.mjs   # 全量评审分块
+bash scripts/smoke.sh            # 真实加载冒烟
 ```
 
-## 许可
+约定见 `AGENTS.md`（注释只写"为什么"、单文件 ≤450 行、派发期间不提交）；质量判据见 `docs/QUALITY.md`。
 
-MIT
+## 文档地图
+
+| 文档 | 内容 |
+|---|---|
+| [`docs/TECHNICAL-DESIGN.md`](docs/TECHNICAL-DESIGN.md) | 技术方案：架构分层、一次派发的生命周期、状态机、19 张内嵌 Mermaid |
+| [`docs/TRACEABILITY.md`](docs/TRACEABILITY.md) | 目标 → SPEC → 代码 → 验证证据 对齐表 |
+| [`docs/QUALITY.md`](docs/QUALITY.md) | 代码/架构质量判据与反例 |
+| [`docs/PRODUCTION-CASES.md`](docs/PRODUCTION-CASES.md) | 20 个真实场景与高频问题 |
+| [`docs/specs/`](docs/specs) | 16 份规格（调用契约、会话、传输、单真源、handoff…） |
+| [`docs/DEVLOG.md`](docs/DEVLOG.md) | 按批次开发日志（含偏离与裁决） |
+| [`docs/ARCH-MAP.md`](docs/ARCH-MAP.md) | 脚本生成的架构地图 |
+
+## 贡献
+
+1. 先开 issue 说清场景，再提 PR
+2. `pnpm run verify` 必须全绿（含注释守门）
+3. **改了用户可见的行为，必须同时更新 README 与相关文档**——`README` 的命令表由 `scripts/check-readme.mjs` 守着，漏了会 CI 失败
+
+## License
+
+[MIT](LICENSE)
