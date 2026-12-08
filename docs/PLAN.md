@@ -84,7 +84,8 @@ Pi (宿主)
 | M2.11 | **接管等级与去重注入**：L1/L2/L3 探测、native skills/MCP 对齐、不重复注入（SPEC-009） | `core/control.ts`、`capabilities/probe.ts` | qoder 有 native skill 时不注入；codex 走 L3（本地 marketplace）；L3 四段安全块缺失 → 拒绝启动 | ⏳ |
 | M2.12 | **回执瘦身**：`delegate` 默认 ≤250 token，全文走 `/codex-log` 或 `detail:"full"`；记忆块条件注入（SPEC-006） | `ui/tools.ts`、`ui/memory.ts` | 默认回执 token 实测 ≤250；正常会话无记忆块；报告只在显式请求时进上下文 | ⏳ |
 | M2.13 | **统一 provider + 归一化事件流**：`AgentProvider` 接口、`AgentEvent` 映射（codex `--json` / qoder `stream-json`）、事件驱动状态机（SPEC-010） | `bridge/provider.ts`、`bridge/stream.ts`、`bridge/state-machine.ts` | fixture 回放两个方言均到 `done`；未知事件计数不崩 | ⏳ |
-| M2.18 | **SDK 传输适配**：codex-sdk（已实测可跑）优先；qoder-agent-sdk 依赖 PAT 凭据（未通过）→ 无凭据一律 exec（SPEC-014） | `bridge/sdk-codex.ts`、`bridge/sdk-qoder.ts` | codex：事件映射 + resume；qoder：无凭据时明确回退 exec 并在回执标注 | ⏳ |
+| M2.18a | **SDK 适配器 + 传输选择（默认关闭）**：`selectTransport`（sdk→app-server→exec）、codex/qoder 两个适配器、回执 `transport` 字段 | `bridge/{transport,sdk-codex,sdk-qoder}.ts` | ✅ tsc 通过；verify-by-name 0 新增失败；假 SDK 用例覆盖选择/回退/映射/开关 | ✅ |
+| M2.18b | **接线**：orchestrator 调用 `selectTransport` 并把 `transport/transportFallback` 写进回执；真实 SDK 端到端 | `run/orchestrator/**` | 默认 exec 不变；开 `PI_MULTI_AGENT_SDK=1` 走 SDK 且失败可回退 | ⏳ |
 | M2.21 | **跨 agent handoff**：结构化 handoff（claim/evidence 指针/repro/ask/doNot/confidence），禁止全量转发（SPEC-016） | `core/handoff.ts`、`ui/tools.ts` | handoff 无证据被拒；正文 ≤2k token；B 的结论经主 agent 重写回传 | ⏳ |
 | M2.20 | **单一真源挂载**：Pi 的 skills 软链到 codex/qoder，MCP 由 `mcp.json` 生成标记块（幂等/可撤销/秘密只引用）（SPEC-015） | `core/mount.ts` | 临时目录用例：新增/删除/prune/conflict/幂等/unmount 六项 | ⏳ |
 | M2.19 | **注册与登录引导（登录必经）**：provider 注册表、探测 → **登录**（OAuth/PAT，验证通过才算成功）→ 模型发现 → 写配置 → 健康检查；拒绝登录才降到 exec 兜底（SPEC-013） | `ui/setup.ts`、`core/providers.ts` | 未装/未登录阻塞/登录成功/拒绝登录四条路径；拒绝时回执长期标 loginSkipped | ⏳ |
@@ -103,7 +104,7 @@ Pi (宿主)
 | M3.4 | cancel：AbortSignal → SIGTERM 进程组 → SIGKILL，终态 `cancelled` | `bridge/agent-spawn.ts` | 测试：取消后无孤儿进程 | ⏳ |
 | M3.5 | 事件信封 + 五态状态机 + 回执校验（SPEC-001） | `bridge/events.ts`、`run/finalize.ts` | 重复/乱序/缺字段事件 | ⏳ |
 | M3.6 | 心跳 phase 分档 + reconciler 扫 orphan | `run/heartbeat.ts`、`store/reconcile.ts` | 长 finalizing 不误杀 | ⏳ |
-| M3.10 | **qoder SDK daemon 适配**：`startDaemon`（CN PAT + CN CLI 路径）+ `query({daemon})`；steering 已实测可用，剩 interrupt 取消语义与进程收割 | `bridge/sdk-qoder.ts` | 单轮 + 会话内 steer 已通过；interrupt 用长任务复测；无凭据时回退 exec | 🔨 |
+| M3.10 | **qoder SDK daemon 适配**：`startDaemon`（CN PAT + CN CLI）+ `query({daemon})`、steer（同一 async iterable）、interrupt、daemon 复用 | `bridge/sdk-qoder.ts` | ✅ 适配器已落地并有假 SDK 用例；剩 interrupt 取消语义与真实端到端 | 🔨 |
 | M3.9 | **app-server 适配器**：`turn/start`、`turn/steer`（带 expectedTurnId）、`turn/interrupt`、进程收割与握手（SPEC-012） | `bridge/app-server.ts` | 桩回放：steer → applied；turn 不匹配 → 降级 next-turn；进程泄漏检测 | ⏳ |
 
 ### M5 运营与合规（由缺口评审新增）

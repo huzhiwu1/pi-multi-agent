@@ -38,6 +38,10 @@
 
 ## 进行中
 
+- **M2.18a 已完成**（`35f1afb`）：`bridge/transport.ts` + `sdk-codex.ts` + `sdk-qoder.ts` + `transport.test.ts`；
+  默认仍走 exec，`PI_MULTI_AGENT_SDK=1` 才启用 SDK，失败自动回退并写 `transportFallback`
+- 下一步 **M2.18b**：orchestrator 接线（调用 selectTransport、把 transport 写进回执），然后真实端到端
+
 - `maf-design-2`：docs/TECHNICAL-DESIGN.md + 6 张图（后台 codex，任务书已核对 cwd/沙箱）
 
 ## 下一步（最多 3 条）
