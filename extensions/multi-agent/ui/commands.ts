@@ -1,3 +1,4 @@
+import { lintDelegateTasks } from "../core/brief-lint.js";
 import { registerAnswerCommand } from "./questions.js";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { AgentName, ExtensionState, MergeReceipt } from "../core/types.js";
@@ -26,7 +27,12 @@ import { findRunsByJobId, matchSnapshot, orderAndLimitJobSnapshots } from "../st
 export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
 	const { runBatch, spawnOne } = createOrchestrator(state.board, state);
 	registerCostCommand(pi, state.metrics);
-	registerAnswerCommand(pi, state, (spec, cwd) => spawnOne(spec, cwd, undefined, undefined, () => state.delegations++));
+	registerAnswerCommand(pi, state, (spec, cwd) => {
+		const diagnostics = lintDelegateTasks([spec], cwd);
+		if (diagnostics.errors.length) throw new Error(diagnostics.errors.join("\n"));
+		if (diagnostics.warnings.length) state.uiCtx?.ui.notify(diagnostics.warnings.join("\n"), "warning");
+		return spawnOne(spec, cwd, undefined, undefined, () => state.delegations++);
+	});
 	const dispatchCommand = async (agent: AgentName, args: string, ctx: ExtensionContext, profileHint?: string) => {
 		state.lastCtx = ctx;
 		state.uiCtx = ctx;
@@ -38,6 +44,11 @@ export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
 		const pm = raw.match(/--profile\s+(\S+)/);
 		const profile = pm?.[1] ?? profileHint;
 		const task = raw.replace(/--read|--profile\s+\S+|--verify\s+("[^"]+"|'[^']+'|\S+)/g, "").trim();
+		const spec = { task, sandbox, name: slug(task, 28), agent, verify, profile };
+		const baseCwd = resolve(ctx.cwd ?? process.cwd(), ".");
+		const diagnostics = lintDelegateTasks([spec], baseCwd);
+		if (diagnostics.errors.length) return ctx.ui.notify(diagnostics.errors.join("\n"), "error");
+		if (diagnostics.warnings.length) ctx.ui.notify(diagnostics.warnings.join("\n"), "warning");
 		if (!state.scheduler) state.delegations++;
 		const started = Date.now();
 		ctx.ui.setStatus("codex", `${agent} 运行中…`);
@@ -49,8 +60,8 @@ export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
 					state.delegations++;
 				}
 			},
-			task: { task, sandbox, name: slug(task, 28), agent, verify, profile },
-			baseCwd: resolve(ctx.cwd ?? process.cwd(), "."),
+			task: spec,
+			baseCwd,
 			onProgress: (t) => ctx.ui.setStatus("codex", `${agent}: ${t.slice(0, 60)}`),
 		});
 		ctx.ui.setStatus("codex", "");

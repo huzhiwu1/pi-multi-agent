@@ -1,3 +1,4 @@
+import { lintDelegateTasks, type DelegationPreflightOptions } from "../core/brief-lint.js";
 import { questionJobStatus } from "./questions.js";
 import { startDetachedJob } from "../run/detach-job.js";
 import { registerJobTool } from "./job-tool.js";
@@ -26,15 +27,12 @@ import { recentRuns } from "../store/recent-runs.js";
 import { duplicateRunWarning } from "../core/dispatch-guard.js";
 import { resolveDispatchIntent, resolveTaskDispatch, sandboxFor } from "../core/sandbox.js";
 import { withPlanFirst } from "../core/chain-plan.js";
-
 export function registerTools(pi: ExtensionAPI, state: ExtensionState) {
 	const { runBatch } = createOrchestrator(state.board, state);
-
 	pi.registerTool({
 		...delegateDefinition(),
 		execute: createDelegateExecutor(pi, state, runBatch),
 	});
-
 	registerJobTool(pi, state);
 }
 /** 把本机已注册的 profile 写进工具 schema：Pi 每轮都能看到「这台机器能叫什么」——
@@ -55,7 +53,17 @@ function profileHint(): string {
 		return "";
 	}
 }
-
+const preflightParameters = {
+	allowNonGit: Type.Optional(Type.Boolean()),
+	transport: Type.Optional(Type.Union([Type.Literal("exec"), Type.Literal("app-server")])),
+	skills: Type.Optional(Type.Array(Type.String())),
+	mcp: Type.Optional(Type.Array(Type.String())),
+	requiredFlags: Type.Optional(Type.Array(Type.String())),
+};
+function preflightOptions(params: DelegationPreflightOptions): DelegationPreflightOptions {
+	return Object.fromEntries(Object.keys(preflightParameters).filter(key => params[key as keyof DelegationPreflightOptions] !== undefined)
+		.map(key => [key, params[key as keyof DelegationPreflightOptions]]));
+}
 function delegateDefinition() {
 	const profiles = profileHint();
 	return {
@@ -79,6 +87,7 @@ function delegateDefinition() {
 			"creates 必须列出任务里要求新建的每一个文件：brief §3 的「允许新建」直接取自它，漏了会导致 §1 目标与 §3 白名单冲突，外部 agent 会按规矩停工（已发生过两次）。",
 		],
 		parameters: Type.Object({
+			...preflightParameters,
 			role: Type.Optional(Type.String({ description: "Named delegation role" })),
 			detail: Type.Optional(Type.Union([Type.Literal("brief"), Type.Literal("full")], { description: "Receipt detail (default brief)" })),
 			task: Type.Optional(Type.String({ description: "Single task to delegate (the goal, not the method)" })),
@@ -98,6 +107,7 @@ function delegateDefinition() {
 			tasks: Type.Optional(
 				Type.Array(
 					Type.Object({
+						...preflightParameters,
 						id: Type.Optional(Type.String()),
 						needs: Type.Optional(Type.Array(Type.String())),
 						name: Type.Optional(Type.String()),
@@ -123,6 +133,7 @@ function delegateDefinition() {
 			chain: Type.Optional(
 				Type.Array(
 					Type.Object({
+						...preflightParameters,
 						name: Type.Optional(Type.String()),
 						task: Type.String(),
 						sandbox: Type.Optional(Type.String()),
@@ -193,14 +204,12 @@ const refuse = (text: string) => ({
 	content: [{ type: "text" as const, text }],
 	details: { skipped: true },
 });
-
 function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatch: ReturnType<typeof createOrchestrator>["runBatch"]) {
 	const execute: Parameters<ExtensionAPI["registerTool"]>[0]["execute"] = async (_toolCallId, params, signal, onUpdate, ctx) => {
 		state.lastCtx = ctx;
 		state.uiCtx = ctx;
 		const baseCwd = resolve(ctx.cwd ?? process.cwd(), ".");
 		const p = params as any;
-
 		const hasTask = !!p.task?.trim();
 		const hasTasks = Array.isArray(p.tasks) && p.tasks.length > 0;
 		const hasChain = Array.isArray(p.chain) && p.chain.length > 0;
@@ -211,7 +220,6 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 				isError: true,
 			};
 		}
-
 		const topIntent = resolveDispatchIntent(p.sandbox, Boolean(p.plan));
 		if (!topIntent.ok) return { ...refuse(topIntent.error), isError: true };
 		const base = delegateTaskDefaults({ ...p, sandbox: topIntent.intent.sandbox, plan: topIntent.intent.planOnly });
@@ -219,36 +227,36 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 			? { ...base, task: p.task, name: p.name, resume: p.resume, sandbox: topIntent.intent.sandbox, planOnly: topIntent.intent.planOnly }
 			: undefined;
 		const tasks = hasTasks
-			? (p.tasks as TaskSpec[]).map((task) => resolveTaskDispatch(p.role === undefined ? task : { ...task, role: p.role }, p.sandbox, Boolean(p.plan)))
+			? (p.tasks as TaskSpec[]).map((task) => resolveTaskDispatch({ ...preflightOptions(p), ...task, ...(p.role === undefined ? {} : { role: p.role }) }, p.sandbox, Boolean(p.plan)))
 			: undefined;
 		const invalidTask = tasks?.find((result) => !result.ok);
 		if (invalidTask && !invalidTask.ok) return { ...refuse(invalidTask.error), isError: true };
 		const normalizedTasks = tasks?.map((result: any) => result.spec);
 		const chain = hasChain
 			? withPlanFirst(p.chain, { name: p.name, planFirst: Boolean(p.planFirst) }).map((step: TaskSpec & { plan?: boolean }) =>
-					resolveTaskDispatch(p.role === undefined ? step : { ...step, role: p.role }, p.sandbox, Boolean(p.plan)),
+					resolveTaskDispatch({ ...preflightOptions(p), ...step, ...(p.role === undefined ? {} : { role: p.role }) }, p.sandbox, Boolean(p.plan)),
 				)
 			: undefined;
 		const invalidChainStep = chain?.find((result) => !result.ok);
 		if (invalidChainStep && !invalidChainStep.ok)
 			return { ...refuse(invalidChainStep.error), isError: true };
 		const normalizedChain = chain?.map((result: any) => result.spec);
-
 		const graph = planDag(
 			normalizedTasks ?? [],
 			process.env.PI_CODEX_DAG === "1",
 			!!state.scheduler && process.env.PI_CODEX_VALIDATE === "1",
 		);
 		if (graph.error) return { ...refuse(graph.error), isError: true };
-
 		const refusal = checkDelegationGuards(p, state, hasTask);
 		if (refusal) return refusal;
-
+		const { errors, warnings } = lintDelegateTasks(taskSpec ? [taskSpec] : normalizedTasks ?? normalizedChain ?? [], baseCwd, normalizedChain?.[0]?.cwd);
+		if (errors.length) return { ...refuse(errors.join("\n")), isError: true };
+		const withWarnings = <Result extends { content: readonly { type: string }[] }>(result: Result) => warnings.length
+			? { ...result, content: [...result.content, { type: "text" as const, text: warnings.join("\n") }] as Result["content"] }
+			: result;
 		const { serialize, guardNote } = planWriteSerialization(p, hasTasks);
-
 		if (!state.scheduler) state.delegations++;
 		const startedAt = Date.now();
-
 		let counted = false;
 		const opts = {
 			onStarted: () => {
@@ -272,9 +280,8 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 						})
 				: undefined,
 		};
-
 		if (p.detach) {
-			return startDetachedJob({
+			return withWarnings(await startDetachedJob({
 				pi,
 				state,
 				opts: p,
@@ -286,24 +293,20 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 				runOptions: opts,
 				summarize,
 				questionJobStatus,
-			});
+			}));
 		}
-
 		const detail = p.detail ?? (p.maxOutputChars === undefined ? "brief" : "full");
 		const results = (await runBatch(opts)).map((result) => detail === "full" ? result : recordSkippedReceipt(result, RUNS_DIR));
 		pruneRuns();
-		return delegateResult(results, state, { detail, maxOutputChars: p.maxOutputChars }, guardNote, serialize);
+		return withWarnings(delegateResult(results, state, { detail, maxOutputChars: p.maxOutputChars }, guardNote, serialize));
 	};
 	return execute;
 }
-
-
 function checkDelegationGuards(p: any, state: ExtensionState, hasTask: boolean) {
 	// 守卫 1：危险沙箱需显式 force
 	if (p.sandbox === "full" && !p.force) {
 		return refuse("sandbox=full（danger-full-access）需要 force:true 显式确认；默认请用 workspace。");
 	}
-
 	// 守卫 2：任务过小不派（防"为派而派"）
 	const taskText = String(p.task ?? "");
 	const heavy = HEAVY_HINTS.some((k) => taskText.toLowerCase().includes(k.toLowerCase()));
@@ -320,31 +323,26 @@ function checkDelegationGuards(p: any, state: ExtensionState, hasTask: boolean) 
 			`这个任务太小，不值得委派（codex 每次内部调用要重发 ≈17k token 前缀，还要 1 次 Pi 请求）。自己做，预计 ≤3 次请求就够；确实要派就传 force:true，或补上 files/context/acceptance 让它变成值得派的活。`,
 		);
 	}
-
 	// 守卫 4：planFirst 只对 chain 有意义。静默忽略会让人以为“先计划了”，实际直接改了代码。
 	if (p.planFirst && !(Array.isArray(p.chain) && p.chain.length > 0)) {
 		return refuse(
 			"planFirst 只对 chain 生效：请改用 chain:[{task:...}] + planFirst:true；单个 task 想先出计划就直接传 plan:true，拿到计划后再用 resume 实现。",
 		);
 	}
-
 	// 守卫 4：同名任务重复派发（台账里 30 分钟内已有同名 run）。
 	const label = String(p.name ?? "").trim();
 	if (label && !p.resume && !p.force) {
 		const duplicate = duplicateRunWarning(label, recentRuns(30 * 60_000));
 		if (duplicate) return refuse(duplicate);
 	}
-
 	// 守卫 3：每会话派发预算
 	const maxDelegations = getMaxDelegations();
 	if (state.delegations >= maxDelegations && !p.force) {
 		return refuse(`本会话已派发 ${state.delegations} 次（上限 ${maxDelegations}）。剩下的自己做，或用 /codex-budget <n> 放开上限。`);
 	}
 }
-
 function planWriteSerialization(p: any, hasTasks: boolean) {
-	// 守卫 6：并行写 → 目录所有权不能重叠。重叠了**不拒绝**（拒绝等于让 Pi 再花一次请求重试），
-	// 自动降级成"单写者串行"（就是 chain 的语义，安全且不用 Pi 重新组织参数）。
+	// 并行写的目录所有权重叠时，自动降为单写者串行。
 	let serialize = false;
 	let guardNote = "";
 	if (hasTasks && !p.force) {
@@ -361,8 +359,7 @@ function planWriteSerialization(p: any, hasTasks: boolean) {
 					const both = [...owned[i].dirs].filter((d) => owned[j].dirs.has(d));
 					if (both.length) clash.push(`${owned[i].name} ↔ ${owned[j].name}（${both.join(", ")}）`);
 				}
-			// 没写 files 的 writer 无法判断所有权 → 按「可能重叠」处理，默认串行。
-			// 否则这个守卫在「tasks 里没传 files」时形同失效：两个 writer 会真并行改同一棵树。
+			// 没有 files 的 writer 也按可能重叠处理。
 			const unknown = owned.filter((o) => o.dirs.size === 0).map((o) => o.name);
 			if (clash.length || unknown.length) {
 				serialize = true;
@@ -372,12 +369,11 @@ function planWriteSerialization(p: any, hasTasks: boolean) {
 			}
 		}
 	}
-
 	return { serialize, guardNote };
 }
-
 function delegateTaskDefaults(p: any) {
 	return {
+		...preflightOptions(p),
 		acceptance: p.acceptance,
 		constraints: p.constraints,
 		files: p.files,
@@ -401,7 +397,6 @@ function delegateTaskDefaults(p: any) {
 		role: p.role,
 	};
 }
-
 function delegateResult(results: RunResult[], state: ExtensionState, p: { detail?: ReceiptDetail; maxOutputChars?: number }, guardNote: string, serialize: boolean) {
 	const rendered = renderDelegateReceipts(results, {
 		detail: p.detail,
@@ -431,6 +426,7 @@ function delegateResult(results: RunResult[], state: ExtensionState, p: { detail
 						}
 					: {}),
 				...(state.bridgeEvents ? { cost: r.cost, bridgeError: r.bridgeError } : {}),
+				...("argvPreflight" in r ? { argvPreflight: r.argvPreflight } : {}),
 				name: r.name,
 				status: r.status,
 				threadId: r.threadId,

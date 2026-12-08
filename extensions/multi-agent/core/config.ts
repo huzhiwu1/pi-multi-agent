@@ -177,3 +177,5 @@ export function resetMaxDelegations(): number {
 	}
 	return MAX_DELEGATIONS;
 }
+
+export const DEFAULT_BRIEF_LIMITS = { briefBytes: 262144, contextBytes: 65536, filesBytes: 131072, maxFiles: 20 };

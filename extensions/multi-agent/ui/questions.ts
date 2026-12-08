@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { AgentName, ExtensionState, RunResult, SpawnArgs, TaskSpec } from "../core/types.js";
 import { KEEP_DAYS, RUNS_DIR } from "../core/config.js";
+import { lintDelegateTasks } from "../core/brief-lint.js";
 import { accepted } from "../run/validation.js";
 import { parseAgentReport } from "./report.js";
 
@@ -166,7 +167,12 @@ export function createQuestions(root = RUNS_DIR) {
 			result.error = result.bridgeError;
 		}
 	}
-	function consume(ref: string, answer: string, expectedRevision?: number): TaskSpec {
+	function consume(
+		ref: string,
+		answer: string,
+		expectedRevision?: number,
+		validate?: (spec: TaskSpec) => string[] | undefined,
+	): TaskSpec {
 		try {
 			const matches = all().filter((q) => q.questionId === ref || q.runId === ref);
 			const selected = matches.at(-1);
@@ -188,12 +194,7 @@ export function createQuestions(root = RUNS_DIR) {
 					}
 					const oneLine = answer.replace(/\s+/g, " ").trim();
 					if (!oneLine) throw new Error("答复不能为空");
-					q.state = "answered";
-					q.answer = oneLine;
-					q.answeredAt = Date.now();
-					atomic(path(q.runId), file); // Consume before enqueue: crashes never replay an answer.
-					patch(q.runId, { status: "enqueued", answerRevision: q.revision });
-					return {
+					const spec: TaskSpec = {
 						...q.resumeSpec,
 						resume: q.threadId,
 						worktree: false,
@@ -204,6 +205,15 @@ export function createQuestions(root = RUNS_DIR) {
 							prompt: `继续上一次未完成的同一任务：你已有完整上下文，不要重读仓库或 brief。人工答复（${q.questionId} revision=${q.revision}）：${oneLine}。按原 brief 第 7 / 7.1 节交付最终答复。`,
 						},
 					};
+					// 预检在**落盘之前**跑：拒绝时必须把问题留在 open 状态，否则这条答复就永久丢了。
+					const problems = validate?.(spec);
+					if (problems?.length) throw new Error(`答复无法派发：\n${problems.join("\n")}`);
+					q.state = "answered";
+					q.answer = oneLine;
+					q.answeredAt = Date.now();
+					atomic(path(q.runId), file); // Consume before enqueue: crashes never replay an answer.
+					patch(q.runId, { status: "enqueued", answerRevision: q.revision });
+					return spec;
 				}),
 			);
 		} catch (error) {
@@ -248,7 +258,9 @@ export function registerAnswerCommand(
 				questions.recover();
 				const match = (args ?? "").trim().match(/^(\S+)\s+([\s\S]+)$/);
 				if (!match) return ctx.ui.notify(questions.listing(), "info");
-				const spec = questions.consume(match[1], match[2]);
+				const spec = questions.consume(match[1], match[2], undefined, (candidate) =>
+					lintDelegateTasks([candidate], ctx.cwd ?? process.cwd()).errors,
+				);
 				ctx.ui.notify(`答复已消费，${spec.answer!.runId} 重新排队`, "info");
 				const result = await launch(spec, ctx.cwd ?? process.cwd());
 				const job = spec.jobId ? state.jobs.get(spec.jobId) : undefined;

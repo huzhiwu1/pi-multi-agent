@@ -1,3 +1,6 @@
+import { validateSpawnArgv } from "../core/argv-guard.js";
+import { prepareOutputSchema, type DelegationPreflightOptions } from "../core/brief-lint.js";
+import type { TransportName } from "../bridge/transport.js";
 import { randomUUID } from "node:crypto";
 import type { Lease } from "./leases.js";
 import type { AgentName, Board, ExtensionState, PrepOk, RunResult, TaskSpec, ThreadRecord } from "../core/types.js";
@@ -65,7 +68,7 @@ export function createOrchestrator(
 			resumeThread = r.threadId;
 			resumeRecord = r.record;
 			if (resumeRecord && resolve(resumeRecord.cwd) !== cwd) {
-				// resume 不接受 -C。以前这里直接报错（白白浪费 Pi 一次请求）；现在 fork 到新 cwd 继续
+				// resume 不能切换 cwd，改走 fork。
 				forkFrom = resumeRecord.threadId;
 				note = `（会话 ${spec.resume} 绑定在 ${resumeRecord.cwd} → 已 fork 到 ${cwd}）`;
 				resumeThread = undefined;
@@ -145,16 +148,11 @@ export function createOrchestrator(
 		const sandboxMode = p.planOnly || (spec.role !== undefined && p.sandboxKey === "read") ? "read-only" : wt ? "workspace-write" : SANDBOX[p.sandboxKey];
 		const structured = spec.structured === false ? false : STRUCTURED && agent === "codex";
 		const maxTools = spec.maxTools ?? (agent === "qoder" ? QODER_MAX_TOOLS : 0);
-		let outputSchema: string | undefined;
-		if (structured) {
-			outputSchema = join(p.runDir, "result.schema.json");
-			try {
-				writeFileSync(outputSchema, JSON.stringify(RESULT_SCHEMA, null, 2));
-			} catch {
-				outputSchema = undefined;
-			}
-		}
-		return { model: chosen.model, effort: chosen.effort, configDir, sandboxMode, maxTools, outputSchema };
+		const output = structured
+			? prepareOutputSchema(join(p.runDir, "result.schema.json"), RESULT_SCHEMA)
+			: { outputSchema: undefined };
+		if ("error" in output) return { error: output.error };
+		return { model: chosen.model, effort: chosen.effort, configDir, sandboxMode, maxTools, ...output };
 	};
 	const prepareSpawnPhase = (spec: TaskSpec, p: PrepOk): { error: string } | PreparedSpawnPhaseOk => {
 		let role: LoadedRole | undefined;
@@ -171,8 +169,9 @@ export function createOrchestrator(
 		const agent: AgentName = prof.profile.agent === "qoder" ? "qoder" : "codex";
 		const ws = prepareWorkspace(role?.defaultSandbox === "read" ? { ...spec, worktree: false } : spec, p);
 		if ("error" in ws) return ws;
-		const prompts = preparePrompts(spec, p, ws.runCwd, ws.wt, agent, role);
 		const runSpec = resolveRunSpec(spec, p, prof, ws.wt, agent);
+		if (runSpec.error !== undefined) return { error: runSpec.error };
+		const prompts = preparePrompts(spec, p, ws.runCwd, ws.wt, agent, role);
 		return { ...ws, prof, agent, ...prompts, ...runSpec };
 	};
 	const retryAndValidatePhase = async (
@@ -251,10 +250,8 @@ export function createOrchestrator(
 				resumeThread: repairing ? undefined : resumeThread,
 				forkFrom: repairing ? undefined : forkFrom,
 				planOnly: repairing ? false : p.planOnly,
-				model,
-				effort,
-				runDir: p.runDir,
-				prompt,
+				model, effort,
+				runDir: p.runDir, prompt,
 				worktree: repairing ? false : !!wt,
 				configDir: agent === "qoder" ? configDir : undefined,
 				outputSchema,
@@ -286,10 +283,8 @@ export function createOrchestrator(
 					reportOnly: repairing,
 					trackAdmission: !!scheduler,
 					batchId,
-					argv: built.argv,
-					prompt,
-					promptViaStdin: built.promptViaStdin,
-					agent,
+					argv: built.argv, prompt,
+					promptViaStdin: built.promptViaStdin, agent,
 					verify: spec.verify,
 					binPath: spec.binPath ?? prof.profile.bin,
 					configDir: agent === "qoder" ? configDir : undefined,
@@ -310,7 +305,12 @@ export function createOrchestrator(
 					planOnly: p.planOnly,
 					signal,
 					onProgress,
-				}, { spec, resume: resumeThread, forkFrom }, runCodex);
+				}, { spec, resume: resumeThread, forkFrom }, async (spawn) => {
+					const preflightSpec: TaskSpec & DelegationPreflightOptions = spec;
+					const argvPreflight = await validateSpawnArgv(spawn.argv, spawn.agent, spawn.binPath, preflightSpec, prof.profile.transport);
+					if (!argvPreflight.ok) return skipResult(p.name, argvPreflight.errors.join("\n"));
+					return { ...await runCodex(spawn), argvPreflight };
+				}, { transport: prof.profile.transport as TransportName | undefined });
 				if (phase.promptHash) updateMeta(p.runDir, { promptHash: phase.promptHash });
 				if (validationContext) {
 					result.attemptId ??= randomUUID();
@@ -396,7 +396,6 @@ export function createOrchestrator(
 					...step,
 					name: step.name ?? `chain-${i + 1}`,
 					task: step.task.replace(/\{previous\}/g, prev),
-					// 第二步起沿用同一个 codex 会话：上下文累积、缓存全中
 					resume: i === 0 ? step.resume : out[i - 1]?.threadId,
 					cwd: step.cwd ?? chain[0].cwd,
 					sandbox: dispatchIntent.intent.sandbox,
@@ -407,9 +406,6 @@ export function createOrchestrator(
 				prev = r.lastMessage || prev;
 				if (r.status !== "completed") break;
 			}
-			// chain 各步只登记了 step 名（`name` ?? chain-N），用户传的顶层 name
-			// 从来没有进索引，于是 `resume: <顶层 name>` 报“未找到会话”。
-			// 顶层 name 是同一个 codex 会话的别名：直接指向最后一步的 threadId。
 			const last = out[out.length - 1];
 			if (name && last?.threadId) {
 				const registry = loadThreads();
@@ -427,8 +423,6 @@ export function createOrchestrator(
 		}
 		const list = tasks ?? [];
 		const writers = list.filter((t) => (t.sandbox ?? "workspace") !== "read").length;
-		// ≥2 个写任务：能开 worktree 就并行隔离（各自一棵树 + 各自补丁），不能就退回串行
-		// 目录重叠（serialize）时退成"单写者串行"：不拒绝，因为拒绝等于让 Pi 再花一次请求重试
 		const useWorktree = !serialize && writers > 1 && isGitRepo(baseCwd);
 		const limit = serialize ? 1 : writers > 1 ? (useWorktree ? MAX_PARALLEL : 1) : MAX_PARALLEL;
 		return pool(list, scheduler && limit > 1 ? Math.max(1, list.length) : limit, (spec, i) =>

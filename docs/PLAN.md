@@ -64,7 +64,7 @@ Pi (宿主)
 | M1.6 | 新仓库工程骨架（package.json / tsconfig×3 / eslint / prettier / LICENSE / 测试脚本） | 根目录 | `pnpm run verify` | ✅ |
 | M1.7 | `install.sh`：`curl\|bash` 幂等安装、自检、失败回滚 | `install.sh` | 实跑：install / `--check` / `--dry-run` / `--uninstall` 均正常 | ✅ |
 | M1.8 | 旧仓兼容：`pi-plan-cost` 的 `codex.ts` 退出 `pi.extensions`（保留文件+说明，可一键回滚） | 两边各一处 | 已推送；smoke 校验新包 2 tools + 12 commands；两边同装不重名 | ✅ |
-| M1.9 | `agents-config.schema.json` + 校验器（含 prompt/skills/mcp 字段） | `core/schema/*` | 正反例 fixture | ⏳ |
+| M1.9 | 配置 schema + 无依赖校验器（含 limits 预算字段） | `core/schema/*` | ✅ 路径/期望/实际三要素报错；未知键只警告 | ✅ |
 | M1.10 | 文档骨架：README / ARCHITECTURE / MIGRATION / STATUS / SDD | `docs/**` | 链接可达 | 🔨 |
 
 ### M2 能力探测 + preflight + session 复用
@@ -72,9 +72,9 @@ Pi (宿主)
 | # | 任务 | 产物 | 验收 | 状态 |
 |---|---|---|---|---|
 | M2.1 | argv 拆成方言构建器 + 参数分类（全局/子命令/位置/stdin） | `core/argv.ts` | 快照覆盖 exec/resume/fork/planOnly/qoder | ⏳ |
-| M2.2 | `probeAgentCapabilities` + `--help` 解析 + `capabilities.json` 缓存 | `core/capabilities.ts` | fixture：缺 flag / 别名 / 版本变更失效 | ⏳ |
-| M2.3 | `validateArgvAgainstCapabilities`：spawn 前 dry-parse，未知 flag 拒绝启动 | 同上 | 不触发模型请求 | ⏳ |
-| M2.4 | `lintDelegationBrief`：cwd/files/creates/verify/schema 五项预检 | `core/brief-lint.ts` | 逐项故障 fixture，全部 spawn 前失败 | ⏳ |
+| M2.2 | 能力探测 + help 解析 + 缓存 | `core/capabilities.ts` | ✅ 缓存键=真实路径+mtime+size，命中零子进程；真实 help fixture 回归 | ✅ |
+| M2.3 | argv 预校验：flag/作用域/位置参数，能力未知时按是否依赖分情况 | `core/argv-guard.ts` | ✅ 真实 codex/qoder argv 守卫通过；null 元素返回错误不抛 | ✅ |
+| M2.4 | brief 五项预检 + 输出 schema 预检 | `core/brief-lint.ts` | ✅ 四条派发入口 + 命令/答复续跑全覆盖；预检在消费答复前执行 | ✅ |
 | M2.5 | thread registry 扩字段（agent/bin/version/cwd/sandbox/model/effort） | `store/threads.ts` | 旧 `codex-threads.json` 可读 | ⏳ |
 | M2.6 | resume 显式重建 sandbox/model；一次 fallback + handoff 摘要 | `run/orchestrator/**` | 回归今天的事故 | ⏳ |
 | M2.7 | **prompt 编译器**：五层合并 + stablePrefix hash + 预算裁切（SPEC-003） | `prompt/{types,compile,budget,snapshot}.ts` | 同配置两次 hash 相同；改 task 不影响 hash | ⏳ |

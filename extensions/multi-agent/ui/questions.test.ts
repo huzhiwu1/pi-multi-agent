@@ -404,3 +404,12 @@ test("brief receipt displays an oversized human question verbatim before marking
 	assert.ok(questions.open()[0].notifiedAt);
 	assert.equal(questions.claimNotifications([result]), "");
 });
+
+test("答复预检失败时问题保持 open，答复不会被消费", (t) => {
+	const f = fixture(t);
+	const rejected = (): string[] => ["预算超限"];
+	assert.throws(() => f.questions.consume(f.result.questionId!, "yes", undefined, rejected), /答复无法派发.*预算超限/s);
+	// 仍能消费一次：说明上次拒绝没有把状态改成 answered
+	const spec = f.questions.consume(f.result.questionId!, "yes");
+	assert.equal(spec.answer?.runId, f.result.id);
+});

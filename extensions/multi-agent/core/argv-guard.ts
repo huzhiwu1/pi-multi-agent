@@ -1,0 +1,85 @@
+import { basename } from "node:path";
+import { probeAgentCapabilities, type AgentCapabilities } from "./capabilities.js";
+import { resolveBin } from "./agents-config.js";
+import type { DelegationPreflightOptions } from "./brief-lint.js";
+import type { AgentName } from "./types.js";
+
+const execOnlyFlags = new Set(["-C", "--cd", "-s", "--sandbox", "--add-dir"]);
+
+export type ArgvValidation = { ok: true; skipped?: true; reason?: string } | { ok: false; errors: string[] };
+
+export function validateArgv(
+	argv: readonly unknown[], capabilities: AgentCapabilities, dialect: AgentName, requiredCapabilities: readonly string[] = [],
+): ArgvValidation {
+	const invalidIndex = argv.findIndex(token => typeof token !== "string");
+	if (invalidIndex !== -1) return { ok: false, errors: [`argv 含非字符串元素：index=${invalidIndex}`] };
+	const tokens = argv as readonly string[];
+	if (!capabilities.supported) {
+		return requiredCapabilities.length
+			? { ok: false, errors: [`无法确认 ${requiredCapabilities.join("、")}：${capabilities.reason}`] }
+			: { ok: true, skipped: true, reason: capabilities.reason };
+	}
+	const errors: string[] = [];
+	const knownFlags = new Set([capabilities.root, capabilities.exec, ...Object.values(capabilities.subcommands)]
+		.flatMap(scope => Object.keys(scope?.flags ?? {})));
+	for (const requirement of requiredCapabilities) {
+		if (!(knownFlags.has(requirement) || capabilities.root.commands.includes(requirement))) {
+			errors.push(`未探测到必需能力 ${requirement}，请检查 CLI 版本与 --help`);
+		}
+	}
+	let scope = dialect === "codex" ? capabilities.exec : capabilities.root;
+	if (dialect === "codex" && (tokens[0] !== "exec" || !scope)) errors.push("缺少受支持的 Codex exec 子命令");
+	let subcommand: string | undefined;
+	let positionalCount = 0;
+	let positionalOnly = false;
+	for (let index = dialect === "codex" ? 1 : 0; index < tokens.length; index++) {
+		const token = tokens[index];
+		if (!positionalOnly && token === "--") {
+			positionalOnly = true;
+			continue;
+		}
+		if (!positionalOnly && token.startsWith("-") && token !== "-") {
+			const [flag] = token.split("=", 1);
+			const misplaced = Boolean(subcommand && execOnlyFlags.has(flag));
+			const arity = misplaced ? capabilities.exec?.flags[flag] : scope?.flags[flag];
+			if (misplaced) errors.push(`${flag} 必须放在 ${subcommand} 之前`);
+			else if (arity === undefined) errors.push(`${flag} 未出现在 ${subcommand ?? dialect} 的 --help 中`);
+			if (arity === 1 && !token.includes("=")) {
+				if (index + 1 === tokens.length || /^--?[a-z]/i.test(tokens[index + 1])) errors.push(`${flag} 缺少值`);
+				else index++;
+			}
+			continue;
+		}
+		if (!positionalOnly && dialect === "codex" && !subcommand && positionalCount === 0 && (token === "resume" || token === "fork")) {
+			subcommand = token;
+			scope = capabilities.subcommands[token];
+			if (!scope) errors.push(`未探测到子命令 ${token}，请检查 exec --help`);
+		} else if (token.trim()) positionalCount++;
+	}
+	if (positionalCount < (subcommand ? 2 : 1)) {
+		errors.push(subcommand ? `${subcommand} 需要会话 ID 和 prompt（stdin 用 -）` : "缺少 prompt（Codex stdin 用 -）");
+	}
+	return errors.length ? { ok: false, errors } : { ok: true };
+}
+
+
+export async function validateSpawnArgv(
+	argv: readonly string[], agent: AgentName, binPath: string | undefined, spec: DelegationPreflightOptions, profileTransport?: string,
+): Promise<ArgvValidation> {
+	const transport = spec.transport ?? profileTransport;
+	const unsupported = [
+		...(transport === "app-server" ? ["app-server"] : []),
+		...(spec.skills?.length ? ["skills 注入"] : []),
+		...(spec.mcp?.length ? ["MCP 注入"] : []),
+	];
+	if (unsupported.length) return { ok: false, errors: [`当前派发入口不支持 ${unsupported.join("、")}，请调整派发要求`] };
+	const bin = resolveBin(agent, binPath);
+	const probeMode = process.env.PI_MULTI_AGENT_PROBE;
+	// An arbitrary wrapper may treat --version as a normal task. Probe named CLIs automatically.
+	const namedCli = bin && ["codex", "qodercli", "qoderclicn"].includes(basename(bin));
+	const reason = probeMode === "0" ? "PI_MULTI_AGENT_PROBE=0" : !bin ? `找不到 ${agent} CLI` :
+		!namedCli && probeMode !== "1" ? "自定义 CLI 启动器未自动探测，可设置 PI_MULTI_AGENT_PROBE=1" : undefined;
+	const capabilities = reason ? { supported: false as const, reason } : await probeAgentCapabilities({ agent, bin: bin! });
+	return validateArgv(argv, capabilities, agent, spec.requiredFlags);
+}
+

@@ -1,5 +1,6 @@
 import { mkdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
+import type { DelegationPreflightOptions } from "../../core/brief-lint.js";
 import { resolveBin } from "../../core/agents-config.js";
 import { STRUCTURED } from "../../core/config.js";
 import type { RunResult, SpawnArgs, TaskSpec } from "../../core/types.js";
@@ -8,12 +9,12 @@ import { loadCodexSdk, runCodexSdk } from "../../bridge/sdk-codex.js";
 import { loadQoderSdk, runQoderSdk } from "../../bridge/sdk-qoder.js";
 import { selectTransport, type Sandbox, type SdkRunSpec, type TransportOptions } from "../../bridge/transport.js";
 import { loadThreads, saveThreads, updateMeta, writeReportArtifact, writeRunningMeta } from "../../store/runs.js";
-import { parseAgentReport } from "../../ui/report.js";
+import { parseAgentReport, skipResult } from "../../ui/report.js";
 import { readFinalMessage } from "../validation.js";
 
 type SdkTransport = "sdk-codex" | "sdk-qoder";
 type SdkLoaders = Pick<TransportOptions, "loadCodex" | "loadQoder">;
-type AttemptContext = { spec: TaskSpec; resume?: string; forkFrom?: string };
+type AttemptContext = { spec: TaskSpec & DelegationPreflightOptions; resume?: string; forkFrom?: string };
 type SdkAttemptOptions = SpawnArgs & AttemptContext & SdkLoaders & {
 	transport: SdkTransport;
 	sandbox: Sandbox;
@@ -41,14 +42,16 @@ export async function runSelectedAttempt(
 	spawn: SpawnArgs,
 	context: AttemptContext,
 	runCodex: (spawn: SpawnArgs) => Promise<RunResult>,
-	options: Omit<TransportOptions, "agent" | "transport"> = {},
+	options: Omit<TransportOptions, "agent"> = {},
 ): Promise<RunResult> {
 	const env = options.env ?? process.env;
+	const transport = context.spec.transport ?? options.transport;
 	const exec = async (reason?: string) => {
+		if (transport === "app-server") return skipResult(spawn.label, "当前派发入口不支持 app-server，请调整派发要求");
 		const result = await runCodex(spawn);
 		return reason === undefined ? result : { ...result, transport: "exec" as const, transportFallback: reason };
 	};
-	if (env.PI_MULTI_AGENT_SDK !== "1") return exec();
+	if (env.PI_MULTI_AGENT_SDK !== "1" && !transport) return exec();
 
 	let codex: ReturnType<typeof loadCodexSdk> | undefined;
 	let qoder: ReturnType<typeof loadQoderSdk> | undefined;
@@ -62,12 +65,21 @@ export async function runSelectedAttempt(
 		} : {}),
 	});
 	const loadQoder = () => qoder ??= (options.loadQoder ?? loadQoderSdk)();
-	const selected = await selectTransport({ agent: spawn.agent, env, loadCodex, loadQoder });
+	const selected = await selectTransport({ agent: spawn.agent, env, transport, loadCodex, loadQoder });
 	if (selected.name !== "sdk-codex" && selected.name !== "sdk-qoder") return exec(selected.reason);
 	const sandbox = spawn.reportOnly || spawn.planOnly || spawn.sandboxLabel === "read-only"
 		? "read" : spawn.sandboxLabel === "danger-full-access" ? "full" : "workspace";
 	const reason = fallbackReason(spawn, context, sandbox, env);
 	if (reason) return exec(reason);
+	const { skills, mcp, requiredFlags } = context.spec;
+	const unsupported = [
+		...(skills?.length ? ["skills 注入"] : []),
+		...(mcp?.length ? ["MCP 注入"] : []),
+		...(requiredFlags ?? []),
+	];
+	if (unsupported.length) {
+		return skipResult(spawn.label, `${selected.name} 不支持派发要求 ${unsupported.join("、")}，请调整要求或显式选择 exec。`);
+	}
 
 	const { result } = await runSdkAttempt({ ...spawn, ...context, sandbox, transport: selected.name, loadCodex, loadQoder });
 	if (result.status === "failed" && result.bridgeError && !spawn.signal?.aborted) return exec(result.bridgeError);

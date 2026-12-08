@@ -1,6 +1,7 @@
+import { validateConfig } from "./schema/validate.js";
 import type { AgentName, AgentProfile, AgentsConfig, ProfileModel } from "./types.js";
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { AGENTS_FILE, AGENT_DIR, QODER_EFFORT, QODER_MODEL } from "./config.js";
+import { AGENTS_FILE, AGENT_DIR, QODER_EFFORT, QODER_MODEL, DEFAULT_BRIEF_LIMITS } from "./config.js";
 import { spawnSync } from "node:child_process";
 import { basename, join, resolve } from "node:path";
 import { homedir } from "node:os";
@@ -14,13 +15,31 @@ import { homedir } from "node:os";
  * 找不到就返回 undefined，由调用方给出可操作的报错（而不是 spawn ENOENT）。
  */
 export const binCache = new Map<string, string | undefined>();
-export function loadAgentsConfig(): AgentsConfig {
+export type BriefLimits = typeof DEFAULT_BRIEF_LIMITS;
+type CheckedAgentProfile = AgentProfile & { transport?: string; sandbox?: string };
+export type CheckedAgentsConfig = AgentsConfig & {
+	limits?: Partial<BriefLimits>;
+	profiles?: Record<string, CheckedAgentProfile>;
+};
+
+export function checkAgentsConfig() {
+	let config: unknown;
 	try {
-		const d = JSON.parse(readFileSync(AGENTS_FILE, "utf8"));
-		return d && typeof d === "object" ? d : {};
-	} catch {
-		return {};
+		config = JSON.parse(readFileSync(AGENTS_FILE, "utf8"));
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") config = {};
+		else return { config: {} as CheckedAgentsConfig, errors: [`agents.json: ${String(error)}`], warnings: [] as string[] };
 	}
+	const diagnostics = validateConfig(config);
+	return { config: diagnostics.errors.length ? {} : config as CheckedAgentsConfig, ...diagnostics };
+}
+
+export function loadAgentsConfig(): CheckedAgentsConfig {
+	return checkAgentsConfig().config;
+}
+
+export function resolveBriefLimits(config: CheckedAgentsConfig): BriefLimits {
+	return { ...DEFAULT_BRIEF_LIMITS, ...config.limits };
 }
 
 export function saveAgentsConfig(cfg: AgentsConfig): void {
@@ -31,7 +50,8 @@ export function saveAgentsConfig(cfg: AgentsConfig): void {
 
 export function saveAgentsBin(agent: AgentName, bin: string): void {
 	try {
-		const cfg = loadAgentsConfig();
+		const { config: cfg, errors } = checkAgentsConfig();
+		if (errors.length) return;
 		cfg[agent] = { ...(cfg[agent] ?? {}), bin };
 		saveAgentsConfig(cfg);
 	} catch {
@@ -40,7 +60,7 @@ export function saveAgentsBin(agent: AgentName, bin: string): void {
 }
 
 /** `profile` 参数可以是 profile 名，也可以是 agent 名（codex/qoder） */
-export function pickProfile(nameOrAgent?: string, injected?: AgentsConfig): { name: string; profile: AgentProfile; error?: string } {
+export function pickProfile(nameOrAgent?: string, injected?: AgentsConfig): { name: string; profile: CheckedAgentProfile; error?: string } {
 	const cfg = injected ?? loadAgentsConfig();
 	const profiles = cfg.profiles ?? {};
 	const defaults = cfg.defaults ?? {};
