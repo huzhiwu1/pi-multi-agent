@@ -210,7 +210,7 @@ argv  exec -C ~/workspace/pi-multi-agent -s read-only --json …
 
 | 环节 | exec | codex-sdk | qoder-sdk |
 |---|---|---|---|
-| 启动 | `spawn(codex exec … -)`，prompt 走 stdin | `new Codex(o).startThread(t)` → `thread.runStreamed(input)` | `query({ prompt })`（daemon 常驻） |
+| 启动 | `spawn(codex exec … -)`，prompt 走 stdin | `startThread()` → `runStreamed()`；**SDK 内部仍是每次 run 起一个 `codex exec --experimental-json` 子进程** | `query({ prompt })` 复用**常驻 daemon**（双向 JSONL） |
 | 续跑 | `codex exec resume <threadId> -` | `codex.resumeThread(id).runStreamed()` | 同 daemon 会话内继续喂消息 |
 | 事件 | 解析 `--json` 文本 | **类型化** `ThreadEvent`（`item.started/updated/completed`、`turn.completed`） | 类型化消息 + 控制响应 |
 | 参数 | 我们拼 argv（踩过丢 `-s`） | `ThreadOptions`（`sandboxMode/workingDirectory/model/modelReasoningEffort/additionalDirectories`） | `options`（`model/cwd/permissionMode`，枚举 `default|acceptEdits|auto|bypassPermissions`） |
@@ -742,7 +742,7 @@ flowchart LR
 
 | 项 | 结果 | 证据 |
 |---|---|---|
-| `@openai/codex-sdk` 0.174.0 | ✅ 端到端跑通 | `startThread()` → `runStreamed()` 产出 `thread.started / turn.started / item.completed / turn.completed`；`usage` 结构化（input 18,366 / cached 13,696 / output 5）；`thread.id` 可取；`resumeThread(id).run()` 返回 `"OK"`（上下文确实延续） |
+| `@openai/codex-sdk` 0.174.0 | ✅ 端到端跑通（**但非常驻**：每次 run 一个 `codex exec --experimental-json` 子进程） | `startThread()` → `runStreamed()` 产出 `thread.started / turn.started / item.completed / turn.completed`；`usage` 结构化（input 18,366 / cached 13,696 / output 5）；`thread.id` 可取；`resumeThread(id).run()` 返回 `"OK"`（上下文确实延续） |
 | codex `app-server` 协议 | ✅ 协议可取 | `generate-json-schema` 导出 331 个 schema；含 `turn/steer`（`threadId` + `expectedTurnId` + `input[]`）与 `turn/interrupt` |
 | `@qoder-ai/qoder-agent-sdk` 1.0.61 | ⚠️ 可装可 import，**daemon 鉴权未过** | `result.subtype=error_during_execution`、`terminal_reason="auth_required"`、`errors:["Authentication required. Log in with qodercli login or provide valid SDK credentials."]` |
 | qoder `qodercliAuth()`（复用本地登录态） | ❌ 未接上 CN 版登录态 | 加 `pathToQoderCLIExecutable` 与 `env.QODERCN_CONFIG_DIR` 仍报同一个鉴权错误 |

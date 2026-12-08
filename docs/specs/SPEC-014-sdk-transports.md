@@ -13,6 +13,17 @@
 
 所以传输优先级改为：**SDK → app-server（仅 codex）→ exec**。
 
+## 关键区别：codex-sdk 不是常驻，qoder-sdk 才是
+
+| | codex-sdk | qoder-agent-sdk |
+|---|---|---|
+| 进程形态 | **每次 run 起一个子进程**：反编译 `dist/index.js` 可见 `["exec","--experimental-json", …config, …, "resume", threadId]`，跑完即退 | **常驻 daemon + 双向 JSONL**：`startDaemon()` 起一次，`query()` 复用；控制面一直是同一条连接 |
+| 因此能做什么 | 类型化事件、参数映射、`resumeThread` 续上下文；**没有本轮注入** | 类型化消息 + 控制面（interrupt/setPermissionMode/setModel/setGoal/addDirectories/reloadSkills/mcp），prompt 可为 async iterable |
+| 想要常驻怎么办 | 得走 `codex app-server`（`turn/steer` 协议已导出，客户端未接） | SDK 本身就是常驻 |
+
+**结论**：codex 侧"常驻 + JSON-RPC"这条路要走 `app-server`，`codex-sdk` 只是"更干净的 exec"。
+不要把两者混为一谈——这是本节最重要的区分。
+
 ## 为什么 SDK 更好（不是图时髦）
 
 | 维度 | 手拼 argv（现状） | 用 SDK |
@@ -61,7 +72,7 @@
 | codex-sdk 的 `Thread.runStreamed` 事件类型 | ✅ 从 `dist/index.d.ts` 读出（ThreadEvent 联合类型） |
 | qoder-sdk 控制面方法清单 | ✅ 从 `dist/types/control.d.ts` 导出列表读出 |
 | qoder-sdk 端到端跑通一次多轮 | ❌ **未通过（鉴权）**：`error_during_execution` + `terminal_reason=auth_required`；`qodercliAuth()` 未接上 CN 版本地登录态，需 PAT 或 Service Account |
-| codex-sdk 端到端跑通（含 resume） | ✅ 已实测：`runStreamed` 出 4 类事件、`thread.id` 可取、`resumeThread().run()` 返回 "OK"；usage 结构化 |
+| codex-sdk 端到端跑通（含 resume） | ✅ 已实测：`runStreamed` 出 4 类事件、`thread.id` 可取、`resumeThread().run()` 返回 "OK"；usage 结构化。**但它是 per-run 子进程，非常驻** |
 | codex-sdk 是否支持 turn 级 steer | ⚠️ 未确证 |
 
 ## 验收
