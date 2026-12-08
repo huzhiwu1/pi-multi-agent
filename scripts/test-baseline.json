@@ -10,6 +10,7 @@
     "flag disabled preserves blocked posterior report, creates no file and does not register codex-answer",
     "detached question notification uses existing wakeOn=fail, idle=true path",
     "shared flag alone installs scheduler, records metadata and reloads /codex-jobs; disabled output stays legacy",
-    "delegate preserves a Chinese evidence report through tiny inner and outer soft budgets"
+    "delegate preserves a Chinese evidence report through tiny inner and outer soft budgets",
+    "并发写不同目录时各自开 worktree，产物互不覆盖"
   ]
 }

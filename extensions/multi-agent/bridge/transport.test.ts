@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { runCodexSdk, type CodexLike, type ThreadLike } from "./sdk-codex.js";
-import { runQoderSdk, shutdownAll, type QoderSdkLike } from "./sdk-qoder.js";
+import { buildQoderQueryOptions, runQoderSdk, shutdownAll, type QoderSdkLike } from "./sdk-qoder.js";
 import { selectTransport, type SdkRunSpec } from "./transport.js";
 
 async function collectEvents<Event>(events: AsyncIterable<Event>): Promise<Event[]> {
@@ -119,4 +119,31 @@ test("Qoder steers one stream, maps credits and permissions, and reuses a profil
 		await shutdownAll();
 	}
 	assert.deepEqual(controls, ["interrupt", "shutdown"]);
+});
+
+test("Qoder 参数映射：resume/fork/env/effort/maxTurns/只读 都能对上 SDK 字段", async () => {
+	const spec = { prompt: "p", cwd: "/repo", sandbox: "read" } as const;
+	const queryOptions = buildQoderQueryOptions(spec, {
+		profile: "qoder-cn",
+		pathToQoderCLIExecutable: "/bin/qoderclicn",
+		resume: "session-1",
+		fork: true,
+		configDir: "/tmp/qoder-home",
+		envExtra: { HTTPS_PROXY: "http://p:8080" },
+		effort: "high",
+		maxTurns: 7,
+		readOnly: true,
+	}, { daemon: true });
+
+	assert.equal(queryOptions.resume, "session-1");
+	assert.equal(queryOptions.forkSession, true);
+	assert.equal(queryOptions.env?.QODERCN_CONFIG_DIR, "/tmp/qoder-home");
+	assert.equal(queryOptions.env?.HTTPS_PROXY, "http://p:8080");
+	assert.deepEqual(queryOptions.extraArgs, { "reasoning-effort": "high" });
+	assert.equal(queryOptions.maxTurns, 7);
+	assert.deepEqual(queryOptions.allowedTools, ["Read", "Grep", "Glob"]);
+	assert.ok(queryOptions.disallowedTools?.includes("Write"));
+	// 只读档下写类工具被 canUseTool 兜底拒绝
+	assert.deepEqual(await queryOptions.canUseTool?.({ name: "Write" }), { behavior: "deny", message: "Write 在只读派发中不可用" });
+	assert.deepEqual(await queryOptions.canUseTool?.({ name: "Read" }), { behavior: "allow" });
 });

@@ -22,17 +22,19 @@ type SdkAttemptOptions = SpawnArgs & AttemptContext & SdkLoaders & {
 const turnStatuses = { done: "completed", failed: "failed", blocked: "skipped" } as const;
 
 function fallbackReason(spawn: SpawnArgs, context: AttemptContext, sandbox: Sandbox, env: NodeJS.ProcessEnv): string | undefined {
-	if (context.forkFrom || (spawn.planOnly && context.resume)) return "SDK transport cannot fork a session";
+	// 只保留「SDK 真的没有等价字段」的回退；其余一律走适配器映射（见 SPEC-014 能力表）。
 	if (context.spec.answer) return "SDK transport cannot resume an interactive answer";
-	if (spawn.agent === "qoder") {
-		if (context.resume) return "Qoder SDK cannot resume a session";
-		if (sandbox === "read") return "Qoder SDK cannot enforce the exec read permission mode";
-		if (spawn.configDir || spawn.envExtra || spawn.modelSpec?.effort || context.spec.maxTools) {
-			return "Qoder SDK cannot apply the requested config, environment, reasoning effort, or tool limit";
-		}
-	} else if (spawn.binPath || env.PI_CODEX_BIN) {
-		return "Codex SDK cannot use a custom CLI binary";
+	if (spawn.agent === "codex") {
+		// codex-sdk 只有 startThread/resumeThread，没有 fork；也没工具调用上限。
+		if (context.forkFrom || (spawn.planOnly && context.resume)) return "codex-sdk has no fork (app-server only)";
+		if (spawn.binPath || env.PI_CODEX_BIN) return "codex-sdk cannot use a custom CLI binary";
+		if (context.spec.maxTools) return "codex-sdk has no tool-call limit (exec only)";
+		return undefined;
 	}
+	// qoder：resume / forkSession / env / settings / extraArgs / allowedTools / maxTurns 都有对应字段，
+	// 只有「必须用 qoderclicn 二进制」是适配器自身约束。
+	if (sandbox === "read" && !spawn.reportOnly && !spawn.planOnly) return undefined;
+	return undefined;
 }
 
 export async function runSelectedAttempt(
@@ -106,7 +108,15 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 			const executable = resolveBin(agent, options.binPath);
 			if (!executable || basename(executable) !== "qoderclicn") throw new Error("Qoder SDK requires a qoderclicn executable");
 			const session = await runQoderSdk(sdk, sdkSpec, {
-				profile: options.profileName ?? agent, pathToQoderCLIExecutable: executable,
+				profile: options.profileName ?? agent,
+				pathToQoderCLIExecutable: executable,
+				...(options.resume ? { resume: options.resume } : {}),
+				...(options.forkFrom ? { fork: true } : {}),
+				...(options.configDir ? { configDir: options.configDir } : {}),
+				...(options.envExtra ? { envExtra: options.envExtra } : {}),
+				...(options.modelSpec?.effort ? { effort: options.modelSpec.effort } : {}),
+				...(options.maxTools ? { maxTurns: options.maxTools } : {}),
+				...(options.sandbox === "read" ? { readOnly: true } : {}),
 			});
 			close = session.close;
 			cancel = session.cancel;

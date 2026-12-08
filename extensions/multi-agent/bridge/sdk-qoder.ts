@@ -36,6 +36,14 @@ export interface QoderSdkLike {
 			model?: string;
 			cwd: string;
 			permissionMode: (typeof permissionModes)[keyof typeof permissionModes];
+			resume?: string;
+			forkSession?: boolean;
+			env?: Record<string, string | undefined>;
+			extraArgs?: Record<string, string | null>;
+			allowedTools?: string[];
+			disallowedTools?: string[];
+			maxTurns?: number;
+			canUseTool?: (tool: { name: string }) => Promise<{ behavior: "allow" | "deny"; message?: string }>;
 		};
 	}): QoderQuery;
 }
@@ -44,6 +52,64 @@ export interface QoderRunOptions {
 	profile: string;
 	pathToQoderCLIExecutable: string;
 	auth?: unknown;
+	/** 续跑会话 id（SDK options.resume） */
+	resume?: string;
+	/** 配合 resume：从历史点分叉（SDK options.forkSession） */
+	fork?: boolean;
+	/** 隔离配置根，映射到 QODERCN_CONFIG_DIR（官方文档字段） */
+	configDir?: string;
+	/** 额外环境变量（不覆盖 configDir 推导出的 QODERCN_CONFIG_DIR） */
+	envExtra?: Record<string, string>;
+	/** 推理强度：走 extraArgs 的 --reasoning-effort（官方 CLI flag） */
+	effort?: string;
+	/** 工具轮数上限（SDK maxTurns；注意与 exec 的 maxTools 语义不同） */
+	maxTurns?: number;
+	/** 只读：靠 allowedTools 白名单 + 写类工具禁用 + canUseTool 兜底 */
+	readOnly?: boolean;
+}
+
+/** 只读档允许的工具（官方文档示例用 Read/Grep；Glob 只读） */
+const READ_ONLY_TOOLS = ["Read", "Grep", "Glob"];
+const WRITE_TOOLS = ["Write", "Edit", "MultiEdit", "NotebookEdit", "Bash"];
+
+/**
+ * 把「我们的传输参数」翻译成 qoder SDK 的 query options。
+ * 单独导出是为了能单测：每条映射都能对上一个公开字段名。
+ */
+export function buildQoderQueryOptions(
+	spec: SdkRunSpec,
+	options: QoderRunOptions,
+	daemon: object,
+): Parameters<QoderSdkLike["query"]>[0]["options"] {
+	const queryOptions: Parameters<QoderSdkLike["query"]>[0]["options"] = {
+		daemon,
+		model: spec.model,
+		cwd: spec.cwd,
+		permissionMode: permissionModes[options.readOnly ? "read" : spec.sandbox],
+	};
+	if (options.resume) {
+		queryOptions.resume = options.resume;
+		if (options.fork) queryOptions.forkSession = true;
+	}
+	if (options.configDir || options.envExtra) {
+		queryOptions.env = {
+			...(options.configDir ? { QODERCN_CONFIG_DIR: options.configDir } : {}),
+			...options.envExtra,
+		};
+	}
+	if (options.effort) queryOptions.extraArgs = { "reasoning-effort": options.effort };
+	if (options.maxTurns && options.maxTurns > 0) queryOptions.maxTurns = options.maxTurns;
+	if (options.readOnly) {
+		queryOptions.allowedTools = [...READ_ONLY_TOOLS];
+		queryOptions.disallowedTools = [...WRITE_TOOLS];
+		queryOptions.canUseTool = async (tool) => {
+			const name = tool?.name ?? "";
+			return WRITE_TOOLS.includes(name)
+				? { behavior: "deny", message: `${name} 在只读派发中不可用` }
+				: { behavior: "allow" };
+		};
+	}
+	return queryOptions;
 }
 
 export async function loadQoderSdk(): Promise<QoderSdkLike> {
@@ -121,10 +187,7 @@ function createPrompt(initial: string) {
 export async function runQoderSdk(sdk: QoderSdkLike, spec: SdkRunSpec, options: QoderRunOptions) {
 	const daemon = await getDaemon(sdk, options);
 	const prompt = createPrompt(spec.prompt);
-	const query = sdk.query({
-		prompt,
-		options: { daemon, model: spec.model, cwd: spec.cwd, permissionMode: permissionModes[spec.sandbox] },
-	});
+	const query = sdk.query({ prompt, options: buildQoderQueryOptions(spec, options, daemon) });
 	const cancel = async () => {
 		try {
 			await query.interrupt();

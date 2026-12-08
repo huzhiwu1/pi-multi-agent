@@ -123,3 +123,21 @@ codex 不需要额外凭据（复用 `codex login` 的 ChatGPT 会话），所�
 - codex-sdk 是否也走 `CODEX_HOME`（多账户隔离）→ 实测
 - SDK 的生命周期管理：daemon 复用 vs 每 run 新 daemon（决定并发与隔离的粒度）
 - 是否把 SDK 版本写进 `capabilities.json`，作为缓存失效键
+## 能力映射表（哪些参数真的能传，别再"看不懂就回退"）
+
+上一版适配器把 qoder 的 resume/只读/configDir/effort/上限 全部回退 exec，理由是"SDK 不支持"——**这是错的**。
+逐字段核对后（官方 `Options` 定义 + docs.qoder.cn），真实情况是：
+
+| 我们的语义 | codex-sdk 字段 | qoder SDK 字段 | 结论 |
+|---|---|---|---|
+| 续跑会话 | `resumeThread(id)` | `resume: <sessionId>` | 两边都支持 |
+| 从历史点分叉 | ❌ 无 fork（只有 app-server 的 `thread/fork`） | `forkSession: true` + `resumeSessionAt` | codex 真限制 |
+| 隔离配置根 | `env.CODEX_HOME` | `env.QODERCN_CONFIG_DIR`（官方文档明确） | 两边都支持 |
+| 额外环境变量 | `env` | `env` | 两边都支持 |
+| 思考强度 | `modelReasoningEffort` | `extraArgs: {"reasoning-effort": "high"}`（官方 CLI flag）或 `settings.model.reasoningEffort` | 两边都支持 |
+| 工具调用上限 | ❌ 无 | `maxTurns`（语义=轮数，≠工具数） | codex 真限制；qoder 近似 |
+| 只读 | `sandboxMode: "read-only"` | `allowedTools: ["Read","Grep","Glob"]` + `disallowedTools: [Write,Edit,MultiEdit,NotebookEdit,Bash]` + `canUseTool` 兜底 | 两边都能做到 |
+| 自定义 CLI 二进制 | ❌ SDK 固定用随包 CLI | 适配器要求 `qoderclicn` | 各自限制 |
+
+**原则**：回退理由必须能指到一个"SDK 里确实没有这个字段"的事实；指不出来就是适配器没写完，不许回退。
+回退时把原因写进回执 `transportFallback`，让人能一眼看出"是能力不足还是实现没做"。
