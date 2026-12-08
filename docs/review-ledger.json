@@ -173,6 +173,100 @@
       "status": "reviewed",
       "reviewedAt": "2026-12-09T00:00:00Z",
       "findings": []
+    },
+    "extensions/multi-agent/core/merge-gate.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "medium",
+          "line": 22,
+          "issue": "meta 读取/解析失败被当成无计划标记，可能放行合门",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/core/report.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "medium",
+          "line": 107,
+          "issue": "schemaIssue 用 properties[key] 查表，原型链字段可绕过 additionalProperties:false",
+          "status": "accepted"
+        },
+        {
+          "severity": "medium",
+          "line": 141,
+          "issue": "validateReportRules 对 completed 报告仍用文本启发式（含 FAIL/exit）判失败，可能误触发重报",
+          "status": "accepted"
+        }
+      ]
+    },
+    "extensions/multi-agent/core/capabilities.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "medium",
+          "line": 118,
+          "issue": "缓存条目结构校验不全，缺 version/resolvedBin 仍可 supported:true",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/core/config.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "medium",
+          "line": 63,
+          "issue": "模块导入即读本机预算文件并导出可变状态",
+          "status": "pending"
+        },
+        {
+          "severity": "low",
+          "line": 153,
+          "issue": "SANDBOX 与 sdk-codex.sandboxModes 重复定义",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/bridge/sdk-codex.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "low",
+          "line": 53,
+          "issue": "runCodexSdk 51 行混合建线程/事件翻译/流终止",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/core/chain-plan.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "low",
+          "line": 27,
+          "issue": "withPlanFirst 静默丢弃不合格步骤，无诊断",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/core/dispatch-guard.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": []
+    },
+    "extensions/multi-agent/core/sandbox.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": []
     }
   }
 }

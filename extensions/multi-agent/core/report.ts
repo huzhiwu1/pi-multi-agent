@@ -104,7 +104,9 @@ function schemaIssue(value: unknown, schema: ReportSchema, path: string): string
 	if (typeof value === "object" && types.includes("object")) {
 		const fields = value as Record<string, unknown>;
 		for (const key of new Set([...schema.required ?? [], ...Object.keys(fields)])) {
-			const field = schema.properties?.[key];
+			// 必须用自有属性判断：`schema.properties["constructor"]` 会拿到 Object 构造函数，
+			// 于是一个叫 constructor/toString 的字段就能绕过 additionalProperties:false。
+			const field = schema.properties && Object.hasOwn(schema.properties, key) ? schema.properties[key] : undefined;
 			const issue = field && Object.hasOwn(fields, key) ? schemaIssue(fields[key], field, `${path}.${key}`) : `${path}.${key}`;
 			if (issue) return issue;
 		}
@@ -137,8 +139,11 @@ export function validateReportRules(report: AgentReport): string[] {
 	if (report.status === "blocked" && !report.blocker?.trim()) violations.push("blocked 报告必须填写 blocker");
 	const failedCommand = report.commands?.some((command) => command?.exit != null && command.exit !== 0) === true;
 	if (failedCommand && report.firstError == null) violations.push("有失败命令时必须填写 firstError");
-	const failed = report.status !== "completed" || report.firstError != null || failedCommand ||
+	// 文本启发式只在"没有明确结论"时兜底：completed 且有结构化状态时，正文里出现 FAIL/exit 1
+	// 往往是在描述已修好的问题，用文本判失败会把它拉回来重报（实测误伤）。
+	const textSuggestsFailure = report.status !== "completed" &&
 		/^(?:\s*(?:[\w.]*Error:|FAIL(?:ED)?\b)|.*\bexit(?: code)?\s*[:=]?\s*-?[1-9]\d*\b)/mi.test(`${report.tests ?? ""}\n${report.report ?? ""}`);
+	const failed = report.status !== "completed" || report.firstError != null || failedCommand || textSuggestsFailure;
 	if (failed && !report.evidence?.length) violations.push("失败报告必须提供 evidence");
 	const lines = (report.report ?? "").split(/\r?\n/);
 	if (lines.length > 400) violations.push("report 超过 400 行");
