@@ -18,7 +18,7 @@
 | SDD 开发规范（含**压缩协议**） | `docs/SDD.md` | — |
 | SPEC-001 调用契约（调用↔回执） | `docs/specs/SPEC-001-*` | — |
 | SPEC-002 会话/steering/热改策略 | `docs/specs/SPEC-002-*` | — |
-| SPEC-003 角色/prompt/skills/MCP 注入（草案） | `docs/specs/SPEC-003-*` | — |
+| SPEC-003 角色/prompt/skills/MCP 注入（**已采纳**：五层编译器 + 单调收紧 + 索引优先 + MCP 默认拒绝） | `docs/specs/SPEC-003-*` | 一手取证表 + 未确证项已标 |
 | SPEC-004 能力探测与预检 | `docs/specs/SPEC-004-*` | — |
 | SPEC-005 持久化与记忆（Pi 会话 JSONL + ledger 双写） | `docs/specs/SPEC-005-*` | API 取证：`pi.appendEntry` / `sessionManager.getEntries` / `sendMessage(deliverAs:steer)` |
 | SPEC-006 落盘与上下文分界（六类信息 + 预算 + 反模式） | `docs/specs/SPEC-006-*` | ADR-010 |
@@ -33,7 +33,9 @@
 
 1. **M1.7 `install.sh`**：`curl|bash` 幂等安装 + `--check` 只读模式 + 失败回滚
 2. **M5.1/M5.2 诊断与状态判读**（P0，成本最低、直接降"失败后 5 分钟定位"）：`docs/DIAGNOSTICS.md`
-3. **M5.8/M5.9 持久化 + 分界落地**：ledger 双写、重启记忆块、六类信息处置与 secret 拦截（SPEC-005/006）
+3. **M2.7–M2.9 prompt 编译器 + role 路由 + skills/MCP 透传**（SPEC-003）：先做现有 brief 的 byte-for-byte 基线快照
+
+> M5.8/M5.9（持久化 + 分界）紧随其后。
 
 > 注：M2.2/M2.4（能力探测 + brief 预检）紧随其后，与上面三项同一批次。
 
@@ -48,7 +50,7 @@
 
 ## 未决问题（等研究结果或实测）
 
-1. maf-prompt：角色/prompt/skills/MCP 的同业做法与 schema 细节（回来后补 SPEC-003）
+1. codex `-c` 可覆盖键集合 / qoder `skills` 子命令语义 → 由 SPEC-004 能力探测在本机版本实测补齐
 2. codex `app-server` / `remote-control` 能否支持**本轮** steering（决定 SPEC-002 的"即时注入"分支）
 3. 兼容窗口：旧 `codex.ts` 入口保留到 M3 完成，还是 M1 完成后立刻弃用
 4. 审计保留期是否要按公司合规要求上调（当前提案 90 天）

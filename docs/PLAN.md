@@ -64,7 +64,7 @@ Pi (宿主)
 | M1.6 | 新仓库工程骨架（package.json / tsconfig×3 / eslint / prettier / LICENSE / 测试脚本） | 根目录 | `pnpm run verify` | ✅ |
 | M1.7 | `install.sh`：`curl\|bash` 幂等安装、自检、失败回滚 | `install.sh` | 临时 HOME 两次安装；缺 node/pi/网络失败回滚 | ⏳ |
 | M1.8 | 旧仓兼容：`pi-plan-cost` 的 `codex.ts` 入口保留转发，迁移窗口后移除 | 两边各一处 | 两个包同时装上不重名冲突 | ⏳ |
-| M1.9 | `agents-config.schema.json` + 校验器（含 prompt/skills/mcp 字段） | `core/schema/*` | 正反例 fixture | ⏳（依赖 SPEC-003） |
+| M1.9 | `agents-config.schema.json` + 校验器（含 prompt/skills/mcp 字段） | `core/schema/*` | 正反例 fixture | ⏳ |
 | M1.10 | 文档骨架：README / ARCHITECTURE / MIGRATION / STATUS / SDD | `docs/**` | 链接可达 | 🔨 |
 
 ### M2 能力探测 + preflight + session 复用
@@ -77,6 +77,9 @@ Pi (宿主)
 | M2.4 | `lintDelegationBrief`：cwd/files/creates/verify/schema 五项预检 | `core/brief-lint.ts` | 逐项故障 fixture，全部 spawn 前失败 | ⏳ |
 | M2.5 | thread registry 扩字段（agent/bin/version/cwd/sandbox/model/effort） | `store/threads.ts` | 旧 `codex-threads.json` 可读 | ⏳ |
 | M2.6 | resume 显式重建 sandbox/model；一次 fallback + handoff 摘要 | `run/orchestrator/**` | 回归今天的事故 | ⏳ |
+| M2.7 | **prompt 编译器**：五层合并 + stablePrefix hash + 预算裁切（SPEC-003） | `prompt/{types,compile,budget,snapshot}.ts` | 同配置两次 hash 相同；改 task 不影响 hash | ⏳ |
+| M2.8 | **role 定义与路由**：`roles/*.md` frontmatter + `resolveRoleForTask`（歧义报错） | `roles/*.md`、`prompt/role.ts` | role 放宽 sandbox 被拒；歧义用例报错 | ⏳ |
+| M2.9 | **skills 索引 + MCP profile 透传**：namespace、默认 disabled、unreviewed 拒、`${ENV}` 引用 | `capabilities/{skills,mcp-profiles}.json` | 探不到能力时明确报"不支持透传"且在报告列未启用项 | ⏳ |
 
 ### M3 Session loop：取消 / steering / 热改策略
 
@@ -125,6 +128,9 @@ Pi (宿主)
 | ADR-008 | 审计记录独立保留期（默认 90 天，可配），run 产物仍按 7 天/200MB 清理 | 复盘与合规问询的窗口长于一次性排查 |
 | ADR-009 | 持久化双写：Pi 会话 JSONL（`appendEntry`，不进上下文）+ `codex-ledger.jsonl`（机器索引） | 重启后人能看到历史，机器能重建索引；两者任缺一方可互校 |
 | ADR-010 | 落盘与上下文分界：磁盘记「可审计事实 + 指针」，上下文只放「本轮决策必需的最小信息」（SPEC-006） | 可重算的不进上下文；进上下文的必有预算；秘密两边都不进 |
+| ADR-011 | **role 是路由键，不是安全边界**；安全只由 sandbox 意图 + 预检 + 运行期守卫决定 | 提示词无法充当权限；避免"角色看上去是只读"就省掉沙箱 |
+| ADR-012 | **MCP 默认 disabled，unreviewed server 默认拒绝**；工具名 `server/tool`，冲突报错 | 未审 server 等于把信任交给一份自然语言描述 |
+| ADR-013 | prompt 编译器使用**固定顺序 + 稳定前缀 + 字符预算**，先把现有 brief 做 byte-for-byte 基线快照再改 | 直接改 `buildBriefing` 会改掉已有 plan-only / 结构化回传行为 |
 
 ## 5. 里程碑验收
 
