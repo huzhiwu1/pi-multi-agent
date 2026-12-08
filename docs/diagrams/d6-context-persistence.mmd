@@ -11,7 +11,7 @@ flowchart LR
     M[遥测: heartbeat/progress]
   end
   subgraph 两边都不进
-    S[秘密: key/token 私钥 → 仅 ${ENV} 引用]
+    S["秘密: key/token/私钥 → 仅 env 引用"]
   end
   F -->|按需取| R
   E -->|显式请求 /codex-log| R

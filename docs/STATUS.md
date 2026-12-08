@@ -51,6 +51,11 @@
 
 | 问题 | 状态 |
 |---|---|
+| 技术文档 §4/§5 曾写得含混（无实现状态、无状态表） | 已重写：十步表 + 状态机表 + 两种生效时机 + 真实派发实测 |
+| 图 AI 读不懂（SVG 无语义） | 已改为 Mermaid 内嵌为默认，`.mmd` 为正本，diagram-design HTML 仅作美化版 |
+
+| 问题 | 状态 |
+|---|---|
 | `ui/questions.test.ts` 偶发失败（已在 `scripts/test-baseline.json`） | 已知不稳定，不阻塞 |
 | 旧仓 `pkg/extensions/codex.ts` 仍指向旧目录 | M1.8 处理 |
 | `docs/ARCHITECTURE.md` 尚未迁移到本仓 | M1.10 |

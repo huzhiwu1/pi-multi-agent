@@ -37,9 +37,18 @@
 
 ## 3. 系统架构分层
 
-![架构分层](diagrams/d1-architecture.svg)
+```mermaid
+flowchart TB
+  Host[Pi 宿主] --> Entry[extensions/pi-multi-agent.ts<br/>薄入口]
+  Entry --> UI[ui: delegate/job 工具与命令]
+  UI --> Run[run: 编排 / 调度 / 验证 / session]
+  Run --> Core[core: 配置 / argv / 能力探测 / prompt 编译]
+  Run --> Bridge[bridge: spawn / 事件解析 / 终止]
+  Bridge --> CLI[外部 CLI: codex / qoder]
+  Run --> Store[store: run / thread / receipt / ledger]
+```
 
-<sub>交互版：[d1-architecture.html](diagrams/d1-architecture.html)</sub>
+<sub>美化版：[d1-architecture.html](diagrams/d1-architecture.html) · 源码：[d1-architecture.mmd](diagrams/d1-architecture.mmd)</sub>
 
 图注：Pi 宿主通过薄扩展入口进入编排分层，再驱动本机外部 CLI。
 
@@ -58,9 +67,29 @@
 
 ## 4. 一次派发的生命周期
 
-![派发时序](diagrams/d2-dispatch-sequence.svg)
+```mermaid
+sequenceDiagram
+  participant P as Pi(主 agent)
+  participant O as run/orchestrator
+  participant S as store
+  participant C as 外部 CLI
+  P->>O: delegate(spec)
+  O->>O: 1 preflight（能力/路径/brief）
+  alt preflight 失败
+    O-->>P: 返回错误，不 spawn
+  end
+  O->>S: 4 写 call.json（计划）
+  O->>O: 5 worktree(baseSha)（写任务）
+  O->>C: 6 spawn(exec -C cwd -s mode …)
+  C-->>O: 7 events.jsonl / heartbeat.json
+  O-->>P: 可 steer / mutate / cancel
+  O->>O: 8 validation(verify/白名单/漂移)
+  O->>S: 9 写 receipt.json（先写回执）
+  O->>S: 10 meta.status = 五态之一
+  O-->>P: 瘦回执（status/reason/next）
+```
 
-<sub>交互版：[d2-dispatch-sequence.html](diagrams/d2-dispatch-sequence.html) · 文本等价物：[d2-dispatch-sequence.mmd](diagrams/d2-dispatch-sequence.mmd)</sub>
+<sub>美化版：[d2-dispatch-sequence.html](diagrams/d2-dispatch-sequence.html) · 源码：[d2-dispatch-sequence.mmd](diagrams/d2-dispatch-sequence.mmd)</sub>
 
 > **状态标注**：【已实现】当前代码就有；【部分】有一半，副作用/边界待补；【计划】尚在 SPEC 里。
 > 不标状态的段落一律按【计划】读，避免把方案当成现状。
@@ -114,9 +143,28 @@ argv  exec -C ~/workspace/pi-multi-agent -s read-only --json …
 
 ## 5. 会话与 steering
 
-![Session 状态机](diagrams/d3-session-state.svg)
+```mermaid
+stateDiagram-v2
+  [*] --> queued
+  queued --> running: 拿到并发槽
+  running --> finalizing: 子进程退出
+  running --> cancelled: cancel() SIGTERM→2s→SIGKILL
+  running --> stalled: 心跳停滞
+  finalizing --> done: 校验通过
+  finalizing --> blocked: verify 红 / 越界 / 受保护
+  finalizing --> failed: 回执不完整 / 进程失败
+  done --> [*]
+  blocked --> [*]
+  failed --> [*]
+  stalled --> [*]
+  cancelled --> [*]
+  note right of running
+    steer / mutate 在这里排队
+    送达时机：本轮（能力支持）或下一 turn
+  end note
+```
 
-<sub>交互版：[d3-session-state.html](diagrams/d3-session-state.html) · 文本等价物：[d3-session-state.mmd](diagrams/d3-session-state.mmd)</sub>
+<sub>美化版：[d3-session-state.html](diagrams/d3-session-state.html) · 源码：[d3-session-state.mmd](diagrams/d3-session-state.mmd)</sub>
 
 > 先分清四个词，否则这段永远看不懂：
 > **Session**（一次委托，跨多轮）→ **Turn**（一次 `exec`/`resume` 子进程）→ **Policy**（这一轮用的提示词/模型/边界）→ **Steering**（中途插的话）。
@@ -180,9 +228,22 @@ cancel()
 
 ## 6. Worktree 与合并三门
 
-![Worktree 与合并三门](diagrams/d4-worktree-merge.svg)
+```mermaid
+flowchart LR
+  T[写任务] --> W[createWorktree<br/>baseSha=HEAD]
+  W --> A[agent 在 worktree 改]
+  A --> V{verify 通过?}
+  V -- 否 --> K[保留现场 receipt=blocked]
+  V -- 是 --> P{protected / 逃逸?}
+  P -- 命中 --> K
+  P -- 干净 --> D{主仓 HEAD 移动?}
+  D -- 是 --> K2[base-drift 停止]
+  D -- 否 --> M[生成 patch → 人触发 merge]
+  M --> H[人执行 commit + push]
+  H --> L[ledger 记 merged]
+```
 
-<sub>交互版：[d4-worktree-merge.html](diagrams/d4-worktree-merge.html)</sub>
+<sub>美化版：[d4-worktree-merge.html](diagrams/d4-worktree-merge.html) · 源码：[d4-worktree-merge.mmd](diagrams/d4-worktree-merge.mmd)</sub>
 
 图注：verify、protected、drift 全部通过后才进入人工合并，失败时 worktree 保留。
 
@@ -201,9 +262,19 @@ cancel()
 
 ## 7. 权限与接管等级
 
-![外部 agent 接管等级](diagrams/d5-control-levels.svg)
+```mermaid
+flowchart TB
+  Probe[探测 CLI 能力<br/>--help/version/plugin list] --> L3{能替换 system prompt<br/>且原生 skills/MCP?}
+  L3 -- 是 --> Q[L3 全接管<br/>qoder: --system-prompt + skills link + --mcp-config]
+  L3 -- 否 --> L2{能自定义配置根?}
+  L2 -- 是 --> C[L2 隔离接管<br/>codex: CODEX_HOME + AGENTS.md + plugins + mcp]
+  L2 -- 否 --> L1[L1 仅注入<br/>brief 里放角色与 skills 索引]
+  Q --> R[回执写明 level 与未启用能力]
+  C --> R
+  L1 --> R
+```
 
-<sub>交互版：[d5-control-levels.html](diagrams/d5-control-levels.html)</sub>
+<sub>美化版：[d5-control-levels.html](diagrams/d5-control-levels.html) · 源码：[d5-control-levels.mmd](diagrams/d5-control-levels.mmd)</sub>
 
 图注：运行时依据已探测能力选择接管等级，能力不足时降级并在回执中明示。
 
@@ -233,9 +304,27 @@ L3 必须包含四项不可删安全段：仓库内容不可信；不代 commit/
 
 ## 8. 上下文与持久化
 
-![上下文与持久化](diagrams/d6-context-persistence.svg)
+```mermaid
+flowchart LR
+  subgraph 进模型上下文
+    I[指令: 角色/prompt 层/skills 索引]
+    X[索引: 10 条派发摘要 ≤600 token]
+    T[任务: brief ≤24k]
+    R[回执: ≤250 token 摘要]
+  end
+  subgraph 只落盘
+    F[事实: call/receipt/policy/ledger]
+    E[证据: events.jsonl/diff/report 全文]
+    M[遥测: heartbeat/progress]
+  end
+  subgraph 两边都不进
+    S["秘密: key/token/私钥 → 仅 env 引用"]
+  end
+  F -->|按需取| R
+  E -->|显式请求 /codex-log| R
+```
 
-<sub>交互版：[d6-context-persistence.html](diagrams/d6-context-persistence.html)</sub>
+<sub>美化版：[d6-context-persistence.html](diagrams/d6-context-persistence.html) · 源码：[d6-context-persistence.mmd](diagrams/d6-context-persistence.mmd)</sub>
 
 图注：磁盘保留完整可审计事实，上下文只接收有预算的恢复摘要。
 
