@@ -2,6 +2,7 @@ import { basename, resolve } from "node:path";
 import { OUTPUT_CHARS } from "../core/config.js";
 import { weightOf } from "../core/shell.js";
 import type { RunResult } from "../core/types.js";
+import { summarizeSteeringReceipt } from "../run/session.js";
 import { buildReceipt, readReceipt } from "../store/receipt.js";
 import { readReportArtifact } from "../store/runs.js";
 import type { Questions } from "./questions.js";
@@ -28,10 +29,12 @@ function briefReceipt(result: RunResult, notice: string): string {
 	const log = result.runDir ? `/codex-log ${basename(result.runDir)}` : "/codex-log";
 	const repairs = result.reportRepairs ?? receipt?.reportRepairs;
 	const injection = result.injected ?? receipt?.injected;
+	const steering = receipt?.steering?.length ? summarizeSteeringReceipt(receipt.steering) : undefined;
 	const required = [
 		`状态：${result.status}`,
 		`回执：${path}${result.status === "awaiting" ? "（待终态写入）" : ""}`,
 		notice,
+		steering && shorten(`插话：${steering.applied} 次生效 / ${steering.dropped} 次丢弃${steering.reasons.length ? `（${steering.reasons.join("；")}）` : ""}`, 160),
 		reason && `原因：${reason}`,
 		repairs?.attempts && shorten(`重报：${repairs.attempts} 次${repairs.lastError ? `（${repairs.lastError}）` : ""}`, 160),
 		injection && `注入：prompt=${injection.prompt} system=${injection.system ? "on" : "off"} skills=${Number(injection.skills)} mcp=${Number(injection.mcp)}`,

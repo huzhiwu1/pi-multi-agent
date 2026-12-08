@@ -4,6 +4,7 @@ import type { DelegationPreflightOptions } from "../../core/brief-lint.js";
 import { resolveBin } from "../../core/agents-config.js";
 import { STRUCTURED } from "../../core/config.js";
 import type { RunResult, SpawnArgs, TaskSpec } from "../../core/types.js";
+import { cancellationReason } from "../../bridge/termination.js";
 import { writeRunEvent } from "../../bridge/event-log.js";
 import { loadCodexSdk, runCodexSdk } from "../../bridge/sdk-codex.js";
 import { loadQoderSdk, runQoderSdk } from "../../bridge/sdk-qoder.js";
@@ -24,11 +25,14 @@ const turnStatuses = { done: "completed", failed: "failed", blocked: "skipped" }
 
 function fallbackReason(spawn: SpawnArgs, context: AttemptContext, sandbox: Sandbox, env: NodeJS.ProcessEnv): string | undefined {
 	// 只保留「SDK 真的没有等价字段」的回退；其余一律走适配器映射（见 SPEC-014 能力表）。
+	// Interactive replies need the exec continuation path to preserve the question flow.
 	if (context.spec.answer) return "SDK transport cannot resume an interactive answer";
 	if (spawn.agent === "codex") {
 		// codex-sdk 只有 startThread/resumeThread，没有 fork；也没工具调用上限。
 		if (context.forkFrom || (spawn.planOnly && context.resume)) return "codex-sdk has no fork (app-server only)";
+		// The profile’s choice of CLI binary must take effect even when the SDK loads.
 		if (spawn.binPath || env.PI_CODEX_BIN) return "codex-sdk cannot use a custom CLI binary";
+		// Transport selection must preserve the caller’s tool cap.
 		if (context.spec.maxTools) return "codex-sdk has no tool-call limit (exec only)";
 		return undefined;
 	}
@@ -49,6 +53,8 @@ export async function runSelectedAttempt(
 	const exec = async (reason?: string) => {
 		if (transport === "app-server") return skipResult(spawn.label, "当前派发入口不支持 app-server，请调整派发要求");
 		const result = await runCodex(spawn);
+		const reasonForCancellation = cancellationReason(result.status, spawn.signal);
+		if (reasonForCancellation !== undefined) result.cancelReason ??= reasonForCancellation;
 		return reason === undefined ? result : { ...result, transport: "exec" as const, transportFallback: reason };
 	};
 	if (env.PI_MULTI_AGENT_SDK !== "1" && !transport) return exec();
@@ -82,6 +88,7 @@ export async function runSelectedAttempt(
 	}
 
 	const { result } = await runSdkAttempt({ ...spawn, ...context, sandbox, transport: selected.name, loadCodex, loadQoder });
+	// Limit retry to bridge failures so task failures and cancellations keep their outcome.
 	if (result.status === "failed" && result.bridgeError && !spawn.reportOnly && !spawn.signal?.aborted) return exec(result.bridgeError);
 	return result;
 }
@@ -99,10 +106,16 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 	const stop = new AbortController();
 	const abort = () => stop.abort(signal?.reason);
 	let timer: ReturnType<typeof setTimeout> | undefined;
-	let removeStopListener: (() => void) | undefined;
+	let cancellation: Promise<void> | undefined;
 	let cancel: (() => Promise<void>) | undefined;
 	let close: (() => void) | undefined;
 	let timedOut = false;
+	const cancelSession = () => {
+		// Open and abort can race. Both paths share the interrupt so the query sees it once.
+		if (cancel && !cancellation) cancellation = cancel().catch(() => { close?.(); });
+		return cancellation;
+	};
+	stop.signal.addEventListener("abort", cancelSession, { once: true });
 
 	const consume = async () => {
 		const sdkSpec: SdkRunSpec = {
@@ -132,16 +145,12 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 			});
 			close = session.close;
 			cancel = session.cancel;
-			if (stop.signal.aborted) {
-				close();
-				void cancel().catch(() => {});
-				stop.signal.throwIfAborted();
-			}
+			if (stop.signal.aborted) await cancelSession();
 			return session.events;
 		};
 		let delta = "";
 		for await (const event of await openEvents()) {
-			stop.signal.throwIfAborted();
+			if (stop.signal.aborted) continue;
 			writeRunEvent(log, JSON.stringify(event));
 			switch (event.kind) {
 				case "session.started":
@@ -157,6 +166,7 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 					result.lastMessage = event.text;
 					break;
 				case "tool.result":
+					// A tool result shows the turn exceeded the report rewrite’s text-only scope.
 					if (options.reportOnly) {
 						void cancel?.().catch(() => {});
 						throw new Error("报告修复派发调用了工具");
@@ -192,16 +202,16 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 		if (signal?.aborted) abort();
 		stop.signal.throwIfAborted();
 		signal?.addEventListener("abort", abort, { once: true });
-		if (options.timeoutMs > 0) timer = setTimeout(() => {
-			timedOut = true;
-			stop.abort(new Error("SDK attempt timed out"));
-		}, options.timeoutMs);
-		const interrupted = new Promise<never>((_resolve, reject) => {
-			const onStop = () => reject(stop.signal.reason);
-			stop.signal.addEventListener("abort", onStop, { once: true });
-			removeStopListener = () => stop.signal.removeEventListener("abort", onStop);
+		// Drain on user cancellation. Keep the deadline as the escape hatch for a stuck SDK.
+		const deadline = new Promise<never>((_resolve, reject) => {
+			if (options.timeoutMs <= 0) return;
+			timer = setTimeout(() => {
+				timedOut = !stop.signal.aborted;
+				stop.abort(new Error("SDK attempt timed out"));
+				reject(stop.signal.reason);
+			}, options.timeoutMs);
 		});
-		await Promise.race([interrupted, consume()]);
+		await Promise.race([deadline, consume().finally(async () => { await cancellation; })]);
 		stop.signal.throwIfAborted();
 		if (result.lastMessage) {
 			const artifact = writeReportArtifact(runDir, "raw-response", "last.md", result.lastMessage, result.status === "completed");
@@ -218,19 +228,21 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 		}
 	} catch (error) {
 		result.status = timedOut ? "timeout" : stop.signal.aborted ? "aborted" : "failed";
+		const reasonForCancellation = cancellationReason(result.status, signal);
+		if (reasonForCancellation !== undefined) result.cancelReason = reasonForCancellation;
 		const failure = stop.signal.aborted ? stop.signal.reason : error;
 		result.error = failure instanceof Error ? failure.message : String(failure);
 		if (!stop.signal.aborted) result.bridgeError = `${transport}: ${result.error}`;
 	} finally {
 		clearTimeout(timer);
 		signal?.removeEventListener("abort", abort);
-		removeStopListener?.();
+		stop.signal.removeEventListener("abort", cancelSession);
 		close?.();
-		if (stop.signal.aborted && cancel) void cancel().catch(() => {});
 		result.durationMs = Date.now() - started;
 		updateMeta(runDir, {
 			status: result.status, threadId: result.threadId, exitCode: result.exitCode, durationMs: result.durationMs,
 			usage: result.usage, credits: result.credits, commands: result.commands, error: result.error,
+			...(result.cancelReason === undefined ? {} : { cancelReason: result.cancelReason }),
 			finishedAt: new Date().toISOString(), truncated: result.truncated,
 		});
 	}

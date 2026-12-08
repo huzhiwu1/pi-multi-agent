@@ -101,7 +101,7 @@ export interface AgentReport {
 	status?: "completed" | "partial" | "blocked";
 	summary?: string;
 	report?: string;
-	changedFiles?: (string | ReportFile)[];
+	changedFiles?: ReportFile[];
 	firstError?: ReportFirstError | null;
 	evidence?: ReportEvidence[];
 	commands?: ReportCommand[];
@@ -223,6 +223,10 @@ export interface RunResult {
 	injected?: ResolvedInjection;
 	transport?: "exec" | "sdk-codex" | "sdk-qoder";
 	transportFallback?: string;
+	/** 取消原因（abort/timeout/user/sigterm）。终态仍是 aborted，回执映射成 cancelled。 */
+	cancelReason?: string;
+	/** 本轮插话结局（applied/dropped）。≤50 条，超出由 session 折叠成汇总。 */
+	steering?: { turn: number; status: "applied" | "dropped"; reason?: string }[];
 	integrity?: ReportEnvelope;
 	questionId?: string;
 	questionRevision?: number;

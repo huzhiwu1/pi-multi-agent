@@ -101,6 +101,13 @@ export function reportRepairPrompt(text: string, errors: { code: string; message
 	].join("\n");
 }
 
+/** Only cancellation and deadline outcomes add metadata to legacy results. */
+export function cancellationReason(status: Status, signal?: AbortSignal): string | undefined {
+	if (status === "timeout") return "timeout";
+	if (status !== "aborted") return undefined;
+	return typeof signal?.reason === "string" && signal.reason ? signal.reason : "abort";
+}
+
 /** Keep the original precedence, including Codex's required turn.completed receipt. */
 export function runStatus(exit: AgentExit & { capped: boolean; stalled: boolean; turnDone: boolean; agent: AgentName }): Status {
 	if (exit.aborted) return "aborted";

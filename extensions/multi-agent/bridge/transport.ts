@@ -1,4 +1,5 @@
 import type { AgentName, RunResult, SpawnArgs } from "../core/types.js";
+import { cancellationReason } from "./termination.js";
 import { createRunner } from "./runner.js";
 import { loadCodexSdk, runCodexSdk } from "./sdk-codex.js";
 import { loadQoderSdk, runQoderSdk, type QoderRunOptions } from "./sdk-qoder.js";
@@ -47,6 +48,7 @@ export interface TransportOptions {
 async function resolveTransport(options: TransportOptions) {
 	const { agent, transport, env = process.env } = options;
 	const flag = env.PI_MULTI_AGENT_SDK;
+	// Keep the CLI path independent of SDK loading until a caller opts in.
 	if (flag === "0" || transport === "exec" || (flag !== "1" && !transport)) {
 		return { selection: { name: "exec" } as const };
 	}
@@ -65,6 +67,7 @@ async function resolveTransport(options: TransportOptions) {
 		const sdk = await (options.loadQoder ?? loadQoderSdk)();
 		return { selection: { name: "sdk-qoder" } as const, qoder: sdk };
 	} catch (error) {
+		// Keep the load failure visible so callers can distinguish fallback from deliberate exec selection.
 		const detail = error instanceof Error ? error.message : String(error);
 		return { selection: { name: "exec", reason: `${sdkName} unavailable: ${detail}` } as const };
 	}
@@ -98,5 +101,9 @@ async function runExec(
 	spawn: SpawnArgs,
 	reason?: string,
 ): Promise<{ selection: TransportSelection; result: RunResult }> {
-	return { selection: { name: "exec", ...(reason === undefined ? {} : { reason }) }, result: await runner.runCodex(spawn) };
+	const result = await runner.runCodex(spawn);
+	const reasonForCancellation = cancellationReason(result.status, spawn.signal);
+	// Prefer the runner’s diagnosis when it has already recorded the cancellation reason.
+	if (reasonForCancellation !== undefined) result.cancelReason ??= reasonForCancellation;
+	return { selection: { name: "exec", ...(reason === undefined ? {} : { reason }) }, result };
 }

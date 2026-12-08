@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "no
 import { createHash, randomUUID } from "node:crypto";
 import { isAbsolute, join, resolve } from "node:path";
 import type { AgentReport, RunResult, Status, TaskSpec } from "../core/types.js";
+import { compactSteeringReceipt } from "../run/session.js";
 
 /**
  * 调用契约（SPEC-001）：每次派发都必须落到一条回执。
@@ -45,6 +46,8 @@ export interface Receipt {
 	resumedFrom?: string;
 	transport?: string;
 	transportFallback?: string;
+	cancelReason?: string;
+	steering?: { turn: number; status: "applied" | "dropped"; reason?: string }[];
 	artifacts: ReceiptArtifact[];
 	artifactsEmptyReason: string | null;
 	noArtifactByDesign: boolean;
@@ -133,10 +136,13 @@ export function buildReceipt(
 			: null;
 	return {
 		schemaVersion: 2,
+		// Omit absent metadata to preserve the serialized shape of older receipts.
+		...(status === "cancelled" && result.cancelReason !== undefined ? { cancelReason: result.cancelReason } : {}),
+		...(result.steering?.length ? { steering: compactSteeringReceipt(result.steering) } : {}),
 		reportRepairs: result.reportRepairs,
 		injected: result.injected,
 		reportIndex: result.structured && {
-			changedFiles: result.structured.changedFiles?.map((file) => typeof file === "string" ? { path: file, summary: "" } : file) ?? [],
+			changedFiles: result.structured.changedFiles?.map((file) => ({ path: file.path, summary: file.summary, ...(file.lines ? { lines: file.lines } : {}) })) ?? [],
 			firstError: result.structured.firstError ?? null,
 			evidence: result.structured.evidence ?? [],
 			commands: result.structured.commands ?? [],

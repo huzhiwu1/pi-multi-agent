@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentName, RunResult, ModelChoice } from "../core/types.js";
+import { cancellationReason } from "./termination.js";
 import type { CostLedger, CostVector } from "../store/cost.js";
 
 export interface BridgeEvent {
@@ -26,6 +27,7 @@ export interface BridgeEvent {
 		text?: string;
 		tools?: number;
 		status?: string;
+		cancelReason?: string;
 		durationMs?: number;
 		cost?: CostVector;
 	};
@@ -116,10 +118,14 @@ export function createBridgeEvents(costs: CostLedger, onFailure: () => void = ()
 				}
 			},
 			end(result: RunResult): boolean {
+				// A repeated callback must not publish another terminal event or settle cost twice.
 				if (ended) return healthy;
 				ended = true;
 				if (!startEvent) return false;
+				const reason = result.cancelReason ?? cancellationReason(result.status);
+				if (reason !== undefined) result.cancelReason = reason;
 				const event = emit("attempt-ended", {
+					...(reason === undefined ? {} : { cancelReason: reason }),
 					status: result.status,
 					durationMs: result.durationMs,
 					cost: { tokens: { ...result.usage }, credits: result.credits ?? 0, attempts: 1 },
@@ -129,12 +135,14 @@ export function createBridgeEvents(costs: CostLedger, onFailure: () => void = ()
 				try {
 					const path = join(args.runDir, "attempts.json");
 					writeFileSync(`${path}.tmp`, JSON.stringify({ schemaVersion: 1, runId: args.runId, attempts }, null, 2));
+					// Readers need a complete attempt snapshot even if they open it during settlement.
 					renameSync(`${path}.tmp`, path);
 				} catch {
 					fail();
 					return false;
 				}
 				receipts.set(args.runId, attempts);
+				// Subscribers can read the receipt and cost as soon as they observe the terminal event.
 				costs.settle(attemptId, args.runId, result);
 				notify(event);
 				return healthy;
