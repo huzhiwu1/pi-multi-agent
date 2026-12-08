@@ -31,12 +31,28 @@ codex app-server generate-ts                                 # 可生成 TS 绑�
 结论：**我们想要的"真 steer"上游已经提供了**，名字就叫 `turn/steer`——但它只在 app-server 传输下可用，
 `exec` 没有这条路。
 
+## qoder 的验证结果（本机实测，2026-12-08）
+
+| 项 | 实测结果 |
+|---|---|
+| 非交互 | `-p/--print`；prompt 是**位置参数**（管道给 stdin 无效） |
+| 输出格式 | `--output-format text|json|stream-json`（json 里带 `session_id`、`total_credits`、`modelUsage`） |
+| 会话续跑 | `-r/--resume <id>`、`-c/--continue`、`--fork-session`、`--session-id` |
+| 中途插话 | ❌ **没有**：`-i/--prompt-interactive` 明确禁止 stdin 管道（报错原文：`The --prompt-interactive flag cannot be used when input is piped from stdin.`） |
+| `--input-format stream-json` | ⚠️ 必须与 `--output-format stream-json` 配对；按 Claude 风格喂 JSON 行实测**无输出**（格式未确证，不猜） |
+| 常驻服务/RPC | ❌ 无 app-server；`--remote-session` / `--remote-control` 是**云端会话**，不是本地 steering 通道 |
+| 每轮注入面 | ✅ 很强：`--system-prompt`、`--append-system-prompt`、`--tools/--allowed-tools/--disallowed-tools`、`--mcp-config --strict-mcp-config`、`--agents <json>`、`--plugin-dir`、`--settings <json>`、`--setting-sources` |
+| 模型枚举 | ✅ `qoderclicn --list-models` 直接列真实名（DeepSeek-Flash / Qwen3.8-Flash / GLM-5.4 / Kimi-K3.1-Pro …） |
+
+**结论**：qoder 没有本轮注入通道 → 与 codex `exec` 同档：**steering 只能 turn 边界接力（`-r` 续跑）**。
+代价是它拿不到"真实时 steer"，但换来了极强的"每轮注入"（系统提示/工具白名单/MCP/插件都能逐轮指定）。
+
 ## 结论：双传输，不是一个替另一个
 
 | 传输 | 形态 | 优点 | 缺点 | 用在哪 |
 |---|---|---|---|---|
 | **exec**（默认） | 每轮一个进程 + `resume <threadId>` | 稳定、可解析、崩溃隔离、无需管理长连接 | 无中途注入；每轮一次启动开销 | 绝大多数派发、`detach` 长任务、批量 |
-| **app-server**（可选） | 常驻子进程 + stdio JSON-RPC | `turn/steer`、`turn/interrupt`、审批请求、per-turn 改 cwd/策略 | `[experimental]`，协议会变；要管生命周期、断线重连、孤儿进程 | 需要边跑边纠正、需要人工审批、交互式编排 |
+| **app-server（codex）**（可选） | 常驻子进程 + stdio JSON-RPC | `turn/steer`、`turn/interrupt`、审批请求、per-turn 改 cwd/策略 | `[experimental]`，协议会变；要管生命周期、断线重连、孤儿进程 | 需要边跑边纠正、需要人工审批、交互式编排 |
 | interactive TUI（不采用） | 伪终端 + 解析屏幕 | 表面上"什么都能做" | 输出是转义序列，脆弱且不可测 | ❌ |
 
 判断规则（写进 provider 能力探测）：
@@ -101,5 +117,5 @@ node scripts/verify-by-name.mjs
 ## 未决
 
 - app-server 的握手/鉴权细节（`--print-startup-config` 能验证配置但不等于协议握手）→ 实现时读生成的 schema
-- qoder 没有 app-server：`-i/--prompt-interactive` 是伪终端语义，暂不接
+~~qoder 没有 app-server~~ → 已实测确认：`-i` 禁止管道输入、无本地 RPC；qoder 一律走 exec 档（`-p` + `-r`），steering 只在 turn 边界生效
 - `thread/goal/set` 是否比"追加一段话"更适合表达 steer → 待实测行为差异

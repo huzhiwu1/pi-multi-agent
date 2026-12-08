@@ -46,8 +46,9 @@ account（profile）                          model（任务级选择）
     "qoder-fe": {
       "agent": "qoder", "configDir": "~/.qoder-cn",
       "models": {
-        "deepseek": { "model": "dfmodel", "effort": "high" },
-        "qwen3.8":  { "model": "qfmodel", "effort": "medium", "maxParallel": 2 }
+        "deepseek": { "model": "DeepSeek-Flash", "effort": "high" },
+        "qwen3.8":  { "model": "Qwen3.8-Flash",  "effort": "medium", "maxParallel": 2 },
+        "glm":      { "model": "GLM-5.4",        "effort": "medium" }
       }
     },
     "qoder-be":    { "agent": "qoder", "configDir": "~/.qoder-cn-profiles/be",    "models": { "...": {} } },
@@ -108,6 +109,12 @@ task.model（别名，命中 profile.models 就展开）
 - 同账户两任务各用各的模型，互不影响
 - 未指定模型时回落 profile 默认，不随机挑目录项
 - 多账户各持一份目录，互不覆盖
+
+## 已验证的模型名来源（qoder）
+
+- `qoderclicn --list-models` 直接列真实名：DeepSeek-Flash / DeepSeek-V4-Pro / Qwen3.8-Flash / Qwen3.8-Max / Qwen4-Max / GLM-5.4 / GLM-5.3 / Kimi-K3.1-Pro / MiniMax / Step-5 / MiMo …
+- `-m "DeepSeek-Flash"` 实测可用；JSON 输出里的 `modelUsage` 显示内部别名（`dfmodel`），两者并存
+- 所以目录里**写真实名**（可核对），内部别名只在日志里出现
 
 ## 未决
 
