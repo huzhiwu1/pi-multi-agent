@@ -37,8 +37,24 @@ export interface AgentProfile {
 	model?: string;
 	effort?: string;
 	label?: string;
+	/**
+	 * 模型目录：同一个账户（profile）可开多个模型，任务用别名选。
+	 * 键是别名（如 deepseek / qwen3.8 / luna），值是真实模型名与默认强度。
+	 * 设置后本 profile 只认目录里的名字（strictModels=true 时）。
+	 */
+	models?: Record<string, ProfileModel>;
+	/** 开启后，task.model 不在 models 目录里会报错；默认 false（兼容旧用法） */
+	strictModels?: boolean;
 	/** 该实例额外的环境变量（如 QODERCN_CONFIG_DIR / QODERCN_PERSONAL_ACCESS_TOKEN） */
 	env?: Record<string, string>;
+}
+
+export interface ProfileModel {
+	model: string;
+	effort?: string;
+	label?: string;
+	/** 该模型允许的最大并发（不填则跟随账户） */
+	maxParallel?: number;
 }
 
 export interface AgentsConfig {

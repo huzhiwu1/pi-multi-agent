@@ -1,4 +1,4 @@
-import type { AgentName, AgentProfile, AgentsConfig } from "./types.js";
+import type { AgentName, AgentProfile, AgentsConfig, ProfileModel } from "./types.js";
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { AGENTS_FILE, AGENT_DIR, QODER_EFFORT, QODER_MODEL } from "./config.js";
 import { spawnSync } from "node:child_process";
@@ -185,15 +185,20 @@ export const isEffort = (v: string): v is EffortLevel => (EFFORT_LEVELS as reado
 export function resolveModelSpec(
 	agent: AgentName,
 	task: { model?: string; effort?: string } = {},
-	profile: { model?: string; effort?: string } = {},
+	profile: { model?: string; effort?: string; models?: Record<string, ProfileModel>; strictModels?: boolean } = {},
 	env: { model?: string; effort?: string } = {},
 	cfg: AgentsConfig = loadAgentsConfig(),
 ) {
 	const saved = cfg.models?.[agent] ?? {};
-	const model = task.model ?? profile.model ?? saved.model ?? env.model;
-	const effort = task.effort ?? profile.effort ?? saved.effort ?? env.effort;
+	// 模型目录：一个账户可以开多个模型，任务用别名选（luna / deepseek / qwen3.8 …）
+	const catalog = profile.models ?? {};
+	const picked = task.model && catalog[task.model] ? catalog[task.model] : undefined;
+	const taskModel = picked?.model ?? task.model;
+	const taskEffort = task.effort ?? picked?.effort;
+	const model = taskModel ?? profile.model ?? saved.model ?? env.model;
+	const effort = taskEffort ?? profile.effort ?? saved.effort ?? env.effort;
 	const source =
-		task.model || task.effort
+		taskModel || taskEffort
 			? "task"
 			: profile.model || profile.effort
 				? "profile"
