@@ -812,6 +812,89 @@
       "status": "reviewed",
       "reviewedAt": "2026-12-09T00:00:00Z",
       "findings": []
+    },
+    "extensions/multi-agent/store/runs.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "medium",
+          "line": 137,
+          "issue": "store 内执行 git（worktree/patch/合并回执）违反依赖方向",
+          "status": "pending-r3"
+        },
+        {
+          "severity": "medium",
+          "line": 27,
+          "issue": "报告工件协议（路径/字节/hash/暂存）与其它持久化同处一文件",
+          "status": "pending"
+        },
+        {
+          "severity": "medium",
+          "line": 111,
+          "issue": "合并回执与记忆回执的持久化契约应分属不同模块",
+          "status": "pending"
+        },
+        {
+          "severity": "medium",
+          "line": 322,
+          "issue": "refresh 混合读盘/存活判定/写回/会话更新",
+          "status": "pending"
+        },
+        {
+          "severity": "medium",
+          "line": 383,
+          "issue": "pruneRuns 混合枚举/保留决策/git 清理/删除，removed 先加后删",
+          "status": "pending"
+        },
+        {
+          "severity": "low",
+          "line": 215,
+          "issue": "meta.json 写入分散；线程索引宜独立模块",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/ui/agent-commands.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "medium",
+          "line": 101,
+          "issue": "agent-profile handler 同时做解析/扫描/调 CLI/写配置/通知",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/ui/agent-status.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "low",
+          "line": 69,
+          "issue": "start 用 toolCallId??agent、end 用 ??\"\"，缺 ID 时标签残留",
+          "status": "fixed"
+        }
+      ]
+    },
+    "extensions/multi-agent/ui/board.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "low",
+          "line": 36,
+          "issue": "两个计时器各写一份 isolateErrors 边界",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/ui/brief.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": []
     }
   }
 }

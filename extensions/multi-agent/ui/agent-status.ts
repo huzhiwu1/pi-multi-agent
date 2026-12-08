@@ -61,19 +61,27 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 		if (typeof ctx?.ui?.setStatus === "function") ctx.ui.setStatus(AGENT_RUN_STATUS_KEY, labels.join(" · ") || undefined);
 	};
 
+	// 缺 toolCallId 的历史事件用"按 agent 归并"的 key：宁可两个并发委托共享一行，也不要残留一行。
+	const toolKey = (entry: { toolCallId?: unknown; input?: { agent?: string } }) =>
+		typeof entry?.toolCallId === "string" && entry.toolCallId
+			? entry.toolCallId
+			: `agent:${entry?.input?.agent === "qoder" ? "qoder" : "codex"}`;
+
 	pi.on("tool_execution_start", async (event, ctx) => {
 		const entry: any = event;
 		if (entry?.toolName !== "delegate") return;
 		const input: any = entry.input ?? {};
 		const agent: AgentName = input.agent === "qoder" ? "qoder" : "codex";
-		activeTools.set(String(entry.toolCallId ?? agent), describeRunTarget(agent, input.profile, { model: input.model, effort: input.effort }));
+		// 用同一个 key 登记与删除：start 用 `toolCallId ?? agent`、end 用 `toolCallId ?? ""`，
+		// 缺 ID 时两边 key 不一致 → 页脚标签会一直挂着不消失。
+		activeTools.set(toolKey(entry), describeRunTarget(agent, input.profile, { model: input.model, effort: input.effort }));
 		render(ctx);
 	});
 
 	pi.on("tool_execution_end", async (event, ctx) => {
 		const entry: any = event;
 		if (entry?.toolName !== "delegate") return;
-		activeTools.delete(String(entry.toolCallId ?? ""));
+		activeTools.delete(toolKey(entry));
 		render(ctx);
 	});
 }
