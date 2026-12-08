@@ -1,0 +1,83 @@
+# SPEC-014 SDK 优先传输：codex-sdk 与 qoder-agent-sdk
+
+状态：已采纳（SDK 存在性与 API 已取证）· 实现期 M2.18 · 关联 ADR-021
+
+## 结论先说
+
+两家都有**官方 SDK**，而且都比我们手拼 argv 更强：
+
+| 来源 | 包 | 最新版 | 关键 API |
+|---|---|---|---|
+| OpenAI Codex | `@openai/codex-sdk` | 0.174.0 | `new Codex(opts).startThread()/resumeThread(id)` → `thread.runStreamed(input)` 产出**类型化事件**；`ThreadOptions` 有 model / sandboxMode / workingDirectory / modelReasoningEffort / additionalDirectories / approvalPolicy / networkAccessEnabled / webSearchMode |
+| Qoder | `@qoder-ai/qoder-agent-sdk` | 1.0.61 | `query({ prompt })`，prompt 可为 **async iterable**（多轮/边跑边喂）；后台是 **daemon**（双向 JSONL）；控制面含 interrupt / setPermissionMode / setModel / setGoal / addDirectories / reloadSkills / reloadPlugins / mcp 系列 / getUsageInfo / getContextUsage / sideQuestion |
+
+所以传输优先级改为：**SDK → app-server（仅 codex）→ exec**。
+
+## 为什么 SDK 更好（不是图时髦）
+
+| 维度 | 手拼 argv（现状） | 用 SDK |
+|---|---|---|
+| 事件 | 解析 `--json` 文本，方言随版本变 | **类型化事件**（`item.started/updated/completed`、`turn.completed`…），字段有 schema |
+| 参数正确性 | 我们拼错就出事（`resume` 丢 `-s` 那次） | SDK 负责映射，升级由 SDK 适配 |
+| 中途干预 | ❌ exec 没有 | codex: 取决于 SDK/CLI 能力；qoder: **async iterable 可边跑边喂** + `interrupt` |
+| 模型/沙箱/目录 | 自己拼 `-m/-s/-C/--add-dir` | `ThreadOptions` / `options` 字段 |
+| 成本/用量 | 从事件里抠 | 结构化 `usage` / `getUsageInfo()` |
+
+代价：多两个**可选**依赖、版本会漂、SDK 内部仍会 spawn CLI（codex-sdk 通过 `--config` 下发）。
+
+## 依赖策略（关键：不能让 SDK 变成硬依赖）
+
+```
+1) SDK 是 optional peer dependency，用动态 import 探测
+2) 探测顺序：能 import + 版本在支持区间 → 用 SDK
+             否则 → codex 走 app-server（若可用）
+             再否则 → exec（永远在的兜底）
+3) 回执写 transport: "sdk" | "app-server" | "exec"，并记录 SDK 版本
+4) 版本不兼容时：不静默降级到"看起来一样但少功能"，要在回执里说明少了什么
+```
+
+## 映射表（我们的语义 → 各家）
+
+| 我们的 | codex-sdk | qoder sdk |
+|---|---|---|
+| `sandbox: read` | `sandboxMode: "read-only"` | `permissionMode: "default"`（无 OS 沙箱，advisory） |
+| `sandbox: workspace` | `"workspace-write"` | `"acceptEdits"` |
+| `sandbox: full` | `"danger-full-access"` | `"bypassPermissions"` |
+| `roots` | `additionalDirectories` | `addDirectories`（控制面） |
+| `model` / `effort` | `model` / `modelReasoningEffort` | `model` / 推理强度参数 |
+| `cwd` | `workingDirectory` | `cwd` |
+| `resume` | `resumeThread(id)` | `query` 复用同一 daemon 会话 |
+| `steer` | 待确证（SDK 是否暴露 turn 级注入） | **`prompt` 用 async iterable 继续喂** |
+| `cancel` | 中断流（关进程/abort） | 控制面 `interrupt` |
+
+注意：qoder 的 daemon `permissionMode` **只接受** `default | acceptEdits | auto | bypassPermissions`，
+`dont_ask` 会抛错（实测）。映射必须走这张表，不能再传 CLI 的 `dont_ask`。
+
+## 已验证 / 未验证
+
+| 项 | 状态 |
+|---|---|
+| 两个包存在、可安装、可 import | ✅ 已验证 |
+| codex-sdk 的 `Thread.runStreamed` 事件类型 | ✅ 从 `dist/index.d.ts` 读出（ThreadEvent 联合类型） |
+| qoder-sdk 控制面方法清单 | ✅ 从 `dist/types/control.d.ts` 导出列表读出 |
+| qoder-sdk 端到端跑通一次多轮 | ⚠️ **未确证**：首次实测返回 `result subtype=error_during_execution`（疑似 auth/config-dir 未接到 daemon），需要专项排查 |
+| codex-sdk 端到端跑通（含 resume） | ⚠️ 未实测 |
+| codex-sdk 是否支持 turn 级 steer | ⚠️ 未确证 |
+
+## 验收
+
+```bash
+node scripts/verify-by-name.mjs
+# 用例（用假 SDK fixture，不花额度）：
+#  - SDK 可用 → transport="sdk"，事件按 ThreadEvent 映射成 AgentEvent
+#  - SDK 版本不兼容 → transport="app-server" 或 "exec"，回执写明原因
+#  - qoder permissionMode 映射：workspace → acceptEdits（绝不传 dont_ask）
+#  - SDK import 抛错 → 不崩，回退 exec
+```
+
+## 未决
+
+- qoder-sdk `error_during_execution` 的根因（auth 需要 `configDir`？daemon 需要单独登录？）→ 专项探测
+- codex-sdk 是否也走 `CODEX_HOME`（多账户隔离）→ 实测
+- SDK 的生命周期管理：daemon 复用 vs 每 run 新 daemon（决定并发与隔离的粒度）
+- 是否把 SDK 版本写进 `capabilities.json`，作为缓存失效键

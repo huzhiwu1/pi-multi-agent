@@ -1,0 +1,88 @@
+# SPEC-013 Provider 注册与登录引导（安装完就能用）
+
+状态：已采纳 · 实现期 M2.19 · 关联 ADR-022
+
+## 问题
+
+现在注册外部 agent 靠手写 `agents.json` 或跑一个脚本：用户不知道**支持哪些**、**装没装**、**登录没登录**、
+**这个账户能用哪些模型**。配错了只会在派发时炸（今天已经踩过：模型名不存在、profile 没注册）。
+
+要的是：**注册 provider 时，把"我们支持什么"摆出来；需要登录就引导他登录；登完立刻验证。**
+
+## 支持的 provider 清单（注册表，不是散落在文档里）
+
+| id | 展示名 | 探测方式 | 登录方式 | 模型发现 | 传输 |
+|---|---|---|---|---|---|
+| `codex` | Codex CLI（ChatGPT 账户） | `command -v codex` + `codex --version` | `codex login`（OAuth，浏览器） | `~/.codex/config.toml` + SDK | sdk → app-server → exec |
+| `qoder-cn` | Qoder CLI（国内版，多账户） | `command -v qoderclicn` | `qoderclicn --config-dir <dir> login` | `qoderclicn --list-models` | sdk-daemon → exec |
+| `qoder-intl` | Qoder CLI（国际版） | `command -v qodercli` | 同上 | 同上 | sdk-daemon → exec |
+
+> 表是**唯一事实源**：UI、文档、安装脚本都从这里读，不允许各自维护一份。
+
+## 注册流程（`/agent-setup`，也可 `pi-multi-agent setup` 非交互跑）
+
+```
+1) 探测       扫 PATH + 已知安装位置 → 列出：已安装（版本）/ 未安装 / 版本过低
+2) 选 provider 用户选一个（或 --provider 指定）
+3) 装/升级    未安装 → 给出官方安装命令（不代装，除非用户确认）
+4) 登录       auth 状态未知/未登录 → 打印确切命令并等他完成；轮询 auth 状态（超时可跳过）
+              多账户：让用户指定 configDir（如 ~/.qoder-cn-profiles/be），命名 qoder-be
+5) 模型发现   qoder: --list-models 解析；codex: config.toml + SDK；失败则退化为手填
+6) 写配置     生成 profile（agent/bin/configDir/models 目录），已存在则合并，不覆盖用户自定义
+7) 健康检查   一次最小只读调用（或 `--version` + auth 查询），失败给出下一步
+8) 摘要       打印：新增/更新的 profile、可用模型别名、默认档位、下一步（/reload）
+```
+
+每一步的失败文案必须**可操作**（"没装"给安装命令、"没登录"给登录命令、"没权限"给代理/证书排查）。
+
+## 交互与数据
+
+```ts
+type ProviderDescriptor = {
+  id: "codex" | "qoder-cn" | "qoder-intl";
+  label: string;
+  bin: string[];
+  probe: { version: [string, string[]][]; auth: [string, string[]][] };
+  login: { command: string[]; hint: string; timeoutSec: number };
+  models: { list: [string, string[]] | { fromConfig: "codex" }; parser?: (stdout: string) => string[] };
+  transports: ("sdk" | "app-server" | "exec")[];
+  configRoot?: (account: string) => string;
+};
+```
+
+写进 `agents.json`：
+
+```jsonc
+"profiles": {
+  "codex": { "agent": "codex", "bin": "/…/codex", "models": { "sol": {...}, "luna": {...} } },
+  "qoder-be": { "agent": "qoder", "bin": "/…/qoderclicn", "configDir": "~/.qoder-cn-profiles/be", "models": {...} }
+}
+```
+
+## 五条规则
+
+1. **不存 token**：只复用 CLI 自己的登录态（`codex login` / qoder 的 config-dir）；需要显式凭据时只允许 `${ENV}` 引用
+2. **不代登录**：只打印命令并等待，不代用户输密码/点浏览器
+3. **不覆盖**：已有 profile 的自定义字段（models/effort/label）合并保留
+4. **先验证再宣告成功**：健康检查没过就是"已写入但未验证"，不许显示 ✅
+5. **可脚本化**：所有交互都要有等价的 `--flag`（`--provider --account --config-dir --yes`），公司机首装能一条命令跑完
+
+## 验收
+
+```bash
+# 干净 HOME 模拟（不改真实配置）
+PI_AGENT_DIR=/tmp/setup-test bash scripts/setup-demo.sh --provider qoder-cn --dry-run
+node scripts/verify-by-name.mjs
+# 用例：
+#  - 未安装：输出安装命令，退出码 3，不写配置
+#  - 已安装未登录：输出登录命令，写配置前停在"未验证"
+#  - 登录后：拉模型列表 → 写 profile → 健康检查通过 → 打印别名
+#  - 重复注册同一账户：自定义 models 保留
+#  - 多账户：第二个 configDir 生成独立 profile，默认值不变
+```
+
+## 未决
+
+- codex 的"登录状态"怎么可靠探测（`codex login status` 是否存在？待查；退路是跑一次最小调用）
+- qoder 国际版 `qodercli` 与国内版是否同一套 flag（未确证）
+- 是否提供 `pi-multi-agent setup --list` 之外的可编程 API（供其他扩展调用）

@@ -66,6 +66,9 @@
 
 ## 未决问题（等研究结果或实测）
 
+- SDK 传输：`@openai/codex-sdk` 0.174.0 与 `@qoder-ai/qoder-agent-sdk` 1.0.61 均已确认存在并读到 API；qoder 首次多轮实测返回 `error_during_execution`（未确证根因），归入 M2.18 专项
+- 厂商 SDK 会话能力：qoder 的 prompt 可为 async iterable（可边跑边喂）；codex-sdk 是否支持 turn 级注入未确证
+
 - ~~codex 能否支持本轮 steering~~ → **已确认**：`codex app-server` 协议有 `turn/steer`（带 `expectedTurnId`）与 `turn/interrupt`；`generate-json-schema` 实测导出 331 个 schema。落地见 SPEC-012 / M2.17 / M3.9
 
 1. codex `-c` 可覆盖键集合 / qoder `skills` 子命令语义 → 由 SPEC-004 能力探测在本机版本实测补齐
