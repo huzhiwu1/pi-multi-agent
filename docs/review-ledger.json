@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "entries": {
+    "extensions/multi-agent/run/orchestrator/sdk-attempt.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "high",
+          "line": 229,
+          "issue": "SDK turn 结束后写产物/登记会话失败会被当成 bridgeError，触发 exec 回退 → 任务可能被执行两次",
+          "status": "accepted"
+        },
+        {
+          "severity": "low",
+          "line": 41,
+          "issue": "Qoder 分支无论条件都返回 undefined，参数 sandbox 未被真正使用",
+          "status": "accepted"
+        },
+        {
+          "severity": "medium",
+          "line": 151,
+          "issue": "事件归约与写盘/取消顺序耦合，应把纯归约提出来",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/ui/report.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "medium",
+          "line": 350,
+          "issue": "渲染与 envelope 各读一次来源，可能不一致",
+          "status": "pending"
+        },
+        {
+          "severity": "low",
+          "line": 140,
+          "issue": "failedCommand 谓词重复实现",
+          "status": "accepted"
+        },
+        {
+          "severity": "low",
+          "line": 122,
+          "issue": "try/catch 范围过大，会把宿主校验器异常误报为非法 JSON",
+          "status": "accepted"
+        }
+      ]
+    },
+    "extensions/multi-agent/store/receipt.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "medium",
+          "line": 197,
+          "issue": "artifacts 缺失/为 null 时验证器直接抛错，拿不到已收集诊断",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/bridge/state-machine.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "medium",
+          "line": 28,
+          "issue": "用 started/finished 两个布尔表达三态，可拼出非法组合",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/core/report-repair.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "medium",
+          "line": 40,
+          "issue": "六个位置参数 + 非空断言；应改成具名选项",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/run/orchestrator.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "medium",
+          "line": 259,
+          "issue": "runOnce 闭包同时管参数构造/准入/记账/重报，应拆",
+          "status": "pending"
+        }
+      ]
+    }
+  }
+}

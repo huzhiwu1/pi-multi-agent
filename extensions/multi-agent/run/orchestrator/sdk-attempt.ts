@@ -37,8 +37,7 @@ function fallbackReason(spawn: SpawnArgs, context: AttemptContext, sandbox: Sand
 		return undefined;
 	}
 	// qoder：resume / forkSession / env / settings / extraArgs / allowedTools / maxTurns 都有对应字段，
-	// 只有「必须用 qoderclicn 二进制」是适配器自身约束。
-	if (sandbox === "read" && !spawn.reportOnly && !spawn.planOnly) return undefined;
+	// 只读也能靠 allowedTools 白名单表达，所以这里没有需要回退的条件。
 	return undefined;
 }
 
@@ -116,6 +115,33 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 		return cancellation;
 	};
 	stop.signal.addEventListener("abort", cancelSession, { once: true });
+
+	/**
+	 * 任务已经跑完之后的落盘（产物、报告、会话索引）。
+	 *
+	 * 必须与"传输失败"分开：这里的错误**不能**标 bridgeError，否则上层会以为传输挂了而回退 exec，
+	 * 把一个已经执行过的任务再跑一遍（真实事故：写产物失败 → 重复派发 → 双倍额度）。
+	 */
+	const persistOutcome = () => {
+		try {
+			if (result.lastMessage) {
+				const artifact = writeReportArtifact(runDir, "raw-response", "last.md", result.lastMessage, result.status === "completed");
+				result.reportRef = artifact.path;
+				if (!options.validation && STRUCTURED) result.structured = parseAgentReport(result.lastMessage);
+			}
+			if (options.validation) readFinalMessage(result, join(runDir, "last.md"), options.validation);
+			if (result.threadId) {
+				const registry = loadThreads();
+				const previous = registry[label];
+				registry[label] = { threadId: result.threadId, cwd, sandbox: options.sandboxLabel, lastActiveAt: Date.now(),
+					runs: (previous?.threadId === result.threadId ? previous.runs : 0) + 1 };
+				saveThreads(registry);
+			}
+		} catch (error) {
+			result.status = result.status === "completed" ? "failed" : result.status;
+			result.error = `落盘失败：${error instanceof Error ? error.message : String(error)}`;
+		}
+	};
 
 	const consume = async () => {
 		const sdkSpec: SdkRunSpec = {
@@ -213,19 +239,7 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 		});
 		await Promise.race([deadline, consume().finally(async () => { await cancellation; })]);
 		stop.signal.throwIfAborted();
-		if (result.lastMessage) {
-			const artifact = writeReportArtifact(runDir, "raw-response", "last.md", result.lastMessage, result.status === "completed");
-			result.reportRef = artifact.path;
-			if (!options.validation && STRUCTURED) result.structured = parseAgentReport(result.lastMessage);
-		}
-		if (options.validation) readFinalMessage(result, join(runDir, "last.md"), options.validation);
-		if (result.threadId) {
-			const registry = loadThreads();
-			const previous = registry[label];
-			registry[label] = { threadId: result.threadId, cwd, sandbox: options.sandboxLabel, lastActiveAt: Date.now(),
-				runs: (previous?.threadId === result.threadId ? previous.runs : 0) + 1 };
-			saveThreads(registry);
-		}
+		persistOutcome();
 	} catch (error) {
 		result.status = timedOut ? "timeout" : stop.signal.aborted ? "aborted" : "failed";
 		const reasonForCancellation = cancellationReason(result.status, signal);

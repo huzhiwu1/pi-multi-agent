@@ -124,8 +124,10 @@ export function reportContractViolations(text: string): string[] {
 		const report = JSON.parse(text);
 		const issue = validateReportSchema(report);
 		return issue ? [`字段不符合 schema v2：${issue}`] : validateReportRules(report);
-	} catch {
-		return ["最终答复须为一个合法 JSON 对象"];
+	} catch (error) {
+		// 只有 JSON.parse 失败才算"不是 JSON"；schema/规则自己抛错说明是我们的 bug，必须原样暴露。
+		if (error instanceof SyntaxError) return ["最终答复须为一个合法 JSON 对象"];
+		throw error;
 	}
 }
 
@@ -136,8 +138,7 @@ export function validateReportRules(report: AgentReport): string[] {
 	if (report.status === "blocked" && !report.blocker?.trim()) violations.push("blocked 报告必须填写 blocker");
 	const failedCommand = report.commands?.some((command) => command?.exit != null && command.exit !== 0) === true;
 	if (failedCommand && report.firstError == null) violations.push("有失败命令时必须填写 firstError");
-	const failed = report.status !== "completed" || report.firstError || failedCommand ||
-		report.commands?.some((command) => command?.exit != null && command.exit !== 0) ||
+	const failed = report.status !== "completed" || report.firstError != null || failedCommand ||
 		/^(?:\s*(?:[\w.]*Error:|FAIL(?:ED)?\b)|.*\bexit(?: code)?\s*[:=]?\s*-?[1-9]\d*\b)/mi.test(`${report.tests ?? ""}\n${report.report ?? ""}`);
 	if (failed && !report.evidence?.length) violations.push("失败报告必须提供 evidence");
 	const lines = (report.report ?? "").split(/\r?\n/);
