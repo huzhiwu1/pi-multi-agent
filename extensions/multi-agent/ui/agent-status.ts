@@ -41,6 +41,27 @@ export function describeRunTarget(
 		.join(" · ");
 }
 
+/**
+ * 空闲时的页脚文案。
+ *
+ * 为什么要有：只有派发期间才显示"谁在跑"的话，footer 在 99% 的时间里是空的——
+ * 用户看不出当前用的是哪个 agent、哪个模型、走的哪条传输，也不知道登录是不是被跳过了。
+ * 这三件事都是"配错了不会报错、但会一直亏"的东西，值得常驻一行。
+ */
+export function idleFooter(
+	state: ExtensionState,
+	env: NodeJS.ProcessEnv = process.env,
+	cfg?: AgentsConfig,
+): string | undefined {
+	const agent: AgentName = "codex";
+	const picked = pickProfile(agent, cfg);
+	if (picked.error) return undefined;
+	const target = describeRunTarget(agent, picked.name, {}, cfg);
+	const transport = (picked.profile as { transport?: string }).transport ?? (env.PI_MULTI_AGENT_SDK === "1" ? "sdk" : "exec");
+	const skipped = (picked.profile as { loginSkipped?: boolean }).loginSkipped ? " · ⚠未登录" : "";
+	return `${target} · ${transport}${skipped}`;
+}
+
 export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 	const activeTools = new Map<string, string>();
 
@@ -67,6 +88,12 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 			? entry.toolCallId
 			: `agent:${entry?.input?.agent === "qoder" ? "qoder" : "codex"}`;
 
+	// 会话开始就把"当前配置"写进 footer；之后每次工具起止都会覆盖它，跑完再落回这一行。
+	pi.on("session_start", async (_event, ctx) => {
+		const idle = idleFooter(state);
+		if (idle) ctx.ui.setStatus(AGENT_RUN_STATUS_KEY, idle);
+	});
+
 	pi.on("tool_execution_start", async (event, ctx) => {
 		const entry: any = event;
 		if (entry?.toolName !== "delegate") return;
@@ -83,5 +110,9 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 		if (entry?.toolName !== "delegate") return;
 		activeTools.delete(toolKey(entry));
 		render(ctx);
+		if (!activeTools.size) {
+			const idle = idleFooter(state);
+			if (idle) ctx.ui.setStatus(AGENT_RUN_STATUS_KEY, idle);
+		}
 	});
 }
