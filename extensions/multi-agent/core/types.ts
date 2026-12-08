@@ -241,7 +241,7 @@ export interface RunResult {
 	/** 取消原因（abort/timeout/user/sigterm）。终态仍是 aborted，回执映射成 cancelled。 */
 	cancelReason?: string;
 	/** 本轮插话结局（applied/dropped）。≤50 条，超出由 session 折叠成汇总。 */
-	steering?: { turn: number; status: "applied" | "dropped"; reason?: string }[];
+	steering?: import("./steering.js").SteeringReceiptEntry[];
 	integrity?: ReportEnvelope;
 	questionId?: string;
 	questionRevision?: number;
@@ -364,7 +364,7 @@ export interface SpawnArgs {
 	modelSpec?: ModelChoice;
 	/** 所属后台任务 id（detach） */
 	jobId?: string;
-	/** qoder 的 --config-dir（原生会话日志在 <dir>/projects/<cwd>/<session>.jsonl） */
+	/** 取消信号：外部 abort 后走 SIGTERM → 宽限 → SIGKILL（见 bridge/agent-spawn） */
 	signal?: AbortSignal;
 	/** 工具调用上限（0 = 不限） */
 	maxTools?: number;

@@ -17,7 +17,7 @@
 | G8 | **跨 agent 只传结论 + 证据指针**，禁止全量转贴 | SPEC-016 | M2.21 | `docs/specs/SPEC-016-handoff.md`（设计）；代码未实现 | 🔨 | 文档已入库；无实现 |
 | G9 | 文档**人能读**（Mermaid 内嵌）+ AI 能读（可检索） | — | M4.2/M4.3 | `docs/TECHNICAL-DESIGN.md`（19 图）、`docs/PRODUCTION-CASES.md` | ✅ | mmdc 全量渲染通过 |
 
-| G10 | **架构边界**：依赖单向、装配根独立、可扩展 | — | R1/R2 | `app/state.ts`、`core/{report,steering,sys}.ts`、`run/brief.ts` | 🔨 运行时反向依赖 10→3（只剩 runner.ts）；类型耦合单列 | `docs/ARCH-MAP.md`（脚本生成） |
+| G10 | **架构边界**：依赖单向、装配根独立、可扩展 | — | R1/R2 | `app/state.ts`、`core/{report,steering,sys}.ts`、`run/brief.ts`、`run/runner-settlement.ts` | ✅ 反向依赖 10→**0**、目录环 9→**0**、runner 470→263 | `docs/ARCH-MAP.md`（脚本生成，0/0） |
 
 ## B. 每轮都要回答的三个问题
 

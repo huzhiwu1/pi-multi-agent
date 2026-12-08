@@ -39,8 +39,12 @@ export function streamUpdate(event: any, state: StreamState): StreamUpdate {
 	};
 }
 
+/** 只有有限数值才参与累加：CLI 偶尔把 token 数回成字符串，`+=` 会变成字符串拼接，
+ * 然后这个"用量"一路进回执和成本结算，错得毫无痕迹。 */
+const tokens = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) ? value : 0);
+
 export function addStreamUsage(update: StreamUpdate, usage: any, cachedKey: string): void {
-	update.usage.input += usage.input_tokens ?? 0;
-	update.usage.cached += usage[cachedKey] ?? 0;
-	update.usage.output += usage.output_tokens ?? 0;
+	update.usage.input += tokens(usage?.input_tokens);
+	update.usage.cached += tokens(usage?.[cachedKey]);
+	update.usage.output += tokens(usage?.output_tokens);
 }

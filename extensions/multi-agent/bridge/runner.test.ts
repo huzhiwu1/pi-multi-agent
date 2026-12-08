@@ -1,3 +1,4 @@
+import { createRunnerSettlement } from "../run/runner-settlement.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { skipResult } from "../ui/report.js";
@@ -47,7 +48,7 @@ function runnerFixture(t: { after: (cleanup: () => void) => void }, script: stri
 		binPath: process.execPath,
 		...overrides,
 	};
-	return { args, actions, run: () => createRunner(board).runCodex(args) };
+	return { args, actions, run: () => createRunner(board, undefined, undefined, createRunnerSettlement()).runCodex(args) };
 }
 
 test("runner preserves stdin, split JSONL, final unterminated line, usage and receipt field order", async (t) => {

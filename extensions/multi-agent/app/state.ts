@@ -6,6 +6,8 @@
 import { createQuestions } from "../ui/questions.js";
 import type { Board, ExtensionState } from "../core/types.js";
 import { createBoard, subscribeBoard } from "../ui/board.js";
+import type { RunnerHooks } from "../bridge/runner-hooks.js";
+import { createRunnerSettlement } from "../run/runner-settlement.js";
 import { createScheduler } from "../run/scheduler.js";
 import { createBridgeEvents } from "../bridge/bridge-events.js";
 import { createCostLedger } from "../store/cost.js";
@@ -17,7 +19,8 @@ import { createCostMetrics } from "../store/metrics.js";
 
 export function createExtensionState(leaseService?: SharedLeases): ExtensionState {
 	const leases = process.env.PI_CODEX_SHARED_LEASES === "1" ? (leaseService ?? createSharedLeases()) : undefined;
-	const state: ExtensionState = {
+	const state: ExtensionState & { runnerHooks: RunnerHooks } = {
+		runnerHooks: createRunnerSettlement(),
 		...(process.env.PI_CODEX_COST === "1" ? { metrics: createCostMetrics() } : {}),
 		...(process.env.PI_CODEX_MEMORY_V2 === "1" ? { memory: createMemory() } : {}),
 		...(leases ? { leases, runRecovery: createRunRecovery(undefined, undefined, leases, process.cwd()) } : {}),

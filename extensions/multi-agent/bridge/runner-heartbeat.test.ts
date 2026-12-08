@@ -1,3 +1,4 @@
+import { createRunnerSettlement } from "../run/runner-settlement.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -56,7 +57,7 @@ test("fake CLI run writes stage heartbeats and a tool checkpoint", async (contex
 		agent: "codex",
 		binPath: process.execPath,
 	};
-	const result = await createRunner(board).runCodex(args);
+	const result = await createRunner(board, undefined, undefined, createRunnerSettlement()).runCodex(args);
 	const observed = JSON.parse(readFileSync(observedPath, "utf8")) as string[];
 	assert.ok(new Set(observed).size >= 3, `observed phases: ${observed.join(", ")}`);
 	assert.equal(readHeartbeat(result.runDir)?.phase, "ended");

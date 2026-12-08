@@ -1,3 +1,4 @@
+import { createRunnerSettlement } from "./runner-settlement.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -115,7 +116,7 @@ test("runner validates authoritative last.md after stdout; legacy keeps its prio
 		baseline = captureWorkspace(cwd);
 	const dir = mkdtempSync(join(tmpdir(), "bridge-last-"));
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
-	const runner = createRunner(createExtensionState().board);
+	const runner = createRunner(createExtensionState().board, undefined, undefined, createRunnerSettlement());
 	const make = async (strict: boolean) => {
 		const runDir = join(dir, strict ? "strict" : "legacy");
 		mkdirSync(runDir);

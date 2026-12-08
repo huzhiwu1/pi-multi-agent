@@ -83,6 +83,11 @@ export function repositoryKey(cwd: string): string {
 		timeout: 2000,
 		env: { ...process.env, LC_ALL: "C" },
 	});
-	if (git.status !== 0 && !/not a git repository/i.test(git.stderr ?? "")) throw new Error("Cannot determine shared repository scope");
+	if (git.error) throw new Error(`Cannot determine shared repository scope: git 启动失败（${git.error.message}）`);
+	if (git.status !== 0 && !/not a git repository/i.test(git.stderr ?? "")) {
+		// 只写一句"无法确定作用域"会让超时/权限/损坏仓库看起来一样；把退出码与 stderr 尾部带上。
+		const detail = (git.stderr ?? "").trim().split("\n").slice(-2).join(" ");
+		throw new Error(`Cannot determine shared repository scope: git exit ${git.status}${detail ? ` — ${detail}` : ""}`);
+	}
 	return realpathSync(git.status === 0 ? git.stdout.trim() : cwd);
 }

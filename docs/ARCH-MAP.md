@@ -20,9 +20,6 @@ flowchart LR
   app --> store
   app --> core
   bridge --> core
-  bridge --> run
-  bridge --> ui
-  bridge --> store
   prompt --> core
   run --> prompt
   run --> core
@@ -38,21 +35,17 @@ flowchart LR
 
 ## 反向依赖（必须修）
 
-- `bridge` → `run`（不允许）
-- `bridge` → `ui`（不允许）
-- `bridge` → `store`（不允许）
+- 无
 
 ## 目录环
 
-- run → bridge → run
-- ui → run → bridge → ui
+- 无
 
 ## 规模 Top 10（>300 行需要评估拆分）
 
 | 文件 | 行数 |
 |---|---|
 | `store/runs.ts` | 502 |
-| `bridge/runner.ts` | 471 |
 | `ui/commands.ts` | 465 |
 | `run/orchestrator.ts` | 451 |
 | `ui/tools.ts` | 451 |
@@ -61,6 +54,7 @@ flowchart LR
 | `run/validation.ts` | 363 |
 | `core/agents-config.ts` | 314 |
 | `ui/agent-commands.ts` | 309 |
+| `ui/questions.ts` | 298 |
 
 ## 枢纽（被依赖最多，改动影响面最大）
 
@@ -70,14 +64,14 @@ flowchart LR
 | `store/runs.ts` | 13 |
 | `core/shell.ts` | 10 |
 | `core/agents-config.ts` | 9 |
-| `bridge/termination.ts` | 7 |
-| `ui/report.ts` | 6 |
+| `bridge/termination.ts` | 8 |
 | `run/validation.ts` | 5 |
+| `core/report.ts` | 5 |
+| `ui/report.ts` | 5 |
 | `run/report.ts` | 4 |
 | `store/job-snapshots.ts` | 4 |
-| `core/sys.ts` | 4 |
 
 ## 文件数 / 总行数
 
-- 文件 76 个，总行数 10728
-- 目录分布：app 1 · bridge 12 · core 17 · prompt 7 · run 14 · store 13 · ui 12
+- 文件 78 个，总行数 10832
+- 目录分布：app 1 · bridge 13 · core 17 · prompt 7 · run 15 · store 13 · ui 12

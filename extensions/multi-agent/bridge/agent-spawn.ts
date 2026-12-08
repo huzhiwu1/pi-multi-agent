@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 import type { ChildProcess } from "node:child_process";
 
 export interface AgentExit {
@@ -135,14 +136,17 @@ class AgentSpawn {
 			this.finish(null);
 			return;
 		}
+		// 必须用 StringDecoder：Buffer.toString() 逐块解码会把跨块的 UTF-8 字符（中文/emoji）
+		// 变成 U+FFFD，报告正文和 JSON 字段会被静默污染——而这类错误在英文输出里永远看不到。
+		const decoder = new StringDecoder("utf8");
 		process.stdout?.on("data", (data) => {
-			const lines = data.toString().split("\n");
+			const lines = decoder.write(data).split("\n");
 			lines[0] = this.buffer + lines[0];
 			this.buffer = lines.pop() || "";
 			for (const line of lines) options.onLine(line);
 		});
 		process.stderr?.on("data", (data) => {
-			this.stderrTail = (this.stderrTail + data.toString()).slice(-4000);
+			this.stderrTail = (this.stderrTail + decoder.write(data)).slice(-4000);
 		});
 		process.on("error", (error) => {
 			if (!process.pid) options.onSpawnFailed();

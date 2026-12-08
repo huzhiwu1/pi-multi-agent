@@ -1,3 +1,4 @@
+import { createRunnerSettlement } from "../run/runner-settlement.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
@@ -28,7 +29,7 @@ function fixture(context: TestContext, script: string, overrides: Partial<SpawnA
 		binPath: process.execPath,
 		...overrides,
 	};
-	return { args, run: () => createRunner(board).runCodex(args) };
+	return { args, run: () => createRunner(board, undefined, undefined, createRunnerSettlement()).runCodex(args) };
 }
 
 function finalScript(raw: string): string {

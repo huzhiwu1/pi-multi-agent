@@ -10,6 +10,19 @@
 - `bridge/transport.ts:92`：Qoder 初始化异常被 `.catch(() => undefined)` 吞掉，回退原因只剩通用文案 → 保留真实异常并写进 reason。
 - 验证：tsc 通过；verify-by-name 7 个 knownFlaky、0 新增；check-comments 通过；arch-map 仍 3 条反向依赖（全部 runner.ts）。
 
+## 2026-12-09 · 重构 R2：拆 runner（470→263），bridge 反向依赖归零
+
+- **意图**：`bridge/runner.ts` 是最后 3 条反向依赖 + 2 个目录环的唯一来源。
+- **改动**：新增 `bridge/runner-hooks.ts`（钩子契约）与 `run/runner-settlement.ts`（真实结算：报告解析/校验、
+  heartbeat、checkpoint、meta、成本与回执）；`createRunner` 第 4 参 hooks **必传**；装配根 `app/state.ts` 注入真实实现；
+  普通派发与报告修复两处接线；4 个直调测试改为注入假钩子（断言未削弱）。
+- **验证**：`arch-map` 78 文件 / **0 反向依赖 / 0 目录环**；runner **470→263 行**；
+  bridge 生产代码运行时跨层导入 **0**（只剩 `import type`）；tsc 通过；verify-by-name 7 knownFlaky / 0 新增；check-comments 通过。
+- **偏离/裁决**：R2 期间我并发改 `core/*` 污染了它的基线 → 新纪律：**重构 job 跑时 Pi 侧只读不写**。
+  `resume` 不继承 `creates`，续派必须重传新建授权。
+- **顺手修的存量 bug**：`result.json` 没写 `exitCode` → 从回执重建 envelope 时 `exitCode === 0` 判据失效，
+  同一次运行得到 `complete:false`（envelope 与实际不一致）。已在运行回执里写入 exitCode。
+
 ## 2026-12-09 · 重构 R1：契约下沉 + 装配根独立
 
 - **意图**：消掉架构地图里的反向依赖（run→ui、store→run、core→上层）。

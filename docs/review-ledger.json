@@ -267,6 +267,186 @@
       "status": "reviewed",
       "reviewedAt": "2026-12-09T00:00:00Z",
       "findings": []
+    },
+    "extensions/multi-agent/bridge/runner.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "medium",
+          "line": 93,
+          "issue": "复用 runDir 时分段计数从 0 开始，首次轮转会覆盖上次的 events.1.jsonl",
+          "status": "pending"
+        },
+        {
+          "severity": "medium",
+          "line": 114,
+          "issue": "pi.truncated 被一律当成停止写入，正常淘汰旧分段也写这个标记",
+          "status": "pending"
+        },
+        {
+          "severity": "medium",
+          "line": 6,
+          "issue": "runner 运行时依赖 run/validation、run/scheduler 与 ui/report（反向依赖）",
+          "status": "in-progress-r2"
+        }
+      ]
+    },
+    "extensions/multi-agent/bridge/qoder-events.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "medium",
+          "line": 43,
+          "issue": "token 字段未做数值校验，字符串会变拼接并污染用量",
+          "status": "fixed"
+        }
+      ]
+    },
+    "extensions/multi-agent/bridge/agent-spawn.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "medium",
+          "line": 139,
+          "issue": "stdout 逐块 Buffer.toString 解码，跨块 UTF-8 字符变 U+FFFD",
+          "status": "fixed"
+        }
+      ]
+    },
+    "extensions/multi-agent/bridge/bridge-events.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "medium",
+          "line": 93,
+          "issue": "事件发布器直接写 JSONL/快照，持久化职责散在 bridge",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/bridge/codex-stream.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": []
+    },
+    "extensions/multi-agent/bridge/event-log.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": []
+    },
+    "extensions/multi-agent/bridge/qoder-stream.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": []
+    },
+    "extensions/multi-agent/app/state.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": []
+    },
+    "extensions/multi-agent/prompt/compile.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "medium",
+          "line": 67,
+          "issue": "同名层只记录最后一层的 hash/字节，元数据不完整",
+          "status": "pending"
+        },
+        {
+          "severity": "low",
+          "line": 46,
+          "issue": "冲突检测右侧用 in，会把原型继承字段当成显式配置",
+          "status": "fixed"
+        }
+      ]
+    },
+    "extensions/multi-agent/prompt/budget.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "medium",
+          "line": 37,
+          "issue": "受保护段落已超预算时仍返回超限文本，类型无法表达是否满足预算",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/core/shell.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "medium",
+          "line": 16,
+          "issue": "sh 只读 stdout，非零退出/超时/缓冲上限时部分输出可能被当成功",
+          "status": "pending"
+        },
+        {
+          "severity": "low",
+          "line": 72,
+          "issue": "dirSize 两次用 any 绕过 readdirSync 的类型",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/core/steering.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "medium",
+          "line": 35,
+          "issue": "汇总条目靠展示文本正则识别，reason 命中格式会被算成多条",
+          "status": "pending"
+        }
+      ]
+    },
+    "extensions/multi-agent/core/sys.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "low",
+          "line": 86,
+          "issue": "repositoryKey 把启动失败/超时/非零退出压成同一条错误",
+          "status": "fixed"
+        }
+      ]
+    },
+    "extensions/multi-agent/core/types.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": [
+        {
+          "severity": "low",
+          "line": 244,
+          "issue": "RunResult.steering 重复声明 SteeringReceiptEntry 字段",
+          "status": "fixed"
+        },
+        {
+          "severity": "low",
+          "line": 367,
+          "issue": "SpawnArgs.signal 上方注释错位（写的是 qoder config-dir）",
+          "status": "fixed"
+        }
+      ]
+    },
+    "extensions/multi-agent/prompt/injection.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": []
+    },
+    "extensions/multi-agent/core/schema/validate.ts": {
+      "status": "reviewed",
+      "reviewedAt": "2026-12-09T00:00:00Z",
+      "findings": []
     }
   }
 }

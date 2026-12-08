@@ -1,3 +1,4 @@
+import { createRunnerSettlement } from "../run/runner-settlement.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -109,7 +110,7 @@ test("runner completion settles once despite close/error lifecycle and UI failur
 	events.subscribe(() => {
 		throw new Error("broken widget");
 	});
-	const runner = createRunner(state.board, events);
+	const runner = createRunner(state.board, events, undefined, createRunnerSettlement());
 	const result = await runner.runCodex({
 		argv: [
 			"-e",

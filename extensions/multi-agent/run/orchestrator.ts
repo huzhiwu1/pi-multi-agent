@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import type { Lease } from "./leases.js";
 import type { AgentName, Board, ExtensionState, PrepOk, RunResult, TaskSpec, ThreadRecord } from "../core/types.js";
 import { AdmissionError } from "./scheduler.js";
-import { createRunner } from "../bridge/runner.js";
+import { createSettledRunner } from "./runner-settlement.js";
 import { createWorktree, loadThreads, saveThreads, updateMeta } from "../store/runs.js";
 import { BRIEF_INLINE_CHARS, CODEX_EFFORT, CODEX_MODEL, DEFAULT_TIMEOUT_SEC, MAX_PARALLEL, QODER_EFFORT, QODER_MAX_SEC, QODER_MAX_TOOLS, QODER_MODEL, RETRY_TRANSPORT, RUNS_DIR, SANDBOX, STRUCTURED, UUID_RE} from "../core/config.js";
 import { join, resolve } from "node:path";
@@ -32,13 +32,13 @@ import { resolveDispatchIntent, type SandboxKey } from "../core/sandbox.js";
 import { findThreadCheckpoint, prepareCheckpointPrompts } from "../store/checkpoint.js";
 export function createOrchestrator(
 	board: Board,
-	services?: Pick<ExtensionState, "scheduler" | "bridgeEvents" | "costs" | "questions" | "memory">,
+	services?: Pick<ExtensionState, "scheduler" | "bridgeEvents" | "costs" | "questions" | "memory"> & { runnerHooks?: import("../bridge/runner-hooks.js").RunnerHooks },
 ) {
 	const { scheduler, bridgeEvents, costs, questions, memory } = services ?? {};
 	const validationEnabled = process.env.PI_CODEX_VALIDATE === "1";
 	const POLICY = { validationEnabled, retryTransport: RETRY_TRANSPORT, schedulerEnabled: !!scheduler };
 	const dagEnabled = process.env.PI_CODEX_DAG === "1";
-	const { runCodex } = createRunner(board, bridgeEvents, questions);
+	const { runCodex } = createSettledRunner(board, bridgeEvents, questions, services?.runnerHooks);
 	const resolveThread = (ref: string): { threadId?: string; record?: ThreadRecord; error?: string } => {
 		const registry = loadThreads();
 		if (UUID_RE.test(ref)) return { threadId: ref };
@@ -328,7 +328,7 @@ export function createOrchestrator(
 					const preflightSpec: TaskSpec & DelegationPreflightOptions = spec;
 					const argvPreflight = await validateSpawnArgv(spawn.argv, spawn.agent, spawn.binPath, preflightSpec, prof.profile.transport);
 					if (!argvPreflight.ok) return skipResult(p.name, argvPreflight.errors.join("\n"));
-					const runner = repairing ? createRunner(board, reportRepairBridgeEvents(bridgeEvents, p)).runCodex : runCodex;
+					const runner = repairing ? createSettledRunner(board, reportRepairBridgeEvents(bridgeEvents, p), undefined, services?.runnerHooks).runCodex : runCodex;
 					return { ...await runner(spawn), argvPreflight };
 				}, { transport: prof.profile.transport as TransportName | undefined });
 				if (phase.promptHash) updateMeta(p.runDir, { promptHash: phase.promptHash });

@@ -44,6 +44,8 @@ export interface Receipt {
 	model?: string;
 	effort?: string;
 	resumedFrom?: string;
+	/** 子进程退出码：回执是唯一真相，重建 envelope 时也靠它判断"完整" */
+	exitCode?: number | null;
 	transport?: string;
 	transportFallback?: string;
 	cancelReason?: string;
