@@ -14,7 +14,7 @@ import { join, resolve } from "node:path";
 import { isGitRepo, slug } from "../core/shell.js";
 import { RESULT_SCHEMA, parseAgentReport, reportContractViolations } from "../core/report.js";
 import { pool, skipResult } from "./report.js";
-import { recordSkippedReceipt } from "../store/receipt.js";
+import { recordSkippedReceipt, writeHandoff } from "../store/receipt.js";
 import { readLedger } from "../store/ledger.js";
 import { buildBriefing, compileBriefing } from "./brief.js";
 import { resolveDelegationRole, type LoadedRole } from "../prompt/role-loader.js";
@@ -56,7 +56,7 @@ export function createOrchestrator(
 		if (!dispatchIntent.ok) return { error: dispatchIntent.error };
 		const runId =
 			(questions && spec.answer?.runId) ||
-			`${Date.now().toString(36)}-${slug(spec.name ?? spec.task)}${scheduler || bridgeEvents || validationEnabled ? `-${randomUUID().slice(0, 8)}` : ""}`;
+			`${Date.now().toString(36)}-${slug(spec.name ?? spec.task)}${scheduler || bridgeEvents || validationEnabled || spec.handoff ? `-${randomUUID().slice(0, 8)}` : ""}`;
 		const runDir = join(RUNS_DIR, runId);
 		const name = spec.name ?? slug(spec.task, 32);
 		let resumeThread: string | undefined;
@@ -80,7 +80,7 @@ export function createOrchestrator(
 		return { cwd, sandboxKey: dispatchIntent.intent.sandbox, planOnly: dispatchIntent.intent.planOnly, runId, runDir, name, resumeThread, resumeRecord, forkFrom, note };
 	};
 	type PreparedSpawnPhaseOk = {
-		promptHash?: string;
+		promptHash?: string; handoffId?: string;
 		repairReports: boolean;
 		wt: string | undefined;
 		runCwd: string;
@@ -120,8 +120,8 @@ export function createOrchestrator(
 		agent: AgentName,
 		role?: LoadedRole,
 	): { prompt: string; continuePrompt: string; promptHash?: string } => {
-		/* Explicit context takes priority because historical notes may be stale. */ const eff: TaskSpec = memory || spec.context?.trim() ? spec : { ...spec, context: readLedger(p.cwd) || spec.context };
-		/* Keep recall separate so the brief identifies it as historical material. */ const memoryContext = memory && !spec.context?.trim() ? readLedger(p.cwd, 30, memory, p.runId) : undefined;
+		/* Explicit context takes priority because historical notes may be stale. */ const eff: TaskSpec = spec.handoff || memory || spec.context?.trim() ? spec : { ...spec, context: readLedger(p.cwd) || spec.context };
+		/* Keep recall separate so the brief identifies it as historical material. */ const memoryContext = memory && !spec.handoff && !spec.context?.trim() ? readLedger(p.cwd, 30, memory, p.runId) : undefined;
 		/* An interactive answer already carries the continuation prompt. */ const { brief, promptHash } = spec.answer && questions ? { brief: "" } :
 			compileBriefing(buildBriefing({ ...eff, agent }, runCwd, p.resumeThread, wt, memoryContext), role, resolveInjection(spec.inject));
 		const briefPath = join(p.runDir, "briefing.md");
@@ -132,12 +132,10 @@ export function createOrchestrator(
 			/* 落盘失败仍可派发：退化为 inline */
 		}
 		/* Short briefs can travel inline even if their disk copy could not be written. */ const small = brief.length <= BRIEF_INLINE_CHARS && spec.inlineBriefing !== false;
-		const rel = join(RUNS_DIR, p.runId, "briefing.md");
-		const pointer = resolveInjection(spec.inject).prompt !== "full" ? `Read the delegation brief at ${rel} and follow it exactly. (run ${p.runId})` :
-			`Read the delegation brief at ${rel} and follow it exactly. Only touch paths listed under section 3. Report in the section 7 / 7.1 format at the end. If the brief and the repository disagree, trust the repository and say so. (run ${p.runId})`;
-		const prompt = small ? brief : pointer;
+		const pointer = resolveInjection(spec.inject).prompt !== "full" ? `Read the delegation brief at ${briefPath} and follow it exactly. (run ${p.runId})` :
+			`Read the delegation brief at ${briefPath} and follow it exactly. Only touch paths listed under section 3. Report in the section 7 / 7.1 format at the end. If the brief and the repository disagree, trust the repository and say so. (run ${p.runId})`;
 		return { promptHash, ...prepareCheckpointPrompts(
-			questions && spec.answer ? spec.answer.prompt : prompt,
+			questions && spec.answer ? spec.answer.prompt : small ? brief : pointer,
 			`继续上一次未完成的同一任务：你已有完整上下文，不要重新通读仓库、不要重读 brief。上次被中止是上游传输层卡住，不是你的判断错误；把剩下的部分做完，并按 brief 第 7 / 7.1 节格式给出最终答复。(run ${p.runId})`,
 			findThreadCheckpoint(RUNS_DIR, p.runDir, p.resumeThread),
 		) };
@@ -156,8 +154,7 @@ export function createOrchestrator(
 		const output = structured
 			? prepareOutputSchema(join(p.runDir, "result.schema.json"), RESULT_SCHEMA)
 			: { outputSchema: undefined };
-		if ("error" in output) return { error: output.error };
-		return { model: chosen.model, effort: chosen.effort, configDir, sandboxMode, maxTools, ...output };
+		return "error" in output ? { error: output.error } : { model: chosen.model, effort: chosen.effort, configDir, sandboxMode, maxTools, ...output };
 	};
 	const prepareSpawnPhase = (spec: TaskSpec, p: PrepOk): { error: string } | PreparedSpawnPhaseOk => {
 		let role: LoadedRole | undefined;
@@ -179,7 +176,10 @@ export function createOrchestrator(
 		const runSpec = resolveRunSpec(spec, p, prof, ws.wt, agent);
 		if (runSpec.error !== undefined) return { error: runSpec.error };
 		const prompts = preparePrompts(spec, p, ws.runCwd, ws.wt, agent, role);
-		return { ...ws, prof, agent, repairReports: spec.structured !== false, ...prompts, ...runSpec };
+		// A receipt can reference the handoff only after its artifact has been written.
+		const handoff = spec.handoff && writeHandoff(p.runDir, p.runId, prof.name, spec.handoff);
+		if (handoff && "error" in handoff) return handoff;
+		return { ...ws, prof, agent, handoffId: handoff?.id, repairReports: spec.structured !== false, ...prompts, ...runSpec };
 	};
 	const retryAndValidatePhase = async (
 		result: RunResult,
@@ -248,12 +248,11 @@ export function createOrchestrator(
 		const phase = prepareSpawnPhase(spec, p);
 		if (!("agent" in phase)) {
 			const skipped = skipResult(p.name, phase.error);
-			return spec.role === undefined && spec.inject === undefined ? skipped : recordSkippedReceipt(skipped, RUNS_DIR, spec);
+			return spec.role === undefined && spec.inject === undefined && spec.handoff === undefined ? skipped : recordSkippedReceipt(skipped, RUNS_DIR, spec);
 		}
 		const { wt, runCwd, validationContext, budget, prof, agent, configDir, sandboxMode, maxTools, outputSchema, model, effort } = phase;
 		let prompt = phase.prompt;
-		let didStart = false;
-		let attemptCount = 0;
+		let didStart = false, attemptCount = 0;
 		const quotaGroup = prof.profile.quotaGroup?.trim() || "default";
 		const runOnce = async (resumeThread: string | undefined, forkFrom?: string, kind: AttemptKind = "initial", repair?: { prompt: string; attempt: number }) => {
 			const repairing = !!repair;
@@ -354,6 +353,7 @@ export function createOrchestrator(
 		const firstResult = await runOnce(p.resumeThread, p.forkFrom);
 		const res = await retryAndValidatePhase(firstResult, p, phase, signal, (value) => (prompt = value), runOnce, () => attemptCount);
 		res.injected = injected;
+		if (phase.handoffId) res.handoffId = phase.handoffId;
 		updateMeta(p.runDir, {
 			injected, reportRepairs: res.reportRepairs, structured: res.structured,
 			integrity: res.integrity, reportRef: res.reportRef, status: res.status, error: res.error,

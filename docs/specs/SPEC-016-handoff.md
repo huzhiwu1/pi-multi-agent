@@ -69,7 +69,11 @@ type Handoff = {
 };
 ```
 
-落盘：`codex-runs/<runId>/handoff/<id>.json`，回执里带 `handoffId`；台账记 `A → B` 的关系（归因用）。
+`delegate.handoff` 接收除 `id`、`to` 外的字段。编排根据目标 run 和 profile 生成这两个字段，每个 run 的第一份交接编号为 1。并行任务和顺序步骤可以覆盖顶层的交接默认值。
+
+有交接时，brief 用 `## 9 上游交接` 承载正文，省略原 context 和历史记忆正文。续会话继续使用第 8 节。省略 handoff 时保持现有 brief 的字节。
+
+落盘：`codex-runs/<runId>/handoff/<id>.json`，回执带 `handoffId` 和 `confidence`。专门记录 `A → B` 关系的台账和自动回传流程仍属于后续工作。
 
 ## 六条规则
 
@@ -98,7 +102,7 @@ type Handoff = {
 }
 ```
 
-主 agent 发给后端时，brief 里就是这段（≈300 token），而不是前端 agent 那份 4k 字的报告。
+后端 brief 的第 9 节展示交接正文。产物文件额外保存 `id` 和 `to`，用于回执索引与归因。
 
 ## 反模式
 

@@ -14,7 +14,7 @@
 | G5 | 传输：**SDK 优先 → app-server → exec 兜底**，降级可见 | SPEC-012/014 | M2.17/M2.18/M3.9 | `bridge/transport.ts`、`sdk-codex.ts`、`sdk-qoder.ts` | 🔨 SDK 完成；**app-server 未写** | `bridge/transport.test.ts`；实测 codex/qoder argv 守卫通过 |
 | G6 | **登录必经**：注册 provider 引导登录，验证通过才算成功；拒绝才降级 exec 并留痕 | SPEC-013 | M2.19 | 未实现 | ⏳ | — |
 | G7 | 回执/报告要**可机器判读**：结构化 schema + 稳定字段 | SPEC-001/010 | M2.13b/M2.13c | `ui/report.ts`（v2）、`core/report-repair.ts` | ✅ | `report.schema-v2.test.ts`、`report-repair.test.ts` |
-| G8 | **跨 agent 只传结论 + 证据指针**，禁止全量转贴 | SPEC-016 | M2.21 | `docs/specs/SPEC-016-handoff.md`（设计）；代码未实现 | 🔨 | 文档已入库；无实现 |
+| G8 | **跨 agent 只传结论 + 证据指针** | SPEC-016 | M2.21 | `core/handoff.ts`、`delegate.handoff` | ✅ | `core/handoff.test.ts`；实测 verified 无证据被拒、超 2000 token 被拒、不传时 brief 字节不变 |
 | G9 | 文档**人能读**（Mermaid 内嵌）+ AI 能读（可检索） | — | M4.2/M4.3 | `docs/TECHNICAL-DESIGN.md`（19 图）、`docs/PRODUCTION-CASES.md` | ✅ | mmdc 全量渲染通过 |
 
 | G10 | **架构边界**：依赖单向、装配根独立、可扩展 | — | R1/R2 | `app/state.ts`、`core/{report,steering,sys}.ts`、`run/brief.ts`、`run/runner-settlement.ts` | ✅ 反向依赖 10→**0**、目录环 9→**0**、runner 470→263 | `docs/ARCH-MAP.md`（脚本生成，0/0） |

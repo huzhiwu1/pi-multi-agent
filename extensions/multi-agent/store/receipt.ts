@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "no
 import { createHash, randomUUID } from "node:crypto";
 import { isAbsolute, join, resolve } from "node:path";
 import type { AgentReport, RunResult, Status, TaskSpec } from "../core/types.js";
+import type { Handoff, HandoffInput } from "../core/handoff.js";
 import { compactSteeringReceipt } from "../core/steering.js";
 
 /**
@@ -34,6 +35,8 @@ export interface Receipt {
 	reportIndex?: Pick<AgentReport, "changedFiles" | "firstError" | "evidence" | "commands">;
 	callId: string;
 	runId: string;
+	handoffId?: string;
+	confidence?: Handoff["confidence"];
 	status: ReceiptStatus;
 	startedAt?: string;
 	endedAt: string;
@@ -140,6 +143,7 @@ export function buildReceipt(
 		schemaVersion: 2,
 		// Omit absent metadata to preserve the serialized shape of older receipts.
 		...(status === "cancelled" && result.cancelReason !== undefined ? { cancelReason: result.cancelReason } : {}),
+		...(result.handoffId ? { handoffId: result.handoffId, confidence: spec?.handoff?.confidence } : {}),
 		...(result.steering?.length ? { steering: compactSteeringReceipt(result.steering) } : {}),
 		reportRepairs: result.reportRepairs,
 		injected: result.injected,
@@ -217,5 +221,21 @@ export function recordSkippedReceipt(result: RunResult, runsDirectory: string, s
 		return persisted;
 	} catch {
 		return result;
+	}
+}
+
+/** Keep the pointer valid across retries and question continuation of the same run. */
+export function writeHandoff(runDir: string, runId: string, to: string, input: HandoffInput): { id: string } | { error: string } {
+	const handoff: Handoff = { ...input, id: `h-${runId}-1`, to };
+	const directory = join(runDir, "handoff");
+	const target = join(directory, `${handoff.id}.json`);
+	const stagingPath = `${target}.${randomUUID()}.tmp`;
+	try {
+		mkdirSync(directory, { recursive: true });
+		writeFileSync(stagingPath, `${JSON.stringify(handoff, null, 2)}\n`);
+		renameSync(stagingPath, target);
+		return { id: handoff.id };
+	} catch (error) {
+		return { error: `handoff 落盘失败：${String(error)}` };
 	}
 }

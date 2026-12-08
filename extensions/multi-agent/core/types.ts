@@ -1,3 +1,4 @@
+import type { HandoffInput } from "./handoff.js";
 import type { InjectionPolicy, ResolvedInjection } from "../prompt/injection.js";
 import type { Questions } from "../ui/questions.js";
 import type { FileMemory } from "../store/memory.js";
@@ -202,6 +203,7 @@ export interface TaskSpec {
 	constraints?: string[];
 	files?: string[];
 	context?: string;
+	handoff?: HandoffInput;
 	cwd?: string;
 	sandbox?: string;
 	model?: string;
@@ -236,6 +238,7 @@ export interface TaskSpec {
 }
 
 export interface RunResult {
+	handoffId?: string;
 	reportRepairs?: ReportRepairs;
 	injected?: ResolvedInjection;
 	transport?: "exec" | "sdk-codex" | "sdk-qoder";

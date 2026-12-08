@@ -1,3 +1,8 @@
+/**
+ * The delegate tool owns admission from Pi, where malformed requests can be
+ * corrected before the runner spends a slot or creates a worktree.
+ * Foreground and detached calls share this boundary so they accept the same brief.
+ */
 import { lintDelegateTasks, type DelegationPreflightOptions } from "../core/brief-lint.js";
 import { questionJobStatus } from "./questions.js";
 import { startDetachedJob } from "../run/detach-job.js";
@@ -16,8 +21,9 @@ import {
 	QODER_MAX_TOOLS,
 	RUNS_DIR,
 } from "../core/config.js";
+import { planWriteSerialization, preflightHandoffs } from "./brief.js";
 import { resolve } from "node:path";
-import { ownershipDirs, slug, weightOf } from "../core/shell.js";
+import { slug, weightOf } from "../core/shell.js";
 import { loadAgentsConfig } from "../core/agents-config.js";
 import { summarize } from "./report.js";
 import { renderDelegateReceipts, type ReceiptDetail } from "./receipt-view.js";
@@ -53,7 +59,23 @@ function profileHint(): string {
 		return "";
 	}
 }
+// Shared options let a batch set a default handoff and individual tasks override it.
 const preflightParameters = {
+	handoff: Type.Optional(Type.Object({
+		from: Type.String(),
+		kind: Type.Union([Type.Literal("bug"), Type.Literal("contract"), Type.Literal("decision"), Type.Literal("repro")]),
+		claim: Type.String(),
+		impact: Type.Array(Type.String()),
+		evidence: Type.Array(Type.Object({
+			path: Type.String(), summary: Type.String(),
+			sha256: Type.Optional(Type.String()),
+			lines: Type.Optional(Type.Tuple([Type.Integer(), Type.Integer()])),
+		})),
+		repro: Type.Optional(Type.Array(Type.String())),
+		ask: Type.Array(Type.String()),
+		doNot: Type.Array(Type.String()),
+		confidence: Type.Union([Type.Literal("verified"), Type.Literal("suspected")]),
+	}, { description: "Upstream claim and evidence pointers, replacing context. The destination run assigns id and to." })),
 	inject: Type.Optional(Type.Union([
 		Type.Literal("auto"), Type.Literal("minimal"), Type.Literal("review"), Type.Literal("code"),
 		Type.Object({
@@ -67,7 +89,7 @@ const preflightParameters = {
 	mcp: Type.Optional(Type.Array(Type.String())),
 	requiredFlags: Type.Optional(Type.Array(Type.String())),
 };
-type DelegateDispatchOptions = DelegationPreflightOptions & Pick<TaskSpec, "inject">;
+type DelegateDispatchOptions = DelegationPreflightOptions & Pick<TaskSpec, "inject" | "handoff">;
 function preflightOptions(params: DelegateDispatchOptions): DelegateDispatchOptions {
 	return Object.fromEntries(Object.keys(preflightParameters).flatMap((key) => {
 		const value = params[key as keyof DelegateDispatchOptions];
@@ -125,13 +147,8 @@ function delegateDefinition() {
 						sandbox: Type.Optional(Type.String()),
 						planOnly: Type.Optional(Type.Boolean()),
 						files: Type.Optional(Type.Array(Type.String())),
-						roots: Type.Optional(
-				Type.Array(Type.String(), {
-					description:
-						"额外的合法写入根（绝对路径）。多端/多包开发时，agent 自己的仓库或 worktree 与主 agent 不同，需在此声明；不声明则仓库根之外一律判逃逸",
-				}),
-			),
-			creates: Type.Optional(Type.Array(Type.String())),
+						roots: Type.Optional(Type.Array(Type.String(), { description: "额外的合法写入根（绝对路径）。多端/多包开发时，agent 自己的仓库或 worktree 与主 agent 不同，需在此声明；不声明则仓库根之外一律判逃逸" })),
+						creates: Type.Optional(Type.Array(Type.String())),
 						verify: Type.Optional(Type.String()),
 					}),
 					{
@@ -219,6 +236,7 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 		state.lastCtx = ctx;
 		state.uiCtx = ctx;
 		const baseCwd = resolve(ctx.cwd ?? process.cwd(), ".");
+		// The three dispatch shapes share controls, but each needs its own effective task list.
 		const p = params as any;
 		const hasTask = !!p.task?.trim();
 		const hasTasks = Array.isArray(p.tasks) && p.tasks.length > 0;
@@ -239,6 +257,7 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 		const tasks = hasTasks
 			? (p.tasks as TaskSpec[]).map((task) => resolveTaskDispatch({ ...preflightOptions(p), ...task, ...(p.role === undefined ? {} : { role: p.role }) }, p.sandbox, Boolean(p.plan)))
 			: undefined;
+		// Reject an invalid dispatch intent before collecting filesystem diagnostics.
 		const invalidTask = tasks?.find((result) => !result.ok);
 		if (invalidTask && !invalidTask.ok) return { ...refuse(invalidTask.error), isError: true };
 		const normalizedTasks = tasks?.map((result: any) => result.spec);
@@ -248,8 +267,7 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 				)
 			: undefined;
 		const invalidChainStep = chain?.find((result) => !result.ok);
-		if (invalidChainStep && !invalidChainStep.ok)
-			return { ...refuse(invalidChainStep.error), isError: true };
+		if (invalidChainStep && !invalidChainStep.ok) return { ...refuse(invalidChainStep.error), isError: true };
 		const normalizedChain = chain?.map((result: any) => result.spec);
 		const graph = planDag(
 			normalizedTasks ?? [],
@@ -257,6 +275,11 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 			!!state.scheduler && process.env.PI_CODEX_VALIDATE === "1",
 		);
 		if (graph.error) return { ...refuse(graph.error), isError: true };
+		// Chain defaults determine the effective cwd for relative evidence pointers.
+		// Validate the entire batch now so one invalid handoff cannot start partial work.
+		const handoffError = preflightHandoffs(taskSpec ? [taskSpec] : normalizedTasks ?? normalizedChain ?? [], baseCwd, normalizedChain?.[0]?.cwd);
+		if (handoffError) return { ...refuse(handoffError), isError: true };
+		// Give a malformed handoff its field diagnostic before applying session budget guards.
 		const refusal = checkDelegationGuards(p, state, hasTask);
 		if (refusal) return refusal;
 		const { errors, warnings } = lintDelegateTasks(taskSpec ? [taskSpec] : normalizedTasks ?? normalizedChain ?? [], baseCwd, normalizedChain?.[0]?.cwd);
@@ -265,6 +288,7 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 			? { ...result, content: [...result.content, { type: "text" as const, text: warnings.join("\n") }] as Result["content"] }
 			: result;
 		const { serialize, guardNote } = planWriteSerialization(p, hasTasks);
+		// With a scheduler, queueing alone has not yet spent a delegation.
 		if (!state.scheduler) state.delegations++;
 		const startedAt = Date.now();
 		let counted = false;
@@ -290,6 +314,7 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 						})
 				: undefined,
 		};
+		// A detached job keeps the same normalized specs and preflight warnings as a foreground run.
 		if (p.detach) {
 			return withWarnings(await startDetachedJob({
 				pi,
@@ -313,17 +338,19 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 	return execute;
 }
 function checkDelegationGuards(p: any, state: ExtensionState, hasTask: boolean) {
+	// The permission override and the value guard both require explicit caller intent.
 	if (p.sandbox === "full" && !p.force) {
 		return refuse("sandbox=full（danger-full-access）需要 force:true 显式确认；默认请用 workspace。");
 	}
 	const taskText = String(p.task ?? "");
 	const heavy = HEAVY_HINTS.some((k) => taskText.toLowerCase().includes(k.toLowerCase()));
+	// A handoff can justify a short task because its supporting detail lives in the artifact.
 	const tiny =
 		hasTask &&
 		weightOf(taskText.trim()) < MIN_TASK_CHARS &&
 		!heavy &&
 		!p.files?.length &&
-		!p.context &&
+		!p.context && !p.handoff &&
 		!p.acceptance?.length &&
 		!p.resume;
 	if (tiny && !p.force) {
@@ -345,36 +372,6 @@ function checkDelegationGuards(p: any, state: ExtensionState, hasTask: boolean) 
 	if (state.delegations >= maxDelegations && !p.force) {
 		return refuse(`本会话已派发 ${state.delegations} 次（上限 ${maxDelegations}）。剩下的自己做，或用 /codex-budget <n> 放开上限。`);
 	}
-}
-function planWriteSerialization(p: any, hasTasks: boolean) {
-	// 并行写的目录所有权重叠时，自动降为单写者串行。
-	let serialize = false;
-	let guardNote = "";
-	if (hasTasks && !p.force) {
-		const specs = p.tasks.map((t: any) => ({ ...p, ...t }));
-		const writers = specs.filter((x: any) => (x.sandbox ?? "workspace") !== "read");
-		if (writers.length > 1) {
-			const owned: { name: string; dirs: Set<string> }[] = writers.map((w: any) => ({
-				name: w.name ?? slug(String(w.task ?? ""), 20),
-				dirs: ownershipDirs(w.files),
-			}));
-			const clash: string[] = [];
-			for (let i = 0; i < owned.length; i++)
-				for (let j = i + 1; j < owned.length; j++) {
-					const both = [...owned[i].dirs].filter((d) => owned[j].dirs.has(d));
-					if (both.length) clash.push(`${owned[i].name} ↔ ${owned[j].name}（${both.join(", ")}）`);
-				}
-			// 没有 files 的 writer 也按可能重叠处理。
-			const unknown = owned.filter((o) => o.dirs.size === 0).map((o) => o.name);
-			if (clash.length || unknown.length) {
-				serialize = true;
-				guardNote = clash.length
-					? `并行写的目录重叠：${clash.join("；")} → 已自动改成**单写者串行**（同一工作区同时只有一个 writer）。想真并行就给每个任务划分不重叠目录。`
-					: `有 ${unknown.length} 个写任务没传 files（无法判断目录所有权：${unknown.join(", ")}）→ 已自动改成**单写者串行**。想真并行就给出 files，让守卫能证明目录不重叠。`;
-			}
-		}
-	}
-	return { serialize, guardNote };
 }
 function delegateTaskDefaults(p: any) {
 	return {
@@ -418,6 +415,8 @@ function delegateResult(results: RunResult[], state: ExtensionState, p: { detail
 			serialized: serialize,
 			results: results.map((r, index) => ({
 				integrity: rendered.envelopes[index],
+				// Omit the field entirely for legacy clients comparing tool results by shape.
+				...(r.handoffId ? { handoffId: r.handoffId } : {}),
 				...(r.questionId ? { questionId: r.questionId, questionRevision: r.questionRevision } : {}),
 				...(state.scheduler ? { admissionCode: r.admissionCode, retryable: r.retryable } : {}),
 				...(r.validation || r.blockedBy || r.dagManifestRef
