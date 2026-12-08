@@ -80,6 +80,7 @@ Pi (宿主)
 | M2.7 | **prompt 编译器**：五层合并 + stablePrefix hash + 预算裁切（SPEC-003） | `prompt/{types,compile,budget,snapshot}.ts` | 同配置两次 hash 相同；改 task 不影响 hash | ⏳ |
 | M2.8 | **role 定义与路由**：`roles/*.md` frontmatter + `resolveRoleForTask`（歧义报错） | `roles/*.md`、`prompt/role.ts` | role 放宽 sandbox 被拒；歧义用例报错 | ⏳ |
 | M2.9 | **skills 索引 + MCP profile 透传**：namespace、默认 disabled、unreviewed 拒、`${ENV}` 引用 | `capabilities/{skills,mcp-profiles}.json` | 探不到能力时明确报"不支持透传"且在报告列未启用项 | ⏳ |
+| M2.10 | **权限模型**：`roots` 多仓库、`protected` 可配置、`protectedAllow` 例外留痕、`.git` 双向保护（SPEC-007） | `core/permissions.ts` + 配置 schema | 仓库内自由不判失败；写 `.env`/`.git` 被拦；跨 root 通过；例外单列 | ⏳ |
 
 ### M3 Session loop：取消 / steering / 热改策略
 
@@ -113,6 +114,8 @@ Pi (宿主)
 | M4.1 | scheduler / lease / DAG 迁移回归 | `run/scheduler.ts` 等 | 多进程争用、父失败阻塞后代 | ⏳ |
 | M4.2 | 四张图（架构 / 执行流程 / resume-fallback 时序 / brief-lint DAG） | `docs/flows/*.mmd` | 渲染通过 | ⏳ |
 | M4.3 | TECHNICAL-DESIGN / EVOLUTION / COMPARISON / REFERENCES / ROADMAP | `docs/**` | 每个引用有一手 URL 或标「未确证」 | ⏳ |
+| M4.4 | **worktree 生命周期**：默认隔离、baseSha 绑定、基线漂移检测、并行目录所有权、7 天清理（SPEC-008） | `run/worktree.ts` | 两个并行 worktree 互不可见；HEAD 移动后报 base-drift | ⏳ |
+| M4.5 | **合并三门**：verify + protected + drift 前置，3way 失败保留现场，ledger 记 merged（SPEC-008） | `ui/merge-gate.ts` | 三门各自失败用例 + 冲突用例均给可执行指引 | ⏳ |
 
 ## 4. 关键决策（ADR 索引）
 
@@ -123,7 +126,7 @@ Pi (宿主)
 | ADR-003 | 回执是唯一真相，report/result/validation 降级为附件 | 同一 run 出现 `completed` 与 `failed` 两个真相，任何自动处置都失效 |
 | ADR-004 | 不假设外部 CLI 会读 Pi 的 skills 目录 | 上游没有该机制就明确报不支持，不伪造透传 |
 | ADR-005 | 磁盘契约沿用 `~/.pi/agent/*` 路径与字段名 | 升级不能丢会话索引与历史 run |
-| ADR-006 | **中途要扩大白名单/放宽沙箱 → 必须停旧 run、建关联新 run** | 与 ADR-002 同源：静默扩权比返工贵得多；需要时人显式确认 |
+| ADR-006 | **中途要放宽权限 → 显式声明并留痕**；只有升到 `sandbox: full` 或加 `protectedAllow` 例外需人工确认，加 `roots` 记 policy.jsonl 即可 | 跨仓库开发需要自由度；把“加 root”当提权会逼迫人重派，反而诱使随便给 full（SPEC-007） |
 | ADR-007 | 审计身份取本机 `user@host` + profile + git user.email，不做中心化身份 | 不做云服务前提下这是最强可得证据；缺字段标"未知"而非推断 |
 | ADR-008 | 审计记录独立保留期（默认 90 天，可配），run 产物仍按 7 天/200MB 清理 | 复盘与合规问询的窗口长于一次性排查 |
 | ADR-009 | 持久化双写：Pi 会话 JSONL（`appendEntry`，不进上下文）+ `codex-ledger.jsonl`（机器索引） | 重启后人能看到历史，机器能重建索引；两者任缺一方可互校 |
@@ -131,6 +134,8 @@ Pi (宿主)
 | ADR-011 | **role 是路由键，不是安全边界**；安全只由 sandbox 意图 + 预检 + 运行期守卫决定 | 提示词无法充当权限；避免"角色看上去是只读"就省掉沙箱 |
 | ADR-012 | **MCP 默认 disabled，unreviewed server 默认拒绝**；工具名 `server/tool`，冲突报错 | 未审 server 等于把信任交给一份自然语言描述 |
 | ADR-013 | prompt 编译器使用**固定顺序 + 稳定前缀 + 字符预算**，先把现有 brief 做 byte-for-byte 基线快照再改 | 直接改 `buildBriefing` 会改掉已有 plan-only / 结构化回传行为 |
+| ADR-014 | 权限模型改为**仓库内自由 + 两点硬拦（逃逸/受保护）+ 白名单只审计**，受保护清单可配置（SPEC-007） | 逐文件白名单会让正常重构判定为越界；仓库现有 `sandbox-guard.ts` 已是此模型，文档口径对齐即可 |
+| ADR-015 | 写任务**默认 worktree 隔离**，合并只落工作区（不代 commit/push），且必须过 verify/protected/drift 三门（SPEC-008） | 并行写不隔离必报错；代提交等于替人承担风险；三门是“能不能合”的最小判据 |
 
 ## 5. 里程碑验收
 

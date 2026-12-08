@@ -22,6 +22,8 @@
 | SPEC-004 能力探测与预检 | `docs/specs/SPEC-004-*` | — |
 | SPEC-005 持久化与记忆（Pi 会话 JSONL + ledger 双写） | `docs/specs/SPEC-005-*` | API 取证：`pi.appendEntry` / `sessionManager.getEntries` / `sendMessage(deliverAs:steer)` |
 | SPEC-006 落盘与上下文分界（六类信息 + 预算 + 反模式） | `docs/specs/SPEC-006-*` | ADR-010 |
+| SPEC-007 权限模型（仓库内自由 + 逃逸/受保护两点硬拦 + 白名单只审计） | `docs/specs/SPEC-007-*` | 与现有 `run/sandbox-guard.ts` 对齐；ADR-014 |
+| SPEC-008 worktree 隔离与合并三门（verify/protected/drift） | `docs/specs/SPEC-008-*` | 现有 3way 合并 + worktree，缺三门与清理策略；ADR-015 |
 | 缺口评审并入计划：14 条场景缺口 / 6 条永久不做 / 10 篇文档缺口 | `docs/PLAN.md` §1、M5 | — |
 | 修正 `pi-plan-cost` 中「resume 不带 -C/-s」过期断言 | 旧仓 `802af16` | — |
 
