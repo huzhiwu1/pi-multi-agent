@@ -42,7 +42,8 @@ export const preflightParameters = {
 		Type.Object(
 			{
 				from: Type.String(),
-				kind: Type.Union([Type.Literal("bug"), Type.Literal("contract"), Type.Literal("decision"), Type.Literal("repro")]),
+				// 用 enum 而不是 Union[Literal]：后者展开成 anyOf + const，部分端点（火山 Ark 实测）不接受。
+				kind: Type.Unsafe({ type: "string", enum: ["bug", "contract", "decision", "repro"] }),
 				claim: Type.String(),
 				impact: Type.Array(Type.String()),
 				evidence: Type.Array(
@@ -50,13 +51,16 @@ export const preflightParameters = {
 						path: Type.String(),
 						summary: Type.String(),
 						sha256: Type.Optional(Type.String()),
-						lines: Type.Optional(Type.Tuple([Type.Integer(), Type.Integer()])),
+						// 不用 Type.Tuple：它生成 Draft-04 的数组式 items（items: [.., ..]）+ additionalItems，
+						// 现代端点（火山 Ark / kimi-k3.1-pro 实测）只接受 items 为单个 schema，
+						// 整个 delegate 工具会被判 400 —— 而 handoff 又被 tasks/chain 复用，一处坏三个属性全坏。
+						lines: Type.Optional(Type.Array(Type.Integer(), { minItems: 2, maxItems: 2, description: "[起行, 止行]" })),
 					}),
 				),
 				repro: Type.Optional(Type.Array(Type.String())),
 				ask: Type.Array(Type.String()),
 				doNot: Type.Array(Type.String()),
-				confidence: Type.Union([Type.Literal("verified"), Type.Literal("suspected")]),
+				confidence: Type.Unsafe({ type: "string", enum: ["verified", "suspected"] }),
 			},
 			{ description: "Upstream claim and evidence pointers, replacing context. The destination run assigns id and to." },
 		),
