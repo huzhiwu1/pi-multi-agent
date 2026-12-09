@@ -12,7 +12,7 @@ import { PROVIDERS, type ProviderDescriptor } from "../core/providers.js";
 import type { CheckedAgentProfile } from "../core/agents-config.js";
 import type { AgentsConfig } from "../core/types.js";
 
-const usage = "/agent-setup [codex|qoder-cn] [--check | --pat <token> | --exec-fallback]";
+const usage = "/agent-setup [codex|qoder-cn] [--check | --pat <token> | --profile <名> | --exec-fallback]";
 
 /** 只回显尾部几位：确认"粘对了那份"够用，又不把整串密钥再打一遍进会话记录 */
 function maskToken(token: string): string {
@@ -39,10 +39,12 @@ async function promptPat(
 	provider: ProviderDescriptor,
 	config: AgentsConfig,
 	defaultName: string,
+	explicit: boolean,
 ): Promise<{ name: string; token: string } | undefined> {
 	const candidates = Object.entries(config.profiles ?? {}).filter(([, profile]) => profile.agent === provider.agent);
 	let name = defaultName;
-	if (candidates.length > 1) {
+	// 已经用 --profile 指名账户时不再问一遍：新用户加第二个账户只要一条命令
+	if (!explicit && candidates.length > 1) {
 		const labels = candidates.map(
 			([key, profile]) => `${key}${profile.label ? ` · ${profile.label}` : ""}${key === defaultName ? "（默认）" : ""}`,
 		);
@@ -66,8 +68,11 @@ async function promptPat(
  * 解析按 defaults.<agent>——探测对象必须是"真正会被派发的那个 profile"，
  * 否则 /agent-setup 名义上检查 qoder-cn，实际 qoder-fe 的 configDir / env.PAT 全被忽略。
  */
-function createProbe(config: CheckedAgentsConfig) {
+function createProbe(config: CheckedAgentsConfig, override?: string) {
 	const profileNameFor = (entry: ProviderDescriptor) => {
+		// 显式指定的账户优先：配第二个账户时不能靠改默认账户来"骗"探测（会顺带改掉派发对象）
+		const forced = override && config.profiles?.[override]?.agent === entry.agent ? override : undefined;
+		if (forced) return forced;
 		const preferred = config.defaults?.[entry.agent];
 		return preferred && config.profiles?.[preferred] ? preferred : entry.id;
 	};
@@ -106,24 +111,96 @@ function persistPat(config: CheckedAgentsConfig, provider: ProviderDescriptor, n
 	}
 }
 
-type ParsedArgs = { provider?: ProviderDescriptor; flag?: string; patToken?: string; error?: string };
+type SetupMode = "check" | "prompt" | "pat" | "exec-fallback";
+type ParsedArgs = { provider?: ProviderDescriptor; mode: SetupMode; patToken?: string; profileName?: string; error?: string };
 
 /** 参数不合法时只回 usage：把判断集中在这里，避免 handler 里堆满 if */
 function parseArgs(args: string): ParsedArgs {
 	const words = args.trim().split(/\s+/).filter(Boolean);
+	// 裸 /agent-setup 与 /agent-setup --check 都是看状态表
+	if (!words.length || (words.length === 1 && words[0] === "--check")) return { mode: "check" };
 	const provider = PROVIDERS.find((entry) => entry.id === words[0]);
-	const rest = provider ? words.slice(1) : words;
-	const flag = rest[0];
-	const accepted =
-		flag === undefined ||
-		flag === "--check" ||
-		(Boolean(provider) && flag === "--exec-fallback" && rest.length === 1) ||
-		(Boolean(provider) && flag === "--pat" && rest.length === 2);
-	if (!accepted) return { error: usage };
-	const patToken = flag === "--pat" ? rest[1] : undefined;
+	if (!provider) return { mode: "check", error: usage };
+	const rest = words.slice(1);
+	let mode: SetupMode = "prompt";
+	let patToken: string | undefined;
+	let profileName: string | undefined;
+	for (let index = 0; index < rest.length; index += 1) {
+		const token = rest[index];
+		const value = rest[index + 1];
+		if (token === "--check") mode = "check";
+		else if (token === "--exec-fallback") mode = "exec-fallback";
+		else if (token === "--pat" && value) {
+			mode = "pat";
+			patToken = value;
+			index += 1;
+		} else if (token === "--profile" && value) {
+			profileName = value;
+			index += 1;
+		} else return { mode: "check", error: usage };
+	}
 	// 不校验前缀（国际版/企业版前缀不同），但太短的串几乎肯定是粘错了东西
-	if (patToken && !PAT_SHAPE.test(patToken)) return { error: "PAT 形状不对（应为一长串，形如 pt-…），请重新复制。" };
-	return { provider, flag, patToken };
+	if (patToken && !PAT_SHAPE.test(patToken)) return { mode, error: "PAT 形状不对（应为一长串，形如 pt-…），请重新复制。" };
+	return { provider, mode, patToken, profileName };
+}
+
+type Probe = ReturnType<typeof createProbe>;
+
+/** 状态表：安装 / 登录 / 认证来源 / 模型数 / 健康 —— 缺哪列用户就得靠猜 */
+function renderStatus(provider: ProviderDescriptor | undefined, probe: Probe["probe"], profileFor: Probe["profileFor"]): string {
+	const rows = (provider ? [provider] : PROVIDERS).map((entry) => {
+		const { options, healthy, loggedIn, auth } = probe(entry);
+		const installed = healthy || execOk(options.bin);
+		// Qoder model discovery may need account access even though the version probe does not.
+		const count = healthy && loggedIn ? entry.discoverModels(options).length : "—";
+		const limited = profileFor(entry)?.loginSkipped === true ? " · 能力受限：未登录" : "";
+		return `${entry.id} | ${installed ? "是" : "未确认"} | ${loggedIn ? "是" : "未就绪"} | ${auth} | ${count} | ${healthy ? "通过" : "未通过"}${limited}`;
+	});
+	return ["Provider | 安装 | 登录 | 认证来源 | 模型数 | 健康", ...rows].join("\n");
+}
+
+/** 落盘 + 回执文案。写入失败不能静默，否则用户以为配好了，派发时才报未登录 */
+function registerProfile(
+	config: CheckedAgentsConfig,
+	provider: ProviderDescriptor,
+	name: string,
+	previous: CheckedAgentProfile | undefined,
+	{ bin, models, fallback }: { bin: string; models: string[]; fallback: boolean },
+): { message: string; level: "info" | "warning" | "error" } {
+	const profile: CheckedAgentProfile = {
+		agent: provider.agent,
+		...previous,
+		bin: previous?.bin ?? bin,
+		...(models.length
+			? {
+					models: { ...Object.fromEntries(models.map((model) => [model, { model }])), ...previous?.models },
+					model: previous?.model ?? models[0],
+				}
+			: {}),
+	};
+	// Re-registration clears only the exec preference imposed by the explicit fallback.
+	if (fallback) {
+		profile.transport = "exec";
+		profile.loginSkipped = true;
+	} else if (profile.loginSkipped === true) {
+		delete profile.loginSkipped;
+		if (profile.transport === "exec") delete profile.transport;
+	}
+	try {
+		saveAgentsConfig({
+			...config,
+			profiles: { ...config.profiles, [name]: profile },
+			defaults: { [provider.agent]: name, ...config.defaults },
+		});
+	} catch {
+		return { message: "写入 agents.json 失败，请检查 Pi 配置目录权限。", level: "error" };
+	}
+	return {
+		message: fallback
+			? `${provider.id} 已保存 exec。能力受限：未登录（/agent-setup 可修复）`
+			: `${provider.id} 已保存，默认模型：${profile.model ?? "CLI 默认"}。下一步运行 /agent-transport 或直接派发。`,
+		level: fallback ? "warning" : "info",
+	};
 }
 
 function loginHintText(provider: ProviderDescriptor): string {
@@ -136,21 +213,20 @@ export function registerSetupCommand(pi: ExtensionAPI): void {
 		async handler(args, ctx) {
 			const parsed = parseArgs(args);
 			if (parsed.error) return ctx.ui.notify(parsed.error, "warning");
-			const { provider, flag, patToken } = parsed;
+			const { provider, mode, patToken, profileName } = parsed;
 			const { config, errors } = checkAgentsConfig();
 			if (errors.length) return ctx.ui.notify("请先修复 agents.json，再运行 /agent-setup。", "warning");
 
-			const { profileNameFor, profileFor, probe } = createProbe(config);
-			if (!provider || flag === "--check") {
-				const rows = (provider ? [provider] : PROVIDERS).map((entry) => {
-					const { options, healthy, loggedIn, auth } = probe(entry);
-					const installed = healthy || execOk(options.bin);
-					// Qoder model discovery may need account access even though the version probe does not.
-					const count = healthy && loggedIn ? entry.discoverModels(options).length : "—";
-					const limited = profileFor(entry)?.loginSkipped === true ? " · 能力受限：未登录" : "";
-					return `${entry.id} | ${installed ? "是" : "未确认"} | ${loggedIn ? "是" : "未就绪"} | ${auth} | ${count} | ${healthy ? "通过" : "未通过"}${limited}`;
-				});
-				return ctx.ui.notify(["Provider | 安装 | 登录 | 认证来源 | 模型数 | 健康", ...rows].join("\n"), "info");
+			// 显式指定的账户必须已注册：拼错名字就写成新 profile，等于悄悄建了个没人用的账户
+			if (profileName && config.profiles?.[profileName]?.agent !== provider!.agent) {
+				return ctx.ui.notify(
+					`没有 ${provider!.agent} 账户 "${profileName}"；先 /agent-profile add ${profileName} ${provider!.agent} 或用 /agent-profile list 看已有账户。`,
+					"warning",
+				);
+			}
+			const { profileNameFor, profileFor, probe } = createProbe(config, profileName);
+			if (!provider || mode === "check") {
+				return ctx.ui.notify(renderStatus(provider, probe, profileFor), "info");
 			}
 
 			const previous = profileFor(provider);
@@ -173,11 +249,12 @@ export function registerSetupCommand(pi: ExtensionAPI): void {
 				commitPat(profileNameFor(provider), patToken);
 				return;
 			}
-			const fallback = flag === "--exec-fallback";
+			const fallback = mode === "exec-fallback";
 			const { options, healthy, loggedIn } = probe(provider);
-			if (!fallback && !loggedIn && ctx.hasUI && provider.loginKind === "pat") {
+			// 显式指了账户时即使它已认证也允许重贴：换 PAT（吊销重发）不用先清空配置
+			if (!fallback && (!loggedIn || Boolean(profileName)) && ctx.hasUI && provider.loginKind === "pat") {
 				// 没有登录态时先弹框：只留长串说明的话，用户很难照做
-				const picked = await promptPat(ctx, provider, config, profileNameFor(provider));
+				const picked = await promptPat(ctx, provider, config, profileNameFor(provider), Boolean(profileName));
 				if (!picked || !commitPat(picked.name, picked.token)) ctx.ui.notify(loginHintText(provider), "warning");
 				return;
 			}
@@ -188,40 +265,12 @@ export function registerSetupCommand(pi: ExtensionAPI): void {
 				return ctx.ui.notify(`请安装或修复 ${options.bin}，确认 --version 成功后重试。`, "warning");
 			}
 			const models = fallback ? [] : provider.discoverModels(options);
-			const profile = {
-				agent: provider.agent,
-				...previous,
-				bin: previous?.bin ?? options.bin,
-				...(models.length
-					? {
-							models: { ...Object.fromEntries(models.map((model) => [model, { model }])), ...previous?.models },
-							model: previous?.model ?? models[0],
-						}
-					: {}),
-			};
-			// Re-registration clears only the exec preference imposed by the explicit fallback.
-			if (fallback) {
-				profile.transport = "exec";
-				profile.loginSkipped = true;
-			} else if (profile.loginSkipped === true) {
-				delete profile.loginSkipped;
-				if (profile.transport === "exec") delete profile.transport;
-			}
-			try {
-				saveAgentsConfig({
-					...config,
-					profiles: { ...config.profiles, [profileNameFor(provider)]: profile },
-					defaults: { [provider.agent]: profileNameFor(provider), ...config.defaults },
-				});
-			} catch {
-				return ctx.ui.notify("写入 agents.json 失败，请检查 Pi 配置目录权限。", "error");
-			}
-			ctx.ui.notify(
-				fallback
-					? `${provider.id} 已保存 exec。能力受限：未登录（/agent-setup 可修复）`
-					: `${provider.id} 已保存，默认模型：${profile.model ?? "CLI 默认"}。下一步运行 /agent-transport 或直接派发。`,
-				fallback ? "warning" : "info",
-			);
+			const saved = registerProfile(config, provider, profileNameFor(provider), previous, {
+				bin: options.bin,
+				models,
+				fallback,
+			});
+			ctx.ui.notify(saved.message, saved.level);
 		},
 	});
 }

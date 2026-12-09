@@ -107,8 +107,10 @@ export const PROVIDERS: readonly ProviderDescriptor[] = [
 			"2) 回到交互里重跑 /agent-setup qoder-cn，弹框直接粘进去（只回显掩码）。",
 			"   脚本/CI 可用 /agent-setup qoder-cn --pat pt-…（会进会话记录，慎用）。",
 			"3) 写入位置是 agents.json 的 profile.env.QODERCN_PERSONAL_ACCESS_TOKEN，重启 Pi 也不用重配。",
-			"4) 多账户：一账户一 profile（各自 configDir + 各自 env.PAT），弹框会让你选写哪个；",
-			"   /agent-profile add qoder-b qoder --config-dir ~/.qoder-cn-b 加账户，/agent-profile use qoder-b 切默认。",
+			"4) 多账户：一账户一 profile（各自 configDir + 各自 env.PAT）。已有账户直接指名：",
+			"   /agent-setup qoder-cn --profile qoder-b（弹框粘该账户 PAT，不改默认账户）；",
+			"   新账户先 /agent-profile add qoder-b qoder --config-dir ~/.qoder-cn-b，",
+			"   要换派发对象再 /agent-profile use qoder-b。",
 			"5) SDK 传输只认 PAT；qoderclicn login 的本地登录态只能跑 exec 传输。",
 		],
 		detectAuth: (options = {}) => {

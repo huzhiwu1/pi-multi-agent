@@ -170,3 +170,16 @@
 - **验证**：`tsc` 干净；`eslint` 0 error（handler complexity 33 为既有量级）；`check-comments`/`check-readme` 通过；`ui/setup.test.ts` 4 例、`core/providers.test.ts` 2 例全绿（含新增"弹框落盘 + 只回显掩码 + 取消不写盘"）；`verify-by-name` 失败集合与基线一致（6 SDK 用例 5s 超时属环境问题）。
 - **偏离与裁决**：Pi 的 `ctx.ui.input()` 没有掩码模式，终端里的输入回显无法消除（组件层自绘风险远大于收益），因此承诺降到"之后的输出与会话记录只出现掩码"，并在输入框标题里写明。软键盘/IME 粘贴走内置 Input，比自绘可靠。
 - **下一步**：若要彻底不外露，可在 Pi 侧给 `input()` 加 `mask` 选项（上游改动）；本扩展侧不再自行实现组件。
+
+## 多账户配置路径补齐（--profile）
+
+- **意图**：上一版弹框只覆盖"默认账户"——默认已认证时想配第二个账户，用户得先 `/agent-profile use` 改默认（顺带改了派发对象），不符合新用户直觉。
+- **改了什么**：
+  - `ui/setup.ts:parseArgs` 改成标志位循环，新增 `--profile <名>`（可与 `--pat`/`--check` 组合）；拼错账户名直接拒绝，不新建垃圾 profile。
+  - `ui/setup.ts:createProbe(config, override)` 显式账户优先于 defaults，探测与写入都不碰默认账户。
+  - `ui/setup.ts:promptPat(..., explicit)` 指名账户时跳过"给哪个账户"选择题。
+  - `ui/setup.ts:renderStatus` / `registerProfile` 提为模块级：handler 复杂度回落到阈值内（38→≤25 无告警），文件 274 行。
+  - `core/providers.ts:loginHint`、`README.md` 补 `/agent-setup qoder-cn --profile <名>` 用法。
+- **验证**：`tsc` 干净；`eslint extensions` 0 error（warning 50→49，setup.ts 不再超限）；新增两例测试（指定账户只写它且默认不变 / 账户名拼错拒绝写入）；`setup.test.ts` 6/6 通过；`check-comments`、`check-readme` 通过；`verify-by-name` 失败集合与基线一致。
+- **偏离与裁决**：`--profile` 指向已认证账户时仍会弹框，允许原地换 PAT（吊销重发场景），而不是要求用户先删配置。
+- **下一步**：用真实第二个账户 PAT 走一次弹框，确认 `/agent-setup --check` 认证来源列显示 PAT。

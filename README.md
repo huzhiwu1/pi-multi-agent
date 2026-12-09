@@ -215,7 +215,8 @@ qoder 一个账户 = 一个 profile：**独立 configDir + 独立 PAT**，互不
 然后配 PAT。交互里就一条命令，弹框粘进去即可（只回显掩码，不会写进会话记录）：
 
 ```bash
-/agent-setup qoder-cn        # 弹框粘贴 PAT；多账户时会先问给哪个账户
+/agent-setup qoder-cn                    # 弹框粘贴 PAT；多账户时会先问给哪个账户
+/agent-setup qoder-cn --profile qoder-b  # 指定账户：只写它，不改默认派发对象
 ```
 
 写进去的是 `agents.json` 的 `profile.env`，持久生效，重启 Pi / 换终端都不用重配。脚本或 CI 可用：

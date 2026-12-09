@@ -117,3 +117,23 @@ test("未登录时 /agent-setup qoder-cn 弹框粘贴 PAT，落盘且只回显�
 	assert.match(cancelled, /qoder\.cn\/account\/integrations/);
 	assert.equal(JSON.parse(readFileSync(configPath, "utf8")).profiles["qoder-cn"].env, undefined);
 });
+
+test("--profile 指定第二个账户：只写它，且不动默认账户", async () => {
+	const saved = JSON.parse(readFileSync(configPath, "utf8"));
+	saved.profiles["qoder-b"] = { agent: "qoder", configDir: join(directory, "qoder-b-cfg"), label: "备账户" };
+	writeFileSync(configPath, JSON.stringify(saved));
+	const token = "pt-bbbbbbbbbbbbbbbbbbbbbbbb";
+	const output = await invoke("qoder-cn --profile qoder-b", { hasUI: true, input: () => token });
+	assert.match(output, /已把 PAT（pt-bb…bbbb）持久写入 qoder-b\.env/);
+	const after = JSON.parse(readFileSync(configPath, "utf8"));
+	assert.equal(after.profiles["qoder-b"].env.QODERCN_PERSONAL_ACCESS_TOKEN, token);
+	// 默认账户仍是 qoder-cn：加账户不该悄悄改派发对象
+	assert.equal(after.defaults.qoder, "qoder-cn");
+	assert.equal(after.profiles["qoder-cn"].env, undefined);
+});
+
+test("--profile 拼错账户名时拒绝写入，不留半配状态", async () => {
+	const output = await invoke("qoder-cn --profile qoder-tpyo", { hasUI: true, input: () => "pt-cccccccccccccccccccccccc" });
+	assert.match(output, /没有 qoder 账户 "qoder-tpyo"/);
+	assert.equal(JSON.parse(readFileSync(configPath, "utf8")).profiles["qoder-tpyo"], undefined);
+});
