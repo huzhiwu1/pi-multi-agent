@@ -311,6 +311,15 @@ export PI_AGENT_FORBID_FULL=1
 挂载的方向是**单向链接**：`~/.pi/agent/skills/<name>` → 外部 agent 的配置根（codex: `<CODEX_HOME>/plugins/pi-bundle/skills/`，qoder: `<configDir>/skills/`），靠 marker 文件记录归属。
 **本扩展不自带任何 skill**，也不改写技能内容——它只是把 Pi 这边的真源接过去，让外部 agent 用上你已经在用的技能。MCP 同理（源是 `~/.pi/agent/mcp.json`）。
 
+### 在 tmux 里跑 Pi（关窗口不丢会话）
+
+```bash
+bash scripts/pi-tmux.sh          # 或把 scripts/pi-tmux.sh 装成 PATH 里的 pit
+```
+
+行为与 `pi` 一致：参数**原样透传**；区别只是交互式启动会套一层 tmux（按 cwd 分会话，关窗口/断网不丢）。
+一次性命令（`-p` / `--list-models` / `--export` / `install` 等）和非 TTY 场景**直接跑 pi**，不经 tmux。
+
 ### 什么时候该派给外部 agent（判据随扩展走）
 
 装好本扩展就会在系统提示词里注入 `<codex-delegation>` 段（何时派 / 何时自己做 / 拿不准先做一轮），
