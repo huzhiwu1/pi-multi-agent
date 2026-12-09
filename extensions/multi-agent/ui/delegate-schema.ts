@@ -33,7 +33,10 @@ export function profileHint(): string {
 // Shared options let a batch set a default handoff and individual tasks override it.
 export const preflightParameters = {
 	steer: Type.Optional(
-		Type.Array(Type.String(), { maxItems: MAX_STEERING_MESSAGES, description: "Text delivered after the initial turn settles" }),
+		Type.Array(Type.String(), {
+			maxItems: MAX_STEERING_MESSAGES,
+			description: `Mid-run corrections delivered at each turn boundary (max ${MAX_STEERING_MESSAGES}, 4 turns): change the goal or add constraints after the agent already started, without cancelling the run.`,
+		}),
 	),
 	handoff: Type.Optional(
 		Type.Object(
