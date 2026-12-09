@@ -18,8 +18,8 @@ import { buildBriefing, compileBriefing } from "./brief.js";
  * 所以先把**当前输出的指纹**钉住：谁动了 brief 结构，这条测试先红。
  * 归一化：把临时 cwd 替换成 <CWD>，否则每次 mkdtemp 都会变。
  */
-// 2026-12-09 有意变更：brief 尾部增加「最后一条消息」JSON 契约（qoder 侧模型会忽略中段 §7.1，三次重报失败）
-const BASELINE_SHA256 = "92b1b4f757b6990a7e6371fb1e5f6999d7a93059a4c57da8bc34c56c345a0cbb";
+// 2026-12-09 有意变更：brief 尾部「最后一条消息」JSON 契约对**所有** agent 追加（原来只有 codex，导致 qoder 侧判定标准不同）
+const BASELINE_SHA256 = "e61aee13f1dc40de747ca5910be1c5d3d8fdcc6547dd146230fdbfd9c9e5ed7f";
 
 function git(cwd: string, args: string[]) {
 	execFileSync("git", args, {
