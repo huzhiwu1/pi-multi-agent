@@ -34,7 +34,13 @@ export function createBoard(getCtx: () => ExtensionContext | undefined, store: B
 			if (r.tools) bits.push(`${r.tools} 次工具`);
 			const silent = Math.round((now - r.lastOutputAt) / 1000);
 			if (silent > 30) bits.push(`静默 ${silent}s`);
-			bits.push(r.lastAction.slice(0, 60));
+			// 动作文本可能来自工具返回（大段原文），面板只要一句人话：去掉标记、压空白、截断
+			const action = r.lastAction
+				.replace(/^\[tool 返回\]\s*/u, "")
+				.replace(/\s+/gu, " ")
+				.trim()
+				.slice(0, 48);
+			if (action) bits.push(action);
 			return bits.join(" · ");
 		});
 		const running = [...store.boardRows.values()].filter((r) => !r.done).length;

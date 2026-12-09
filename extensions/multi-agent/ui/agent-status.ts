@@ -114,11 +114,17 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 		// 数据源用 board 的在跑行（和右侧 agents 面板同源），名字取账户名，避免 footer 与面板对不上。
 		const rows = [...state.boardRows.values()].filter((row) => !row.done);
 		const names = [...new Set(rows.map((row) => (row.target ?? row.agent).split(" · ")[0]))];
+		// 没有活跃任务但还有作业：要么本目录的作业在收尾（写报告/校验），要么作业属于别的目录。
+		// 这两种情况含义完全不同，必须分开说——之前统一叫"别处"，用户根本不知道"别处"是哪儿。
+		const localJobs = runningJobs.filter((job) => !job.cwd || job.cwd === ctx?.cwd).length;
+		const otherJobs = runningJobs.length - localJobs;
 		const background = rows.length
 			? `▶ ${rows.length} 个任务在跑 · ${names.slice(0, 3).join(" / ")}${names.length > 3 ? ` +${names.length - 3}` : ""}`
-			: runningJobs.length
-				? `▶ 别处还有 ${runningJobs.length} 个后台作业在跑（/codex-jobs 看列表）`
-				: "";
+			: localJobs
+				? `▶ 后台作业 ${localJobs} 个在收尾（报告还没落完，/codex-jobs 看进度）`
+				: otherJobs
+					? `▶ 其它目录的 ${otherJobs} 个后台作业在跑（/codex-jobs 看列表）`
+					: "";
 		const line = [labels.join(" · "), background].filter(Boolean).join(" · ");
 		if (typeof ctx?.ui?.setStatus === "function") ctx.ui.setStatus(AGENT_RUN_STATUS_KEY, line || undefined);
 	};
