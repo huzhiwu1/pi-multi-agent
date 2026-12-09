@@ -245,3 +245,21 @@ qoder（sdk daemon） | 12.1s · `warm:false` · `handshakeMs 410ms` | **11.0s**
 
 **处置**：先登记进 `scripts/test-baseline.json` 的 `knownFlaky` 让 CI 转绿；
 需要单独在 Linux 容器里复现后再判断是真 bug 还是断言过严。
+
+## 2026-12-09 · 测试单跑仍会写真实 runs 目录（未完全修复）
+
+**现象**：`node --test` 单跑 `ui/questions.test.ts` 时，fixture 的 `Which option?` 假问题
+会写进真实的 `~/.pi/agent/codex-runs`，出现在用户的待答列表里（走 `scripts/test.mjs`
+是隔离的，所以 CI 不受影响）。
+
+**已修的部分**：
+- `createQuestions` 默认根改为调用时读 `PI_CODEX_RUNS_DIR`（不再是 import 时定死）
+- `open()` 过滤 `resumeSpec.cwd` 已失效的问题；`recover()` 把它们标 cancelled 落盘
+  —— 用户不会再看到"点了必然报 cwd 不存在"的假问题
+
+**未修的部分**：`createExtensionState(undefined, { runsDir })` 已经能改 questions 的根，
+但 orchestrator 的 runDir 仍用全局 `RUNS_DIR`。两者不一致时 `finish()` 会因
+`mkdirSync(dir(runId)/.questions.lock)` 的 ENOENT 失败（实测 3 个用例红）。
+
+**正确做法**：把 runsDir 放进 `ExtensionState`，orchestrator 从 state 取根，而不是读模块常量。
+这是跨模块契约改动，单独一轮做。
