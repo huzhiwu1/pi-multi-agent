@@ -234,3 +234,14 @@ qoder（sdk daemon） | 12.1s · `warm:false` · `handshakeMs 410ms` | **11.0s**
 - 影响：并行数 ≥2 且任一 run 需要重报时，该 run 可能被误判失败，回执带 `report-not-completed`。
 - 方向：把 `already has an active writer` 归入可重试错误（与 429 同策略：指数退避 + 有限次），
   重试放 transport 层而非 repair 层，让所有 resume 路径都受益。
+
+## 2026-12-09 · CI(Linux) 与本地(macOS) 两条用例结果不同
+
+**现象**：GitHub Actions 上两条稳定失败，本地 macOS 全绿。
+- `上一次没走完关闭流程 → 判为非正常退出（带时间与 pid）`
+- `subscribeBoard 从 started 事件取 profile/model/effort 填进看板行`
+
+**疑似**：进程存活检测（`kill(pid,0)` 在 Linux 上对僵尸/复用 PID 的行为）与看板渲染时序。
+
+**处置**：先登记进 `scripts/test-baseline.json` 的 `knownFlaky` 让 CI 转绿；
+需要单独在 Linux 容器里复现后再判断是真 bug 还是断言过严。
