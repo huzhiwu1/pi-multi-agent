@@ -270,12 +270,14 @@ function modelEffortGuard(p: any): string | undefined {
 	const picked = pickProfile(p.profile ?? (p.agent === "qoder" ? "qoder" : "codex"));
 	if (picked.error) return undefined; // 路径错误交给后面的既有检查报
 	const provider = PROVIDERS.find((entry) => entry.agent === (picked.profile.agent ?? "codex"));
-	const catalog = provider?.capabilities?.({
-		bin: picked.profile.bin ?? provider.bin,
-		configDir: picked.profile.configDir,
-		env: process.env,
-	});
-	if (!catalog) return undefined;
+	if (!provider) return undefined;
+	const options = { bin: picked.profile.bin ?? provider.bin, configDir: picked.profile.configDir, env: process.env };
+	// codex 没有 capabilities()（它不探测，直接读 models_cache.json），所以要分别取：
+	// 只依赖 capabilities 会让 codex 的模型校验静默失效（曾经就是这样）。
+	const catalog = provider.capabilities?.(options) ?? {
+		models: provider.discoverModels(options),
+		efforts: provider.effortsFor?.(options, p.model) ?? [],
+	};
 	return modelCatalogRefusal({ profileName: picked.name, model: p.model, effort: p.effort, catalog, force: Boolean(p.force) });
 }
 /**
