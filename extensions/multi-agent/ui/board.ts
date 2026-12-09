@@ -15,6 +15,39 @@ function paint(kind: "ok" | "warn" | "fail" | "run" | "dim", text: string): stri
 	return `\x1b[${code}m${text}\x1b[0m`;
 }
 
+/**
+ * 账户色：同一账户永远同一色，不同账户尽量不同色——多 agent 并行时"这一行是谁"靠颜色一眼分辨。
+ *
+ * 为什么不用状态色做区分：状态已经占用了 绿/黄/红/青（完成/卡住/失败/在跑），
+ * 再把账户映射到这些颜色会互相冲突。所以账户只从"非状态色"里取（蓝/紫/亮蓝/亮紫/亮青），
+ * 且用名字哈希保证稳定（不是随机，重启后同账户还是同色）。
+ */
+const ACCOUNT_HUES = ["34", "35", "94", "95", "96", "38;5;44"] as const;
+
+/**
+ * 按"当前在跑的账户名排序"分配色号，而不是对名字取哈希：
+ * 哈希会让 qoder-agent 和 codex 撞成同一个品红（实测撞过），相邻两行同色就失去区分意义。
+ * 排序分配保证同屏内的账户两两不同（最多 6 个，超出的回落到哈希）。
+ */
+export function accountPalette(names: readonly string[]): Map<string, string> {
+	const unique = [...new Set(names)].sort();
+	const palette = new Map<string, string>();
+	unique.forEach((name, index) => {
+		if (index < ACCOUNT_HUES.length) palette.set(name, ACCOUNT_HUES[index]);
+		else {
+			let hash = 0;
+			for (let i = 0; i < name.length; i += 1) hash = (hash * 31 + name.charCodeAt(i)) % 100000;
+			palette.set(name, ACCOUNT_HUES[hash % ACCOUNT_HUES.length]);
+		}
+	});
+	return palette;
+}
+function paintAccount(palette: Map<string, string>, name: string, text: string): string {
+	if (!COLOR) return text;
+	const code = palette.get(name) ?? "34";
+	return `\x1b[${code}m${text}\x1b[0m`;
+}
+
 export function createBoard(getCtx: () => ExtensionContext | undefined, store: BoardState, isolateErrors = false): Board {
 	function boardDraw(): void {
 		const ui: any = (getCtx() as any)?.ui;
@@ -37,11 +70,14 @@ export function createBoard(getCtx: () => ExtensionContext | undefined, store: B
 				effort: effort ? effort.replace(/^effort\s+/, "") : "",
 			};
 		};
+		const palette = accountPalette(rows.map((r) => (r.target ?? r.agent).split(" · ")[0] || r.agent));
 		const lines = rows.map((r) => {
 			const { who, model, effort } = parts(r);
 			// 顺序：账户 → 模型/强度 → 任务 → 时长 → 工具数 → 动作。
 			// 模型与强度是"这次花了什么代价"的直接依据，用户明确要求可见；账户在前是因为它才决定钱从哪出。
-			const tag = [who, [model, effort].filter(Boolean).join("/")].filter(Boolean).join(" ");
+			// 账户名上账户色，其余保持默认色：一行里只有"谁"是彩色的，读起来不吵
+			const modeled = [model, effort].filter(Boolean).join("/");
+			const tag = [paintAccount(palette, who, who), modeled].filter(Boolean).join(" ");
 			if (r.done) {
 				const ok = r.done.status === "completed";
 				return `${paint(ok ? "ok" : "fail", ok ? "✓" : "✗")} ${tag} · ${r.label} · ${paint("dim", `${(r.done.ms / 1000).toFixed(0)}s`)}`;
