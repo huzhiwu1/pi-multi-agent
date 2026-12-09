@@ -43,7 +43,14 @@ const INTERRUPT_GRACE_MS = 3_000;
 function spawnAppServer(options: AppServerOptions) {
 	options.lease?.launching();
 	try {
-		return spawn(options.bin, ["app-server"], { cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "pipe"] });
+		// detached：让它成为独立进程组的组长。
+		// 否则它和我们共享终端的进程组，任何"按组清理"的代码算错一次就会连带终端一起被杀（实测症状：关 Pi 时终端消失）。
+		return spawn(options.bin, ["app-server"], {
+			cwd: options.cwd,
+			env: options.env,
+			stdio: ["pipe", "pipe", "pipe"],
+			detached: process.platform !== "win32",
+		});
 	} catch (error) {
 		options.lease?.spawnFailed();
 		throw error;

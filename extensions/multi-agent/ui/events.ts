@@ -8,6 +8,9 @@ import { describeInterrupted, describeUncleanExit, markSessionEnd, markSessionSt
 import { closeInterruptedRuns, reconcileQuietly } from "../core/reconcile-runs.js";
 import { markInterrupted } from "../core/active-runs.js";
 import { readLastExitMarker } from "../core/session-marker.js";
+import { appendFileSync } from "node:fs";
+import { join } from "node:path";
+import { AGENT_DIR } from "../core/config.js";
 
 export function registerEvents(pi: ExtensionAPI, state: ExtensionState) {
 	registerAgentStatus(pi, state);
@@ -37,9 +40,20 @@ export function registerEvents(pi: ExtensionAPI, state: ExtensionState) {
 		reapWorktreesQuietly(ctx?.cwd ?? process.cwd());
 	});
 	pi.on("session_shutdown", async () => {
+		// 逐步留痕：上一次"关 Pi 时终端一起没了"没有任何现场证据，只能靠猜。
+		// 这不是正式日志，只写本地一行一条；写完立刻 flush，进程被打断也能留下前几行。
+		const trace = (step: string) => {
+			try {
+				appendFileSync(join(AGENT_DIR, "shutdown-trace.log"), `${new Date().toISOString()} ${step}\n`);
+			} catch {
+				/* 没有证据也不能阻止退出 */
+			}
+		};
+		trace("begin");
 		// 退出即作废：先把活动 run 标成 interrupted 并立刻补回执（调用与结果必须成对），
 		// 再关掉常驻进程——顺序不能反，反了就丢账。
 		const interrupted = markInterrupted();
+		trace(`interrupted=${interrupted.length}`);
 		if (interrupted.length) {
 			closeInterruptedRuns(interrupted.map((entry) => entry.runDir));
 			markSessionEnd(
@@ -54,8 +68,10 @@ export function registerEvents(pi: ExtensionAPI, state: ExtensionState) {
 			);
 		}
 		// 策略 1：连正在跑的那条也关，不留"活着但没人管"的连接
+		trace("closeAllNow");
 		state.appServerPool?.closeAllNow?.();
 		state.appServerPool?.closeAll();
+		trace("markSessionEnd");
 		markSessionEnd();
 	});
 	pi.on("session_before_switch", async () => {

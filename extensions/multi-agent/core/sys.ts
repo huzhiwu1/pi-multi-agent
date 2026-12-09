@@ -23,6 +23,17 @@ export interface ProcessIdentity {
  * 而误杀别的进程组是不可恢复的事故——两者不对称，选保守的。
  */
 export function signalProcessGroupVerified(pgid: number, signal: NodeJS.Signals, leaderStart: string): boolean {
+	// 最后一道护栏：绝不向"本进程所在的组"发信号。
+	// 子进程若没有 detached（例如 app-server 的旧 spawn），pgid 计算一旦出错，
+	// kill(-pgid) 打中的就是终端自己那一组——用户看到的是"终端被关掉"，不可恢复。
+	// Node 没有 process.getpgrp()：从 /proc/self/stat 读第 5 个字段（pgrp）
+	try {
+		const stat = readFileSync("/proc/self/stat", "utf8");
+		const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+		if (Number(fields[2]) === pgid) return false;
+	} catch {
+		/* 非 Linux 或读不到就继续走身份校验 */
+	}
 	if (processStart(pgid) !== leaderStart) return false;
 	try {
 		process.kill(-pgid, signal);
