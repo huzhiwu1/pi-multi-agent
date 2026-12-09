@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, utimesSync, existsSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadJobSnapshots, persistJobSnapshot, archiveStaleJobs } from "./job-snapshots.js";
+import { loadJobSnapshots, persistJobSnapshot, archiveStaleJobs, readJobSnapshotStatus } from "./job-snapshots.js";
 import { findRunsByJobId, matchSnapshot, orderAndLimitJobSnapshots } from "./job-query.js";
 import type { Job } from "../core/types.js";
 
@@ -192,6 +192,18 @@ test("孤立作业也带一条合成结果（调用与回复必须成对）", ()
 		// 回写后磁盘上也应是终态，避免下次启动再判一遍
 		const persisted = JSON.parse(readFileSync(join(f.root, "job-orphan.json"), "utf8"));
 		assert.equal(persisted.status, "orphaned");
+	} finally {
+		f.done();
+	}
+});
+
+test("readJobSnapshotStatus 让 footer 相信磁盘而不是内存", () => {
+	const f = fixture();
+	try {
+		persistJobSnapshot(f.root, job({ status: "done", finishedAt: 200 }));
+		assert.equal(readJobSnapshotStatus(f.root, "job-a"), "done");
+		// 不存在的作业：返回 undefined（调用方按"没有证据"处理，不要因此把正在跑的藏起来）
+		assert.equal(readJobSnapshotStatus(f.root, "job-missing"), undefined);
 	} finally {
 		f.done();
 	}

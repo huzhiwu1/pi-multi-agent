@@ -75,6 +75,14 @@ export function createAppServerPool(idleMs = readIdleMs()) {
 		entry.borrow.finish();
 	};
 
+	// 复用命中/新建连接计数：只有在"回执能引用数字"的前提下，暖启动才可以被验收
+	let reuseHits = 0;
+	let spawnCount = 0;
+	const markReuse = (connection: AppServerConnection) => {
+		reuseHits += 1;
+		(connection as { reused?: boolean }).reused = true;
+	};
+
 	async function getConnection(
 		key: string,
 		launch: () => Promise<AppServerConnection>,
@@ -92,6 +100,8 @@ export function createAppServerPool(idleMs = readIdleMs()) {
 				clearTimeout(current.idle);
 				current.idle = undefined;
 				current.borrow = createBorrow();
+				// 复用命中：回执要能证明"第二次没重新握手"，否则"首次可慢、第二次不许慢"无法验收
+				markReuse(current.connection);
 				return current.connection;
 			}
 			// The scheduler owns admission. A connection still needs exclusive access
@@ -102,7 +112,11 @@ export function createAppServerPool(idleMs = readIdleMs()) {
 		const entry: Entry = { borrow: createBorrow() };
 		entries.set(key, entry);
 		try {
+			const startedAt = Date.now();
 			const connection = await launch();
+			spawnCount += 1;
+			// 握手耗时只记在连接上（第一次命中即为冷启动成本），后续复用读这个值证明"没重付"
+			(connection as { handshakeMs?: number }).handshakeMs = Date.now() - startedAt;
 			entry.connection = connection;
 			if (connection.pid !== undefined)
 				recordEntry({
@@ -194,6 +208,10 @@ export function createAppServerPool(idleMs = readIdleMs()) {
 		stats() {
 			const idle = [...entries.values()].filter((entry) => entry.idle).length;
 			return { total: entries.size, idle, active: entries.size - idle };
+		},
+		/** 复用统计：命中次数是"暖启动真的生效了"的可观测证据 */
+		reuseStats() {
+			return { hits: reuseHits, spawns: spawnCount };
 		},
 	};
 }

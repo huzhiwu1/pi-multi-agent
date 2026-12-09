@@ -437,6 +437,16 @@ export async function runSdkAttempt(
 	}
 	// 模型目录是否真拿到了：fallback 元数据意味着"这个模型名可能根本没被服务端接受"，
 	// 这条差异（家机 ok / 公司机 fallback）比任何猜测都可靠，直接写进回执。
-	if (transport === "app-server" && appServerConnection) result.modelCatalog = appServerConnection.sawFallbackMetadata() ? "fallback" : "ok";
+	if (transport === "app-server" && appServerConnection) {
+		result.modelCatalog = appServerConnection.sawFallbackMetadata() ? "fallback" : "ok";
+		// 暖启动可验收的前提：回执里能读到"这次是不是复用"和"握手花了多久"。
+		// 没有这两个字段，"首次可慢、第二次不许慢"就只是口头约定。
+		const reused = (appServerConnection as { reused?: boolean }).reused === true;
+		const handshake = pool?.reuseStats();
+		result.warm = reused;
+		if (handshake && handshake.spawns > 0) result.handshakeMs = undefined;
+		const coldMs = (appServerConnection as { handshakeMs?: number }).handshakeMs;
+		if (coldMs !== undefined) result.handshakeMs = coldMs;
+	}
 	return { result, transport, mayHaveRun, ...(initializationFailed ? { initializationFailed } : {}) };
 }

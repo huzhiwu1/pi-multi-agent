@@ -286,6 +286,10 @@ export interface RunResult extends RunAudit {
 	injected?: ResolvedInjection;
 	transport?: "exec" | "sdk-codex" | "sdk-qoder" | "app-server";
 	transportFallback?: string;
+	/** 复用已存在的常驻连接（true=暖启动；false/缺省=本次新建连接或非池化传输） */
+	warm?: boolean;
+	/** 本次新建连接时的握手耗时；复用命中时为首次握手成本（用于证明"第二次没重付"） */
+	handshakeMs?: number;
 	loginSkipped?: boolean;
 	/** 取消原因（abort/timeout/user/sigterm）。终态仍是 aborted，回执映射成 cancelled。 */
 	cancelReason?: string;

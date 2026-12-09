@@ -178,6 +178,9 @@ export function buildReceipt(
 		...(result.factsDigest?.length && { factsDigest: result.factsDigest }),
 		...(result.modelFallback && { modelFallback: result.modelFallback }),
 		...(result.modelCatalog && { modelCatalog: result.modelCatalog }),
+		// 暖启动证据：复用命中（warm）与首次握手成本（handshakeMs）
+		...(result.warm !== undefined && { warm: result.warm }),
+		...(result.handshakeMs !== undefined && { handshakeMs: result.handshakeMs }),
 		...(result.nativeInventory && { nativeInventory: result.nativeInventory }),
 		...(extra?.transportFallback === undefined ? {} : { transportFallback: extra.transportFallback }),
 		sandbox: spec?.sandbox,

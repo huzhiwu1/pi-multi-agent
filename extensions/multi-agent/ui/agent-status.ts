@@ -1,7 +1,9 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { pickProfile, readCliDefaultModel, resolveModelSpec } from "../core/agents-config.js";
 import { processAlive } from "../run/leases.js";
-import { CODEX_EFFORT, CODEX_MODEL, QODER_EFFORT, QODER_MODEL } from "../core/config.js";
+import { AGENT_DIR, CODEX_EFFORT, CODEX_MODEL, QODER_EFFORT, QODER_MODEL } from "../core/config.js";
+import { readJobSnapshotStatus } from "../store/job-snapshots.js";
+import { join } from "node:path";
 import type { AgentName, AgentsConfig, ExtensionState } from "../core/types.js";
 
 /**
@@ -80,7 +82,15 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 
 	const render = (ctx: any) => {
 		// 只数「状态是 running 且进程还活着」的：状态是文件里写死的，Pi 被 kill -9 后会永远停在 running
-		const runningJobs = [...state.jobs.values()].filter((job) => job.status === "running" && processAlive(job.ownerPid) !== false);
+		// 内存里的作业是启动那一刻的快照：如果磁盘上早已终态（或别的进程判成孤立），
+		// 就不能继续报"在跑/在收尾"——footer 相信证据，不相信记忆。
+		const diskSaysRunning = (jobId: string) => {
+			const status = readJobSnapshotStatus(join(AGENT_DIR, "codex-jobs"), jobId);
+			return status === undefined || status === "running" || status === "awaiting";
+		};
+		const runningJobs = [...state.jobs.values()].filter(
+			(job) => job.status === "running" && processAlive(job.ownerPid) !== false && diskSaysRunning(job.id),
+		);
 		// 运行中：`▶ codex · sol · 12s · app-server`。
 		// 为什么带传输：它决定"能不能本轮插话"（只有 app-server / qoder daemon 可以）和快慢，
 		// 是运行期真正会变、也真的会影响你下一步动作的信息——空闲时不显示（配置类信息不占位）。

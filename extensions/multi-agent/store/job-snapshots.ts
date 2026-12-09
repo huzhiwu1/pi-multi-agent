@@ -56,6 +56,20 @@ export function persistJobSnapshot(root: string, job: Job, runDirs: string[] = j
 	}
 }
 
+/**
+ * 读单个作业快照的磁盘状态。用处：内存里的 `state.jobs` 是启动那一刻的快照，
+ * 如果那个作业后来已经终态（或被别的进程判为孤立），内存会一直显示"在跑/在收尾"。
+ * 每次渲染核对一次磁盘（文件很小），让 footer 相信**证据**而不是相信记忆。
+ */
+export function readJobSnapshotStatus(root: string, jobId: string): string | undefined {
+	try {
+		const record = JSON.parse(readFileSync(join(root, `${jobId}.json`), "utf8")) as { status?: string };
+		return typeof record.status === "string" ? record.status : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 export function loadJobSnapshots(root: string): JobSnapshotLoad {
 	const jobs: Job[] = [];
 	let skipped = 0;
