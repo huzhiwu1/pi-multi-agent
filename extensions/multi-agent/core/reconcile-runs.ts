@@ -1,0 +1,97 @@
+/**
+ * 未结账的 run 收尾（reconcile）：产物还在、回执没写。
+ *
+ * 场景：Pi 被 kill -9 / 终端消失 / WSL 重启时，写回执的代码在我们的消费循环里，
+ * 循环一死，run 目录就停在"有产物、没 receipt.json"——`/codex-runs` 看不到结论，
+ * 回收器也无法判定这个 worktree 能不能删（判据要求 run 有终态回执）。
+ *
+ * 做法刻意保持简单：**只写一条"未结账"回执**，内容全部来自磁盘已有事实，
+ * 不做重放、不去推测模型说了什么。三条门槛缺一不可：
+ *   1. 没有 receipt.json（有就不动，幂等）；
+ *   2. heartbeat 的 pid 已经不在（还活着说明另有进程在写，绝不插手）；
+ *   3. heartbeat 已经陈旧（默认 10 分钟），避免和刚重启的会话抢同一份目录。
+ *
+ * 不做什么：不读 codex 的 rollout 去补历史（那是另一件事，且会引入格式耦合），
+ * 不尝试把 run 标记成 completed（产物在 != 验收过），统一记 failed + 明确原因。
+ */
+import { existsSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { RUNS_DIR } from "./config.js";
+import { processAlive } from "./sys.js";
+import { readHeartbeat } from "../store/heartbeat.js";
+import { buildReceipt, writeReceipt } from "../store/receipt.js";
+import { syntheticFailure } from "../run/report.js";
+
+export interface ReconcileResult {
+	closed: { runId: string; reason: string }[];
+	skipped: number;
+}
+
+const DEFAULT_OLDER_THAN_MS = 10 * 60_000;
+
+/**
+ * 前提：run 目录里的东西是我们自己写的，所以"没回执"只有两种可能——写的人死了，或者还在写。
+ * 只有拿到"人已死 + 已陈旧"两个证据才补，宁可不补也不能给正在跑的任务写假回执。
+ */
+export function reconcileUnclosedRuns(
+	options: {
+		runsDir?: string;
+		olderThanMs?: number;
+		now?: number;
+		dryRun?: boolean;
+	} = {},
+): ReconcileResult {
+	const runsDir = options.runsDir ?? RUNS_DIR;
+	const olderThanMs = options.olderThanMs ?? DEFAULT_OLDER_THAN_MS;
+	const now = options.now ?? Date.now();
+	const closed: ReconcileResult["closed"] = [];
+	let skipped = 0;
+	if (!existsSync(runsDir)) return { closed, skipped };
+
+	for (const name of readdirSync(runsDir)) {
+		const runDir = join(runsDir, name);
+		try {
+			if (!statSync(runDir).isDirectory()) continue;
+		} catch {
+			continue;
+		}
+		if (existsSync(join(runDir, "receipt.json"))) continue;
+		const heartbeat = readHeartbeat(runDir);
+		// 拿不到 heartbeat：可能刚创建还没 beat，也可能目录是半成品；一律不动。
+		if (!heartbeat) {
+			skipped += 1;
+			continue;
+		}
+		if (heartbeat.pid !== undefined && processAlive(heartbeat.pid) !== false) {
+			skipped += 1;
+			continue;
+		}
+		if (now - heartbeat.at < olderThanMs) {
+			skipped += 1;
+			continue;
+		}
+		const reason = `未结账：写回执的进程已退出（pid=${heartbeat.pid ?? "?"}，最后心跳 ${Math.round((now - heartbeat.at) / 1000)}s 前，阶段 ${heartbeat.phase}）`;
+		if (!options.dryRun) {
+			const result = syntheticFailure(name, reason);
+			result.runDir = runDir;
+			const receipt = buildReceipt(name, result, undefined);
+			// buildReceipt 对未知状态返回 undefined：那就别写半个回执，交给人工。
+			if (!receipt) {
+				skipped += 1;
+				continue;
+			}
+			writeReceipt(runDir, receipt);
+		}
+		closed.push({ runId: name, reason });
+	}
+	return { closed, skipped };
+}
+
+/** 会话启动时用：静默补账，失败不影响启动。 */
+export function reconcileQuietly(): number {
+	try {
+		return reconcileUnclosedRuns().closed.length;
+	} catch {
+		return 0;
+	}
+}
