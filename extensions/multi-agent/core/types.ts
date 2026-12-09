@@ -474,6 +474,8 @@ export interface ExtensionState extends BoardState {
 	lastCtx?: ExtensionContext;
 	uiCtx?: ExtensionContext;
 	jobs: Map<string, Job>;
+	/** 由 agent-status 注册：让 footer 立刻重画一次（作业终态等"无工具事件"的时刻需要） */
+	refreshAgentStatus?: (ctx: unknown) => void;
 	board: Board;
 	scheduler?: Scheduler;
 	bridgeEvents?: BridgeEvents;

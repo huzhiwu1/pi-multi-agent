@@ -71,6 +71,18 @@ export function resolveEffectiveTransport(profileTransport?: string, env: NodeJS
 	return env.PI_MULTI_AGENT_SDK === "1" ? "sdk" : "exec";
 }
 
+/**
+ * 让 footer 立刻重画一次。作业跑到终态时必须有这个动作：
+ * footer 只在自己被触发时才渲染，而"作业结束"不经过任何工具事件，
+ * 于是最后那句话会停在"正在收尾"，看起来像幽灵作业（用户实测遇到过两次）。
+ */
+export function refreshAgentRunStatus(state: ExtensionState): void {
+	const ctx = state.uiCtx ?? state.lastCtx;
+	if (!ctx) return;
+	const handler = state.refreshAgentStatus;
+	if (typeof handler === "function") handler(ctx);
+}
+
 export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 	// Detached jobs can outlive tool execution, so pending updates follow the registry lifecycle.
 	let unsubscribeSteering: (() => void) | undefined;
@@ -140,6 +152,9 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 		// 渲染完再保证 ticker 在转：时长与"静默 Ns"都靠它推进，detach 派发没有别的触发点。
 		if (!ticker && (rows.length || localJobs || otherJobs)) ensureTicker(ctx);
 	};
+
+	// 供其它模块（作业终态）主动触发一次重画
+	state.refreshAgentStatus = (ctx: unknown) => render(ctx);
 
 	// 缺 toolCallId 的历史事件用"按 agent 归并"的 key：宁可两个并发委托共享一行，也不要残留一行。
 	const toolKey = (entry: { toolCallId?: unknown; input?: { agent?: string } }) =>

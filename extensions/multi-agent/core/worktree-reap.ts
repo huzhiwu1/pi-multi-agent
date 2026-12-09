@@ -12,7 +12,7 @@
  * 为什么不看"文件是否已存在于主仓库"：那需要逐文件比对内容，代价高且容易误判
  * （同名文件不同内容），而 HEAD 相同 + 工作区干净已经足以证明"没有本副本独有的产物"。
  */
-import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { RUNS_DIR, WORKTREE_DIR } from "../core/config.js";
@@ -58,17 +58,55 @@ function runFinished(runId: string, runsDir: string): boolean {
  * 副本里的改动是否已经在主仓库落地（反向应用可干净通过 = 主仓库已包含这些改动）。
  * 用 `add -N` 让未跟踪文件也进 diff；这个索引改动只发生在即将被删的副本里，不影响主仓库。
  */
-function diffAlreadyInRepo(worktree: string, repoCwd: string): boolean {
-	git(["add", "-A", "-N"], worktree);
-	const diff = spawnSync("git", ["diff", "HEAD"], { cwd: worktree, encoding: "utf8", timeout: 30_000, maxBuffer: 64 * 1024 * 1024 });
-	if (diff.status !== 0 || !(diff.stdout ?? "").trim()) return false;
-	const check = spawnSync("git", ["apply", "--check", "--reverse"], {
-		cwd: repoCwd,
-		input: diff.stdout,
-		encoding: "utf8",
-		timeout: 30_000,
-	});
-	return check.status === 0;
+/**
+ * 副本里的改动是否已经在主仓库落地。
+ *
+ * 两个必须同时满足（缺一个都可能误删）：
+ *  1. 副本 HEAD 与主仓库 HEAD 相同 —— **有独立提交就一律不判 merged**：
+ *     实测反例：副本里 commit 了产物 + 另有一个文件与主仓库同内容，反向 apply 依然通过，
+ *     删掉副本后那笔提交被 gc 掉（评审复现：AFTER GC: DELIVERABLE COMMIT DESTROYED）。
+ *  2. 已跟踪改动反向 apply 干净通过；未跟踪文件要求主仓库存在同路径且字节相同。
+ *
+ * 全程不改副本 index（早先用 `add -N` 给未跟踪文件做 diff，
+ * 结果把保留下来的副本变成"A staged"状态，污染了别人还要继续用的工作区）。
+ */
+function changesAlreadyInRepo(worktree: string, repoCwd: string): boolean {
+	const tracked = spawnSync("git", ["diff", "HEAD"], { cwd: worktree, encoding: "utf8", timeout: 30_000, maxBuffer: 64 * 1024 * 1024 });
+	if (tracked.status !== 0) return false;
+	if ((tracked.stdout ?? "").trim()) {
+		const check = spawnSync("git", ["apply", "--check", "--reverse"], {
+			cwd: repoCwd,
+			input: tracked.stdout,
+			encoding: "utf8",
+			timeout: 30_000,
+		});
+		if (check.status !== 0) return false;
+	}
+	// 未跟踪文件：主仓库必须有同路径、同字节的文件，才算"产物已在主干"
+	const untracked = spawnSync("git", ["ls-files", "--others", "--exclude-standard"], { cwd: worktree, encoding: "utf8" });
+	if (untracked.status !== 0) return false;
+	for (const file of (untracked.stdout ?? "").split("\n").filter(Boolean)) {
+		try {
+			const mine = readFileSync(join(worktree, file));
+			const theirs = readFileSync(join(repoCwd, file));
+			if (!mine.equals(theirs)) return false;
+		} catch {
+			return false;
+		}
+	}
+	return true;
+}
+
+/** 本仓库登记的 worktree 路径集合（用于排除共用目录里别的仓库的副本）。 */
+function registeredWorktrees(repoCwd: string): Set<string> {
+	const out = git(["worktree", "list", "--porcelain"], repoCwd);
+	if (!out.ok) return new Set();
+	return new Set(
+		out.out
+			.split("\n")
+			.filter((line) => line.startsWith("worktree "))
+			.map((line) => line.slice("worktree ".length).trim()),
+	);
 }
 
 export function inspectWorktrees(options: { worktreeDir: string; runsDir?: string; repoCwd: string }): WorktreeEntry[] {
@@ -96,26 +134,34 @@ export function inspectWorktrees(options: { worktreeDir: string; runsDir?: strin
 			entries.push({ path, state: "unknown", detail: `git status 失败：${status.out.slice(-120)}` });
 			continue;
 		}
-		if (status.out) {
-			const files = status.out.split("\n").length;
-			// 副本脏不代表产物丢在外头：如果同一份改动**已经进了主仓库**，删掉副本不会丢东西。
-			// 判定用"把副本 diff 反向应用到主仓库是否干净可应用"——这是 git 自己的语义，
-			// 比逐文件比内容可靠（同名不同内容、上下文漂移都能正确处理）。
-			const merged = diffAlreadyInRepo(path, options.repoCwd);
-			entries.push(
-				merged
-					? { path, state: "merged", detail: `有 ${files} 个改动，但内容已在主仓库` }
-					: { path, state: "dirty", detail: `有 ${files} 个未提交改动（可能还要合并）` },
-			);
-			continue;
-		}
 		const head = git(["rev-parse", "HEAD"], path);
 		if (!head.ok || !repoHead.ok) {
 			entries.push({ path, state: "unknown", detail: "读不到 HEAD" });
 			continue;
 		}
-		if (head.out !== repoHead.out) {
-			entries.push({ path, state: "committed", detail: "副本里有独立提交（需要合并/挑拣）" });
+		// 有**主仓库里没有的**提交 → 永远不自动删（哪怕工作区改动看起来"已合并"）。
+		// 注意不能只比 HEAD 是否相等：主仓库往前走之后两边必然不同，那只说明副本落后，
+		// 不代表副本里有独有产物（评审反例与这条都要能同时成立）。
+		const ahead = git(["rev-list", "--count", `${repoHead.out}..HEAD`], path);
+		if (!ahead.ok) {
+			entries.push({ path, state: "unknown", detail: "无法比较提交关系（可能不是同一仓库）" });
+			continue;
+		}
+		if (Number(ahead.out) > 0) {
+			entries.push({ path, state: "committed", detail: `副本里有 ${ahead.out} 个主仓库没有的提交` });
+			continue;
+		}
+		if (status.out) {
+			const files = status.out.split("\n").length;
+			// 副本脏不代表产物丢在外头：如果同一份改动**已经进了主仓库**，删掉副本不会丢东西。
+			// 判定用"把副本 diff 反向应用到主仓库是否干净可应用"——这是 git 自己的语义，
+			// 比逐文件比内容可靠（同名不同内容、上下文漂移都能正确处理）。
+			const merged = changesAlreadyInRepo(path, options.repoCwd);
+			entries.push(
+				merged
+					? { path, state: "merged", detail: `有 ${files} 个改动，但内容已在主仓库` }
+					: { path, state: "dirty", detail: `有 ${files} 个未提交改动（可能还要合并）` },
+			);
 			continue;
 		}
 		entries.push({ path, state: "safe", detail: "无改动、无独立提交、run 已结束" });
@@ -138,17 +184,14 @@ export function reapCleanWorktrees(options: { worktreeDir: string; runsDir?: str
 	const removable = (state: WorktreeEntry["state"]) => state === "safe" || state === "merged";
 	const kept = entries.filter((entry) => !removable(entry.state));
 	const removed: string[] = [];
+	const registered = registeredWorktrees(options.repoCwd);
 	for (const entry of entries) {
 		if (!removable(entry.state) || options.dryRun) continue;
-		// 先让 git 自己摘除登记（失败再兜底 rm，避免留下 worktree 元数据指向空目录）
+		// 只摘除**本仓库登记**的副本：目录里可能混着别的仓库的 worktree（共用 WORKTREE_DIR 时），
+		// 而 `git worktree remove` 失败后强删文件会直接毁掉另一个仓库的工作区（评审复现 exit 128）。
+		if (!registered.has(entry.path)) continue;
 		const byGit = git(["worktree", "remove", "--force", entry.path], options.repoCwd);
-		if (!byGit.ok) {
-			try {
-				rmSync(entry.path, { recursive: true, force: true });
-			} catch {
-				continue;
-			}
-		}
+		if (!byGit.ok) continue; // git 拒绝 = 保留；宁可留目录，不可强删
 		removed.push(entry.path);
 	}
 	if (removed.length) git(["worktree", "prune"], options.repoCwd);

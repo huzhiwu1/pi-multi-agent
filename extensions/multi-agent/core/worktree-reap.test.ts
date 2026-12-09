@@ -124,3 +124,48 @@ test("副本改动还没进主仓库 → 绝不能删", () => {
 		f.done();
 	}
 });
+
+test("副本里有独立提交 + 同名文件与主仓库同内容 → 绝不判 merged（评审复现的误删场景）", () => {
+	const f = fixture();
+	try {
+		const path = f.addWorktree("run-commit");
+		f.finishRun("run-commit");
+		// 副本里提交一个产物文件
+		writeFileSync(join(path, "deliverable.txt"), "重要产物\n");
+		spawnSync("git", ["add", "."], { cwd: path });
+		spawnSync("git", ["commit", "-qm", "deliverable"], { cwd: path });
+		// 再改一个文件，使其内容与主仓库完全一致（旧实现会因此反向 apply 通过并误删）
+		writeFileSync(join(path, "a.txt"), "1\n");
+		writeFileSync(join(f.repo, "a.txt"), "1\n");
+		const entries = inspectWorktrees({ worktreeDir: f.worktreeDir, runsDir: f.runsDir, repoCwd: f.repo });
+		assert.equal(entries[0].state, "committed");
+		const result = reapCleanWorktrees({ worktreeDir: f.worktreeDir, runsDir: f.runsDir, repoCwd: f.repo });
+		assert.deepEqual(result.removed, []);
+		assert.equal(existsSync(join(path, "deliverable.txt")), true);
+	} finally {
+		f.done();
+	}
+});
+
+test("别的仓库的 worktree 在共用目录里也不会被本仓库删掉", () => {
+	const f = fixture();
+	const other = mkdtempSync(join(tmpdir(), "wt-other-"));
+	try {
+		const git = (args: string[], cwd: string) => spawnSync("git", args, { cwd, encoding: "utf8" });
+		git(["init", "-q"], other);
+		git(["config", "user.email", "t@example.com"], other);
+		git(["config", "user.name", "t"], other);
+		writeFileSync(join(other, "x.txt"), "x\n");
+		git(["add", "."], other);
+		git(["commit", "-qm", "init"], other);
+		const foreign = join(f.worktreeDir, "foreign-run");
+		git(["worktree", "add", "--detach", foreign, "HEAD"], other);
+		f.finishRun("foreign-run");
+		const result = reapCleanWorktrees({ worktreeDir: f.worktreeDir, runsDir: f.runsDir, repoCwd: f.repo });
+		assert.deepEqual(result.removed, [], "不是本仓库登记的副本，一律不动");
+		assert.equal(existsSync(join(foreign, "x.txt")), true);
+	} finally {
+		f.done();
+		rmSync(other, { recursive: true, force: true });
+	}
+});
