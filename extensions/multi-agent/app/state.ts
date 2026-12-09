@@ -14,6 +14,7 @@ import { createScheduler } from "../run/scheduler.js";
 import { createBridgeEvents } from "../bridge/bridge-events.js";
 import { createCostLedger } from "../store/cost.js";
 import { getMaxParallel } from "../core/config.js";
+import { loadAgentsConfig } from "../core/agents-config.js";
 import { createSharedLeases, type SharedLeases } from "../run/leases.js";
 import { createRunRecovery } from "../store/runs.js";
 import { readRepositoryFacts } from "../bridge/git.js";
@@ -21,7 +22,12 @@ import { createMemory } from "../store/memory.js";
 import { createCostMetrics } from "../store/metrics.js";
 
 export function createExtensionState(leaseService?: SharedLeases): ExtensionState {
-	const leases = process.env.PI_CODEX_SHARED_LEASES === "1" ? (leaseService ?? createSharedLeases()) : undefined;
+	// 跨进程仓库锁默认关：它会让**同仓库的任务串行**，与"会话级并发"的目标直接冲突。
+	// 只有 agents.json 里显式 `"sharedLeases": true` 才启用（env=0 可强制关）。
+	const leases =
+		process.env.PI_CODEX_SHARED_LEASES !== "0" && loadAgentsConfig().sharedLeases === true
+			? (leaseService ?? createSharedLeases())
+			: undefined;
 	const state: ExtensionState & { runnerHooks: RunnerHooks } = {
 		runnerHooks: createRunnerSettlement(),
 		liveSessions: createLiveSessions(),

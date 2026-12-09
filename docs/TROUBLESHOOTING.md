@@ -112,6 +112,18 @@ sequenceDiagram
 第二条是**用户自己的运维问题**，不是框架要解决的：本项目只保证"本会话内的并发可控 + 进程不泄漏"。
 真要两个 Pi 同时改一个仓库，用 git worktree 或各自的 checkout 更简单可靠。
 
+### 租约与连接池互斥（踩过的死锁）
+
+开了跨进程锁（`agents.json: "sharedLeases": true`）时**不要同时用连接池**：
+
+```
+池保持 app-server 进程常驻 → 租约要求"子进程退出才释放槽位" → 槽位永不释放
+→ 同仓库的下一次派发拿不到锁 → 排队 300s → queue-timeout
+```
+
+现在代码里两者互斥：`options.lease ? 逐次启停 : 池`。默认 `sharedLeases` 关，
+所以默认不串行、且复用连接。
+
 ### 池进程的孤儿回收
 
 Pi 被 `kill -9` 时，正常关闭路径（`session_shutdown`）不会执行，池里的 `codex app-server` 会残留。

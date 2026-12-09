@@ -224,8 +224,9 @@ export async function runSdkAttempt(
 	};
 
 	// Shared leases retain the child PID until exit, so leased attempts still own their process.
-	// 连接复用与会话级并发无关：即使启用共享租约也照样复用（租约只约束"能不能跑"，不约束"进程归属"）。
-	const pool = options.appServerPool;
+	// 共享租约要求"子进程退出后才释放槽位"，而池化会让进程常驻 → 两者不能同时用。
+	// 所以开了跨进程锁就退回逐次启停（这是租约的契约，不是退化）。
+	const pool = options.lease ? undefined : options.appServerPool;
 	let poolKey: string | undefined;
 	let appServerStartup: ReturnType<typeof startAppServer> | undefined;
 	const consume = async () => {

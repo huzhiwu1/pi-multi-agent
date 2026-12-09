@@ -77,6 +77,8 @@ export interface ProfileModel {
 }
 
 export interface AgentsConfig {
+	/** 跨进程仓库锁开关（默认关；开启后同仓库任务串行、且不启用连接池）。 */
+	sharedLeases?: boolean;
 	profiles?: Record<string, AgentProfile>;
 	/** 每个 agent 的默认 profile 名 */
 	defaults?: Partial<Record<AgentName, string>>;
