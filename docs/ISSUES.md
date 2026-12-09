@@ -177,3 +177,23 @@
 - **处置**：loader 增加 volta / `npm root -g` / `/usr/local` / `/usr/lib` 四个候选路径；
   typebox 走 `pnpm add -g typebox`（已装）。
 - **验证**：`bash scripts/smoke.sh` → `ok: 2 tools + 18 commands`。
+
+## I-018 我的判定类错误：两次"看起来成立"的结论被 agent 推翻
+
+同类事故一天内两次，都是**结论下得比证据快**，记下来改成硬流程。
+
+### 案例 A：把接好的东西说成死代码
+- **我说的**：`reapOrphansOnStartup()` / `shutdownAll()` 在生产代码里没有调用点 → "qoder daemon 生命周期没接线，是硬伤"。
+- **实际**：调用点在**入口文件** `extensions/pi-multi-agent.ts:25-31`（`session_start` → `reapOrphansOnStartup()`）与 `:44`（`session_shutdown` → `shutdownAll()`）。
+- **我的错误动作**：`grep -rn 'reapOrphansOnStartup(' extensions/multi-agent` —— 只搜了扩展子目录，**没搜仓库入口**。搜索范围本身就是结论的一部分。
+- **改法**：判"某函数有没有人调"必须 `rg -n '<name>\(' extensions scripts`（全仓、排除 .md），并在结论里贴命令原文。
+
+### 案例 B：把"实现缺口"说成"物理限制"
+- **我说的**：qoder daemon 缓存里存的是 Promise，命中时分不清"真复用"与"共等启动"，所以 `warm` 只能留空。
+- **实际**：复用本来就成立（`sdk-qoder.ts:187` 命中直接取 daemon，不重启）；分不清只是缺一个 `ready` 标记，约 10 行就能准确标注。
+- **我的错误动作**：把"当前实现证不了"直接升级成"这个字段不能有"，等于替产品做了减法。
+
+### 流程修正（写进习惯，不靠记性）
+1. 结论里有"没有/不能/不存在"这类否定判断时，**必须附可复核命令与输出**，并确认搜索范围覆盖入口（`extensions/*.ts` 与 `scripts/`）；
+2. 否定判断先说"当前实现做不到"，再说"能不能做到"——两件事分开写；
+3. **功能批次结束后固定派独立 review**（用户要求）：至少一个查代码、一个查"文档/结论 vs 代码"，review 结论落 `docs/review-ledger.json`。
