@@ -317,3 +317,56 @@ cat ~/.pi/agent/codex-runs/<run-id>/heartbeat.json | jq .   # phase 停在哪一
 3. **只有 exec 成功**。用同一账号、二进制和模型走 app-server 复测，查看该轮的 `progress.log` 和回执。I-014 记录了同机 exec 成功而 app-server 返回 400 的情况。
 
 实测记录见 [ISSUES.md](ISSUES.md) 的 I-013、I-014 和 I-016。
+
+## 关 Pi 时整个终端一起消失
+
+**先看证据，别猜**：`~/.pi/agent/shutdown-trace.log` 每次退出都会追加几行（带相对耗时 `+Nms`）：
+
+```
+11:34:09.856 +0ms   begin
+11:34:09.856 +0ms   interrupted=0
+11:34:09.857 +1ms   closeAllNow
+11:34:09.857 +1ms   markSessionEnd
+11:34:09.859 +3ms   signal=SIGHUP     ← 关键：它出现在 markSessionEnd 之后
+```
+
+判读表：
+
+| trace 内容 | 结论 |
+|---|---|
+| 四行齐全、**没有** `signal=` | 你自己 `/quit`；终端消失是**启动方式**的副作用（终端 profile 直接把 `pi` 当命令跑，进程退出→tab 关闭） |
+| 先有 `signal=SIGHUP` 再有四行 | 终端先断，Pi 跟着优雅退出 → 不是我们的信号 |
+| 有 `begin` 没有 `markSessionEnd` | 我们的关闭流程中途被打断 → 代码问题，请带 trace 反馈 |
+| 什么都没有 | 被 `SIGKILL`/OOM 带走（`SIGKILL` 记不下来） |
+
+**结论（2026-12-09 实测 5 次）**：关闭流程稳定在 **1~3ms** 内完成，`SIGHUP` 总是出现在 `markSessionEnd` **之后** → 终端挂断是"Pi 退出后启动器关掉 tab"的结果，不是我们发的信号。
+
+**解法**：用 tmux 把"关窗口"和"退出会话"分开（`~/.local/bin/pi-tmux`，别名 `pit`）：
+
+```bash
+pit              # 有会话就接回，没有就新建（内部是 tmux + pi --resume）
+pit ls           # 看有哪些会话
+pit kill         # 关掉（Pi 跟着退出）
+Ctrl-b d         # 离开但保留会话
+```
+
+离开后关掉终端窗口，Pi 仍然活着；下次 `pit` 接回原画面。
+
+## qoder daemon 会跟着宿主一起退出（反直觉，但实测如此）
+
+排查"Pi 被强杀后 daemon 会不会变孤儿"时得到的结论：**不会**。
+
+实验：用一次性 node 进程 `startDaemon()`（它会登记 pid），然后让该进程退出：
+
+```
+owner 58058：已退出
+daemon 58089：alive = false     ← daemon 自己死了
+```
+
+原因：daemon 的 stdio 是**管道**，宿主一死管道 EOF，daemon 随之退出。所以"Pi 崩了留下一堆 qoder daemon 吃内存"这个假设，在当前 SDK + 我们的启动方式下不成立（历史长命进程多半是别的 bot 的，例如 `node bridge.mjs` 的 daemon）。
+
+登记 + 回收（`core/daemon-registry.ts` / `core/reap-daemons.ts`）仍然保留，作为"哪天真出现不随宿主退出的 daemon"的兜底；它只回收**登记过、其 owner 已死、且 ppid=1 或等于 owner** 的进程，绝不猜。
+
+踩过的坑（已修）：`isBareQoder` 曾要求"命令行只有一个词"，而 SDK 实际起的是
+`qoderclicn --dangerously-skip-permissions --sdk` → pid 永远匹配不上 → **登记表从来没被写过**。
+现在判据是"首词以 `qoderclicn` 结尾 且 含 `--sdk`"（交互式会话没有 `--sdk`，不会误登记）。

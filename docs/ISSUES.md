@@ -197,3 +197,29 @@
 1. 结论里有"没有/不能/不存在"这类否定判断时，**必须附可复核命令与输出**，并确认搜索范围覆盖入口（`extensions/*.ts` 与 `scripts/`）；
 2. 否定判断先说"当前实现做不到"，再说"能不能做到"——两件事分开写；
 3. **功能批次结束后固定派独立 review**（用户要求）：至少一个查代码、一个查"文档/结论 vs 代码"，review 结论落 `docs/review-ledger.json`。
+
+## I-019 常驻传输落地后的一轮实测结论（含两个反直觉事实）
+
+时间：2026-12-09 晚。范围：默认常驻、热启动、退出结账、回收。
+
+### 实测数据（真派发，不是估算）
+
+| 项 | 第一次 | 第二次 | 说明 |
+|---|---|---|---|
+codex（app-server） | 30.0s · `warm:false` · `handshakeMs 82.5ms` | **16.6s** · `warm:true` · `handshakeMs` 同值 | 握手只付一次，省 13.4s |
+qoder（sdk daemon） | 12.1s · `warm:false` · `handshakeMs 410ms` | **11.0s** · `warm:true` · 同值 | daemon 启动成本只付一次 |
+
+### 反直觉 1：qoder daemon 不随宿主残留
+
+用一次性 node 进程 `startDaemon()` 后让其退出：owner 死亡 → **daemon 也退出**（stdio 管道 EOF）。
+所以"Pi 强杀留下孤儿 daemon"在当前 SDK 下不成立；登记+回收保留为兜底。
+
+### 反直觉 2：终端消失发生在我们的关闭流程**之后**
+
+`shutdown-trace.log` 显示四行在 1~3ms 内完成，`signal=SIGHUP` 出现在 `markSessionEnd` **之后**。
+→ 终端挂断是"启动器关掉 tab"的结果，不是我们发的信号。解法：`pi-tmux`（`pit`）。
+
+### 顺带修掉的 bug
+
+`isBareQoder` 曾要求命令行只有一个词 → SDK daemon（带 `--sdk`）永远识别不到 →
+`daemon-registry.json` 从未被创建 → 启动回收没有依据。现判据为"含 `--sdk`"，实测登记表已能正常写入。
