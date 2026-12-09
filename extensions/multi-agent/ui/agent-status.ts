@@ -121,12 +121,14 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 		const background = rows.length
 			? `▶ ${rows.length} 个任务在跑 · ${names.slice(0, 3).join(" / ")}${names.length > 3 ? ` +${names.length - 3}` : ""}`
 			: localJobs
-				? `▶ 后台作业 ${localJobs} 个在收尾（报告还没落完，/codex-jobs 看进度）`
+				? `▶ 这次派发的任务都跑完了，正在收尾（写报告/校验）· ${localJobs} 个批次`
 				: otherJobs
-					? `▶ 其它目录的 ${otherJobs} 个后台作业在跑（/codex-jobs 看列表）`
+					? `▶ 别的目录还有 ${otherJobs} 个派发在跑（/codex-jobs 看列表）`
 					: "";
 		const line = [labels.join(" · "), background].filter(Boolean).join(" · ");
 		if (typeof ctx?.ui?.setStatus === "function") ctx.ui.setStatus(AGENT_RUN_STATUS_KEY, line || undefined);
+		// 渲染完再保证 ticker 在转：时长与"静默 Ns"都靠它推进，detach 派发没有别的触发点。
+		if (!ticker && (rows.length || localJobs || otherJobs)) ensureTicker(ctx);
 	};
 
 	// 缺 toolCallId 的历史事件用"按 agent 归并"的 key：宁可两个并发委托共享一行，也不要残留一行。
@@ -139,7 +141,11 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 	const startTicker = (ctx: any) => {
 		if (ticker) return;
 		ticker = setInterval(() => {
-			if (activeTools.size) render(ctx);
+			// 只要还有"在跑的任务行"或"未结束的作业"就继续刷新：
+			// detach 派发不经过 activeTools，旧逻辑下 footer 会一直停在第一帧（用户看到"收尾中"但面板已有 3 个任务）。
+			const liveRows = [...state.boardRows.values()].some((row) => !row.done);
+			const liveJobs = [...state.jobs.values()].some((job) => job.status === "running" && processAlive(job.ownerPid) !== false);
+			if (activeTools.size || liveRows || liveJobs) render(ctx);
 			else stopTicker();
 		}, 1000);
 		// 不要让一个纯展示用的定时器把进程钉住
@@ -184,6 +190,12 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 	});
 
 	// onUpdate → Pi 的 tool_execution_update：把它当心跳。qoder / codex 一视同仁，都用同一条通道。
+	// 板上有新行（detach 派发就是这样：工具早就返回了）也要把 ticker 拉起来，否则时长不会走。
+	const ensureTicker = (ctx: any) => {
+		if (ticker) return;
+		if ([...state.boardRows.values()].some((row) => !row.done)) startTicker(ctx);
+	};
+
 	pi.on("tool_execution_update", async (event, ctx) => {
 		const entry: any = event;
 		if (entry?.toolName !== "delegate") return;
