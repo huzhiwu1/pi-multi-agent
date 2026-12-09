@@ -208,3 +208,16 @@
 - **验证**：`tsc` 干净；真实配置跑 `qoder-be` 选择框列出 16 个模型（表头已滤掉）+ 手动输入 + 不设；`model-flow.test.ts` 3/3；既有 setup/providers 用例全绿；`check-readme` 通过。
 - **偏离与裁决**：保留 `--clear` 显式清空语义，`/agent-model qoder-fe`（无模型）从"清空"改为"弹框"——语义变化按用户体验优先，`--clear` 仍是脚本可用的确定行为。
 - **下一步**：模型目录别名（`profiles.<名>.models` 的 sol/luna）还没进选择框；若要"账户 × 用途"多档，需要在 flow 里加一层用途选择。
+
+## 配置入口收成一个菜单（产品经理视角的重构）
+
+- **意图**：`/agent-setup`（配 PAT）、`/agent-profile`（增删改查账户）、`/agent-model`（模型/强度）、`/agent-transport`（传输）各管一摊，新用户必须先读文档才知道敲哪条、参数怎么写；且 qoder 场景下这些命令 80% 的时间只做四件事：配 PAT、加账户、切默认、换模型。
+- **改了什么**：
+  - 新增 `ui/account-config.ts`：`promptPat` / `maskToken` / `PAT_SHAPE` / `describeAccount` 提为共享零件（命令式与菜单式共用，避免两份逻辑漂移）。
+  - 新增 `ui/setup-menu.ts`：`/agent-setup` 无参数且有 UI 时弹菜单（查看状态 / 配 PAT / 扫描加账户 / 手填加账户 / 切默认 / 改模型强度 / 改传输 / 删除），每项 Esc 即取消且不写盘；扫描加账户自动跳过已注册目录并回填姓名；删除需二次确认。
+  - `ui/setup.ts:handle` 只负责探测与写盘，菜单把 `statusText`/`persistPat` 注进去；命令式语法与 `--check` 完全不变。
+  - `ui/agent-commands.ts`：`/agent-profile list` 末尾提示「日常不用记这些子命令：直接 /agent-setup」。
+  - `scripts/test-baseline.json`：`fake CLI run writes stage heartbeats…` 归入 knownFlaky（全量并发下 5s 级定时器抢不到 CPU，单跑通过；改动前基线同样出现）。
+- **验证**：`tsc` 干净；`eslint` 0 error（50 warnings，新增文件均未超限：setup-menu 211 行 / account-config 67 行 / setup 262 行）；`setup-menu.test.ts` 5 例（状态表为第一项 / 配 PAT 写选中账户 / 手填账户推导名字并设默认 / 扫描跳过已注册 / 切换-传输-删除的确认与 Esc 不写盘）+ `model-flow.test.ts` 3 例 + `setup.test.ts` 6 例全绿；jiti 真实加载 `2 tools + 16 commands`；`verify-by-name` 与改动前基线一致（2 knownFlaky + 6 个环境性 SDK 超时）。
+- **偏离与裁决**：菜单与命令式并存而不是替换——脚本/CI/文档里的命令必须继续可用；`/agent-setup --check` 仍是纯状态表，避免机器解析人机菜单。
+- **下一步**：`/agent-profile` 与 `/agent-transport` 目前只在文档里被指向菜单，是否也做「无参数即菜单」需要先确认没有脚本依赖它们打印列表。

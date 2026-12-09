@@ -8,63 +8,12 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { binCache, checkAgentsConfig, type CheckedAgentsConfig, execOk, resolveBin, saveAgentsConfig } from "../core/agents-config.js";
-import { identityText, readAccountIdentity } from "../core/account.js";
 import { PROVIDERS, type ProviderDescriptor } from "../core/providers.js";
+import { describeAccount, maskToken, PAT_SHAPE, promptPat } from "./account-config.js";
+import { runSetupMenu } from "./setup-menu.js";
 import type { CheckedAgentProfile } from "../core/agents-config.js";
-import type { AgentsConfig } from "../core/types.js";
 
 const usage = "/agent-setup [codex|qoder-cn] [--check | --pat <token> | --profile <名> | --exec-fallback]";
-
-/** 只回显尾部几位：确认"粘对了那份"够用，又不把整串密钥再打一遍进会话记录 */
-function maskToken(token: string): string {
-	return token.length <= 8 ? "***" : `${token.slice(0, 5)}…${token.slice(-4)}`;
-}
-
-const PAT_SHAPE = /^[A-Za-z0-9._-]{16,}$/;
-
-type PromptCtx = {
-	hasUI: boolean;
-	ui: {
-		select(title: string, options: string[]): Promise<string | undefined>;
-		input(title: string, placeholder?: string): Promise<string | undefined>;
-		notify(message: string, type?: "info" | "warning" | "error"): void;
-	};
-};
-
-/**
- * 没有 PAT 时的主路径：弹框让用户粘一次，比教他"export 再重启 Pi"短得多。
- * 多账户时先问给哪个账户——写错 profile 等于把 A 的额度记到 B 头上，且派发会用错账户。
- */
-async function promptPat(
-	ctx: PromptCtx,
-	provider: ProviderDescriptor,
-	config: AgentsConfig,
-	defaultName: string,
-	explicit: boolean,
-): Promise<{ name: string; token: string } | undefined> {
-	const candidates = Object.entries(config.profiles ?? {}).filter(([, profile]) => profile.agent === provider.agent);
-	let name = defaultName;
-	// 已经用 --profile 指名账户时不再问一遍：新用户加第二个账户只要一条命令
-	if (!explicit && candidates.length > 1) {
-		// 带上 CLI 自报的姓名/邮箱：只知道 profile 名（qoder-agent）判断不出这是谁的账户
-		const labels = candidates.map(([key, profile]) => {
-			const who = profile.label ?? describeAccount(provider, profile);
-			return `${key}${who ? ` · ${who}` : ""}${key === defaultName ? "（默认）" : ""}`;
-		});
-		const choice = await ctx.ui.select("给哪个账户配置 PAT？", labels);
-		const index = choice === undefined ? -1 : labels.indexOf(choice);
-		if (index < 0) return undefined;
-		name = candidates[index][0];
-	}
-	// 输入框内容不进会话记录；终端上的输入回显是终端自己的，这里只保证之后的输出全走掩码。
-	const token = (await ctx.ui.input(`粘贴 ${provider.id} 的 PAT（之后只显示掩码）`, "pt-…"))?.trim();
-	if (!token) return undefined;
-	if (!PAT_SHAPE.test(token)) {
-		ctx.ui.notify("PAT 形状不对（应为一长串，形如 pt-…），请重新复制后重跑。", "warning");
-		return undefined;
-	}
-	return { name, token };
-}
 
 /**
  * 探测上下文：profile 解析 + 合并 profile.env 后探测。
@@ -94,12 +43,6 @@ function createProbe(config: CheckedAgentsConfig, override?: string) {
 		return { options, healthy: entry.healthCheck(options), loggedIn: entry.detectAuth(options), auth };
 	};
 	return { profileNameFor, profileFor, probe };
-}
-
-/** 只有 qoder 系 CLI 提供可读身份；其它 provider 不花这次子进程 */
-function describeAccount(provider: ProviderDescriptor, profile: { bin?: string; configDir?: string }): string {
-	if (provider.agent !== "qoder") return "";
-	return identityText(readAccountIdentity(profile.bin ?? provider.bin, profile.configDir));
 }
 
 /** PAT 写进 profile.env 是唯一生效路径（派发时由 orchestrator 注入），失败即视为没配 */
@@ -242,6 +185,22 @@ export function registerSetupCommand(pi: ExtensionAPI): void {
 			const { config, errors } = checkAgentsConfig();
 			if (errors.length) return ctx.ui.notify("请先修复 agents.json，再运行 /agent-setup。", "warning");
 
+			const probeCtx = createProbe(config, profileName);
+
+			// 无参数 + 有 UI：进菜单。状态表是菜单第一项，命令式 --check 留给脚本与 CI。
+			if (!provider && mode === "check" && ctx.hasUI) {
+				const qoder = PROVIDERS.find((entry) => entry.agent === "qoder");
+				if (!qoder)
+					return ctx.ui.notify(renderStatus(undefined, probeCtx.probe, probeCtx.profileFor, probeCtx.profileNameFor), "info");
+				const result = await runSetupMenu({
+					ctx,
+					provider: qoder,
+					statusText: () => renderStatus(undefined, probeCtx.probe, probeCtx.profileFor, probeCtx.profileNameFor),
+					persistPat: (name, token) => persistPat(config, qoder, name, token),
+				});
+				return ctx.ui.notify(result ?? "已取消，未改动任何配置。", "info");
+			}
+
 			// 显式指定的账户必须已注册：拼错名字就写成新 profile，等于悄悄建了个没人用的账户
 			if (profileName && config.profiles?.[profileName]?.agent !== provider!.agent) {
 				return ctx.ui.notify(
@@ -249,7 +208,7 @@ export function registerSetupCommand(pi: ExtensionAPI): void {
 					"warning",
 				);
 			}
-			const { profileNameFor, profileFor, probe } = createProbe(config, profileName);
+			const { profileNameFor, profileFor, probe } = probeCtx;
 			if (!provider || mode === "check") {
 				return ctx.ui.notify(renderStatus(provider, probe, profileFor, profileNameFor), "info");
 			}

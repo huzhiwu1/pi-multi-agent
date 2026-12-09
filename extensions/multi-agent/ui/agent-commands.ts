@@ -104,6 +104,7 @@ export function registerAgentCommands(pi: ExtensionAPI, state: ExtensionState) {
 						...rows,
 						"",
 						`默认：codex=${cfg.defaults?.codex ?? "-"}　qoder=${cfg.defaults?.qoder ?? "-"}`,
+						"日常不用记这些子命令：直接 /agent-setup（无参数）走菜单。",
 						"用法：/agent-profile add qwen-a qoder --config-dir ~/qoder/a --model dfmodel --effort high",
 						"　　　/agent-profile set qoder-be --model dmodel --effort high　（改已注册 profile，保留 label/bin/configDir）",
 						"　　　/agent-profile detect --save　（扫 ~ 下带 .auth 的 qoder 目录）",
