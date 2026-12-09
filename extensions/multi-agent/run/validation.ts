@@ -1,4 +1,5 @@
 import { createWorktree } from "../bridge/git.js";
+import { processStart, signalProcessGroupVerified } from "../core/sys.js";
 import { createAttemptBudget } from "../bridge/termination.js";
 import type { PermissionsConfig } from "../core/permissions.js";
 import { parseAgentReport, validateReportRules, validateReportSchema } from "../core/report.js";
@@ -147,7 +148,10 @@ function validateChangedFiles(
 	// 边界优先于白名单：仓库内一律放行（agent 要有自由度去重构、顺手改调用点），
 	// 只有「逃出仓库根」和「受保护路径」才硬拦。
 	// 业界同类：codex 的 workspace-write、Claude Code 的仓库内自由 + 危险操作请求批准。
-	const scope = checkWriteScope(context.cwd, [...new Set([...validation.actualFiles, ...declared])], allowed, { ...context.permissions, roots: context.spec.roots });
+	const scope = checkWriteScope(context.cwd, [...new Set([...validation.actualFiles, ...declared])], allowed, {
+		...context.permissions,
+		roots: context.spec.roots,
+	});
 	if (scope.permissionExceptions.length) validation.permissionExceptions = scope.permissionExceptions;
 	for (const path of scope.escaped) error("escape-repo", `${path} 在仓库根之外`);
 	for (const path of scope.protected) error("protected-path", `${path} 是受保护路径（.git / node_modules / 凭据）`);
@@ -314,7 +318,10 @@ export async function verifyResult(result: RunResult, context: ValidationContext
 		const proc = spawn("bash", ["-lc", command], { cwd: context.cwd, stdio: ["ignore", "pipe", "pipe"], detached: true });
 		const kill = () => {
 			try {
-				process.kill(-proc.pid!, "SIGKILL");
+				// 先验证组长身份：直接 kill(-pid) 在 pgid 被复用时会打到别的进程组
+				const leader = proc.pid ? processStart(proc.pid) : undefined;
+				if (leader) signalProcessGroupVerified(proc.pid!, "SIGKILL", leader);
+				else proc.kill("SIGKILL");
 			} catch {}
 		};
 		const timer = setTimeout(kill, Math.min(context.spec.timeoutSec ?? 60, 300) * 1000);

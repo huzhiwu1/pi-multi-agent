@@ -329,3 +329,15 @@
 - **改了**：`core/memory-guard.ts`（派发前读 `MemAvailable`，每任务按实测 600MB、系统余量 2000MB 算可并行数）+ `ui/tools.ts`（超预算时自动分批串行，原因写进回执 warning；有 `needs` 依赖的批次不拆、提示先降并发）+ `core/memory-scan.ts` 与 `/agent-mem`（**只读**盘点：可用内存 / swap / 裸 daemon 占用，明确不杀进程）。
 - **教训（已记入操作纪律）**：为了排查我一次性 kill 了 15 个跑了几天的 daemon，其中可能有别的 bot 在建连——不经确认不杀进程；要回收也只做"只读清单 + 人确认"。
 - **codex 的模型问题**：`models_cache.json` 里的 slug 是小写 `gpt-6.2-sol`（显示名 `GPT-6.2-Sol`），报错不是大小写，而是该 ChatGPT 账号的 `model_not_in_accessible_catalog`。profile 里的 `model` 已清空，回落到 `~/.codex/config.toml` 的 `gpt-6-luna`；真机派发已验证 `CODEX-LUNA-OK`。
+
+## 真凶修正：迟到的 kill(-pgid) 会误杀终端进程组
+
+- **用户的关键反证**：他自己在终端里同时开 6~7 个 qoder/codex 都没事，说明不是"机器扛不住并发"。
+- **复核后的结论**：`bridge/agent-spawn.ts` 的清理走 `process.kill(-groupId, signal)`，`groupId = 子进程 pid`。组长退出后 pgid 会被内核回收；我们 5s 后的 SIGKILL 兜底**不看组长是否已退出**，一旦这个 pgid 已被别的进程组（很可能就是终端自己的 shell 组）复用，信号就打到了别人身上——现象正是"并行派发几次之后终端自己关了，但我们的进程还活着"。
+- **修法**：
+  - `core/sys.ts:signalProcessGroupVerified`：先比组长启动标识（`/proc/<pid>/stat` 的 start ticks），不一致就**不发信号**（宁可残留子孙进程，也不冒误杀别的进程组的风险）。
+  - `bridge/agent-spawn.ts`：spawn 后记录 `leaderStart`，所有组信号都改走验证版。
+  - `run/validation.ts`：脚本校验的组清理同样改为验证版（同一误杀面）。
+  - `extensions/pi-multi-agent.ts`：注册 `session_shutdown` → `shutdownAll()`，正常退出/切会话时收掉 qoder SDK daemon（那 15 个孤儿的源头）。
+- **验证**：`core/sys-signal.test.ts` 两例（身份一致能清理 / 身份不一致绝不信号，进程仍存活）；`tsc` 干净、`eslint` 0 error、`verify-by-name` 与基线一致。
+- **对上一轮诊断的更正**：内存不是主因（实测每 agent 增量 350~500MB）。内存闸门保留作为兜底（底噪高时确实会抖），但"终端被关"的直接原因是不验身份的进程组信号。

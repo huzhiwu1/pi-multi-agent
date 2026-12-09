@@ -1,3 +1,4 @@
+import { processStart, signalProcessGroupVerified } from "../core/sys.js";
 import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import type { ChildProcess } from "node:child_process";
@@ -38,6 +39,15 @@ function processGroupExists(groupId: number): boolean {
 	}
 }
 
+/**
+ * 组长的启动标识：每次发组信号前都要拿它验证 pgid 还是"我们那个"。
+ * 少了这一步，组长被回收后的迟到 kill(-pgid) 可能打到终端自己的进程组上（用户看到的是"终端被关掉"）。
+ */
+function leaderIdentity(pid: number | undefined): string | undefined {
+	if (!pid) return undefined;
+	return processStart(pid);
+}
+
 /** Owns process handles and timers; stdout contents have no meaning at this layer. */
 class AgentSpawn {
 	private process?: ChildProcess;
@@ -49,6 +59,7 @@ class AgentSpawn {
 	private groupCleanupPending = false;
 	private afterGroupCleanup?: () => void;
 	private killTimer?: NodeJS.Timeout;
+	private leaderStart?: string;
 	private timer: NodeJS.Timeout;
 	settled = false;
 
@@ -65,8 +76,8 @@ class AgentSpawn {
 
 	private signalGroup(groupId: number, signal: NodeJS.Signals): boolean {
 		try {
-			process.kill(-groupId, signal);
-			return true;
+			// 必须走"验证过组长身份"的版本：裸 kill(-pgid) 在 pgid 被复用时会误杀别的进程组
+			return this.leaderStart ? signalProcessGroupVerified(groupId, signal, this.leaderStart) : false;
 		} catch (error) {
 			const code = (error as NodeJS.ErrnoException).code;
 			// A sandbox can refuse group signals even when the child handle is signalable.
@@ -129,6 +140,8 @@ class AgentSpawn {
 				shell: false,
 				env: launch.env,
 			});
+			// 记下组长身份：之后所有组信号都用它验证，防止 pgid 复用误杀
+			this.leaderStart = leaderIdentity(process.pid);
 			options.onSpawned(process);
 		} catch (error) {
 			options.onSpawnFailed();

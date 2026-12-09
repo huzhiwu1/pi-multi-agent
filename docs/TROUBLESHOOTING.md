@@ -252,3 +252,11 @@ cat ~/.pi/agent/codex-runs/<run-id>/heartbeat.json | jq .   # phase 停在哪一
 
 `models_cache.json` 里的 slug 是小写（`gpt-6.2-sol`），显示名才首字母大写（`GPT-6.2-Sol`）——**不是大小写问题**，
 而是这个 ChatGPT 账号的可用模型表里没有它。处理：清掉 profile 里的 `model`，让它回落到 `~/.codex/config.toml` 的 `model`（本机是 `gpt-6-luna`，实测可用）。
+
+## 并行派发后终端自己关闭（已修）
+
+不是内存：用户单独开 6~7 个 qoder/codex 都没事。
+
+真因是进程组信号的误杀——清理子进程时用 `kill(-pgid)`，组长退出后 pgid 可能被内核复用（很可能落到终端自己的 shell 进程组上），
+迟到的 SIGKILL 就打到了别人身上。现在所有组信号前都会核对组长启动标识（`core/sys.ts:signalProcessGroupVerified`），
+不一致就不发；宁可留下残余子孙进程，也不误杀别人的进程组。

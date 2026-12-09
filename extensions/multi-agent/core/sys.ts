@@ -12,6 +12,26 @@ export interface ProcessIdentity {
 	pid: number;
 	processStart: string;
 }
+/**
+ * 按进程组发信号，但**先验证组长身份**。
+ *
+ * 为什么必须验证：`kill(-pgid)` 只认数字。组长退出后 pgid 会被内核回收，
+ * 一旦被别的进程组（可能就是终端自己的 shell 组）复用，我们这条迟到的 `-pgid` 就打到了别人身上——
+ * 表现为"并行派发几次之后，用户的终端自己关了"，而我们的进程还活着（实测症状）。
+ *
+ * 取舍：组长身份不一致时**宁可不杀**。残留的子孙进程会随着管道关闭自行退出；
+ * 而误杀别的进程组是不可恢复的事故——两者不对称，选保守的。
+ */
+export function signalProcessGroupVerified(pgid: number, signal: NodeJS.Signals, leaderStart: string): boolean {
+	if (processStart(pgid) !== leaderStart) return false;
+	try {
+		process.kill(-pgid, signal);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 export function processAlive(pid: unknown): boolean | undefined {
 	if (!Number.isInteger(pid) || Number(pid) <= 0) return undefined;
 	try {
