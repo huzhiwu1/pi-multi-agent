@@ -35,6 +35,7 @@
 | `node scripts/verify-by-name.mjs` | 按失败用例名验收；无用例汇总行会 exit 2（防假绿灯） |
 | `bash scripts/smoke.sh` | jiti 真实加载扩展，2 tools + 3 commands（`/codex` `/qoder` `/agent`） |
 | `bash install.sh --check` | 安装自检 |
+| `gh run list --workflow=verify` | 看 CI 最近一次 verify（push/PR 自动触发） |
 
 ## 报告格式
 
@@ -57,6 +58,23 @@
 
 未通过即视为**未完成**：不许提交、不许报"done"。派单时必须在验收里写明这条命令；
 报告里必须列出"新增/修改的注释位置（文件:行）"，没有清单视为没做。
+
+## 重要功能必须有测试（硬要求）
+
+新增/修改的能力必须带测试，且 CI（`.github/workflows/verify.yml`）能跑过。按改动类型对照：
+
+| 改动类型 | 至少要有 |
+|---|---|
+| 新工具 / 新命令 / 新传输路径 | 单测：成功路径 + 拒绝路径（缺参数、超限、开关关闭） |
+| 状态机转移（`awaiting` / `completed` / `failed` / `skipped`） | 每个终态一例，且断言不会互相误判 |
+| 跨传输的行为（exec / app-server / sdk） | 一条集成用例：同一输入在两条路径上得到同一终态 |
+| 持久化契约（`meta.json` / `receipt.json` / `questions.json`） | 重启恢复、原子写、幂等消费各一例 |
+
+判据是 `node scripts/verify-by-name.mjs`：**新增失败 = 测试没写够**，必须修掉或先登记进
+`scripts/test-baseline.json` 并在报告里说明理由。CI 上不通过同等于未完成。
+
+> 反例警示：`questions.finish` 曾经只在 exec 的 settle 路径调用，app-server 下 `blocked`
+> 直接变 `failed`——没有"跨传输"用例，这个缺口活了两轮。
 
 ## 质量评审（功能完成之后必做）
 

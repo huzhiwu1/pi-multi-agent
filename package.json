@@ -26,7 +26,8 @@
 		"test": "rm -rf /tmp/pi-multi-agent-test && tsc -p tsconfig.test.json && node scripts/test.mjs",
 		"verify": "pnpm run typecheck && pnpm run lint && pnpm run check:comments && pnpm run check:readme && pnpm run format:check && pnpm run test",
 		"check:comments": "node scripts/check-comments.mjs",
-		"check:readme": "node scripts/check-readme.mjs"
+		"check:readme": "node scripts/check-readme.mjs",
+		"check:fast": "node scripts/quick-check.mjs"
 	},
 	"peerDependencies": {
 		"@earendil-works/pi-coding-agent": "*",

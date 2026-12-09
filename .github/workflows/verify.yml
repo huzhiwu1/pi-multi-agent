@@ -1,0 +1,59 @@
+# 每次 push / PR 自动跑：类型、lint、注释与 README 闸门、格式，以及按用例名判定的测试。
+#
+# 为什么测试用 verify-by-name 而不是 `pnpm test`：桥里有 12 条真实 spawn 进程 + 定时器的
+# 用例在同一份代码上连跑两次就会给出 7 或 8 个失败（runners、心跳、租约）。数量标准不可用，
+# 只能看「失败的名字是否落在 scripts/test-baseline.json 里」——新增名字就红，已知抖动就绿。
+name: verify
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # scripts/test.mjs 的产物在 /tmp，需要解析 Pi 提供的 peer 包 typebox。
+      # 本地从 pnpm/npm 全局探测，CI 里就先装一份全局。
+      - run: npm install -g typebox
+
+      - name: 类型检查
+        run: pnpm run typecheck
+
+      - name: lint
+        run: pnpm run lint
+
+      - name: 注释守门
+        run: pnpm run check:comments
+
+      - name: README 守门
+        run: pnpm run check:readme
+
+      - name: 格式
+        run: pnpm run format:check
+
+      - name: 测试（按用例名判定）
+        run: node scripts/verify-by-name.mjs
+        env:
+          # 基线里的抖动来自真实 spawn 与定时器；给足 CPU 时间以减少误报。
+          NODE_OPTIONS: --max-old-space-size=4096

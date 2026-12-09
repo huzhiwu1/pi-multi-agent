@@ -428,3 +428,48 @@ test("答复预检失败时问题保持 open，答复不会被消费", (t) => {
 	const spec = f.questions.consume(f.result.questionId!, "yes");
 	assert.equal(spec.answer?.runId, f.result.id);
 });
+
+/**
+ * 回归：awaiting 必须与传输无关。
+ *
+ * 曾经的 bug：questions.finish 只在 exec 的 runner-settlement 里调用，而 codex 默认走
+ * app-server——blocked 报告因此直接变 failed（report-not-completed: blocked），
+ * 「agent 停下提问」只对 exec 生效。这条用例用一个只会回 JSON-RPC 的假 app-server 卡住它。
+ */
+test("app-server 传输下 blocked 报告同样进入 awaiting", async (t) => {
+	flags(t, { PI_CODEX_QUESTIONS: "1", PI_CODEX_STRUCTURED: "1", PI_CODEX_VALIDATE: "0", PI_CODEX_BRIDGE_EVENTS: "0" });
+	const cwd = temp(t);
+	const bin = join(cwd, "codex");
+	writeFileSync(
+		bin,
+		`#!${process.execPath}
+if (process.argv.includes("--help")) process.exit(0);
+const readline = require("node:readline");
+const write = (m) => console.log(JSON.stringify(m));
+const report = ${JSON.stringify(JSON.stringify(blocked))};
+readline.createInterface({ input: process.stdin }).on("line", (line) => {
+	const { id, method } = JSON.parse(line);
+	const reply = (result) => write({ id, result });
+	if (method === "initialize") return reply({});
+	if (method === "thread/start") return reply({ thread: { id: "thread-ask" } });
+	if (method === "turn/start") {
+		reply({ turn: { id: "turn-ask" } });
+		write({ method: "item/completed", params: { threadId: "thread-ask", turnId: "turn-ask", item: { type: "agentMessage", text: report } } });
+		write({ method: "turn/completed", params: { threadId: "thread-ask", turn: { id: "turn-ask", status: "completed" } } });
+		// 假 server 必须自己退出：连接池保留连接时，stdio 句柄会让 node:test 卡到超时。
+		setTimeout(() => process.exit(0), 100).unref();
+	}
+});
+`,
+	);
+	chmodSync(bin, 0o755);
+	const state = createExtensionState();
+	const orchestrator = createOrchestrator(state.board, state);
+	const [result] = await orchestrator.runBatch({
+		baseCwd: cwd,
+		task: { task: "ask me something", binPath: bin, sandbox: "read", transport: "app-server" },
+	});
+	assert.equal(result.transport, "app-server");
+	assert.equal(result.status, "awaiting", `expected awaiting, got ${result.status}: ${result.error ?? ""}`);
+	assert.ok(result.questionId);
+});

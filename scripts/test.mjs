@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -25,7 +25,15 @@ const findTypebox = () => {
 const typebox = findTypebox();
 if (typebox) {
 	mkdirSync(join(output, "node_modules"), { recursive: true });
-	symlinkSync(typebox, join(output, "node_modules", "typebox"), "dir");
+	const link = join(output, "node_modules", "typebox");
+	// 重复跑同一目录时会命中旧链接（EEXIST）；目标随 pnpm 版本变，重建而不是跳过。
+	try {
+		lstatSync(link);
+		unlinkSync(link);
+	} catch {
+		/* 首次跑：还没有链接 */
+	}
+	symlinkSync(typebox, link, "dir");
 }
 const agentDir = mkdtempSync(join(tmpdir(), "codex-bridge-test-"));
 try {

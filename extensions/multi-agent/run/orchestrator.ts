@@ -8,8 +8,8 @@ import { randomUUID } from "node:crypto";
 import type { Lease } from "./leases.js";
 import type { AgentName, Board, ExtensionState, PrepOk, RunResult, TaskSpec } from "../core/types.js";
 import { AdmissionError } from "./scheduler.js";
-import { collectFacts } from "../core/facts.js";
 import { createSettledRunner } from "./runner-settlement.js";
+import { applyResultPostProcess, writeSettledMeta } from "./orchestrator/result-post.js";
 import { loadThreads, saveThreads, updateMeta } from "../store/runs.js";
 import {
 	AGENT_DIR,
@@ -31,7 +31,7 @@ import { join, resolve } from "node:path";
 import { isGitRepo, slug } from "../core/shell.js";
 import { RESULT_SCHEMA, parseAgentReport, reportContractViolations } from "../core/report.js";
 import { pool, skipResult } from "./report.js";
-import { ensureSessionMetadata, readSteeringHistory, recordSkippedReceipt, writeHandoff } from "../store/receipt.js";
+import { readSteeringHistory, recordSkippedReceipt, writeHandoff } from "../store/receipt.js";
 import { readLedger } from "../store/ledger.js";
 import { buildBriefing, compileBriefing } from "./brief.js";
 import { resolveDelegationRole, type LoadedRole } from "../prompt/role-loader.js";
@@ -468,21 +468,16 @@ export function createOrchestrator(
 				// 模型被服务端拒绝时把"下一步该敲什么"写进回执（不做自动换模型）
 				result.error = withModelFixHint(result.error, prof.name, spec.model);
 
-				result.nativeInventory = nativeInventoryForBrief(agent, configDir) ? "enumerated" : "unknown";
-				if (spec.roots?.length && sandboxMode !== "read-only") {
-					const auditedRoot = validationContext?.baseline.error ? undefined : validationContext?.baseline.root;
-					result.auditedRoots = auditedRoot ? [auditedRoot] : [];
-					result.factsDigest = spec.facts?.length
-						? collectFacts(runCwd, spec.facts).facts.map(
-								(fact) => `${fact.ref.path}:${fact.lines[0]}-${fact.lines[1]}=${fact.sha256.slice(0, 12)}`,
-							)
-						: undefined;
-					result.unauditedRoots = [...new Set([...(auditedRoot ? [] : [runCwd]), ...spec.roots])].filter(
-						(root) => root !== auditedRoot,
-					);
-				}
-				if (phase.promptHash) updateMeta(p.runDir, { promptHash: phase.promptHash });
-				if (validationContext) result.attemptId ??= randomUUID();
+				applyResultPostProcess({
+					result,
+					spec,
+					sandboxMode,
+					runCwd,
+					runDir: p.runDir,
+					validation: validationContext,
+					promptHash: phase.promptHash,
+					nativeInventory: nativeInventoryForBrief(agent, configDir) ? "enumerated" : "unknown",
+				});
 				if (repairBaseline && !repairBaseline.error) checkRepairWorkspace(result, runCwd, repairBaseline);
 				if (validationContext && !writeValidation({ ...result, runDir: p.runDir }, attemptCount, kind)) scheduler?.stop();
 				scheduler?.observe(quotaGroup, result, result.feedback);
@@ -541,20 +536,7 @@ export function createOrchestrator(
 				);
 			},
 		});
-		if (res.turns !== undefined) ensureSessionMetadata(res);
-		res.injected = injected;
-		if (phase.handoffId) res.handoffId = phase.handoffId;
-		updateMeta(p.runDir, {
-			injected,
-			reportRepairs: res.reportRepairs,
-			structured: res.structured,
-			...(res.turns === undefined ? {} : { turns: res.turns }),
-			...(res.status === "awaiting" && res.steering?.length ? { steering: res.steering } : {}),
-			integrity: res.integrity,
-			reportRef: res.reportRef,
-			status: res.status,
-			error: res.error,
-		});
+		writeSettledMeta(p.runDir, res, injected, phase.handoffId);
 		if (modelFallback) res.modelFallback ??= modelFallback;
 		/* The caller needs the receipt on disk when it receives the final result. */ return finalizeSpawnPhase(
 			spec.role === undefined ? spec : { ...spec, sandbox: p.sandboxKey },
