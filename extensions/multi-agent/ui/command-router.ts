@@ -98,7 +98,8 @@ export function createCommandRouter() {
 				);
 			};
 			pi.registerCommand("codex", {
-				description: "派发 Codex 任务；子命令 jobs runs log open resume steer answer merge budget cost",
+				// 子命令列表按实际注册生成：`cost` / `answer` 随开关开关，写死会让菜单列出不存在的命令。
+				description: `派发 Codex 任务；子命令 ${[...commands.codex.keys()].join(" ")}`,
 				handler: route("codex", dispatchCodex),
 				getArgumentCompletions: argumentCompletions(commands.codex),
 			});
@@ -107,7 +108,7 @@ export function createCommandRouter() {
 				handler: dispatchQoder,
 			});
 			pi.registerCommand("agent", {
-				description: "配置外部 agent；子命令 setup profile model bin transport parallel mount cleanup mem",
+				description: `配置外部 agent；子命令 ${[...commands.agent.keys()].join(" ")}`,
 				handler: route("agent"),
 				getArgumentCompletions: argumentCompletions(commands.agent),
 			});
