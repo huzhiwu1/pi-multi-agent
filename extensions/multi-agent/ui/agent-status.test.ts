@@ -14,7 +14,7 @@ test("footer 在无事发生时保持空——不摆永远不变的配置行", (
 });
 
 test("待回答 / 未登录 / 冷却 三类需要注意的状态都会被显示", () => {
-	assert.equal(attentionFooter(state({ questions: { open: () => [1, 2] } as never }), {} as never, cfg), "?2 待答 · /codex answer");
+	assert.equal(attentionFooter(state({ questions: { open: () => [1, 2] } as never }), {} as never, cfg), "?2 待答 · ctrl+q");
 	assert.match(
 		attentionFooter(state(), {} as never, { profiles: { codex: { agent: "codex", loginSkipped: true } } } as never)!,
 		/未登录/,

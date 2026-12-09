@@ -59,7 +59,7 @@ export function attentionFooter(state: ExtensionState, _env: NodeJS.ProcessEnv =
 	const cooling = (state.scheduler as { cooling?: () => number } | undefined)?.cooling?.() ?? 0;
 	const parts = [
 		// 带上操作入口：只有「?1 待回答」时用户还得回想命令怎么敲。
-		pending ? `?${pending} 待答 · /codex answer` : "",
+		pending ? `?${pending} 待答 · ctrl+q` : "",
 		skipped ? "⚠未登录" : "",
 		cooling ? `⏳冷却 ${Math.ceil(cooling / 60_000)}m` : "",
 	].filter(Boolean);

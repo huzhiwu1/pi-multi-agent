@@ -343,9 +343,14 @@ bash scripts/pi-tmux.sh          # 或把 scripts/pi-tmux.sh 装成 PATH 里的 
 回答方式有两种：
 
 ```bash
-/codex answer                    # 交互式：选问题 → 输入答复（Esc 取消，问题保留）
+# 不用敲命令：按 ctrl+q（状态栏 `?N 待答 · ctrl+q` 就是提示）
+/codex answer                    # 同一个交互：选问题 → 看完整原文 → 输入答复（Esc 取消，问题保留）
 /codex answer q-xxxx <答复>       # 直接答，适合脚本或已知道 id
 ```
+
+**问题可以一直搁着**：`awaiting` 只是磁盘状态，Pi 会继续做别的活，不会阻塞；
+`recover` 只清理 `running` 的僵尸 run，`awaiting` 不会被判死。列表按等待时间排序，
+最久没答的排最前（选择器里显示「2 小时前」）。
 
 主 agent 也可以替你答：它先自己查代码/文档，查得到就用 `codex_answer` 工具直接答；
 查不到才用 `ask_user` 弹窗问你。答复会 **resume 同一会话**，不重跑已做的工作。

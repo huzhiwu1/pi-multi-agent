@@ -69,7 +69,11 @@ function createQuestionStore(root: string) {
 		return m.status === "awaiting" && m.questionRevision === q.revision && m.threadId === q.threadId;
 	};
 	// Keep expired questions out of the answerable list even when their run still awaits input.
-	const open = () => all().filter((q) => q.state === "open" && q.expiresAt > Date.now() && current(q));
+	// 最久没答的排最前：新问题不断进来时，老问题不该被淹没（选择器只显示前几条时尤其重要）。
+	const open = () =>
+		all()
+			.filter((q) => q.state === "open" && q.expiresAt > Date.now() && current(q))
+			.sort((a, b) => a.createdAt - b.createdAt);
 	const listing = () =>
 		open()
 			.map((q) => `${q.questionId}  run=${q.runId}  revision=${q.revision}\n    ${q.question}`)
@@ -116,7 +120,10 @@ function recoverQuestions(root: string) {
 		if (!alive) patch(entry.name, { status: "orphaned" });
 	}
 }
-export function createQuestions(root = RUNS_DIR) {
+export function createQuestions(root = process.env.PI_CODEX_RUNS_DIR ?? RUNS_DIR) {
+	// 默认根在**调用时**读环境：模块级常量在 import 时就算死了，单跑某个测试文件
+	// （不经 scripts/test.mjs 设 env）会把 fixture 写进真实的 ~/.pi/agent/codex-runs。
+	// 实测后果：52 个 `Which option?` 测试假问题挂在用户的待答列表里。
 	const { dir, path, load, locked, meta, patch, all, current, open, listing } = createQuestionStore(root);
 	/** 提问只依赖这几个字段：exec 的 settle 与 app-server 的编排层都要能直接调。 */
 	type QuestionContext = Pick<SpawnArgs, "agent" | "cwd" | "questionTask" | "questionWorktree">;
@@ -328,6 +335,22 @@ export function registerAnswerTool(pi: ExtensionAPI, state: ExtensionState, laun
  * 为什么不要求用户记 questionId：footer 只写了「?N 待回答」，人回来时多半已经忘了 id；
  * 让他从问题原文里认，比让他翻 /codex log 找 20 位哈希现实。
  */
+/** 「等了多久」比时间戳有用：人回来时只关心这问题压了几天。 */
+function waitedFor(createdAt: number, now = Date.now()): string {
+	const mins = Math.floor((now - createdAt) / 60_000);
+	if (mins < 1) return "刚刚";
+	if (mins < 60) return `${mins} 分钟前`;
+	const hours = Math.floor(mins / 60);
+	if (hours < 24) return `${hours} 小时前`;
+	return `${Math.floor(hours / 24)} 天前`;
+}
+
+/**
+ * 选一个待答问题。
+ *
+ * 交互顺序是「先看清、再作答」：一个就直接展示完整问题，多个先列摘要（含等待时长）
+ * 再展示详情——不让人靠 20 位哈希或半句摘要猜是哪一个。
+ */
 async function pickOpenQuestion(questions: Questions, ctx: ExtensionContext): Promise<Question | undefined> {
 	const open = questions.open();
 	if (!open.length) {
@@ -335,14 +358,65 @@ async function pickOpenQuestion(questions: Questions, ctx: ExtensionContext): Pr
 		return undefined;
 	}
 	if (open.length === 1) return open[0];
-	const labels = open.map((q) => `${q.runId.slice(0, 16)} · ${q.question.replace(/\s+/g, " ").slice(0, 48)}`);
-	const picked = await ctx.ui.select("选择要回答的问题", labels);
+	const labels = open.map((q) => `${waitedFor(q.createdAt)} · ${q.runId.slice(0, 14)} · ${q.question.replace(/\s+/g, " ").slice(0, 44)}`);
+	const picked = await ctx.ui.select(`选择要回答的问题（共 ${open.length} 个，最早的在最前）`, labels);
 	const index = picked ? labels.indexOf(picked) : -1;
 	if (index < 0) {
 		ctx.ui.notify("已取消，问题仍保留", "info");
 		return undefined;
 	}
 	return open[index];
+}
+
+/**
+ * 交互式作答：选问题 → 看完整原文 → 输入答复 → 派发。
+ *
+ * 命令与快捷键共用这一段：两条入口的行为必须一致，否则用户按 ctrl+q 和敲命令
+ * 会得到不同的取消语义（一边保留问题、另一边把它消费掉）。
+ */
+export async function answerInteractive(
+	questions: Questions,
+	state: ExtensionState,
+	ctx: ExtensionContext,
+	launch: (spec: TaskSpec, cwd: string) => Promise<RunResult>,
+): Promise<void> {
+	questions.recover();
+	const target = await pickOpenQuestion(questions, ctx);
+	if (!target) return;
+	const typed = await ctx.ui.input(
+		`${target.question}\n\n下一步：${target.nextStep}\n（${target.agent} · ${target.runId.slice(0, 14)} · ${waitedFor(target.createdAt)}发起）`,
+		"输入答复，回车提交（Esc 取消）",
+	);
+	if (!typed?.trim()) return ctx.ui.notify("已取消，问题仍保留", "info");
+	const answered = await answerQuestion(questions, state, target.questionId, typed.trim(), ctx.cwd ?? process.cwd(), launch);
+	ctx.ui.notify(
+		answered.status === "awaiting"
+			? `已答复，${answered.id} 再次提问：${answered.structured?.blocker ?? ""}`
+			: `${answered.id}: ${answered.status}`,
+		answered.status === "failed" ? "error" : "info",
+	);
+}
+
+/** 快捷键入口：codex 用 shift+< 回问题，这里给 ctrl+q——字母键在终端里不会被 shell 吃掉。 */
+export function registerAnswerShortcut(
+	pi: ExtensionAPI,
+	state: ExtensionState,
+	launch: (spec: TaskSpec, cwd: string) => Promise<RunResult>,
+) {
+	const questions = state.questions;
+	if (!questions) return;
+	pi.registerShortcut("ctrl+q", {
+		description: "回答外部 agent 的提问（有 awaiting 时）",
+		handler: async (ctx) => {
+			state.lastCtx = ctx;
+			state.uiCtx = ctx;
+			try {
+				await answerInteractive(questions, state, ctx, launch);
+			} catch (error) {
+				ctx.ui.notify(String(error), "warning");
+			}
+		},
+	});
 }
 
 export function registerAnswerCommand(
@@ -359,29 +433,7 @@ export function registerAnswerCommand(
 			state.uiCtx = ctx;
 			try {
 				const match = (args ?? "").trim().match(/^(\S+)\s+([\s\S]+)$/);
-				if (!match) {
-					// 无参数 = 交互式作答：用户看到 footer 的「?N 待回答」后只敲命令，
-					// 不必记 questionId。问题可以搁置很久，随时回来答都行。
-					questions.recover();
-					const target = await pickOpenQuestion(questions, ctx);
-					if (!target) return;
-					const typed = await ctx.ui.input(`${target.question}\n\n下一步：${target.nextStep}`, "输入答复，回车提交（Esc 取消）");
-					if (!typed?.trim()) return ctx.ui.notify("已取消，问题仍保留", "info");
-					const answered = await answerQuestion(
-						questions,
-						state,
-						target.questionId,
-						typed.trim(),
-						ctx.cwd ?? process.cwd(),
-						launch,
-					);
-					return ctx.ui.notify(
-						answered.status === "awaiting"
-							? `已答复，${answered.id} 再次提问：${answered.structured?.blocker ?? ""}`
-							: `${answered.id}: ${answered.status}`,
-						answered.status === "failed" ? "error" : "info",
-					);
-				}
+				if (!match) return answerInteractive(questions, state, ctx, launch);
 				const result = await answerQuestion(questions, state, match[1], match[2], ctx.cwd ?? process.cwd(), launch);
 				const notice = questions.claimNotifications([result]);
 				ctx.ui.notify(

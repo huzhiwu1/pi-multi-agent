@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { createQuestions, questionJobStatus, registerAnswerCommand, registerAskUserTool } from "./questions.js";
+import { createQuestions, questionJobStatus, registerAnswerCommand, registerAnswerShortcut, registerAskUserTool } from "./questions.js";
 import { createExtensionState } from "../app/state.js";
 import { createOrchestrator } from "../run/orchestrator.js";
 import { isTransportFailure } from "../bridge/runner.js";
@@ -327,6 +327,7 @@ for (const wakeOn of ["fail", "done", "never"])
 					if (entry.name === "delegate") tool = entry;
 				},
 				appendEntry: () => {},
+				registerShortcut: () => {},
 				sendMessage: (message: any, options: unknown) => messages.push({ text: message.content[0].text, options }),
 			} as unknown as ExtensionAPI;
 			const tools = await loadTools(t);
@@ -569,4 +570,86 @@ test("无参数 /codex answer 走交互：选中问题-输入答复后派发，�
 	await commands.answer.handler("", ctx("选方案 B"));
 	assert.equal(launched.length, 1);
 	assert.match(launched[0], /选方案 B/);
+});
+
+/**
+ * 搁置契约：awaiting 的 run 不会被 recover 判死，因此可以隔很久再回来答。
+ *
+ * recover 只处理 status=running（进程没了才判 orphaned）。若它也扫 awaiting，
+ * 用户离开一会儿回来就发现「问题已过期」——那这套问答等于不可用。
+ */
+test("awaiting 的问题在 recover 后仍可回答（搁置不丢）", (t) => {
+	flags(t, { PI_CODEX_QUESTIONS: "1" });
+	const f = fixture(t);
+	// 模拟「run 的进程早已退出」：awaiting 不是 running，不应该被回收
+	writeFileSync(
+		join(f.runDir, "meta.json"),
+		JSON.stringify({ status: "awaiting", threadId, questionRevision: f.result.questionRevision, pid: 2147483647 }),
+	);
+	f.questions.recover();
+	assert.equal(f.questions.open().length, 1, "awaiting 不能被 recover 清掉");
+	const spec = f.questions.consume(f.result.questionId!, "迟到的答复");
+	assert.equal(spec.answer?.prompt.includes("迟到的答复"), true);
+});
+
+test("待答列表按等待时间排序，最久的在最前", (t) => {
+	flags(t, { PI_CODEX_QUESTIONS: "1" });
+	const root = temp(t);
+	const questions = createQuestions(root);
+	const make = (runId: string, createdAt: number) => {
+		mkdirSync(join(root, runId), { recursive: true });
+		writeFileSync(
+			join(root, runId, "questions.json"),
+			JSON.stringify({
+				schemaVersion: 1,
+				runId,
+				questions: [
+					{
+						questionId: `q-${runId}`,
+						runId,
+						threadId,
+						agent: "codex",
+						question: `question of ${runId}`,
+						context: "",
+						nextStep: "continue",
+						createdAt,
+						expiresAt: Date.now() + 86400_000,
+						revision: 1,
+						state: "open",
+						resumeSpec: { task: "t", cwd: root },
+					},
+				],
+			}),
+		);
+		writeFileSync(join(root, runId, "meta.json"), JSON.stringify({ status: "awaiting", threadId, questionRevision: 1 }));
+	};
+	make("newer", Date.now());
+	make("older", Date.now() - 7_200_000);
+	assert.deepEqual(
+		questions.open().map((q) => q.runId),
+		["older", "newer"],
+	);
+});
+
+/** 快捷键与命令共用同一段交互：注册了就必须能触发，且开关关闭时不注册。 */
+test("ctrl+q 在开关打开时注册、关闭时不注册", (t) => {
+	flags(t, { PI_CODEX_QUESTIONS: "1" });
+	const state = createExtensionState();
+	const shortcuts: { key: string; description: string }[] = [];
+	registerAnswerShortcut(
+		{ registerShortcut: (key: string, options: { description: string }) => shortcuts.push({ key, ...options }) } as never,
+		state,
+		async () => skipResult("unused", ""),
+	);
+	assert.equal(shortcuts.length, 1);
+	assert.equal(shortcuts[0].key, "ctrl+q");
+
+	flags(t, { PI_CODEX_QUESTIONS: "0" });
+	const off: unknown[] = [];
+	registerAnswerShortcut(
+		{ registerShortcut: (key: string, options: unknown) => off.push({ key, options }) } as never,
+		createExtensionState(),
+		async () => skipResult("unused", ""),
+	);
+	assert.equal(off.length, 0);
 });
