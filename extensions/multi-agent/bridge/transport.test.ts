@@ -52,7 +52,10 @@ test("explicit exec never probes app-server or loads SDK", async (context) => {
 		agent: "codex",
 		transport: "exec",
 		appServer: { bin, cwd, env: { CODEX_HOME: cwd } },
-		loadCodex: async () => { sdkLoads++; throw new Error("unexpected SDK load"); },
+		loadCodex: async () => {
+			sdkLoads++;
+			throw new Error("unexpected SDK load");
+		},
 	});
 	assert.deepEqual(selected, { name: "exec" });
 	assert.equal(existsSync(probeMarker), false);
@@ -69,18 +72,30 @@ test("automatic Codex leaves a login reason for missing or empty auth", async (c
 	assert.deepEqual(await selectTransport(options), expected);
 });
 
-test("Qoder automatic and shared lease paths explain why they use exec", async () => {
+test("Qoder 默认常驻；没凭据/租约冲突/SDK 不可用时才退 exec 并说明原因", async () => {
 	const env = { QODERCN_PERSONAL_ACCESS_TOKEN: "fixture" };
 	const { sdk } = createQoderFixture();
 	const loadQoder = async () => sdk;
-	assert.deepEqual(await selectTransport({ agent: "qoder", env, loadQoder, sharedLeases: false }), {
-		name: "exec", reason: "Qoder 常驻尚未启用",
+	// 有 PAT 且 SDK 可用 → 与 codex 同口径：走常驻（sdk-qoder），不再无条件退 exec
+	assert.equal((await selectTransport({ agent: "qoder", env, loadQoder, sharedLeases: false })).name, "sdk-qoder");
+	// SDK 起不来 → exec，但原因里必须带 SDK 两个字，不能静默
+	const failing = await selectTransport({
+		agent: "qoder",
+		env,
+		loadQoder: async () => {
+			throw new Error("sdk missing");
+		},
+		sharedLeases: false,
 	});
+	assert.equal(failing.name, "exec");
+	assert.match((failing as { reason?: string }).reason ?? "", /sdk/i);
 	assert.deepEqual(await selectTransport({ agent: "qoder", env: {}, sharedLeases: false }), {
-		name: "exec", reason: "Qoder 缺少 PAT 凭据",
+		name: "exec",
+		reason: "Qoder 缺少 PAT 凭据",
 	});
 	assert.deepEqual(await selectTransport({ agent: "qoder", transport: "sdk", env, loadQoder, sharedLeases: true }), {
-		name: "exec", reason: "Qoder daemon 未绑定共享租约",
+		name: "exec",
+		reason: "Qoder daemon 未绑定共享租约",
 	});
 });
 

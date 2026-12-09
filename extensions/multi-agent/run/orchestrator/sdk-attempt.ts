@@ -323,6 +323,9 @@ export async function runSdkAttempt(
 			});
 			close = session.close;
 			cancel = session.cancel;
+			// 暖启动证据：qoder 的复用判定来自"命中一个已起好的 daemon"，与 codex app-server 同口径
+			result.warm = session.warm;
+			if (session.handshakeMs !== undefined) result.handshakeMs = session.handshakeMs;
 			// Qoder exposes an input stream. Its acknowledgement means the stream consumed the message.
 			if (stop.signal.aborted) await cancelSession();
 			else detachSteering = options.liveSession?.attach({ send: session.deliver });

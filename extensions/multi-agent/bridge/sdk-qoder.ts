@@ -1,5 +1,6 @@
 import { importSdk } from "../core/sdk-install.js";
 import type { MountedMcpServers } from "../core/mount.js";
+import { createHash } from "node:crypto";
 import { registerDaemon, unregisterDaemons } from "../core/daemon-registry.js";
 import { bareQoderPids } from "../core/reap-daemons.js";
 import type { AgentEvent, SdkRunSpec } from "./transport.js";
@@ -148,7 +149,15 @@ function daemonEnv(options: QoderRunOptions): Record<string, string> {
 	};
 }
 
-const daemons = new Map<string, { sdk: QoderSdkLike; entry: Promise<DaemonHandle> }>();
+interface DaemonSlot {
+	sdk: QoderSdkLike;
+	entry: Promise<DaemonHandle>;
+	/** 启动是否已完成：命中 true 才是"真复用既有 daemon"，否则只是"搭上同一趟启动" */
+	ready: boolean;
+	/** 首次 startDaemon 的耗时：复用命中时沿用，用来证明"这笔只付过一次" */
+	handshakeMs?: number;
+}
+const daemons = new Map<string, DaemonSlot>();
 interface DaemonHandle {
 	daemon: object;
 	pid?: number;
@@ -180,18 +189,53 @@ async function startDaemonTracked(sdk: QoderSdkLike, options: QoderRunOptions): 
 	}
 }
 
-async function getDaemon(sdk: QoderSdkLike, options: QoderRunOptions): Promise<object> {
+/**
+ * 凭据指纹：daemon 只能绑定一份 token，而 token 可能在同一个 profile 下被换掉。
+ * 用 sha256 前 8 位做键的后缀——足够区分，也不会把 token 写进任何地方。
+ */
+function credentialFingerprint(options: QoderRunOptions): string {
+	const token = options.envExtra?.QODERCN_PERSONAL_ACCESS_TOKEN ?? options.envExtra?.QODER_PERSONAL_ACCESS_TOKEN ?? "";
+	if (!token) return "notoken";
+	return createHash("sha256").update(token).digest("hex").slice(0, 8);
+}
+
+interface BorrowedDaemon {
+	daemon: object;
+	/** true = 命中一个已经起好的 daemon（真复用）；false = 本次才启动，或只是搭上同一趟启动 */
+	warm: boolean;
+	handshakeMs?: number;
+}
+
+/** 测试用入口：只暴露"借用 daemon + 就绪/耗时"的判定，不经过完整 query。 */
+export async function readyDaemonForTest(sdk: QoderSdkLike, options: QoderRunOptions): Promise<BorrowedDaemon> {
+	return getDaemon(sdk, options);
+}
+
+async function getDaemon(sdk: QoderSdkLike, options: QoderRunOptions): Promise<BorrowedDaemon> {
 	if (pendingShutdown) await pendingShutdown;
-	// 键里带上 configDir：同一 profile 换了隔离目录就是另一个账户环境，不能复用旧 daemon
-	const key = `${options.profile}::${options.configDir ?? ""}`;
+	// 键里带 configDir（换隔离目录=另一个账户环境）+ 凭据指纹（换 PAT=另一个凭证）。
+	// 不带凭据指纹时，同一 profile 改过 token 仍会复用绑着旧 token 的 daemon。
+	const key = `${options.profile}::${options.configDir ?? ""}::${credentialFingerprint(options)}`;
 	const cached = daemons.get(key);
-	if (cached) return (await cached.entry).daemon;
-	const entry = Promise.resolve().then(() => startDaemonTracked(sdk, options));
-	daemons.set(key, { sdk, entry });
+	if (cached) {
+		const handle = await cached.entry;
+		return {
+			daemon: handle.daemon,
+			// ready=true 才是"上次已经起好、这次只是连上去"
+			warm: cached.ready,
+			...(cached.handshakeMs !== undefined ? { handshakeMs: cached.handshakeMs } : {}),
+		};
+	}
+	const slot: DaemonSlot = { sdk, entry: Promise.resolve().then(() => startDaemonTracked(sdk, options)), ready: false };
+	const startedAt = Date.now();
+	daemons.set(key, slot);
 	try {
-		return (await entry).daemon;
+		const handle = await slot.entry;
+		slot.ready = true;
+		slot.handshakeMs = Date.now() - startedAt;
+		return { daemon: handle.daemon, warm: false, handshakeMs: slot.handshakeMs };
 	} catch (error) {
-		if (daemons.get(key)?.entry === entry) daemons.delete(key);
+		if (daemons.get(key) === slot) daemons.delete(key);
 		throw error;
 	}
 }
@@ -255,7 +299,8 @@ function createPrompt(initial: string) {
 }
 
 export async function runQoderSdk(sdk: QoderSdkLike, spec: SdkRunSpec, options: QoderRunOptions) {
-	const daemon = await getDaemon(sdk, options);
+	const borrowed = await getDaemon(sdk, options);
+	const daemon = borrowed.daemon;
 	const prompt = createPrompt(spec.prompt);
 	const query = sdk.query({ prompt, options: buildQoderQueryOptions(spec, options, daemon) });
 	const cancel = async () => {
@@ -265,7 +310,15 @@ export async function runQoderSdk(sdk: QoderSdkLike, spec: SdkRunSpec, options: 
 			prompt.close();
 		}
 	};
-	return { events: mapMessages(query, prompt.close), steer: prompt.push, deliver: prompt.deliver, cancel, close: prompt.close };
+	return {
+		events: mapMessages(query, prompt.close),
+		steer: prompt.push,
+		deliver: prompt.deliver,
+		cancel,
+		close: prompt.close,
+		warm: borrowed.warm,
+		...(borrowed.handshakeMs !== undefined ? { handshakeMs: borrowed.handshakeMs } : {}),
+	};
 }
 
 async function* mapMessages(query: QoderQuery, close: () => void): AsyncIterable<AgentEvent> {

@@ -133,7 +133,15 @@ async function resolveQoderTransport(options: TransportOptions, transport: Trans
 	if (!transport) {
 		const env = options.env ?? process.env;
 		const hasPat = Boolean(env.QODERCN_PERSONAL_ACCESS_TOKEN?.trim() || env.QODER_PERSONAL_ACCESS_TOKEN?.trim());
-		return execFallback(hasPat ? "Qoder 常驻尚未启用" : "Qoder 缺少 PAT 凭据");
+		// 没有 PAT 就没法起 daemon（鉴权在 startDaemon 那一层），直接 exec 并说明原因
+		if (!hasPat) return execFallback("Qoder 缺少 PAT 凭据");
+		// 与 codex 同口径：默认常驻，只有常驻跑不起来才退 exec，且必须写原因。
+		try {
+			const qoder = await (options.loadQoder ?? loadQoderSdk)();
+			return { selection: { name: "sdk-qoder" } as const, qoder };
+		} catch (error) {
+			return execFallback(sdkLoadFailure("sdk-qoder", error));
+		}
 	}
 	// daemon 会跨任务存活，现有租约只跟踪每次派发的子进程，无法约束它。
 	if (options.sharedLeases ?? loadAgentsConfig().sharedLeases) return execFallback("Qoder daemon 未绑定共享租约");
@@ -190,9 +198,10 @@ export async function runTransport(
 		env: { ...(options.env ?? process.env), ...spawn.envExtra },
 		extraWriteRoots: spawn.extraWriteRoots,
 		sharedLeases: spawn.lease ? true : options.sharedLeases,
-		appServer: spawn.agent === "codex" && (!options.transport || options.transport === "app-server")
-			? (options.appServer ?? appServerLaunch(spawn, options.env ?? process.env))
-			: undefined,
+		appServer:
+			spawn.agent === "codex" && (!options.transport || options.transport === "app-server")
+				? (options.appServer ?? appServerLaunch(spawn, options.env ?? process.env))
+				: undefined,
 	});
 	if ("appServer" in resolved && resolved.appServer) {
 		const outputSchema: unknown = spawn.outputSchema ? JSON.parse(readFileSync(spawn.outputSchema, "utf8")) : undefined;
@@ -236,9 +245,12 @@ export async function runTransport(
 		const detail = initError instanceof Error ? initError.message : String(initError);
 		return runExec(runner, spawn, `sdk-qoder failed to initialize: ${detail}`);
 	}
-	const reason = resolved.selection.name === "exec"
-		? ("reason" in resolved.selection ? resolved.selection.reason : undefined)
-		: "sdk-qoder requires a profile and CN CLI path";
+	const reason =
+		resolved.selection.name === "exec"
+			? "reason" in resolved.selection
+				? resolved.selection.reason
+				: undefined
+			: "sdk-qoder requires a profile and CN CLI path";
 	return runExec(runner, spawn, reason);
 }
 
