@@ -387,8 +387,7 @@ export function createOrchestrator(
 					didStart = true;
 					onStarted?.();
 				}
-				const result = await runSelectedAttempt(
-					{
+				const attemptArgs = {
 						...(lease ? { lease } : {}),
 						...(questions && !repairing
 							? {
@@ -437,7 +436,9 @@ export function createOrchestrator(
 						planOnly: !repairing && p.planOnly,
 						signal,
 						onProgress,
-					},
+					};
+				const result = await runSelectedAttempt(
+					attemptArgs,
 					{
 						spec: repairing ? { ...spec, answer: undefined } : spec,
 						resume: resumeThread,
@@ -459,6 +460,9 @@ export function createOrchestrator(
 					},
 					{ transport: prof.profile.transport as TransportName | undefined, loginSkipped: prof.profile.loginSkipped },
 				);
+				// app-server / sdk 路径不经过 exec 的 runner settle：awaiting 判定要在这里补，
+				// 否则「agent 停下提问」只有 exec 传输能生效（实测 app-server 里 blocked 直接变 failed）。
+				if (!repairing) questions?.finish(result, attemptArgs);
 				// A mounted config alone cannot establish which inventory the child loaded.
 				result.controlLevel = resolveControlLevel({ agent, configDir: launchConfigDir });
 				// 模型被服务端拒绝时把"下一步该敲什么"写进回执（不做自动换模型）

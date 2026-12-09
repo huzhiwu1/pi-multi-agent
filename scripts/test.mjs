@@ -1,11 +1,32 @@
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 
 // Compilation emits ES modules outside the repo; provide their package boundary.
 const output = "/tmp/pi-multi-agent-test";
 writeFileSync(join(output, "package.json"), '{"type":"module"}\n');
+// 产物在 /tmp，Node 解析不到仓库外的 typebox；它是 Pi 提供的包，从各安装渠道探测后链接进去。
+// 少了这一步，任何 import "typebox" 的模块（registerTool 的 schema）都会在加载阶段失败。
+const findTypebox = () => {
+	const pnpmRoots = [
+		join(homedir(), "Library/pnpm/global/5/.pnpm"),
+		join(process.env.XDG_DATA_HOME ?? join(homedir(), ".local/share"), "pnpm/global/5/.pnpm"),
+		join(homedir(), ".pnpm/global/5/.pnpm"),
+	];
+	for (const root of pnpmRoots) {
+		if (!existsSync(root)) continue;
+		const hit = readdirSync(root).find((entry) => entry.startsWith("typebox@"));
+		if (hit) return join(root, hit, "node_modules/typebox");
+	}
+	const npmRoot = spawnSync("npm", ["root", "-g"], { encoding: "utf8" }).stdout?.trim();
+	return npmRoot && existsSync(join(npmRoot, "typebox")) ? join(npmRoot, "typebox") : undefined;
+};
+const typebox = findTypebox();
+if (typebox) {
+	mkdirSync(join(output, "node_modules"), { recursive: true });
+	symlinkSync(typebox, join(output, "node_modules", "typebox"), "dir");
+}
 const agentDir = mkdtempSync(join(tmpdir(), "codex-bridge-test-"));
 try {
 	// 递归收集：扩展已按 core/bridge/run/store/ui 分层，测试也在子目录里

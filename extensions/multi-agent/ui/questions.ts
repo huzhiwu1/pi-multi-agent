@@ -118,7 +118,9 @@ function recoverQuestions(root: string) {
 }
 export function createQuestions(root = RUNS_DIR) {
 	const { dir, path, load, locked, meta, patch, all, current, open, listing } = createQuestionStore(root);
-	function finish(result: RunResult, args: SpawnArgs) {
+	/** 提问只依赖这几个字段：exec 的 settle 与 app-server 的编排层都要能直接调。 */
+	type QuestionContext = Pick<SpawnArgs, "agent" | "cwd" | "questionTask" | "questionWorktree">;
+	function finish(result: RunResult, args: QuestionContext) {
 		// Only a normally exited agent can ask for input. Transport/cancel precedence stays intact.
 		if (result.status !== "completed") return;
 		result.structured = parseAgentReport(result.lastMessage);
