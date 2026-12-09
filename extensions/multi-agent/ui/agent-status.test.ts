@@ -30,3 +30,24 @@ test("运行中标签带传输（决定能不能本轮插话）", () => {
 	assert.equal(resolveEffectiveTransport(undefined, { PI_MULTI_AGENT_SDK: "1" }), "sdk");
 	assert.equal(resolveEffectiveTransport(undefined, {}), "exec");
 });
+
+test("刷新入口把 ctx 交给已注册的渲染：启动/作业终态靠它重画", async () => {
+	const { createExtensionState } = await import("../app/state.js");
+	const state = createExtensionState();
+	const seen: unknown[] = [];
+	state.refreshAgentStatus = (ctx) => seen.push(ctx);
+	const { refreshAgentRunStatus } = await import("./agent-status.js");
+	const fakeCtx = {
+		ui: { setStatus: () => {}, setWidget: () => {} },
+		cwd: "/repo",
+	} as unknown as import("@earendil-works/pi-coding-agent").ExtensionContext;
+	state.uiCtx = fakeCtx; // 没有 ctx 时不该重画（也没有地方可画）
+	refreshAgentRunStatus(state);
+	assert.equal(seen.length, 1);
+	refreshAgentRunStatus({ ...state, refreshAgentStatus: undefined } as typeof state);
+	assert.equal(seen.length, 1, "没注册渲染时不能抛错");
+	// 顺带固定契约：ctx 必须原样传进去（渲染要靠它 setStatus/setWidget）
+	state.refreshAgentStatus = (ctx) => seen.push(ctx);
+	refreshAgentRunStatus({ ...state, uiCtx: fakeCtx } as unknown as typeof state);
+	assert.equal(seen.at(-1), fakeCtx);
+});

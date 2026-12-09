@@ -1,0 +1,53 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describeUncleanExit, markSessionEnd, markSessionStart, readExitMarker } from "./session-marker.js";
+
+const withDir = () => {
+	const dir = mkdtempSync(join(tmpdir(), "session-marker-"));
+	return { dir, done: () => rmSync(dir, { recursive: true, force: true }) };
+};
+
+test("首次启动没有标记时不报异常，并写下进行中状态", () => {
+	const f = withDir();
+	try {
+		assert.deepEqual(markSessionStart(1000, 111, f.dir), {});
+		const marker = readExitMarker(f.dir);
+		assert.equal(marker?.clean, false);
+		assert.equal(marker?.pid, 111);
+		assert.match(readFileSync(join(f.dir, "last-exit.json"), "utf8"), /"clean":false/);
+	} finally {
+		f.done();
+	}
+});
+
+test("上一次没走完关闭流程 → 判为非正常退出（带时间与 pid）", () => {
+	const f = withDir();
+	try {
+		markSessionStart(1000, 111, f.dir); // 上一次：进行中，没等到 clean
+		const { unclean } = markSessionStart(2000, 222, f.dir); // 新进程
+		assert.equal(unclean?.pid, 111);
+		assert.match(describeUncleanExit(unclean!, 9000), /上次非正常退出/);
+		assert.match(describeUncleanExit(unclean!, 9000), /pid=111/);
+	} finally {
+		f.done();
+	}
+});
+
+test("正常关闭后不报；同一进程重载也不算异常", () => {
+	const f = withDir();
+	try {
+		markSessionStart(1000, 111, f.dir);
+		markSessionEnd(1500, 111, f.dir);
+		assert.equal(readExitMarker(f.dir)?.clean, true);
+		assert.deepEqual(markSessionStart(2000, 222, f.dir), {}, "上次干净退出就不该提示");
+
+		// 同一 pid 的 /reload：标记是 clean=false，但那是同进程重载，不该吓用户
+		markSessionStart(3000, 333, f.dir);
+		assert.deepEqual(markSessionStart(4000, 333, f.dir), {});
+	} finally {
+		f.done();
+	}
+});
