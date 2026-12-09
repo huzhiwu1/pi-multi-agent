@@ -1,3 +1,4 @@
+import { validatePermissions, type PermissionsConfig } from "../permissions.js";
 import configSchema from "./config.schema.json" with { type: "json" };
 
 export interface ConfigSchema {
@@ -57,5 +58,10 @@ export function validateConfig(value: unknown, schema: ConfigSchema = configSche
 		}
 	};
 	visit(value, schema, "");
+	// Validate relations only after the schema has checked the input shapes.
+	if (!errors.length && schema === configSchema) {
+		const permissions = (value as { permissions?: PermissionsConfig }).permissions;
+		if (permissions) errors.push(...validatePermissions(permissions));
+	}
 	return { errors, warnings };
 }

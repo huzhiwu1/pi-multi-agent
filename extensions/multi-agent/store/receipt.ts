@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { isAbsolute, join, resolve } from "node:path";
-import type { AgentReport, RunResult, Status, TaskSpec } from "../core/types.js";
+import type { AgentReport, RunAudit, RunResult, Status, TaskSpec } from "../core/types.js";
 import type { Handoff, HandoffInput } from "../core/handoff.js";
 import { compactSteeringReceipt, type SteeringReceiptEntry } from "../core/steering.js";
 
@@ -28,7 +28,7 @@ export interface ReceiptCommand {
 	signal?: string | null;
 }
 
-export interface Receipt {
+export interface Receipt extends RunAudit {
 	schemaVersion: 1 | 2;
 	reportRepairs?: RunResult["reportRepairs"];
 	injected?: RunResult["injected"];
@@ -169,6 +169,14 @@ export function buildReceipt(
 		resumedFrom: spec?.resume,
 		...(extra?.transport === undefined ? {} : { transport: extra.transport }),
 		...(result.loginSkipped === true ? { loginSkipped: true } : {}),
+		// Older runs carry no audit metadata and retain their existing receipt shape.
+		...(result.validation?.permissionExceptions && { permissionExceptions: result.validation.permissionExceptions }),
+		...(result.permissionExceptions && { permissionExceptions: result.permissionExceptions }),
+		...(result.auditedRoots && { auditedRoots: result.auditedRoots }),
+		...(result.unauditedRoots && { unauditedRoots: result.unauditedRoots }),
+		...(result.controlLevel && { controlLevel: result.controlLevel }),
+		...(result.factsDigest?.length && { factsDigest: result.factsDigest }),
+		...(result.nativeInventory && { nativeInventory: result.nativeInventory }),
 		...(extra?.transportFallback === undefined ? {} : { transportFallback: extra.transportFallback }),
 		sandbox: spec?.sandbox,
 		model: spec?.model,

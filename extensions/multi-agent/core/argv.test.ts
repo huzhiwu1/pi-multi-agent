@@ -143,3 +143,14 @@ test("qoder resume and profile flags ignore codex-only fork and output schema", 
 		},
 	);
 });
+
+test("additional write roots stay before Codex resume and are omitted from read-only attempts", () => {
+	const roots = ["/repo/shared", base.cwd, "/repo/shared"];
+	const writable = buildArgv("codex", { ...base, roots, resumeThread: "thread" }).argv;
+	assert.deepEqual(writable.slice(writable.indexOf("--add-dir"), writable.indexOf("resume")),
+		["--add-dir", base.cwd, "--add-dir", "/repo/shared"]);
+	const readOnly = buildArgv("codex", { ...base, roots, sandboxKey: "read", sandboxMode: "read-only" }).argv;
+	assert.equal(readOnly.includes("/repo/shared"), false);
+	assert.equal(buildArgv("qoder", { ...base, roots, sandboxKey: "workspace" }).argv.includes("/repo/shared"), true);
+	assert.equal(buildArgv("qoder", { ...base, roots, sandboxKey: "read" }).argv.includes("/repo/shared"), false);
+});

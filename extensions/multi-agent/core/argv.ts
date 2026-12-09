@@ -33,7 +33,8 @@ export function buildArgv(agent: AgentName, c: ArgvCfg & { mountedMcpConfig?: st
 		const effort = c.effort || QODER_EFFORT;
 		if (model) argv.push("-m", model);
 		if (effort) argv.push("--reasoning-effort", effort);
-		argv.push("--add-dir", c.cwd);
+		// Keep the primary directory for Qoder compatibility. Extra roots are write-task grants.
+		for (const root of new Set([c.cwd, ...(c.sandboxKey === "read" ? [] : c.roots ?? [])])) argv.push("--add-dir", root);
 		argv.push(c.prompt);
 		return { argv, promptViaStdin: false };
 	}
@@ -45,7 +46,9 @@ export function buildArgv(agent: AgentName, c: ArgvCfg & { mountedMcpConfig?: st
 	// 子命令不接受它们（clap 报 unexpected argument），而一旦不传 -s，
 	// resume 会沿用上一轮的 sandbox —— plan 阶段留下的 read-only 会被静默带进实现阶段。
 	argv.push("-C", c.cwd, "-s", c.sandboxMode);
-	if (c.sandboxMode !== "read-only") argv.push("--add-dir", c.cwd);
+	if (c.sandboxMode !== "read-only") {
+		for (const root of new Set([c.cwd, ...(c.roots ?? [])])) argv.push("--add-dir", root);
+	}
 	// resume 绑定首轮 cwd；要换 cwd 就 fork（fork 接受 exec 级 -C，且保留原会话上下文）
 	if (c.forkFrom) argv.push("fork", c.forkFrom);
 	// 只出计划的 run 走 fork：不污染原线程的执行历史，便于和实现阶段分开审计。

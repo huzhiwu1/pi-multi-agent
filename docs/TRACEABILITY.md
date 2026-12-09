@@ -40,3 +40,10 @@
 - 每批实现完成 → 更新本表状态 + `docs/DEVLOG.md` 一条记录
 - 每轮 review → 优先挑"表里写 ✅ 但代码没有"的条目
 - 目标本身变了 → 先改 A 表，再改 SPEC，最后改代码（顺序不许反）
+
+## M2.10 / M2.11 派发追踪
+
+| 目标 | SPEC | PLAN | 代码与验证证据 |
+|---|---|---|---|
+| 额外可写根与权限审计 | SPEC-007 | M2.10 | `core/argv.ts` 支持 exec 额外根，`core/argv.test.ts` 覆盖参数位置和只读行为。`core/permissions.test.ts` 覆盖配置和守卫，`run/orchestrator/sdk-attempt.test.ts` 覆盖 exec 回退回执。跨根报告的校验契约待对齐。 |
+| 实际接管等级与原生去重 | SPEC-009 | M2.11 | `core/mount.ts` 只接受已挂载的隔离 Codex 配置。`core/control.test.ts` 覆盖 L1/L2，`run/orchestrator/sdk-attempt.test.ts` 覆盖回执字段。原生清单枚举与 brief 去重待接入。 |

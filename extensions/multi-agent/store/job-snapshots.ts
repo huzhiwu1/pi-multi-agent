@@ -93,3 +93,37 @@ export function loadJobSnapshots(root: string): JobSnapshotLoad {
 	}
 	return { jobs, skipped };
 }
+
+/**
+ * 把超过 `olderThanMs` 的终态快照挪到 `archive/` 子目录。
+ *
+ * 为什么按目录挪而不是删除：`/codex-jobs` 的价值一半在"事后回看"，
+ * 直接删会让人查不到历史；但全留在列表里又会把最近的任务挤到看不见。
+ * 只在**终态**（done/failed/cancelled）上做，运行中的绝不动。
+ */
+export function archiveStaleJobs(root: string, olderThanMs = 24 * 60 * 60_000, now = Date.now()): number {
+	const archive = join(root, "archive");
+	let moved = 0;
+	let names: string[] = [];
+	try {
+		names = readdirSync(root);
+	} catch {
+		return 0;
+	}
+	for (const name of names) {
+		if (!name.endsWith(".json")) continue;
+		const path = join(root, name);
+		try {
+			const record = JSON.parse(readFileSync(path, "utf8")) as { status?: string; startedAt?: number; finishedAt?: number };
+			const ended = record.finishedAt ?? record.startedAt ?? 0;
+			if (!["done", "failed", "cancelled"].includes(String(record.status))) continue;
+			if (now - ended < olderThanMs) continue;
+			mkdirSync(archive, { recursive: true });
+			renameSync(path, join(archive, name));
+			moved++;
+		} catch {
+			/* 损坏或正在写：这一轮跳过，下次再归档 */
+		}
+	}
+	return moved;
+}

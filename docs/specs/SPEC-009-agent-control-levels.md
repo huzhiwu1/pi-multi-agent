@@ -26,7 +26,7 @@
 | 原生 skills | ✅ **插件即技能包**：`plugins/<pkg>/.codex-plugin/plugin.json` + `plugins/<pkg>/skills/<name>/SKILL.md`，由 `[plugins."x@marketplace"]` 启用；`codex plugin list` 可验证 | ✅ `skills list/enable/disable/install/link/inherit` |
 | MCP | ✅ `codex mcp add/list/get/remove`（另有 `-c mcp_servers.*` 覆盖，键名待版本探测） | ✅ `mcp add/add-json/remove/get/list/enable` + `--mcp-config` + `--strict-mcp-config` |
 | 账户/配置隔离 | ✅ `CODEX_HOME` | ✅ `--config-dir` |
-| 综合等级 | **L3（除 base prompt）** | **L3** |
+| 综合等级 | **L2（启用隔离配置时）** | **L3** |
 
 实测补充（2026-12-08）：
 - `CODEX_HOME=/tmp/xx` + `auth.json` **symlink** → 能正常调用（不复制凭据）
@@ -89,7 +89,7 @@ type AgentControl = {
 };
 ```
 
-`capabilities.json` 按 `bin + version + probeVersion` 缓存；探测失败 → 按 L1 运行并明示。
+`capabilities.json` 按 `bin + version + probeVersion` 缓存；原生清单探测失败时保留完整索引，并在回执记录 `nativeInventory: "unknown"`。`controlLevel` 记录本次实际启用的等级。
 
 ## 验收
 

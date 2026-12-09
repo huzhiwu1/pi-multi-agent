@@ -25,7 +25,7 @@ import { AGENT_DIR, getMaxDelegations, KEEP_DAYS, KEEP_RUNS, resetMaxDelegations
 import { spawnSync } from "node:child_process";
 import { registerAgentCommands, registerTransportCommand } from "./agent-commands.js";
 import { registerCostCommand } from "./cost-command.js";
-import { jobSnapshotWriteFailures, loadJobSnapshots } from "../store/job-snapshots.js";
+import { archiveStaleJobs, jobSnapshotWriteFailures, loadJobSnapshots } from "../store/job-snapshots.js";
 import { findRunsByJobId, matchSnapshot, orderAndLimitJobSnapshots } from "../store/job-query.js";
 
 // 命令层共享同一个 orchestrator 实例：它是"派发"的唯一入口，重复创建会让调度/租约各算各的。
@@ -104,7 +104,7 @@ export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
 
 function registerJobsCommand(pi: ExtensionAPI, state: ExtensionState) {
 	pi.registerCommand("codex-jobs", {
-		description: "列出/取消后台任务：/codex-jobs [cancel <job-id|latest>]",
+		description: "列出/取消后台任务：/codex-jobs [--status running|done|failed] [cancel <job-id|latest>]",
 		handler: async (args, ctx) => {
 			state.runRecovery?.refresh(state.jobs);
 			if (!state.runRecovery) state.questions?.recover();
@@ -130,6 +130,10 @@ function registerJobsCommand(pi: ExtensionAPI, state: ExtensionState) {
 				job.finishedAt = Date.now();
 				return ctx.ui.notify(`已取消 ${job.id}（日志与 worktree 保留在 ~/.pi/agent/codex-runs）`, "info");
 			}
+			// `--status running|done|failed|all`：列表默认全给，但只关心某类时能立刻收窄。
+			const statusArg = a0.match(/--status(?:[=\s]+)(\w+)/)?.[1] ?? "";
+			const wantStatus = ["running", "done", "failed", "cancelled"].includes(statusArg) ? statusArg : "";
+			const archived = archiveStaleJobs(join(AGENT_DIR, "codex-jobs"));
 			const loaded = loadJobSnapshots(join(AGENT_DIR, "codex-jobs"));
 			const diskJobs = loaded.jobs;
 			const mergedJobs = new Map(diskJobs.map((j) => [j.id, j]));
@@ -137,7 +141,9 @@ function registerJobsCommand(pi: ExtensionAPI, state: ExtensionState) {
 			const now = ctx.cwd;
 			const here = (j: { cwd?: string }) => !j.cwd || j.cwd === now;
 			const ordered = orderAndLimitJobSnapshots(
-				[...mergedJobs.values()].sort((a, b) => Number(here(b)) - Number(here(a)) || b.startedAt - a.startedAt),
+				[...mergedJobs.values()]
+					.filter((j) => !wantStatus || j.status === wantStatus)
+					.sort((a, b) => Number(here(b)) - Number(here(a)) || b.startedAt - a.startedAt),
 			);
 			const shortCwd = (c?: string) => (c ? c.replace(/^\/Users\/[^/]+\//, "~/") : "目录未知");
 			const rows = ordered.jobs
@@ -153,10 +159,15 @@ function registerJobsCommand(pi: ExtensionAPI, state: ExtensionState) {
 					(state.leases
 						? "共享租约仅覆盖同主机/仓库/quotaGroup 且开启开关的桥接任务；外部手动 Codex 与未开启的 Pi 不在额度内。\n\n"
 						: "") +
-					(rows ? `后台任务：\n${rows}\n\n进度：/codex-log latest | 取消：/codex-jobs cancel latest` : "（没有后台任务）") +
+					(rows
+						? `后台任务${wantStatus ? `（${wantStatus}）` : ""}：\n${rows}\n\n进度：/codex-log latest | 取消：/codex-jobs cancel latest`
+						: wantStatus
+							? `（没有 ${wantStatus} 状态的后台任务）`
+							: "（没有后台任务）") +
 					(ordered.remaining ? `\n还有 ${ordered.remaining} 条更早的记录，见 ~/.pi/agent/codex-jobs` : "") +
 					(loaded.skipped ? `\n跳过 ${loaded.skipped} 条损坏快照。` : "") +
-					(jobSnapshotWriteFailures ? `\n快照写入/清理失败 ${jobSnapshotWriteFailures} 次。` : ""),
+					(jobSnapshotWriteFailures ? `\n快照写入/清理失败 ${jobSnapshotWriteFailures} 次。` : "") +
+					(archived ? `\n已归档 ${archived} 条超过 24 小时的旧任务到 ~/.pi/agent/codex-jobs/archive/` : ""),
 				"info",
 			);
 		},

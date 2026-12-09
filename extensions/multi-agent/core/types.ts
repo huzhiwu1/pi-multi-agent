@@ -1,3 +1,4 @@
+import type { PermissionsConfig } from "./permissions.js";
 import type { HandoffInput } from "./handoff.js";
 import type { InjectionPolicy, ResolvedInjection } from "../prompt/injection.js";
 import type { Questions } from "../ui/questions.js";
@@ -77,6 +78,7 @@ export interface ProfileModel {
 }
 
 export interface AgentsConfig {
+	permissions?: PermissionsConfig;
 	/** 跨进程仓库锁开关（默认关；开启后同仓库任务串行、且不启用连接池）。 */
 	sharedLeases?: boolean;
 	profiles?: Record<string, AgentProfile>;
@@ -191,6 +193,12 @@ export interface UpstreamReport {
 	validationRef: string;
 }
 
+/** 一条"原文事实"的引用：路径 + 行区间（1-based，闭区间）。 */
+export interface FactRef {
+	path: string;
+	lines?: [number, number];
+}
+
 export interface TaskSpec {
 	/** Defer text until the first turn settles, so the initial brief stays intact. */
 	steer?: string[];
@@ -210,6 +218,11 @@ export interface TaskSpec {
 	files?: string[];
 	context?: string;
 	handoff?: HandoffInput;
+	/**
+	 * 事实摘录：由**系统**按行号读取原文并嵌进 brief，主 agent 不能改写。
+	 * 为什么需要：派单里最容易错的是"凭记忆复述规范"，而 schema 管不了事实真假。
+	 */
+	facts?: FactRef[];
 	cwd?: string;
 	sandbox?: string;
 	model?: string;
@@ -243,7 +256,17 @@ export interface TaskSpec {
 	roots?: string[];
 }
 
-export interface RunResult {
+export interface RunAudit {
+	permissionExceptions?: string[];
+	auditedRoots?: string[];
+	unauditedRoots?: string[];
+	controlLevel?: "L1" | "L2" | "L3";
+	/** 本次派发引用的事实原文摘要（path:lines=sha256），事后可核对引用的是哪一版。 */
+	factsDigest?: string[];
+	nativeInventory?: "enumerated" | "unknown";
+}
+
+export interface RunResult extends RunAudit {
 	/** Optional so single-attempt runs retain their serialized shape. */
 	turns?: number;
 	handoffId?: string;
@@ -346,6 +369,7 @@ export interface ArgvCfg {
 }
 
 export interface SpawnArgs {
+	extraWriteRoots?: string[];
 	lease?: Lease;
 	questionTask?: TaskSpec;
 	questionWorktree?: string;

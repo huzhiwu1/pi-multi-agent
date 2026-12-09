@@ -74,6 +74,8 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 	// Detached jobs can outlive tool execution, so pending updates follow the registry lifecycle.
 	let unsubscribeSteering: (() => void) | undefined;
 	const activeTools = new Map<string, { label: string; startedAt: number }>();
+	// 上一次派发**实际**用的传输（来自结果/回执），没有就留空——宁可不显示，也不显示错的。
+	let lastActualTransport: string | undefined;
 	let ticker: ReturnType<typeof setInterval> | undefined;
 
 	const render = (ctx: any) => {
@@ -85,7 +87,9 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 		const labels = [...activeTools.values()].map(({ label, startedAt }) => {
 			const secs = Math.max(0, Math.round((Date.now() - startedAt) / 1000));
 			const head = label.split(" · ").slice(0, 2).join(" · ");
-			return `▶ ${head} · ${secs}s · ${effectiveTransport()}`;
+			// 只显示**已知实际生效**的传输：跑起来之前只能给配置值，容易与真实选路不一致（评审指出）。
+			const transport = lastActualTransport ?? "";
+			return `▶ ${head} · ${secs}s${transport ? ` · ${transport}` : ""}`;
 		});
 		// 后台任务数量交给统一状态栏（status-bar），这里只保留「谁在跑」的简短标签，
 		// 避免 footer 出现两处意思相同的话。
@@ -95,17 +99,18 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 		} else {
 			patchBar(ctx, { jobs: 0, jobsOther: 0 });
 		}
-		if (typeof ctx?.ui?.setStatus === "function") ctx.ui.setStatus(AGENT_RUN_STATUS_KEY, labels.join(" · ") || undefined);
+		// 后台任务：detach 派发在工具返回后仍继续跑，必须有常显行，否则 footer 在最该显示的时候是空的。
+		const background = runningJobs.length
+			? (() => {
+					const newest = [...runningJobs].sort((a, b) => b.startedAt - a.startedAt)[0];
+					const secs = Math.max(0, Math.round((Date.now() - newest.startedAt) / 1000));
+					return `▶ 后台${runningJobs.length} · ${newest.label} ${secs}s`;
+				})()
+			: "";
+		const line = [labels.join(" · "), background].filter(Boolean).join(" · ");
+		if (typeof ctx?.ui?.setStatus === "function") ctx.ui.setStatus(AGENT_RUN_STATUS_KEY, line || undefined);
 	};
 
-	/** 有效传输：profile 显式设置优先，其次环境开关，最后默认 exec（与 transport.ts 的选择顺序一致）。 */
-	const effectiveTransport = (): string => {
-		try {
-			return resolveEffectiveTransport((pickProfile("codex").profile as { transport?: string } | undefined)?.transport);
-		} catch {
-			return "exec";
-		}
-	};
 
 	// 缺 toolCallId 的历史事件用"按 agent 归并"的 key：宁可两个并发委托共享一行，也不要残留一行。
 	const toolKey = (entry: { toolCallId?: unknown; input?: { agent?: string } }) =>
@@ -158,12 +163,23 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 	pi.on("tool_execution_end", async (event, ctx) => {
 		const entry: any = event;
 		if (entry?.toolName !== "delegate") return;
+		// 从工具结果里取"实际传输"：回执/结果才有这个字段，配置值可能与自动选路不一致。
+		const results = entry?.result?.details?.results as Array<{ transport?: string }> | undefined;
+		const actual = Array.isArray(results) ? results.find((r) => r?.transport)?.transport : undefined;
+		if (actual) lastActualTransport = actual;
 		activeTools.delete(toolKey(entry));
 		render(ctx);
 		if (!activeTools.size) {
 			stopTicker();
-			const attention = attentionFooter(state);
-			ctx.ui.setStatus(AGENT_RUN_STATUS_KEY, attention);
+			const running = [...state.jobs.values()].filter((job) => job.status === "running" && processAlive(job.ownerPid) !== false);
+			if (running.length) {
+				// 后台还在跑：继续 1s 心跳，让时长与数量都是活的
+				startTicker(ctx);
+				render(ctx);
+			} else {
+				const attention = attentionFooter(state);
+				ctx.ui.setStatus(AGENT_RUN_STATUS_KEY, attention);
+			}
 		}
 	});
 }

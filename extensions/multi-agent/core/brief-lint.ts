@@ -9,6 +9,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import { checkAgentsConfig, resolveBriefLimits, type BriefLimits } from "./agents-config.js";
 import { DEFAULT_BRIEF_LIMITS, MAX_EXCERPT_FILES, MAX_EXCERPT_LINES } from "./config.js";
 import { isGitRepo } from "./shell.js";
+import { collectFacts } from "./facts.js";
 import type { TaskSpec } from "./types.js";
 
 export interface DelegationPreflightOptions {
@@ -82,6 +83,22 @@ export function lintDelegationBrief(
 			errors.push({ field: `files[${index}]`, message: `${entry} 不存在或不可读，请修正路径或移除此项` });
 		}
 	}
+
+	// 我（主 agent）最容易犯的错：**brief 里点名了一个路径，却没写进 files/creates**。
+	// 外部 agent 现在按"仓库内自由"执行不会因此停工，但这个路径通常就是本次任务的关键文件——
+	// 它没被摘录进 brief，agent 就得自己摸索，等于把成本推给模型。这里只**警告**（不拦），
+	// 因为 brief 提到路径并不总意味着要改它。
+	const mentioned = [...String(spec.task ?? "").matchAll(/(?:^|[\s`（(])((?:[\w.-]+\/)+[\w.-]+\.[a-z]{1,5})/g)].map((m) => m[1]);
+	const declared = new Set([...(spec.files ?? []), ...(spec.creates ?? [])].map((entry) => entry.replace(/^([^:]+):\d+(-\d+)?$/, "$1")));
+	const missing = [...new Set(mentioned)].filter((path) => !declared.has(path));
+	if (missing.length)
+		warnings.push({
+			field: "task",
+			message: `任务里提到的路径没有进 files/creates：${missing.slice(0, 5).join("、")}${missing.length > 5 ? "…" : ""}（不拦，但相关文件不会被摘录进 brief）`,
+		});
+
+	// facts 必须可解析：路径错/行区间错等于"带了一份假事实"进 brief，宁可派发前拒绝。
+	for (const error of collectFacts(cwd, spec.facts).errors) errors.push({ field: "facts", message: error });
 
 	for (const [index, entry] of (spec.creates ?? []).entries()) {
 		const field = `creates[${index}]`;

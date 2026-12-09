@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync, existsSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadJobSnapshots, persistJobSnapshot } from "./job-snapshots.js";
+import { loadJobSnapshots, persistJobSnapshot, archiveStaleJobs } from "./job-snapshots.js";
 import { findRunsByJobId, matchSnapshot, orderAndLimitJobSnapshots } from "./job-query.js";
 import type { Job } from "../core/types.js";
 
@@ -143,5 +143,24 @@ test("dead owner is marked orphaned but remains matchable", () => {
 		assert.equal(matchSnapshot(loaded.jobs, "job-a")?.job?.id, "job-a");
 	} finally {
 		f.done();
+	}
+});
+
+test("archiveStaleJobs 只归档 24h 前的终态任务，运行中的绝不动", () => {
+	const root = mkdtempSync(join(tmpdir(), "pma-jobs-archive-"));
+	try {
+		const now = 1_800_000_000_000;
+		const write = (id: string, status: string, startedAt: number) =>
+			writeFileSync(join(root, `${id}.json`), JSON.stringify({ schemaVersion: 1, id, status, startedAt, label: id }));
+		write("old-done", "done", now - 48 * 3600_000);
+		write("old-running", "running", now - 48 * 3600_000);
+		write("fresh-done", "done", now - 3600_000);
+		const moved = archiveStaleJobs(root, 24 * 3600_000, now);
+		assert.equal(moved, 1);
+		assert.ok(existsSync(join(root, "archive", "old-done.json")));
+		assert.ok(existsSync(join(root, "fresh-done.json")));
+		assert.ok(existsSync(join(root, "old-running.json")), "运行中的任务不能归档");
+	} finally {
+		rmSync(root, { recursive: true, force: true });
 	}
 });

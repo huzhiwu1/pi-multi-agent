@@ -8,6 +8,7 @@ import { compileDelegationPrompt } from "../prompt/compile.js";
 import type { LoadedRole } from "../prompt/role-loader.js";
 import { snapshotCompiledPrompt } from "../prompt/snapshot.js";
 import type { PromptLayer } from "../prompt/types.js";
+import { collectFacts, renderFacts } from "../core/facts.js";
 import { renderHandoff } from "../core/handoff.js";
 import { sh } from "../core/shell.js";
 import { resolve } from "node:path";
@@ -182,7 +183,16 @@ export function buildBriefing(spec: TaskSpec, cwd: string, resumeThread?: string
 		],
 	};
 	const { task, planPolicy, acceptance, policy } = applyInjection(sections, resolveInjection(spec.inject));
-	return [...task, ...(planPolicy ?? []), ...acceptance, ...policy, ...(spec.handoff ? ["", renderHandoff(spec.handoff)] : [])]
+	// 事实摘录由系统读取原文，位置固定在第 5 节之后——读者一眼能看出"这段不是我说的"。
+	const facts = spec.facts?.length ? collectFacts(cwd, spec.facts).facts : [];
+	return [
+		...task,
+		...(planPolicy ?? []),
+		...acceptance,
+		...policy,
+		...(facts.length ? ["", renderFacts(facts)] : []),
+		...(spec.handoff ? ["", renderHandoff(spec.handoff)] : []),
+	]
 		.join("\n")
 		.trim();
 }

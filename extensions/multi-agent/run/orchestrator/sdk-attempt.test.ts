@@ -6,7 +6,7 @@ import test, { type TestContext } from "node:test";
 import type { CodexLike, ThreadLike } from "../../bridge/sdk-codex.js";
 import { selectTransport } from "../../bridge/transport.js";
 import type { RunResult, SpawnArgs } from "../../core/types.js";
-import { readReceipt } from "../../store/receipt.js";
+import { buildReceipt, readReceipt } from "../../store/receipt.js";
 import { finalizeSpawnPhase } from "./finalize.js";
 import { runSdkAttempt, runSelectedAttempt } from "./sdk-attempt.js";
 
@@ -197,4 +197,24 @@ test("SDK 已开 session 后断流不回退 exec（避免把已有副作用的�
 	);
 	assert.equal(result.status, "failed");
 	assert.match(String(result.bridgeError ?? ""), /stream broke/);
+});
+
+test("write roots bypass protocol transport and retain the exec fallback reason", async (testContext) => {
+	const spawn = fixture(testContext);
+	spawn.extraWriteRoots = [join(spawn.cwd, "extra")];
+	const result = await runSelectedAttempt(spawn, { spec: { ...spec, transport: "app-server" } }, async () => execResult(spawn));
+	const receipt = buildReceipt(result.id, result, spec, result);
+	assert.equal(receipt?.transport, "exec");
+	assert.equal(receipt?.transportFallback, "extra roots require exec");
+});
+
+test("receipt preserves optional control and permission audit fields", (testContext) => {
+	const result = execResult(fixture(testContext));
+	result.controlLevel = "L2";
+	result.nativeInventory = "unknown";
+	result.permissionExceptions = [".env.local"];
+	const receipt = buildReceipt(result.id, result);
+	assert.equal(receipt?.controlLevel, "L2");
+	assert.equal(receipt?.nativeInventory, "unknown");
+	assert.deepEqual(receipt?.permissionExceptions, [".env.local"]);
 });

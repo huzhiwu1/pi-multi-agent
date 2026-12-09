@@ -1,10 +1,13 @@
+import { createWorktree } from "../bridge/git.js";
+import { createAttemptBudget } from "../bridge/termination.js";
+import type { PermissionsConfig } from "../core/permissions.js";
 import { parseAgentReport, validateReportRules, validateReportSchema } from "../core/report.js";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { checkWriteScope } from "./sandbox-guard.js";
-import type { AgentReport, RunResult, TaskSpec } from "../core/types.js";
+import type { AgentReport, PrepOk, RunResult, TaskSpec } from "../core/types.js";
 
 export interface WorkspaceSnapshot {
 	root: string;
@@ -14,6 +17,7 @@ export interface WorkspaceSnapshot {
 }
 export interface ValidationContext {
 	spec: TaskSpec;
+	permissions?: PermissionsConfig;
 	cwd: string;
 	baseline: WorkspaceSnapshot;
 }
@@ -23,6 +27,7 @@ export interface ValidationResult {
 	repairable: boolean;
 	errors: { code: string; message: string }[];
 	actualFiles: string[];
+	permissionExceptions?: string[];
 	verify?: { required: boolean; ok: boolean; command?: string; exitCode?: number | null; logRef?: string };
 }
 const git = (cwd: string, args: string[]) => {
@@ -142,7 +147,8 @@ function validateChangedFiles(
 	// 边界优先于白名单：仓库内一律放行（agent 要有自由度去重构、顺手改调用点），
 	// 只有「逃出仓库根」和「受保护路径」才硬拦。
 	// 业界同类：codex 的 workspace-write、Claude Code 的仓库内自由 + 危险操作请求批准。
-	const scope = checkWriteScope(context.cwd, validation.actualFiles, allowed, { roots: context.spec.roots });
+	const scope = checkWriteScope(context.cwd, [...new Set([...validation.actualFiles, ...declared])], allowed, { ...context.permissions, roots: context.spec.roots });
+	if (scope.permissionExceptions.length) validation.permissionExceptions = scope.permissionExceptions;
 	for (const path of scope.escaped) error("escape-repo", `${path} 在仓库根之外`);
 	for (const path of scope.protected) error("protected-path", `${path} 是受保护路径（.git / node_modules / 凭据）`);
 	for (const path of scope.drift) {
@@ -365,4 +371,23 @@ export function accepted(result: RunResult): boolean {
 		result.validation.verify?.ok === true &&
 		!result.bridgeError
 	);
+}
+
+export function prepareWorkspace(
+	spec: TaskSpec,
+	p: PrepOk,
+	options: { validationEnabled: boolean; permissions?: PermissionsConfig; answerWorktree?: string },
+) {
+	let wt: string | undefined = options.answerWorktree;
+	let runCwd = wt ?? p.cwd;
+	if (spec.worktree) {
+		const w = createWorktree(p.cwd, p.runId);
+		if (w.error) return { error: w.error };
+		wt = w.path;
+		runCwd = w.path as string;
+	}
+	/* Capture the baseline in the checkout the agent actually uses. */ const validationContext = options.validationEnabled
+		? { spec, permissions: options.permissions, cwd: runCwd, baseline: captureWorkspace(runCwd) }
+		: undefined;
+	return { wt, runCwd, validationContext, budget: options.validationEnabled ? createAttemptBudget() : undefined };
 }

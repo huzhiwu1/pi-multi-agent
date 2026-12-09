@@ -1,5 +1,6 @@
 import { resolveInjection, unsupportedInjection } from "../prompt/injection.js";
 import { REPORT_INDEX_INSTRUCTIONS, repairReport, reportRepairBridgeEvents } from "../core/report-repair.js";
+import { resolveControlLevel } from "../core/control.js";
 import { validateSpawnArgv } from "../core/argv-guard.js";
 import { prepareOutputSchema, type DelegationPreflightOptions } from "../core/brief-lint.js";
 import type { TransportName } from "../bridge/transport.js";
@@ -7,8 +8,8 @@ import { randomUUID } from "node:crypto";
 import type { Lease } from "./leases.js";
 import type { AgentName, Board, ExtensionState, PrepOk, RunResult, TaskSpec } from "../core/types.js";
 import { AdmissionError } from "./scheduler.js";
+import { collectFacts } from "../core/facts.js";
 import { createSettledRunner } from "./runner-settlement.js";
-import { createWorktree } from "../bridge/git.js";
 import { loadThreads, saveThreads, updateMeta } from "../store/runs.js";
 import {
 	AGENT_DIR,
@@ -35,11 +36,11 @@ import { readLedger } from "../store/ledger.js";
 import { buildBriefing, compileBriefing } from "./brief.js";
 import { resolveDelegationRole, type LoadedRole } from "../prompt/role-loader.js";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { pickProfile, resolveModelSpec } from "../core/agents-config.js";
+import { checkAgentsConfig, pickProfile, resolveModelSpec } from "../core/agents-config.js";
 import { homedir } from "node:os";
 import { prepareQoderMcp, resolveMountedCodexHome } from "../core/mount.js";
 import { buildArgv } from "../core/argv.js";
-import { accepted, captureWorkspace, checkRepairWorkspace, resetFinalMessage, verifyResult, writeValidation } from "./validation.js";
+import { accepted, captureWorkspace, prepareWorkspace, type ValidationContext, checkRepairWorkspace, resetFinalMessage, verifyResult, writeValidation } from "./validation.js";
 import { createAttemptBudget, type AttemptKind } from "../bridge/termination.js";
 import { planDag, runDag } from "./dag.js";
 import { runSelectedAttempt } from "./orchestrator/sdk-attempt.js";
@@ -90,7 +91,7 @@ export function createOrchestrator(
 		repairReports: boolean;
 		wt: string | undefined;
 		runCwd: string;
-		validationContext: { spec: TaskSpec; cwd: string; baseline: ReturnType<typeof captureWorkspace> } | undefined;
+		validationContext: ValidationContext | undefined;
 		budget: ReturnType<typeof createAttemptBudget> | undefined;
 		prof: ReturnType<typeof pickProfile>;
 		agent: AgentName;
@@ -102,30 +103,6 @@ export function createOrchestrator(
 		sandboxMode: string;
 		maxTools: number;
 		outputSchema: string | undefined;
-	};
-	const prepareWorkspace = (
-		spec: TaskSpec,
-		p: PrepOk,
-	):
-		| { error: string }
-		| {
-				wt: string | undefined;
-				runCwd: string;
-				validationContext: PreparedSpawnPhaseOk["validationContext"];
-				budget: PreparedSpawnPhaseOk["budget"];
-		  } => {
-		let wt: string | undefined = questions ? spec.answer?.worktree : undefined;
-		let runCwd = wt ?? p.cwd;
-		if (spec.worktree) {
-			const w = createWorktree(p.cwd, p.runId);
-			if (w.error) return { error: w.error };
-			wt = w.path;
-			runCwd = w.path as string;
-		}
-		/* Capture the baseline in the checkout the agent actually uses. */ const validationContext = validationEnabled
-			? { spec, cwd: runCwd, baseline: captureWorkspace(runCwd) }
-			: undefined;
-		return { wt, runCwd, validationContext, budget: validationEnabled ? createAttemptBudget() : undefined };
 	};
 	const preparePrompts = (
 		spec: TaskSpec,
@@ -190,7 +167,7 @@ export function createOrchestrator(
 			? { error: output.error }
 			: { model: chosen.model, effort: chosen.effort, configDir, sandboxMode, maxTools, ...output };
 	};
-	const prepareSpawnPhase = (spec: TaskSpec, p: PrepOk): { error: string } | PreparedSpawnPhaseOk => {
+	const prepareSpawnPhase = (spec: TaskSpec, p: PrepOk, permissions?: import("../core/permissions.js").PermissionsConfig): { error: string } | PreparedSpawnPhaseOk => {
 		let role: LoadedRole | undefined;
 		if (spec.role !== undefined) {
 			try {
@@ -205,8 +182,8 @@ export function createOrchestrator(
 		const agent: AgentName = prof.profile.agent === "qoder" ? "qoder" : "codex";
 		const injectionError = unsupportedInjection(spec.inject, agent);
 		if (injectionError) return { error: injectionError };
-		const ws = prepareWorkspace(role?.defaultSandbox === "read" ? { ...spec, worktree: false } : spec, p);
-		if ("error" in ws) return ws;
+		const ws = prepareWorkspace(role?.defaultSandbox === "read" ? { ...spec, worktree: false } : spec, p, { validationEnabled, permissions, answerWorktree: questions ? spec.answer?.worktree : undefined });
+		if (ws.error !== undefined) return { error: ws.error };
 		const runSpec = resolveRunSpec(spec, p, prof, ws.wt, agent);
 		if (runSpec.error !== undefined) return { error: runSpec.error };
 		const prompts = preparePrompts(spec, p, ws.runCwd, ws.wt, agent, role);
@@ -297,13 +274,14 @@ export function createOrchestrator(
 		if (spec.steer && spec.steer.length > MAX_STEERING_MESSAGES)
 			return skipResult(spec.name ?? "run", `steer accepts at most ${MAX_STEERING_MESSAGES} messages`);
 		if (bridgeEvents && !bridgeEvents.healthy()) return skipResult(spec.name ?? "run", "bridge persistence failed; admission stopped");
-		const injected = resolveInjection(spec.inject);
-		const requested: TaskSpec & DelegationPreflightOptions = spec;
-		spec = { ...requested, ...(!injected.skills && { skills: undefined }), ...(!injected.mcp && { mcp: undefined }) } as TaskSpec;
+		const { config, errors } = checkAgentsConfig();
+		if (errors.length) return skipResult(spec.name ?? "run", errors.join("\n"));
+		const injected = resolveInjection(spec.inject), requested: TaskSpec & DelegationPreflightOptions = spec;
+		spec = { ...requested, roots: [...new Set([...(config.permissions?.roots ?? []), ...(spec.roots ?? [])])], ...(!injected.skills && { skills: undefined }), ...(!injected.mcp && { mcp: undefined }) } as TaskSpec;
 		const p = prepareSpec(spec, baseCwd);
 		if ("error" in p) return skipResult(spec.name ?? "run", p.error);
 		const steeringHistory = spec.answer ? readSteeringHistory(p.runDir) : undefined;
-		const phase = prepareSpawnPhase(spec, p);
+		const phase = prepareSpawnPhase(spec, p, config.permissions);
 		if (!("agent" in phase)) {
 			const skipped = skipResult(p.name, phase.error);
 			return spec.role === undefined && spec.inject === undefined && spec.handoff === undefined
@@ -316,6 +294,7 @@ export function createOrchestrator(
 			didStart = false,
 			attemptCount = 0;
 		const quotaGroup = prof.profile.quotaGroup?.trim() || "default";
+		const launchConfigDir = agent === "qoder" ? configDir : resolveMountedCodexHome(configDir);
 		const runOnce = async (
 			resumeThread: string | undefined,
 			forkFrom?: string,
@@ -334,7 +313,7 @@ export function createOrchestrator(
 				// Pin the MCP artifact after admission so cancelled queue entries leave no mount output.
 				const mountedMcp = agent === "qoder" ? prepareQoderMcp(AGENT_DIR, prof.name, attemptDir) : undefined;
 				const built = buildArgv(agent, {
-					mountedMcpConfig: mountedMcp?.path,
+					mountedMcpConfig: mountedMcp?.path, roots: spec.roots,
 					cwd: runCwd,
 					sandboxKey: repairing ? "read" : sandboxMode === "read-only" ? "read" : wt ? "workspace" : p.sandboxKey,
 					sandboxMode: repairing ? SANDBOX.read : sandboxMode,
@@ -377,7 +356,7 @@ export function createOrchestrator(
 									},
 								}
 							: {}),
-						validation: validationContext,
+						validation: validationContext, extraWriteRoots: !repairing && sandboxMode !== "read-only" ? spec.roots : undefined,
 						reportOnly: repairing,
 						trackAdmission: !!scheduler,
 						batchId,
@@ -387,7 +366,7 @@ export function createOrchestrator(
 						agent,
 						verify: repairing ? undefined : spec.verify,
 						binPath: spec.binPath ?? prof.profile.bin,
-						configDir: agent === "qoder" ? configDir : resolveMountedCodexHome(configDir),
+						configDir: launchConfigDir,
 						mountedMcp,
 						envExtra: prof.profile.env,
 						profileName: prof.name,
@@ -421,6 +400,17 @@ export function createOrchestrator(
 					},
 					{ transport: prof.profile.transport as TransportName | undefined, loginSkipped: prof.profile.loginSkipped },
 				);
+				// A mounted config alone cannot establish which inventory the child loaded.
+				result.controlLevel = resolveControlLevel({ agent, configDir: launchConfigDir });
+				result.nativeInventory = "unknown";
+				if (spec.roots?.length && sandboxMode !== "read-only") {
+					const auditedRoot = validationContext?.baseline.error ? undefined : validationContext?.baseline.root;
+					result.auditedRoots = auditedRoot ? [auditedRoot] : [];
+					result.factsDigest = spec.facts?.length
+						? collectFacts(runCwd, spec.facts).facts.map((fact) => `${fact.ref.path}:${fact.lines[0]}-${fact.lines[1]}=${fact.sha256.slice(0, 12)}`)
+						: undefined;
+					result.unauditedRoots = [...new Set([...(auditedRoot ? [] : [runCwd]), ...spec.roots])].filter((root) => root !== auditedRoot);
+				}
 				if (phase.promptHash) updateMeta(p.runDir, { promptHash: phase.promptHash });
 				if (validationContext) result.attemptId ??= randomUUID();
 				if (repairBaseline && !repairBaseline.error) checkRepairWorkspace(result, runCwd, repairBaseline);

@@ -87,7 +87,9 @@ delegate({ task:"把新变量写进 .env.local 并同步 .env.example",
 delegate({ cwd:"/repo/a", roots:["/repo/b","/repo/shared"], task:"把 a 的调用点改到 b 的新 API" })
 ```
 
-- `roots` 在派发时声明，守卫按"落在任一 root 内"判定
+- 目标契约：`permissions.roots` 声明额外可写根。exec 写任务通过 `--add-dir` 授权，收尾守卫按声明的根检查路径。
+- 主工作区有快照，记入 `auditedRoots`。额外根只检查报告中的 `changedFiles`，记入 `unauditedRoots`。需要严格审计实际改动时，请在单仓库内工作。
+- 实现进度：exec 参数构造已支持额外根。派发接入、协议传输和回执字段仍待实现。
 - 跨 root 的符号链接按解析后的真实路径判定（不许借链接绕过）
 - 中途要加 root：允许，但记 `policy.jsonl` + 回执里标注（这是"放宽"，不是"提权"）
 

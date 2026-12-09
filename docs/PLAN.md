@@ -80,8 +80,8 @@ Pi (宿主)
 | M2.7 | **prompt 编译器**：五层合并 + stablePrefix hash + 预算裁切（SPEC-003） | `prompt/{types,compile,budget,snapshot}.ts` | 同配置两次 hash 相同；改 task 不影响 hash | ⏳ |
 | M2.8 | **role 定义与路由**：`roles/*.md` frontmatter + `resolveRoleForTask`（歧义报错） | `roles/*.md`、`prompt/role.ts` | role 放宽 sandbox 被拒；歧义用例报错 | ⏳ |
 | M2.9 | **skills 索引 + MCP profile 透传**：namespace、默认 disabled、unreviewed 拒、`${ENV}` 引用 | `capabilities/{skills,mcp-profiles}.json` | 探不到能力时明确报"不支持透传"且在报告列未启用项 | ⏳ |
-| M2.10 | **权限模型**：`roots` 多仓库、`protected` 可配置、`protectedAllow` 例外留痕、`.git` 双向保护（SPEC-007） | `core/permissions.ts` + 配置 schema | 仓库内自由不判失败；写 `.env`/`.git` 被拦；跨 root 通过；例外单列 | ⏳ |
-| M2.11 | **接管等级与去重注入**：L1/L2/L3 探测、native skills/MCP 对齐、不重复注入（SPEC-009） | `core/control.ts`、`capabilities/probe.ts` | qoder 有 native skill 时不注入；codex 走 L3（本地 marketplace）；L3 四段安全块缺失 → 拒绝启动 | ⏳ |
+| M2.10 | **权限模型**：`roots` 多仓库、`protected` 可配置、`protectedAllow` 例外留痕、`.git` 双向保护（SPEC-007） | `core/permissions.ts` + 配置 schema | 仓库内自由不判失败；写 `.env`/`.git` 被拦；跨 root 通过；例外单列 | 🔨 配置、exec 与回执已接线，跨根结构化验证待对齐 |
+| M2.11 | **接管等级与去重注入**：L1/L2/L3 探测、native skills/MCP 对齐、不重复注入（SPEC-009） | `core/control.ts`、`capabilities/probe.ts` | qoder 有 native skill 时不注入；codex 在启用隔离配置时走 L2；L3 四段安全块缺失 → 拒绝启动 | 🔨 已记录实际等级，原生清单与去重待接入 |
 | M2.13c | **结构化重试**：schema 校验不过 → resume 要求只重报 JSON（≤3 次）→ 才退回宽容解析；回执记 `reportRepairs`（§8.5⑤） | `ui/report.ts`、`run/orchestrator.ts` | 非法 JSON/缺字段/语义规则 三种触发；取消/超时/无会话不重试；三次后标 report-not-completed | ⏳ |
 | M2.12b | **回执索引三层**：`index.json`（bytes/sha256/lines/head/firstError）、`/codex-log --range/--grep` 窗口读取、`summarySource` 区分程序抽取与模型摘要（TECHNICAL-DESIGN §8.4） | `store/receipt.ts`、`ui/commands.ts` | 一次派发回执 ≤1000 字符且能指到任何原件；同一内容同 sha 只索引一次 | ⏳ |
 | M2.12 | **回执瘦身**：`delegate` 默认 ≤250 token，全文走 `/codex-log` 或 `detail:"full"`；记忆块条件注入（SPEC-006） | `ui/tools.ts`、`ui/memory.ts` | 默认回执 token 实测 ≤250；正常会话无记忆块；报告只在显式请求时进上下文 | ⏳ |

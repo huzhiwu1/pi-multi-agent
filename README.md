@@ -77,7 +77,7 @@ bash install.sh            # 幂等，可重复执行
 
 ```bash
 bash install.sh --check    # 仓库是否最新 / Pi 是否加载
-bash scripts/smoke.sh      # 真实加载扩展：2 tools + 15 commands
+bash scripts/smoke.sh      # 真实加载扩展：2 tools + 18 commands
 ```
 
 装完在 Pi 里 `/reload`（或新开会话）生效。
@@ -90,13 +90,13 @@ bash scripts/smoke.sh      # 真实加载扩展：2 tools + 15 commands
 
 ```bash
 /agent-setup              # 四列状态：安装 / 登录 / 模型数 / 健康
-/agent-setup qoder        # 未登录会打印具体步骤（PAT 页 + 环境变量名）
+/agent-setup qoder-cn        # 未登录会打印具体步骤（PAT 页 + 环境变量名）
 ```
 
 不想登录也可以，但能力受限——这时用降级路径，回执会长期标记：
 
 ```bash
-/agent-setup qoder --exec-fallback   # 写 loginSkipped:true + transport:exec
+/agent-setup qoder-cn --exec-fallback   # 写 loginSkipped:true + transport:exec
 ```
 
 ### 2. 派第一个任务
@@ -131,7 +131,19 @@ delegate({
 Codex app-server 的当前轮或 Qoder SDK 的输入流可接收实时指示。exec、Codex SDK 或连接尚未就绪时，指示排到下一轮，页脚显示 `↳N 待投递`。
 最终回执记录实际投递轮次 `applied`，或者未投递的 `dropped` 和原因。已结束的 run 可用 `/codex-log` 查看后决定是否续跑。
 
-### 4. 跨 agent 交接
+### 4. 引用原文事实（避免"凭记忆复述"）
+
+```ts
+delegate({
+  task: "按 SPEC-009 实现接管等级",
+  facts: [{ path: "docs/specs/SPEC-009-agent-control-levels.md", lines: [14, 20] }]
+})
+```
+
+`facts` 由系统按行号读取原文、原样嵌进 brief，并记 sha256 进回执——
+主 agent 想说错也没有机会改写；事后还能核对"引的是哪一版"。
+
+### 5. 跨 agent 交接
 
 ```
 delegate({
@@ -152,7 +164,9 @@ delegate({
 
 ## 配置
 
-配置在 `~/.pi/agent/agents.json`：
+配置在 `~/.pi/agent/agents.json`。用 `permissions.roots` 声明额外可写根，每项须为绝对路径。有额外根的写任务走 exec，回执记录 `transportFallback`。用 `permissions.protected` 添加受保护模式，用 `permissions.protectedAllow` 为结构化写入审计配置逐路径例外。配置细节见 [SPEC-007](docs/specs/SPEC-007-permissions.md)。
+
+配置示例：
 
 ```jsonc
 {
@@ -218,7 +232,8 @@ PAT 走环境变量（不落盘、不进仓库）：`QODERCN_PERSONAL_ACCESS_TOK
 | `/agent-model <profile> <model> [--effort <档>]` | 模型与思考强度 |
 | `/agent-profile` | 账户/实例注册 |
 | `/codex` `/qoder` | 直接派发（等价于 delegate） |
-| `/codex-jobs` `/codex-log` `/codex-runs` `/codex-open` | 后台任务、日志、历史、产物目录 |
+| `/codex-jobs [--status running\|done\|failed]` | 后台任务；超过 24h 的旧记录自动归档到 `~/.pi/agent/codex-jobs/archive/` |
+| `/codex-log` `/codex-runs` `/codex-open` | 日志、历史、产物目录 |
 | `/codex-steer <run-id\|latest> <text>` | 给进行中的派发追加指示 |
 | `/codex-answer <id> <答复>` | 回答 agent 的追问（`awaiting` 状态） |
 | `/codex-merge` | 把 worktree 补丁合回工作区（过三门：状态/验证/漂移） |

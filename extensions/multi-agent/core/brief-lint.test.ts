@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { lintDelegationBrief } from "./brief-lint.js";
+import { lintDelegateTasks, lintDelegationBrief } from "./brief-lint.js";
 
 function workspace(context: TestContext): string {
 	const cwd = mkdtempSync(join(tmpdir(), "brief-lint-test-"));
@@ -76,4 +76,19 @@ test("reports independent byte budgets and counts UTF-8 bytes", (context) => {
 	assert.match(result.errors[0].message, /实际 6 字节，上限 5 字节/);
 	assert.match(result.errors[1].message, /实际 20 字节，上限 10 字节/);
 	assert.match(result.errors[2].message, /实际 26 字节，上限 10 字节/);
+});
+
+test("任务里点名了路径却没进 files/creates 时给出警告（不拦）", () => {
+	const cwd = mkdtempSync(join(tmpdir(), "pma-lint-mention-"));
+	try {
+		writeFileSync(join(cwd, "a.ts"), "export const a = 1;\n");
+		const result = lintDelegateTasks([{ task: "改 src/missing.ts 里的逻辑，顺便看 a.ts" }], cwd);
+		assert.equal(result.errors.length, 0, "只是警告，不能拦派发");
+		assert.ok(
+			result.warnings.some((w) => /src\/missing\.ts/.test(String(w))),
+			`应提示遗漏：${JSON.stringify(result.warnings)}`,
+		);
+	} finally {
+		rmSync(cwd, { recursive: true, force: true });
+	}
 });

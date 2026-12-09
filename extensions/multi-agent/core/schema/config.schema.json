@@ -1,6 +1,15 @@
 {
   "type": "object",
   "properties": {
+    "permissions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "roots": { "type": "array", "items": { "type": "non-empty string" } },
+        "protected": { "type": "array", "items": { "type": "non-empty string" } },
+        "protectedAllow": { "type": "array", "items": { "type": "non-empty string" } }
+      }
+    },
     "profiles": {
       "type": "object",
       "additionalProperties": {

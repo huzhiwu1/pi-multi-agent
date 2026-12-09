@@ -89,6 +89,8 @@ export async function runSelectedAttempt(
 			...(reason === undefined ? {} : { transportFallback: reason }),
 		};
 	};
+	// Only exec can carry the extra directory grants to the child.
+	if (spawn.extraWriteRoots?.length) return exec("extra roots require exec");
 	if (env.PI_MULTI_AGENT_SDK !== "1" && !transport) return exec();
 
 	let codex: ReturnType<typeof loadCodexSdk> | undefined;
