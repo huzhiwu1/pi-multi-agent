@@ -219,7 +219,9 @@ export function compileBriefing(
 	legacyBrief: string,
 	role?: LoadedRole,
 	injection: ResolvedInjection = resolveInjection(),
-): { brief: string; promptHash: string } {
+	/** agent 原生已有的清单：只用于去重我们注入的技能索引，缺失则全量注入 */
+	native?: { skills: string[]; enumerated: boolean; dropped?: string[] },
+): { brief: string; promptHash: string; droppedSkills?: string[] } {
 	const layers: PromptLayer[] = [{ name: "task", source: "delegation brief", stable: false, text: legacyBrief }];
 	if (role && injection.system) {
 		layers.push({
@@ -236,16 +238,21 @@ export function compileBriefing(
 				.join("\n"),
 		});
 	}
-	if (role && injection.skills && role.allowedSkills.length)
+	// 技能索引：agent 原生已经有的不再重复列（枚举不到时 native 为空 → 全量注入）
+	const skillsToInject = native?.enumerated
+		? (role?.allowedSkills.filter((skill) => !(native.skills ?? []).includes(skill.split("/").pop() ?? skill)) ?? [])
+		: (role?.allowedSkills ?? []);
+	if (role && injection.skills && skillsToInject.length)
 		layers.push({
 			name: "skills",
 			source: role.source,
 			stable: true,
-			text: role.allowedSkills.map((skill) => `- ${skill}`).join("\n"),
+			text: skillsToInject.map((skill) => `- ${skill}`).join("\n"),
 		});
 	const canonical = compileDelegationPrompt(layers);
 	return {
 		brief: role ? compileDelegationPrompt(layers, { preserveText: true }).text : legacyBrief,
 		promptHash: snapshotCompiledPrompt(canonical).hash,
+		...(native?.enumerated && role ? { droppedSkills: role.allowedSkills.filter((skill) => !skillsToInject.includes(skill)) } : {}),
 	};
 }

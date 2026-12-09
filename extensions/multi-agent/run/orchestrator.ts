@@ -38,6 +38,7 @@ import { resolveDelegationRole, type LoadedRole } from "../prompt/role-loader.js
 import { mkdirSync, writeFileSync } from "node:fs";
 import { checkAgentsConfig, pickProfile, resolveModelSpec } from "../core/agents-config.js";
 import { withModelFixHint } from "../core/model-guard.js";
+import { readNativeInventory } from "../core/native-inventory.js";
 import { homedir } from "node:os";
 import { prepareQoderMcp, resolveMountedCodexHome } from "../core/mount.js";
 import { buildArgv } from "../core/argv.js";
@@ -134,6 +135,13 @@ export function createOrchestrator(
 						buildBriefing({ ...eff, agent }, runCwd, p.resumeThread, wt, memoryContext),
 						role,
 						resolveInjection(spec.inject),
+						// 只有**真的枚举到**才去重：否则重复列一遍，好过把唯一可用的索引删掉
+						nativeInventoryForBrief(
+							agent,
+							role?.profile && pickProfile(role.profile).profile.configDir
+								? resolve(homedir(), pickProfile(role.profile).profile.configDir!.replace(/^~(?=\/|$)/, homedir()))
+								: undefined,
+						),
 					);
 		const briefPath = join(p.runDir, "briefing.md");
 		try {
@@ -157,6 +165,12 @@ export function createOrchestrator(
 			),
 		};
 	};
+	/** brief 期的原生清单：只用于"去重"，枚举不到就返回 undefined（全量注入）。 */
+	const nativeInventoryForBrief = (agent: AgentName, configDir?: string) => {
+		const inventory = readNativeInventory(agent, { configDir });
+		return inventory.enumerated ? { skills: inventory.skills, enumerated: true } : undefined;
+	};
+
 	const resolveRunSpec = (spec: TaskSpec, p: PrepOk, prof: ReturnType<typeof pickProfile>, wt: string | undefined, agent: AgentName) => {
 		const chosen = resolveModelSpec(
 			agent,
@@ -428,7 +442,8 @@ export function createOrchestrator(
 						spec: repairing ? { ...spec, answer: undefined } : spec,
 						resume: resumeThread,
 						forkFrom,
-						appServerPool: services?.appServerPool, board,
+						appServerPool: services?.appServerPool,
+						board,
 						...steering,
 					},
 					async (spawn) => {
@@ -449,7 +464,7 @@ export function createOrchestrator(
 				// 模型被服务端拒绝时把"下一步该敲什么"写进回执（不做自动换模型）
 				result.error = withModelFixHint(result.error, prof.name, spec.model);
 
-				result.nativeInventory = "unknown";
+				result.nativeInventory = nativeInventoryForBrief(agent, configDir) ? "enumerated" : "unknown";
 				if (spec.roots?.length && sandboxMode !== "read-only") {
 					const auditedRoot = validationContext?.baseline.error ? undefined : validationContext?.baseline.root;
 					result.auditedRoots = auditedRoot ? [auditedRoot] : [];
