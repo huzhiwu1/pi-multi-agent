@@ -62,11 +62,12 @@ function ctxWith(answers: (string | undefined)[]): Parameters<typeof runModelFlo
 
 test("模型与强度候选都来自 CLI；手动输入的名字会落盘", async () => {
 	// 模型步：不设 + CLI 的 2 个模型 + 手动 + 返回 = 5；强度步：不设 + CLI 的 3 档 + 手动 + 返回 = 6
-	const ctx = ctxWith(["✎ 手动输入模型名…", "GLM-5.4", "max"]);
+	// 第 4 步是上下文档位：账户没声明过，所以只有「不设 / 手动」
+	const ctx = ctxWith(["✎ 手动输入模型名…", "GLM-5.4", "max", "（不设 · 沿用 CLI/账户默认）"]);
 	const result = await runModelFlow(ctx, loadAgentsConfig(), "q-b");
 	assert.ok(result);
 	assert.match(result.message, /q-b 已保存：model=GLM-5\.4 · effort=max/);
-	assert.deepEqual(ctx.seen, ["select:q-b(5)", "input:输入 q-b 的模型名", "select:q-b(6)"]);
+	assert.deepEqual(ctx.seen, ["select:q-b(5)", "input:输入 q-b 的模型名", "select:q-b(6)", "select:q-b(3)"]);
 	const saved = JSON.parse(readFileSync(configPath, "utf8"));
 	assert.equal(saved.profiles["q-b"].model, "GLM-5.4");
 	assert.equal(saved.profiles["q-b"].effort, "max");
@@ -76,7 +77,7 @@ test("模型步可以退回账户步：选错目标不用整条重来", async ()
 	// 显式传 target 时从模型步开始；在模型步选「← 返回上一步」→ 回到账户选择 → 再走一遍
 	const current = loadAgentsConfig().profiles?.["q-b"];
 	const row = `q-b · 当前 ${current?.model}${current?.effort ? `/${current.effort}` : ""}`;
-	const ctx = ctxWith(["← 返回上一步", row, "（不设 · 回落下一层）", "high"]);
+	const ctx = ctxWith(["← 返回上一步", row, "（不设 · 回落下一层）", "high", "（不设 · 沿用 CLI/账户默认）"]);
 	const result = await runModelFlow(ctx, loadAgentsConfig(), "q-b");
 	assert.ok(result);
 	assert.match(result.message, /q-b 已保存：model=未设（回落 agent 级\/环境\/CLI） · effort=high/);
@@ -85,7 +86,7 @@ test("模型步可以退回账户步：选错目标不用整条重来", async ()
 });
 
 test("强度步退回模型步：重选模型后强度选项跟着换", async () => {
-	const ctx = ctxWith(["（不设 · 回落下一层）", "← 返回上一步", "Fake-Model-2", "high"]);
+	const ctx = ctxWith(["（不设 · 回落下一层）", "← 返回上一步", "Fake-Model-2", "high", "（不设 · 沿用 CLI/账户默认）"]);
 	const result = await runModelFlow(ctx, loadAgentsConfig(), "q-b");
 	assert.ok(result);
 	assert.match(result.message, /model=Fake-Model-2 · effort=high/);
@@ -99,7 +100,11 @@ test("任一步取消都不写盘（半套配置比不改更糟）", async () =>
 });
 
 test("选「不设」会清掉该字段，回落到下一层", async () => {
-	const result = await runModelFlow(ctxWith(["（不设 · 回落下一层）", "（不设 · 回落下一层）"]), loadAgentsConfig(), "q-b");
+	const result = await runModelFlow(
+		ctxWith(["（不设 · 回落下一层）", "（不设 · 回落下一层）", "（不设 · 沿用 CLI/账户默认）"]),
+		loadAgentsConfig(),
+		"q-b",
+	);
 	assert.ok(result);
 	assert.match(result.message, /model=未设/);
 	const saved = JSON.parse(readFileSync(configPath, "utf8"));

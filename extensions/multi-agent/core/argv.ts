@@ -33,8 +33,10 @@ export function buildArgv(agent: AgentName, c: ArgvCfg & { mountedMcpConfig?: st
 		const effort = c.effort || QODER_EFFORT;
 		if (model) argv.push("-m", model);
 		if (effort) argv.push("--reasoning-effort", effort);
+		// 只在显式配置时传：不传表示"沿用 CLI/模型默认"（日志里体现为 context_window=none）
+		if (c.contextWindow) argv.push("--context-window", String(c.contextWindow));
 		// Keep the primary directory for Qoder compatibility. Extra roots are write-task grants.
-		for (const root of new Set([c.cwd, ...(c.sandboxKey === "read" ? [] : c.roots ?? [])])) argv.push("--add-dir", root);
+		for (const root of new Set([c.cwd, ...(c.sandboxKey === "read" ? [] : (c.roots ?? []))])) argv.push("--add-dir", root);
 		argv.push(c.prompt);
 		return { argv, promptViaStdin: false };
 	}

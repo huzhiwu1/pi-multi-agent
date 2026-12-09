@@ -108,6 +108,9 @@ export function registerAgentCommands(pi: ExtensionAPI, state: ExtensionState) {
 								pf.configDir ? `config=${pf.configDir}` : "",
 								pf.model ? `model=${pf.model}` : "",
 								pf.effort ? `effort=${pf.effort}` : "",
+								(pf as { contextWindow?: number }).contextWindow
+									? `ctx=${(pf as { contextWindow?: number }).contextWindow}`
+									: "",
 							].filter(Boolean);
 							return `  ${n}${star}  ${bits.join(" · ")}`;
 						})
@@ -198,6 +201,7 @@ export function registerAgentCommands(pi: ExtensionAPI, state: ExtensionState) {
 					effort = flag("effort"),
 					binPath = flag("bin"),
 					configDir = flag("config-dir") ?? flag("config");
+				const ctxRaw = flag("context-window");
 				const clearModel = raw.includes("--clear-model"),
 					clearEffort = raw.includes("--clear-effort");
 				if (effort) {
@@ -205,9 +209,24 @@ export function registerAgentCommands(pi: ExtensionAPI, state: ExtensionState) {
 					if (!verdict.ok)
 						return ctx.ui.notify(`思考强度 ${effort} 不合法（${pf.agent} 可选：${verdict.allowed.join(" | ")}）`, "warning");
 				}
-				if (!model && !effort && !binPath && !configDir && !clearModel && !clearEffort)
+				if (ctxRaw !== undefined) {
+					const n = Number(ctxRaw);
+					// CLI 只收正整数：`1m` 之类会在派发时才报错，这里提前拦
+					if (!Number.isInteger(n) || n <= 0)
+						return ctx.ui.notify("--context-window 必须是正整数 tokens（例如 1000000）", "warning");
+				}
+				if (
+					!model &&
+					!effort &&
+					!binPath &&
+					!configDir &&
+					ctxRaw === undefined &&
+					!clearModel &&
+					!clearEffort &&
+					!raw.includes("--clear-context")
+				)
 					return ctx.ui.notify(
-						`用法：/agent-profile set ${name} [--model M] [--effort high] [--bin 路径] [--config-dir 目录] [--clear-model] [--clear-effort]`,
+						`用法：/agent-profile set ${name} [--model M] [--effort high] [--context-window N] [--bin 路径] [--config-dir 目录] [--clear-model] [--clear-effort] [--clear-context]`,
 						"warning",
 					);
 				if (model) pf.model = model;
@@ -216,8 +235,14 @@ export function registerAgentCommands(pi: ExtensionAPI, state: ExtensionState) {
 				if (configDir) pf.configDir = configDir;
 				if (clearModel) delete pf.model;
 				if (clearEffort) delete pf.effort;
+				if (ctxRaw !== undefined) pf.contextWindow = Number(ctxRaw);
+				if (raw.includes("--clear-context")) delete pf.contextWindow;
 				saveAgentsConfig(cfg);
-				const bits = [pf.model ? `model=${pf.model}` : "model=未设", pf.effort ? `effort=${pf.effort}` : "effort=未设"];
+				const bits = [
+					pf.model ? `model=${pf.model}` : "model=未设",
+					pf.effort ? `effort=${pf.effort}` : "effort=未设",
+					pf.contextWindow ? `ctx=${pf.contextWindow}` : "ctx=未设",
+				];
 				return ctx.ui.notify(`已更新 ${name}（${pf.agent}）：${bits.join(" · ")}`, "info");
 			}
 

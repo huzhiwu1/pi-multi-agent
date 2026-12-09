@@ -33,9 +33,15 @@ test("解析层：profile 级档位被认出来且标注来源", () => {
 test("exec：qoder 与 codex 的 argv 都带上模型与强度", () => {
 	// 与 argv.test.ts 同一套最小配置，只关心 model/effort 两个字段的去向
 	const base = { cwd: "/repo", sandboxKey: "read", sandboxMode: "read-only", runDir: "/tmp/run", prompt: "p", worktree: false };
-	const qoder = buildArgv("qoder", { ...base, model, effort });
+	const qoder = buildArgv("qoder", { ...base, model, effort, contextWindow: 1_000_000 });
 	const qoderArgv = qoder.argv;
 	assert.deepEqual(qoderArgv.slice(qoderArgv.indexOf("-m"), qoderArgv.indexOf("-m") + 4), ["-m", model, "--reasoning-effort", effort]);
+	// 上下文窗口只在显式配置时出现（不传 = 沿用 CLI/模型默认，日志里是 context_window=none）
+	assert.deepEqual(qoderArgv.slice(qoderArgv.indexOf("--context-window"), qoderArgv.indexOf("--context-window") + 2), [
+		"--context-window",
+		"1000000",
+	]);
+	assert.equal(buildArgv("qoder", { ...base, model, effort }).argv.includes("--context-window"), false);
 
 	const codex = buildArgv("codex", { ...base, model, effort, outputSchema: "/tmp/s.json" });
 	const codexArgv = codex.argv;
@@ -69,11 +75,12 @@ test("codex-sdk：模型与 modelReasoningEffort 都进了 thread options", asyn
 test("qoder-sdk：强度走 extraArgs 的 reasoning-effort，模型进 model 字段", () => {
 	const queryOptions = buildQoderQueryOptions(
 		{ prompt: "p", cwd: "/repo", sandbox: "read", model, effort } as never,
-		{ profile: "qoder-cn", pathToQoderCLIExecutable: "/bin/qoderclicn", effort } as never,
+		{ profile: "qoder-cn", pathToQoderCLIExecutable: "/bin/qoderclicn", effort, contextWindow: 200_000 } as never,
 		{ daemon: true },
 	);
 	assert.equal(queryOptions.model, model);
-	assert.deepEqual(queryOptions.extraArgs, { "reasoning-effort": effort });
+	// 两个都走官方 CLI flag，必须合并而不是互相覆盖
+	assert.deepEqual(queryOptions.extraArgs, { "reasoning-effort": effort, "context-window": "200000" });
 });
 
 test("app-server：thread/start 带 model，turn/start 带 effort", async (context) => {

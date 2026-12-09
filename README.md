@@ -221,12 +221,16 @@ delegate({
 
 **选项由厂商 provider 提供，本项目只负责保存**（不维护任何模型/档位白名单）：
 
-| 厂商 | 模型清单 | 思考强度集合 |
+| 厂商 | 模型清单 | 思考强度集合 | 上下文窗口 |
 |---|---|---|
-| qoder | `qoderclicn --list-models` | `--reasoning-effort` 非法值报错里的 `Valid values are: …`（实测 `auto/none/low/medium/high/xhigh/max/ultracode`） |
-| codex | `<CODEX_HOME>/models_cache.json` | 同一文件里每个模型的 `supported_reasoning_levels`（含 `ultra`） |
+| qoder | `qoderclicn --list-models` | `--reasoning-effort` 非法值报错里的 `Valid values are: …`（实测 `auto/none/low/medium/high/xhigh/max/ultracode`） | 数字，不枚举：从 `<configDir>/settings.json` 读账户已声明的 `contextWindow` 作为推荐值，其余手动输入 |
+| codex | `<CODEX_HOME>/models_cache.json` | 同一文件里每个模型的 `supported_reasoning_levels`（含 `ultra`） | 不在这里设：写 `~/.codex/config.toml` 的 `model_context_window` |
 
 探测结果按「CLI 版本 + 账户 configDir」缓存在 `~/.pi/agent/model-catalog.json`，CLI 升级自动失效。
+
+qoder 的上下文窗口要单独设：`/agent-model <账户>` 流程的第 4 步（或 `/agent-profile set <账户> --context-window 1000000`）。
+原因：实测（2026-12-09）我们用 `-m` 走 headless 时 qoder 日志是 `context_window=none`——**settings.json 里的窗口不会自动带到这里**，
+而同一账户的交互会话是 `context_window=1000000`。不设就是用模型默认，长 brief 有被提前压缩的风险。
 探测不到（旧版 / 未登录 / 离线）时就只剩「手动输入」，不会给你一张我们自造的表；脚本写错值则原样保存、由 CLI 自己报错。
 
 下面的命令式写法全部保留（脚本 / CI 用），菜单只是并列入口。

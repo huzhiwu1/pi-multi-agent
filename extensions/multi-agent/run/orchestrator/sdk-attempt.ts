@@ -239,6 +239,7 @@ export async function runSdkAttempt(
 			signal: stop.signal,
 			model: options.modelSpec?.model,
 			effort: options.modelSpec?.effort,
+			contextWindow: options.modelSpec?.contextWindow,
 		};
 		const openEvents = async () => {
 			if (transport === "app-server") {
@@ -290,6 +291,7 @@ export async function runSdkAttempt(
 				...(options.mountedMcp ? { mcpServers: options.mountedMcp.servers } : {}),
 				...(options.envExtra ? { envExtra: options.envExtra } : {}),
 				...(options.modelSpec?.effort ? { effort: options.modelSpec.effort } : {}),
+				...(options.modelSpec?.contextWindow ? { contextWindow: options.modelSpec.contextWindow } : {}),
 				...(options.maxTools ? { maxTurns: options.maxTools } : {}),
 				...(options.sandbox === "read" ? { readOnly: true } : {}),
 			});

@@ -271,3 +271,24 @@
   3. **`~` 未展开就交给 CLI**（实测踩坑）：`saveAccount` 用用户输入的 `~/x` 去探测身份，qoder CTI 会在**当前目录**建一个字面量 `~/` 目录（本次就在仓库里生成过一个）。改为 `expandHome` 后再探测，缓存键也用展开后的路径；`probeQoderEfforts` 同样处理。
 - **验证**：`tsc` 干净；`eslint` 0 error；新增 `model-guard.test.ts` 4 例、`model-catalog.test.ts` 6 例、`setup-menu.test.ts` 7 例全绿；`check-comments`/`check-readme` 通过；`verify-by-name` 与基线一致（2 knownFlaky + 6 个环境性 SDK 超时）。
 - **残留风险（未改，仅记录）**：① 缓存里的模型清单可能在"CLI 同版本但换了套餐"时过时，此时会误拦 → 提示里已给清缓存的办法与 `force`；② 探针依赖 qoder 的错误文案，文案变了就退回手动输入；③ app-server 协议对 effort 的枚举我们没单独建模，靠 CLI 报错兜底。
+
+## qoder 上下文窗口：要不要设？要
+
+- **实测证据（2026-12-09，读 qoder 自己的运行日志）**：
+  | 路径 | 日志 |
+  |---|---|
+  | 交互会话（账户 settings.json 里 `qoder/dfmodel.contextWindow=1000000`） | `model=dfmodel reasoning_effort=max context_window=1000000 reason=writer_rebuilt` |
+  | 我们派发（`-m DeepSeek-V4-Pro` headless） | `model=dmodel reasoning_effort=none context_window=none reason=headless_writer_created` |
+  | `~/.qoder-cn-profiles/be`、`agent`（settings 里没有 model 配置） | `context_window=none` |
+  结论：**settings.json 的 contextWindow 不会带到 headless 路径**，不显式传就是"未声明"（模型默认），长 brief 有被提前 compact 的风险。codex 不受影响（写在 `~/.codex/config.toml` 的 `model_context_window`）。
+- **改了什么**：
+  - `core/types.ts`：`AgentProfile.contextWindow` + `ArgvCfg.contextWindow` + `ModelChoice.contextWindow`。
+  - `core/argv.ts:qoder`：显式配置时加 `--context-window <正整数>`；不配置就一个参数都不加（保持 `none` 语义）。
+  - `bridge/sdk-qoder.ts`：与 `--reasoning-effort` 合并进同一个 `extraArgs`（`context-window`），避免后写覆盖前写。
+  - `run/orchestrator.ts` + `sdk-attempt.ts`：把 `profiles.<名>.contextWindow` 同时带给 exec 与 SDK 两条路。
+  - `core/qoder-settings.ts`（新）：读 `<configDir>/settings.json` 的 `model.name` + `model.preferences["qoder/<别名>"].contextWindow`，只声明一个模型时直接用它，多个对不上就返回 undefined（不瞎猜）。
+  - `ui/model-flow.ts`：选完强度后加第 4 步「上下文窗口」——选项 = 不设 / 沿用账户设置（显示读到的数字）/ 保持当前 / 手动输入；只收正整数（CLI 拒绝 `1m`）；codex 跳过该步。
+  - `ui/agent-commands.ts`：`/agent-profile list` 显示 `ctx=`，`set` 支持 `--context-window N` 与 `--clear-context`。
+- **验证**：`tsc` 干净；`eslint` 0 error；新增 `qoder-settings.test.ts` 3 例、`dispatch-model-chain` 增补 argv/SDK 的 `--context-window` 断言（含"不配就不传"）；`model-flow.test.ts` 6 例按新步骤更新后全绿；`check-comments`/`check-readme` 通过；`verify-by-name` 与基线一致。
+- **数据落地**：`qoder-fe`（胡志武）已按账户自己声明的值设 `contextWindow=1000000`；`qoder-agent`/`qoder-be` 的 settings.json 里没有 model 配置，暂不设（选择框会引导，值是它们各自声明后才填）。
+- **下一步**：`be`/`agent` 若在 TUI 里用 `/context-window` 设过，就跑一次 `/agent-model <账户>` 第 4 步「沿用账户设置」把我们这边的配置对齐。

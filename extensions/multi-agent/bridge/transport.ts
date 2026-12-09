@@ -30,6 +30,8 @@ export interface SdkRunSpec {
 	model?: string;
 	/** 思考强度（codex: modelReasoningEffort；qoder: 由 SDK/CLI 自身配置） */
 	effort?: string;
+	/** 上下文窗口（qoder 专用；codex 写在 config.toml 里） */
+	contextWindow?: number;
 	signal?: AbortSignal;
 }
 
@@ -67,7 +69,11 @@ async function appServerAvailable(launch: AppServerLaunch): Promise<boolean> {
 	const probe = probeAppServer(launch);
 	appServerProbe.set(key, probe);
 	// 失败不缓存，避免一次环境抖动（比如 PATH 还没就绪）永久判死
-	probe.then((ok) => { if (!ok) appServerProbe.delete(key); }).catch(() => appServerProbe.delete(key));
+	probe
+		.then((ok) => {
+			if (!ok) appServerProbe.delete(key);
+		})
+		.catch(() => appServerProbe.delete(key));
 	return probe;
 }
 

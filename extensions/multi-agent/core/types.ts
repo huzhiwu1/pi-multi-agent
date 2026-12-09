@@ -67,6 +67,12 @@ export interface AgentProfile {
 	strictModels?: boolean;
 	/** 该实例额外的环境变量（如 QODERCN_CONFIG_DIR / QODERCN_PERSONAL_ACCESS_TOKEN） */
 	env?: Record<string, string>;
+	/**
+	 * 上下文窗口（tokens，正整数）。qoder 的 settings.json 里 contextWindow 只在交互会话里生效：
+	 * 实测我们用 `-m` 走 headless 时日志是 `context_window=none`，等于没声明——长 brief 有被提前 compact 的风险。
+	 * codex 不用设（写 ~/.codex/config.toml 的 model_context_window）。
+	 */
+	contextWindow?: number;
 }
 
 export interface ProfileModel {
@@ -94,6 +100,8 @@ export interface AgentsConfig {
 export interface ModelChoice {
 	model?: string;
 	effort?: string;
+	/** 上下文窗口（qoder 专用；不进模型档位优先级链，跟着 profile 走） */
+	contextWindow?: number;
 }
 
 export interface ReportFile {
@@ -354,6 +362,8 @@ export interface ArgvCfg {
 	resumeThread?: string;
 	model?: string;
 	effort?: string;
+	/** qoder: --context-window（正整数；`1m` 会被拒） */
+	contextWindow?: number;
 	runDir: string;
 	prompt: string;
 	worktree: boolean;

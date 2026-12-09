@@ -67,6 +67,8 @@ export interface QoderRunOptions {
 	envExtra?: Record<string, string>;
 	/** 推理强度：走 extraArgs 的 --reasoning-effort（官方 CLI flag） */
 	effort?: string;
+	/** 上下文窗口：同样走官方 CLI flag --context-window（正整数） */
+	contextWindow?: number;
 	/** 工具轮数上限（SDK maxTurns；注意与 exec 的 maxTools 语义不同） */
 	maxTurns?: number;
 	/** 只读：靠 allowedTools 白名单 + 写类工具禁用 + canUseTool 兜底 */
@@ -110,7 +112,12 @@ export function buildQoderQueryOptions(
 		// 只在我们显式托管时才收紧；否则让 SDK 合并用户自己的 MCP（browser / 搜索等）
 		queryOptions.strictMcpConfig = process.env.PI_MULTI_AGENT_STRICT_MCP === "1";
 	}
-	if (options.effort) queryOptions.extraArgs = { "reasoning-effort": options.effort };
+	// 两个都走官方 CLI flag；合并成一个 extraArgs，避免后写的覆盖前面的
+	const extraArgs: Record<string, string> = {
+		...(options.effort ? { "reasoning-effort": options.effort } : {}),
+		...(options.contextWindow ? { "context-window": String(options.contextWindow) } : {}),
+	};
+	if (Object.keys(extraArgs).length) queryOptions.extraArgs = extraArgs;
 	if (options.maxTurns && options.maxTurns > 0) queryOptions.maxTurns = options.maxTurns;
 	if (options.readOnly) {
 		queryOptions.allowedTools = [...READ_ONLY_TOOLS];

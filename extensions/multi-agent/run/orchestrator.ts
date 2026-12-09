@@ -40,7 +40,16 @@ import { checkAgentsConfig, pickProfile, resolveModelSpec } from "../core/agents
 import { homedir } from "node:os";
 import { prepareQoderMcp, resolveMountedCodexHome } from "../core/mount.js";
 import { buildArgv } from "../core/argv.js";
-import { accepted, captureWorkspace, prepareWorkspace, type ValidationContext, checkRepairWorkspace, resetFinalMessage, verifyResult, writeValidation } from "./validation.js";
+import {
+	accepted,
+	captureWorkspace,
+	prepareWorkspace,
+	type ValidationContext,
+	checkRepairWorkspace,
+	resetFinalMessage,
+	verifyResult,
+	writeValidation,
+} from "./validation.js";
 import { createAttemptBudget, type AttemptKind } from "../bridge/termination.js";
 import { planDag, runDag } from "./dag.js";
 import { runSelectedAttempt } from "./orchestrator/sdk-attempt.js";
@@ -99,6 +108,7 @@ export function createOrchestrator(
 		continuePrompt: string;
 		model: string | undefined;
 		effort: string | undefined;
+		contextWindow: number | undefined;
 		configDir: string | undefined;
 		sandboxMode: string;
 		maxTools: number;
@@ -154,6 +164,8 @@ export function createOrchestrator(
 			agent === "codex" ? { model: CODEX_MODEL, effort: CODEX_EFFORT } : { model: QODER_MODEL, effort: QODER_EFFORT },
 		);
 		const configDir = prof.profile.configDir ? resolve(homedir(), prof.profile.configDir.replace(/^~(?=\/|$)/, homedir())) : undefined;
+		// 上下文窗口只对 qoder 有意义（codex 写在 config.toml 的 model_context_window）
+		const contextWindow = agent === "qoder" ? prof.profile.contextWindow : undefined;
 		const sandboxMode =
 			p.planOnly || (spec.role !== undefined && p.sandboxKey === "read")
 				? "read-only"
@@ -165,9 +177,13 @@ export function createOrchestrator(
 		const output = structured ? prepareOutputSchema(join(p.runDir, "result.schema.json"), RESULT_SCHEMA) : { outputSchema: undefined };
 		return "error" in output
 			? { error: output.error }
-			: { model: chosen.model, effort: chosen.effort, configDir, sandboxMode, maxTools, ...output };
+			: { model: chosen.model, effort: chosen.effort, contextWindow, configDir, sandboxMode, maxTools, ...output };
 	};
-	const prepareSpawnPhase = (spec: TaskSpec, p: PrepOk, permissions?: import("../core/permissions.js").PermissionsConfig): { error: string } | PreparedSpawnPhaseOk => {
+	const prepareSpawnPhase = (
+		spec: TaskSpec,
+		p: PrepOk,
+		permissions?: import("../core/permissions.js").PermissionsConfig,
+	): { error: string } | PreparedSpawnPhaseOk => {
 		let role: LoadedRole | undefined;
 		if (spec.role !== undefined) {
 			try {
@@ -182,7 +198,11 @@ export function createOrchestrator(
 		const agent: AgentName = prof.profile.agent === "qoder" ? "qoder" : "codex";
 		const injectionError = unsupportedInjection(spec.inject, agent);
 		if (injectionError) return { error: injectionError };
-		const ws = prepareWorkspace(role?.defaultSandbox === "read" ? { ...spec, worktree: false } : spec, p, { validationEnabled, permissions, answerWorktree: questions ? spec.answer?.worktree : undefined });
+		const ws = prepareWorkspace(role?.defaultSandbox === "read" ? { ...spec, worktree: false } : spec, p, {
+			validationEnabled,
+			permissions,
+			answerWorktree: questions ? spec.answer?.worktree : undefined,
+		});
 		if (ws.error !== undefined) return { error: ws.error };
 		const runSpec = resolveRunSpec(spec, p, prof, ws.wt, agent);
 		if (runSpec.error !== undefined) return { error: runSpec.error };
@@ -276,8 +296,14 @@ export function createOrchestrator(
 		if (bridgeEvents && !bridgeEvents.healthy()) return skipResult(spec.name ?? "run", "bridge persistence failed; admission stopped");
 		const { config, errors } = checkAgentsConfig();
 		if (errors.length) return skipResult(spec.name ?? "run", errors.join("\n"));
-		const injected = resolveInjection(spec.inject), requested: TaskSpec & DelegationPreflightOptions = spec;
-		spec = { ...requested, roots: [...new Set([...(config.permissions?.roots ?? []), ...(spec.roots ?? [])])], ...(!injected.skills && { skills: undefined }), ...(!injected.mcp && { mcp: undefined }) } as TaskSpec;
+		const injected = resolveInjection(spec.inject),
+			requested: TaskSpec & DelegationPreflightOptions = spec;
+		spec = {
+			...requested,
+			roots: [...new Set([...(config.permissions?.roots ?? []), ...(spec.roots ?? [])])],
+			...(!injected.skills && { skills: undefined }),
+			...(!injected.mcp && { mcp: undefined }),
+		} as TaskSpec;
 		const p = prepareSpec(spec, baseCwd);
 		if ("error" in p) return skipResult(spec.name ?? "run", p.error);
 		const steeringHistory = spec.answer ? readSteeringHistory(p.runDir) : undefined;
@@ -288,7 +314,8 @@ export function createOrchestrator(
 				? skipped
 				: recordSkippedReceipt(skipped, RUNS_DIR, spec);
 		}
-		const { wt, runCwd, validationContext, prof, agent, configDir, sandboxMode, maxTools, outputSchema, model, effort } = phase;
+		const { wt, runCwd, validationContext, prof, agent, configDir, sandboxMode, maxTools, outputSchema, model, effort, contextWindow } =
+			phase;
 		let budget = phase.budget;
 		let prompt = phase.prompt,
 			didStart = false,
@@ -313,7 +340,8 @@ export function createOrchestrator(
 				// Pin the MCP artifact after admission so cancelled queue entries leave no mount output.
 				const mountedMcp = agent === "qoder" ? prepareQoderMcp(AGENT_DIR, prof.name, attemptDir) : undefined;
 				const built = buildArgv(agent, {
-					mountedMcpConfig: mountedMcp?.path, roots: spec.roots,
+					mountedMcpConfig: mountedMcp?.path,
+					roots: spec.roots,
 					cwd: runCwd,
 					sandboxKey: repairing ? "read" : sandboxMode === "read-only" ? "read" : wt ? "workspace" : p.sandboxKey,
 					sandboxMode: repairing ? SANDBOX.read : sandboxMode,
@@ -326,6 +354,7 @@ export function createOrchestrator(
 						: p.planOnly,
 					model,
 					effort,
+					contextWindow,
 					runDir: attemptDir,
 					prompt: attemptPrompt,
 					worktree: repairing ? false : !!wt,
@@ -356,7 +385,8 @@ export function createOrchestrator(
 									},
 								}
 							: {}),
-						validation: validationContext, extraWriteRoots: !repairing && sandboxMode !== "read-only" ? spec.roots : undefined,
+						validation: validationContext,
+						extraWriteRoots: !repairing && sandboxMode !== "read-only" ? spec.roots : undefined,
 						reportOnly: repairing,
 						trackAdmission: !!scheduler,
 						batchId,
@@ -370,7 +400,7 @@ export function createOrchestrator(
 						mountedMcp,
 						envExtra: prof.profile.env,
 						profileName: prof.name,
-						modelSpec: { model, effort },
+						modelSpec: { model, effort, contextWindow },
 						jobId: spec.jobId,
 						maxTools,
 						outputSchema,
@@ -386,7 +416,13 @@ export function createOrchestrator(
 						signal,
 						onProgress,
 					},
-					{ spec: repairing ? { ...spec, answer: undefined } : spec, resume: resumeThread, forkFrom, appServerPool: services?.appServerPool, ...steering },
+					{
+						spec: repairing ? { ...spec, answer: undefined } : spec,
+						resume: resumeThread,
+						forkFrom,
+						appServerPool: services?.appServerPool,
+						...steering,
+					},
 					async (spawn) => {
 						/* This callback only launches exec, including after a transport fallback. */ const preflightSpec: TaskSpec &
 							DelegationPreflightOptions = { ...spec, transport: "exec" };
@@ -407,9 +443,13 @@ export function createOrchestrator(
 					const auditedRoot = validationContext?.baseline.error ? undefined : validationContext?.baseline.root;
 					result.auditedRoots = auditedRoot ? [auditedRoot] : [];
 					result.factsDigest = spec.facts?.length
-						? collectFacts(runCwd, spec.facts).facts.map((fact) => `${fact.ref.path}:${fact.lines[0]}-${fact.lines[1]}=${fact.sha256.slice(0, 12)}`)
+						? collectFacts(runCwd, spec.facts).facts.map(
+								(fact) => `${fact.ref.path}:${fact.lines[0]}-${fact.lines[1]}=${fact.sha256.slice(0, 12)}`,
+							)
 						: undefined;
-					result.unauditedRoots = [...new Set([...(auditedRoot ? [] : [runCwd]), ...spec.roots])].filter((root) => root !== auditedRoot);
+					result.unauditedRoots = [...new Set([...(auditedRoot ? [] : [runCwd]), ...spec.roots])].filter(
+						(root) => root !== auditedRoot,
+					);
 				}
 				if (phase.promptHash) updateMeta(p.runDir, { promptHash: phase.promptHash });
 				if (validationContext) result.attemptId ??= randomUUID();
