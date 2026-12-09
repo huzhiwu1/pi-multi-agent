@@ -138,3 +138,18 @@
 - **附带发现（待查）**：那轮派发前 `agents.json` 里 codex 的 `transport` 已设为 `"exec"`，但实际走的是 app-server → **profile.transport 可能没被这条 detached 路径采纳**（`run/orchestrator/sdk-attempt.ts:74` 是 `context.spec.transport ?? options.transport`，需要确认 spec 里是否残留了别的值）。
 - **当前处置**：`app-server` 的 `thread/start` 已有"去掉 model 重试"的兜底；但本次失败发生在 `turn/start`，所以兜底没触发 → 需要把兜底扩展到 turn 级，或直接 `app-server → exec` 降级重跑一次。
 - **状态**：`open`。用户将在家里电脑复核 exec / app-server 两条路；本机结论是"exec 可用、app-server 被拒"，与"家里能用"一致。
+
+## I-015 模型退回兜底挂错了层级：拒绝是**通知**不是 RPC 错误
+
+- **实测（公司机，`fallback-verify2` / `mxftlhbg`，已 reload 到 9fa5acb）**：
+  - 回执：`transport: null`、`modelFallback: null`、`reason: 已自动重试 3 次后放弃`；
+  - `progress.log` 连续 4 次 `Model metadata for gpt-6.2-sol not found` → 400 `model_not_in_accessible_catalog`；
+  - 事件流是 `thread.started / turn.started / turn.failed`。
+- **结论**：`bridge/app-server.ts` 的兜底包在 `openTurn()` 的 `await` 上（RPC 拒绝才会 throw），
+  而这次 400 是从**通知**（`turn.failed`）进来的，`catch` 根本没执行 → 三次重试每轮都重新带 sol。
+- **家机对照**（用户实测）：同版本、`transport: app-server`、`modelFallback: null`、13.7s 完成
+  → 家机账号目录里有 sol。**同一份代码，公司账号没有该模型**，所以不是代码路径差异，是账号目录差异。
+- **修法（下一步，未做）**：把"模型不可用"的判定移到**通知消费处**（`turn.failed` 分支），
+  命中后抛一个带类型的 `ModelUnavailableError`，由外层重开一次"不带 model"的 thread+turn，并把原因写进 `modelFallback`。
+  当前实现只在 RPC 拒绝路径有效，属层级放错。
+- **当下处置**：公司机 codex 固定 `gpt-6-luna`（实测可用），`/agent-model codex gpt-6-luna`；家机可继续用 sol。
