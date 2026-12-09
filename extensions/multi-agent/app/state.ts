@@ -23,9 +23,9 @@ import { createCostMetrics } from "../store/metrics.js";
 
 export function createExtensionState(leaseService?: SharedLeases): ExtensionState {
 	// 跨进程仓库锁默认关：它会让**同仓库的任务串行**，与"会话级并发"的目标直接冲突。
-	// 只有 agents.json 里显式 `"sharedLeases": true` 才启用（env=0 可强制关）。
+	// 只有 agents.json 里显式 `"sharedLeases": true` 才启用。
 	const leases =
-		process.env.PI_CODEX_SHARED_LEASES !== "0" && loadAgentsConfig().sharedLeases === true
+		loadAgentsConfig().sharedLeases === true
 			? (leaseService ?? createSharedLeases())
 			: undefined;
 	const state: ExtensionState & { runnerHooks: RunnerHooks } = {

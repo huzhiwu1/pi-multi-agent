@@ -27,7 +27,6 @@ try {
 			PI_CODEX_WORKTREE_DIR: join(agentDir, "worktrees"),
 			PI_CODEX_STRUCTURED: "1",
 			PI_CODEX_WIDGET: "1",
-			PI_CODEX_WIDGET_ROWS: "6",
 		},
 	});
 	process.exitCode = result.status ?? 1;

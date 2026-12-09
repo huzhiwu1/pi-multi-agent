@@ -1,4 +1,4 @@
-# SPEC-014 SDK 优先传输：codex-sdk 与 qoder-agent-sdk
+# SPEC-014 SDK 传输：codex-sdk 与 qoder-agent-sdk
 
 状态：已采纳（SDK 存在性与 API 已取证）· 实现期 M2.18 · 关联 ADR-021
 
@@ -11,7 +11,7 @@
 | OpenAI Codex | `@openai/codex-sdk` | 0.174.0 | `new Codex(opts).startThread()/resumeThread(id)` → `thread.runStreamed(input)` 产出**类型化事件**；`ThreadOptions` 有 model / sandboxMode / workingDirectory / modelReasoningEffort / additionalDirectories / approvalPolicy / networkAccessEnabled / webSearchMode |
 | Qoder | `@qoder-ai/qoder-agent-sdk` | 1.0.61 | `query({ prompt })`，prompt 可为 **async iterable**（多轮/边跑边喂）；后台是 **daemon**（双向 JSONL）；控制面含 interrupt / setPermissionMode / setModel / setGoal / addDirectories / reloadSkills / reloadPlugins / mcp 系列 / getUsageInfo / getContextUsage / sideQuestion |
 
-所以传输优先级改为：**SDK → app-server（仅 codex）→ exec**。
+Codex 自动模式按 **app-server → codex-sdk → exec** 选择。Qoder 默认 exec，显式选择 SDK 时才尝试 daemon。
 
 ## 关键区别：codex-sdk 不是常驻，qoder-sdk 才是
 
@@ -58,10 +58,10 @@
 
 ```
 1) SDK 是 optional peer dependency，用动态 import 探测
-2) 探测顺序：能 import + 版本在支持区间 → 用 SDK
-             否则 → codex 走 app-server（若可用）
-             再否则 → exec（永远在的兜底）
-3) 回执写 transport: "sdk" | "app-server" | "exec"，并记录 SDK 版本
+2) 自动 Codex 登录后探测 app-server，探测失败才尝试 SDK；两者均不可用时回退 exec
+   自动 Qoder 使用 exec，并记录 PAT 缺失、常驻未启用或共享租约原因
+   显式 exec 跳过探测和 SDK 导入；共享租约拦截 Qoder daemon
+3) 已选路的回执写实际 transport；回退 exec 时写 transportFallback
 4) 版本不兼容时：不静默降级到"看起来一样但少功能"，要在回执里说明少了什么
 ```
 
@@ -109,13 +109,13 @@ node scripts/verify-by-name.mjs
 ## 凭据是传输选择的前置条件（实测结论）
 
 ```
-默认：先完成登录（本地 OAuth 或 PAT），走 SDK 传输
-  ├─ 登录成功且最小调用通过 → sdk（本轮 steer / 类型化事件 / SDK 参数映射）
-  └─ 登录成功但 SDK 验证失败 → 不假装成功：降级 exec，回执写 transport 与失败原因
+Codex 自动模式使用启动环境的 CODEX_HOME 检查非空 auth.json。
+  ├─ 已登录 → 优先 app-server，探测失败才加载 codex-sdk
+  └─ 凭据缺失或两级探测失败 → exec，回执写 transport 与失败原因
 用户明确拒绝登录 → exec（-p + -r），回执长期标 loginSkipped + "能力受限：无中途干预"
 ```
 
-codex 不需要额外凭据（复用 `codex login` 的 ChatGPT 会话），所以 **codex 侧可以先接 SDK**。
+Codex 复用 `codex login` 的登录态。
 
 ## 未决
 

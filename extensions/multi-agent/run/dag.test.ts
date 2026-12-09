@@ -49,6 +49,7 @@ const text=JSON.stringify(report); fs.writeFileSync(output,text); console.log(JS
 	const specs = [task("c", ["a", "b"]), { ...task("b"), verify }, task("a"), task("x")].map((sp) => ({
 		...sp,
 		binPath: bin,
+		transport: "exec" as const,
 		structured: false,
 	}));
 	return { cwd, log, specs, state, orchestrator: createOrchestrator(state.board, state) };

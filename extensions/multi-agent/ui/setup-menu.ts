@@ -207,7 +207,7 @@ async function setupInstallSdk({ ctx }: SetupMenuDeps): Promise<string | MenuRes
 		const result = await installSdk(agent);
 		lines.push(result.ok ? `${agent}: ${result.detail}` : `${agent}: 安装失败 — ${result.detail}`);
 	}
-	lines.push("装好后下一次派发就会优先走 SDK（/agent-transport 可查当前生效传输）。");
+	lines.push("安装后可用 /agent-transport <profile> sdk 选择 SDK。");
 	return lines.join("\n");
 }
 
@@ -246,7 +246,7 @@ const ACTIONS: { label: string; run: (deps: SetupMenuDeps) => Promise<string | M
 		},
 	},
 	{ label: "改传输（exec / sdk / auto）", run: setupTransport },
-	{ label: "安装 SDK（让传输走常驻进程）", run: setupInstallSdk },
+	{ label: "安装 SDK", run: setupInstallSdk },
 	{ label: "删除账户", run: setupRemove },
 ];
 

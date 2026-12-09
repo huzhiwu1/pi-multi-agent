@@ -38,10 +38,9 @@
 
 ## 进行中
 
-- **M2.18a/b 已完成**：适配器（35f1afb）+ 接线（5181dee）。默认走 exec；`PI_MULTI_AGENT_SDK=1` 时按 SDK 传输，
-  失败/不支持的场景自动回退 exec，回执写 `transport` 与 `transportFallback`
+- **M2.18 传输选路**：Codex 自动模式登录后优先 app-server，探测失败才尝试 SDK。Qoder 自动模式使用 exec。已选路回执写 `transport` 与适用的 `transportFallback`
 - 顺手修了 `verify-by-name` 的**假绿灯**：pnpm 报错时曾打印"0 个失败"；现在强制校验测试真的跑过
-- 下一步 **M2.18c**：profile 级开关 + `/agent-transport`（现在只能靠进程 env，改一次要重启 Pi）
+- **M2.18c 已完成**：用 `/agent-transport` 修改 profile 传输偏好
 
 - `maf-design-2`：docs/TECHNICAL-DESIGN.md + 6 张图（后台 codex，任务书已核对 cwd/沙箱）
 
@@ -49,7 +48,7 @@
 
 0. ✅ qoder SDK 已跑通（CN PAT + `startDaemon` + CN CLI 路径）：单轮 OK、**会话内 steer 已验证**（R1 → 42）；剩 interrupt 取消语义与进程收割，见 M3.10
 
-0. 产品口径已定：**登录必经 → SDK 传输；exec 只是兜底**（拒绝登录或 SDK 验证失败时）。见 SPEC-013/014 与 TECHNICAL-DESIGN §9.x
+0. 产品口径已定：**Codex 登录 → app-server 优先，exec 兜底；Qoder 默认 exec**。见 SPEC-013/014 与 TECHNICAL-DESIGN §9.x
 
 0. **SDK 传输验证中**：`@openai/codex-sdk` 已确认可装可 import（导出 `Codex, Thread`），端到端 `runStreamed` 与 qoder daemon `error_during_execution` 仍在验；验证完回来补 TECHNICAL-DESIGN 的遗漏
 

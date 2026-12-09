@@ -24,7 +24,6 @@ async function delegateFixture(context: TestContext, body: string, commandCount 
 		"PI_CODEX_SCHEDULER",
 		"PI_CODEX_DAG",
 		"PI_CODEX_BRIDGE_EVENTS",
-		"PI_CODEX_SHARED_LEASES",
 		"PI_CODEX_RETRY",
 	]) {
 		const previous = process.env[environmentName];
@@ -109,6 +108,7 @@ process.stdin.on('end', () => {
 				name: "integrity",
 				sandbox: "read",
 				binPath: bin,
+				transport: "exec",
 				maxOutputChars,
 			},
 			undefined,

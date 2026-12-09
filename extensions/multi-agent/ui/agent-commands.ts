@@ -22,6 +22,7 @@ import { homedir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 
+import { describeTransportCapability, resolveEffectiveTransport } from "./agent-status.js";
 import { registerSetupCommand } from "./setup.js";
 
 /**
@@ -385,14 +386,8 @@ export function registerAgentCommands(pi: ExtensionAPI, state: ExtensionState) {
 /**
  * `/agent-transport`：查看/设置某个 profile 的传输偏好。
  *
- * 为什么需要这个命令：传输开关如果只能靠进程环境变量（PI_MULTI_AGENT_SDK），
- * 试一次 SDK 就要重启 Pi——等于这个能力在日常里不可用。这里把偏好落到 profile 上，
- * 改完下一次派发即生效（选择器每次派发都会重新读配置）。
- *
- * 取值说明：
- *   sdk    = 走该 agent 的 SDK（codex-sdk / qoder-agent-sdk），不可用则回退 exec
- *   exec   = 强制命令行路径
- *   auto   = 不写偏好（沿用环境变量与默认规则）
+ * 命令写入 profile 后下一次派发即生效。列表只展示偏好对应的能力，
+ * 因为实际选路还取决于启动账户的登录态、CLI 探测与任务约束。
  */
 export function registerTransportCommand(pi: ExtensionAPI): void {
 	pi.registerCommand("agent-transport", {
@@ -410,12 +405,13 @@ export function registerTransportCommand(pi: ExtensionAPI): void {
 			const MODES = ["sdk", "app-server", "exec", "auto"];
 			const target = profileArg && !MODES.includes(profileArg) ? profileArg : undefined;
 			const action = target ? mode : profileArg;
-			const envFlag = process.env.PI_MULTI_AGENT_SDK === "1" ? "sdk" : process.env.PI_MULTI_AGENT_SDK === "0" ? "exec" : "auto";
-			const render = (name: string, value: string | undefined) =>
-				`${name}: transport=${value ?? "auto"}（环境变量 ${envFlag}${value ? `，profile 优先` : ""}）`;
+			const render = (name: string, profile: { agent: AgentName; transport?: string }) => {
+				const transport = resolveEffectiveTransport(profile.transport, profile.agent);
+				return `${name} · 偏好 ${profile.transport ?? "自动"} → ${transport} · ${describeTransportCapability(transport)}`;
+			};
 
 			if (!action) {
-				return ctx.ui.notify(profiles.map(([name, p]) => render(name, (p as { transport?: string }).transport)).join("\n"), "info");
+				return ctx.ui.notify(profiles.map(([name, p]) => render(name, p)).join("\n"), "info");
 			}
 			if (!MODES.includes(action)) {
 				return ctx.ui.notify(

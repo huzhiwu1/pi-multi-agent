@@ -196,22 +196,23 @@ delegate({
 
 | 传输 | 何时用 | 进程 |
 |---|---|---|
-| `app-server` | codex 默认（已登录且 `codex app-server --help` 可用） | **常驻**：按 `bin + cwd` 连接池复用，多次派发同一进程；空闲回收 |
-| `sdk-codex` / `sdk-qoder` | 显式 `sdk`，或 codex 无 app-server | **常驻**：SDK 起 daemon，会话内复用，结束 `shutdownAll()` |
-| `exec` | 显式 `exec`、`PI_MULTI_AGENT_SDK=0`、或 SDK 装不上 / 未登录 | **一次性**：每次派发一个 `codex exec` / `qoderclicn -p`，跑完退出 |
+| `app-server` | Codex 默认（已登录且探测通过），也可显式选择 | **常驻**，可插话、可热启动。同一仓库共享连接时串行，跨仓库可并行 |
+| `sdk-codex` | 显式 `sdk`，或 Codex 自动模式探测 app-server 失败 | **一次性**，每次启动一个子进程，不可插话 |
+| `sdk-qoder` | 显式 `sdk` 且未启用共享租约 | **常驻**，可插话、可热启动 |
+| `exec` | Qoder 默认、显式 `exec`，或所需的登录态和协议传输不可用 | **一次性**，每次派发一个 `codex exec` 或 `qoderclicn -p`，不可插话 |
 
 并行会先过内存闸门：每次派发前读 `MemAvailable`，按每个 agent 约 1.8GB（CLI + 它的 MCP 子进程）算这次最多并行几个；
 不够就自动分批串行并提示（有依赖的批次不拆，直接让你降 `/agent-parallel`）。WSL2 上 4 个 agent 同时起会把整机压进 swap，
 最坏的结果是会话被回收、终端直接退出——这个闸门就是为它设的。
 
-qoder 的默认是 `sdk-qoder`，需要 `@qoder-ai/qoder-agent-sdk`；**没装时扩展自己帮你装**：
-`/agent-setup` 菜单里选「安装 SDK（让传输走常驻进程）」，装到 `~/.pi/agent/sdk`（不改你的仓库，也不动本包的 node_modules）。
-`/agent-setup --check` 的状态表末尾会显示 `SDK=已装/未装`。
+用 `/agent-setup` 的「安装 SDK」选项把 SDK 安装到 `~/.pi/agent/sdk`，再用 `/agent-transport <profile> sdk` 选择。
+自动模式下，启用 `/codex-answer` 互动问答的派发使用 exec。派发实际采用的传输与回退原因可在回执的 `transport`、`transportFallback` 查看。
+跨进程共享租约由 `agents.json` 的 `sharedLeases` 控制。实时看板固定显示 5 行。
 
 传输不用手改文件：
 
 ```bash
-/agent-transport                     # 看每个 profile 当前生效的传输
+/agent-transport                     # 看每个 profile 的传输偏好和能力
 /agent-transport codex sdk --dry-run # 只看会怎么改
 /agent-transport codex sdk           # 写入，下一次派发生效
 ```

@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import type { CodexLike, ThreadLike } from "../../bridge/sdk-codex.js";
-import { selectTransport } from "../../bridge/transport.js";
 import type { RunResult, SpawnArgs } from "../../core/types.js";
 import { buildReceipt, readReceipt } from "../../store/receipt.js";
 import { finalizeSpawnPhase } from "./finalize.js";
@@ -91,7 +90,7 @@ test("SDK attempt maps Codex events and persists metadata and JSONL", async (tes
 test("SDK failed turn stays failed without invoking exec", async (testContext) => {
 	const spawn = fixture(testContext);
 	const result = await runSelectedAttempt(spawn, { spec }, async () => assert.fail("unexpected exec dispatch"), {
-		env: { PI_MULTI_AGENT_SDK: "1" },
+		transport: "sdk",
 		loadCodex: fakeCodex(async () => ({
 			events: (async function* () {
 				yield { type: "turn.failed", error: { message: "fixture failed turn" } };
@@ -114,7 +113,7 @@ test("SDK stream exception falls back to exec and finalization records its reaso
 			return execResult(args);
 		},
 		{
-			env: { PI_MULTI_AGENT_SDK: "1" },
+			transport: "sdk",
 			loadCodex: fakeCodex(async () => {
 				throw new Error("fixture stream broke");
 			}),
@@ -142,13 +141,11 @@ test("SDK stream exception falls back to exec and finalization records its reaso
 	assert.match(receipt?.transportFallback ?? "", /fixture stream broke/);
 });
 
-test("SDK is disabled by default and the original exec result produces a transport receipt", async (testContext) => {
+test("Logged-out Codex falls back and the original exec result records the reason", async (testContext) => {
 	const spawn = fixture(testContext);
 	// 未登录时不加载 SDK（app-server/SDK 都要 auth），直接 exec
 	const env = { CODEX_HOME: "/nonexistent-codex-home" };
 	const loadCodex = async () => assert.fail("unexpected SDK load");
-	const selected = await selectTransport({ agent: spawn.agent, env, loadCodex });
-	assert.equal(selected.name, "exec");
 	const expected = execResult(spawn);
 	let calls = 0;
 	const result = await runSelectedAttempt(
@@ -165,14 +162,14 @@ test("SDK is disabled by default and the original exec result produces a transpo
 	assert.equal(result, expected);
 	const receipt = buildReceipt(result.id, result);
 	assert.equal(receipt?.transport, "exec");
-	assert.equal(receipt?.transportFallback, undefined);
+	assert.equal(receipt?.transportFallback, "Codex 未登录（auth.json 缺失或为空）");
 });
 
 test("SDK abort interrupts an active attempt without falling back", async (testContext) => {
 	const controller = new AbortController();
 	const spawn = { ...fixture(testContext), signal: controller.signal };
 	const result = await runSelectedAttempt(spawn, { spec }, async () => assert.fail("unexpected exec dispatch"), {
-		env: { PI_MULTI_AGENT_SDK: "1" },
+		transport: "sdk",
 		loadCodex: fakeCodex(async () => {
 			controller.abort(new Error("fixture cancelled"));
 			throw new Error("SDK observed cancellation");
@@ -189,7 +186,7 @@ test("SDK 已开 session 后断流不回退 exec（避免把已有副作用的�
 		{ spec },
 		async () => assert.fail("session 已开就不该再走 exec：那会把写操作重复执行一次"),
 		{
-			env: { PI_MULTI_AGENT_SDK: "1" },
+			transport: "sdk",
 			loadCodex: fakeCodex(async () => ({
 				events: (async function* () {
 					yield { type: "thread.started", thread_id: "th-1" };

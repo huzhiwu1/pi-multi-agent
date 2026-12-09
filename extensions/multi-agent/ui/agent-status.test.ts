@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { attentionFooter, resolveEffectiveTransport } from "./agent-status.js";
+import { attentionFooter, describeTransportCapability, resolveEffectiveTransport } from "./agent-status.js";
 import type { ExtensionState } from "../core/types.js";
 
 const cfg = { profiles: { codex: { agent: "codex" }, skipped: { agent: "codex", loginSkipped: true } } } as never;
@@ -23,10 +23,11 @@ test("待回答 / 未登录 / 冷却 三类需要注意的状态都会被显示"
 });
 
 test("运行中标签带传输（决定能不能本轮插话）", () => {
-	// profile 显式设置优先
-	assert.equal(resolveEffectiveTransport("app-server", {}), "app-server");
-	assert.equal(resolveEffectiveTransport("sdk", {}), "sdk");
-	// 没有显式值时看环境开关，最后默认 exec
-	assert.equal(resolveEffectiveTransport(undefined, { PI_MULTI_AGENT_SDK: "1" }), "sdk");
-	assert.equal(resolveEffectiveTransport(undefined, {}), "exec");
+	assert.equal(resolveEffectiveTransport("app-server"), "app-server");
+	assert.equal(resolveEffectiveTransport("sdk"), "sdk-codex");
+	assert.equal(resolveEffectiveTransport(undefined), "app-server");
+	assert.equal(resolveEffectiveTransport(undefined, "qoder"), "exec");
+	assert.equal(describeTransportCapability(resolveEffectiveTransport()), "常驻 · 可插话 · 热启动");
+	assert.equal(describeTransportCapability("exec"), "一次性 · 不可插话");
+	assert.equal(describeTransportCapability("sdk-codex"), "一次性 · 不可插话");
 });

@@ -9,6 +9,8 @@ import { once } from "node:events";
 import { createSharedLeases, processAlive, processStart, repositoryKey } from "./leases.js";
 import { createScheduler } from "./scheduler.js";
 import { createRunRecovery, writeRunningMeta } from "../store/runs.js";
+import { loadAgentsConfig, saveAgentsConfig } from "../core/agents-config.js";
+import { AGENTS_FILE } from "../core/config.js";
 import { createExtensionState } from "../app/state.js";
 import { createOrchestrator } from "./orchestrator.js";
 import { registerCommands } from "../ui/commands.js";
@@ -40,9 +42,8 @@ function fixture(t: TestContext) {
 	t.after(() => rmSync(root, { recursive: true, force: true }));
 	return { root, leases: join(root, "leases"), runs: join(root, "runs"), jobs: join(root, "jobs") };
 }
-function flags(t: TestContext, shared: string) {
+function flags(t: TestContext) {
 	for (const [key, value] of Object.entries({
-		PI_CODEX_SHARED_LEASES: shared,
 		PI_CODEX_SCHEDULER: "0",
 		PI_CODEX_QUESTIONS: "0",
 		PI_CODEX_VALIDATE: "0",
@@ -303,9 +304,16 @@ test("startup reconciles only proven dead runs and rebuilds completed, awaiting,
 	assert.equal(jobs.get(local.id), local);
 });
 
-test("shared flag alone installs scheduler, records metadata and reloads /codex-jobs; disabled output stays legacy", async (t) => {
+test("shared config alone installs scheduler, records metadata and reloads /codex-jobs; disabled output stays legacy", async (t) => {
 	const f = fixture(t);
-	flags(t, "1");
+	flags(t);
+	const previousConfig = existsSync(AGENTS_FILE) ? readFileSync(AGENTS_FILE, "utf8") : undefined;
+	t.after(() => {
+		if (previousConfig === undefined) rmSync(AGENTS_FILE, { force: true });
+		else writeFileSync(AGENTS_FILE, previousConfig);
+	});
+	const config = loadAgentsConfig();
+	saveAgentsConfig({ ...config, sharedLeases: true });
 	const state = createExtensionState(createSharedLeases(f.leases, testStart));
 	assert.ok(state.scheduler && state.leases && state.runRecovery);
 	t.after(() => state.scheduler?.stop());
@@ -314,7 +322,7 @@ test("shared flag alone installs scheduler, records metadata and reloads /codex-
 		mode: 0o755,
 	});
 	const [result] = await createOrchestrator(state.board, state).runBatch({
-		task: { task: "read", sandbox: "read", binPath: bin, structured: false },
+		task: { task: "read", transport: "exec", sandbox: "read", binPath: bin, structured: false },
 		baseCwd: f.root,
 		jobId: "reloaded-job",
 	});
@@ -324,7 +332,16 @@ test("shared flag alone installs scheduler, records metadata and reloads /codex-
 	assert.equal(m.ownerStart, testStart(process.pid));
 	assert.equal(m.hostname, hostname());
 	assert.ok(m.leaseId && m.startedAt);
-	const reloaded = createExtensionState(createSharedLeases(f.leases, testStart));
+	// Reload from the dispatch directory because recovery is scoped to the Pi working directory.
+	const previousCwd = process.cwd();
+	process.chdir(f.root);
+	const reloaded = (() => {
+		try {
+			return createExtensionState(createSharedLeases(f.leases, testStart));
+		} finally {
+			process.chdir(previousCwd);
+		}
+	})();
 	t.after(() => reloaded.scheduler?.stop());
 	assert.equal(reloaded.jobs.get("reloaded-job")?.status, "done");
 	const commands = new Map<string, any>(),
@@ -344,7 +361,7 @@ test("shared flag alone installs scheduler, records metadata and reloads /codex-
 	registerCommands(api, reloaded);
 	await commands.get("codex-jobs").handler("", ctx);
 	assert.match(notices.pop()!, /外部手动 Codex/);
-	process.env.PI_CODEX_SHARED_LEASES = "0";
+	saveAgentsConfig({ ...config, sharedLeases: false });
 	const legacy = createExtensionState();
 	assert.equal(legacy.leases, undefined);
 	assert.equal(legacy.runRecovery, undefined);

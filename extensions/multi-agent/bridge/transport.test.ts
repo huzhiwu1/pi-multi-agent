@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { runCodexSdk, type CodexLike, type ThreadLike } from "./sdk-codex.js";
 import { buildQoderQueryOptions, runQoderSdk, shutdownAll, type QoderSdkLike } from "./sdk-qoder.js";
 import { selectTransport, type SdkRunSpec } from "./transport.js";
@@ -12,7 +15,7 @@ async function collectEvents<Event>(events: AsyncIterable<Event>): Promise<Event
 
 const spec: SdkRunSpec = { prompt: "first", cwd: "/project", sandbox: "workspace" };
 
-test("transport selection opts in, honors forced exec, and explains import failures", async () => {
+test("explicit SDK selects the adapter and explains import failures", async () => {
 	const loadCodex = async (): Promise<CodexLike> => ({
 		startThread() {
 			throw new Error("selection must not start a thread");
@@ -23,28 +26,62 @@ test("transport selection opts in, honors forced exec, and explains import failu
 	});
 	const { sdk } = createQoderFixture();
 	const loadQoder = async () => sdk;
-	const env = { PI_MULTI_AGENT_SDK: "1" };
-	assert.deepEqual(await selectTransport({ agent: "codex", env, loadCodex }), { name: "sdk-codex" });
-	assert.deepEqual(await selectTransport({ agent: "qoder", env, loadQoder }), { name: "sdk-qoder" });
-	// 未显式指定时按"登录优先"自动选择：无 auth.json → 直接 exec（不起进程）
-	const loggedOut = await selectTransport({ agent: "codex", env: { CODEX_HOME: "/nonexistent-codex-home" }, loadCodex });
-	assert.equal(loggedOut.name, "exec");
-	assert.match(loggedOut.reason ?? "", /未登录|不可用/);
-	assert.deepEqual(await selectTransport({ agent: "codex", transport: "sdk-codex", env: { PI_MULTI_AGENT_SDK: "0" }, loadCodex }), {
-		name: "exec",
-		reason: "SDK disabled by PI_MULTI_AGENT_SDK=0",
-	});
+	assert.deepEqual(await selectTransport({ agent: "codex", transport: "sdk", loadCodex }), { name: "sdk-codex" });
+	assert.deepEqual(await selectTransport({ agent: "qoder", transport: "sdk", sharedLeases: false, loadQoder }), { name: "sdk-qoder" });
 	// 显式要求 SDK 时，加载失败要带真实原因回退（而不是笼统的"不可用"）
 	const boom = await selectTransport({
 		agent: "codex",
 		transport: "sdk-codex",
-		env,
 		loadCodex: async () => {
 			throw new Error("module missing");
 		},
 	});
 	assert.equal(boom.name, "exec");
 	assert.match(boom.reason ?? "", /module missing/);
+});
+
+test("explicit exec never probes app-server or loads SDK", async (context) => {
+	const cwd = mkdtempSync(join(tmpdir(), "transport-exec-"));
+	context.after(() => rmSync(cwd, { recursive: true, force: true }));
+	const bin = join(cwd, "codex");
+	const probeMarker = join(cwd, "probed");
+	writeFileSync(bin, "#!/bin/sh\ntouch probed\n", { mode: 0o755 });
+	writeFileSync(join(cwd, "auth.json"), "{}");
+	let sdkLoads = 0;
+	const selected = await selectTransport({
+		agent: "codex",
+		transport: "exec",
+		appServer: { bin, cwd, env: { CODEX_HOME: cwd } },
+		loadCodex: async () => { sdkLoads++; throw new Error("unexpected SDK load"); },
+	});
+	assert.deepEqual(selected, { name: "exec" });
+	assert.equal(existsSync(probeMarker), false);
+	assert.equal(sdkLoads, 0);
+});
+
+test("automatic Codex leaves a login reason for missing or empty auth", async (context) => {
+	const cwd = mkdtempSync(join(tmpdir(), "transport-auth-"));
+	context.after(() => rmSync(cwd, { recursive: true, force: true }));
+	const options = { agent: "codex" as const, env: { CODEX_HOME: cwd } };
+	const expected = { name: "exec", reason: "Codex 未登录（auth.json 缺失或为空）" };
+	assert.deepEqual(await selectTransport(options), expected);
+	writeFileSync(join(cwd, "auth.json"), "");
+	assert.deepEqual(await selectTransport(options), expected);
+});
+
+test("Qoder automatic and shared lease paths explain why they use exec", async () => {
+	const env = { QODERCN_PERSONAL_ACCESS_TOKEN: "fixture" };
+	const { sdk } = createQoderFixture();
+	const loadQoder = async () => sdk;
+	assert.deepEqual(await selectTransport({ agent: "qoder", env, loadQoder, sharedLeases: false }), {
+		name: "exec", reason: "Qoder 常驻尚未启用",
+	});
+	assert.deepEqual(await selectTransport({ agent: "qoder", env: {}, sharedLeases: false }), {
+		name: "exec", reason: "Qoder 缺少 PAT 凭据",
+	});
+	assert.deepEqual(await selectTransport({ agent: "qoder", transport: "sdk", env, loadQoder, sharedLeases: true }), {
+		name: "exec", reason: "Qoder daemon 未绑定共享租约",
+	});
 });
 
 test("Codex maps session, completed items, usage, and failed resumed turns", async () => {

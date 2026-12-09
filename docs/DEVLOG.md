@@ -361,3 +361,11 @@
 - **命令**：`/agent-cleanup` 只读列孤儿（pid/年龄/RSS/依据 + 将释放多少）；`/agent-cleanup --yes` 才真回收。真机 dry-run 已验证："没有超过 1 小时的孤儿 …（登记与 ppid=1 两档都没命中）"。
 - **测试**：`core/daemon-registry.test.ts` 8 例（登记/注销、缺启动标识不登记、owner 已死可回收、pid 复用不回收、进程已消失不回收、owner 还活着不算孤儿、别人在管不碰、年龄门槛）。
 - **验证**：`tsc` 干净、`eslint` 0 error、`check-comments`/`check-readme` 通过、`verify-by-name` 只剩基线的 6 个环境性 SDK 超时 + 2 个 knownFlaky。
+
+## 2026-12-09 · Codex 默认常驻传输
+
+- **意图**：让已登录的 Codex 优先使用可插话、可热启动的 app-server，Qoder 自动模式继续使用一次性进程。
+- **改动**：选择器读取实际启动环境，记录降级原因。移除三个传输、租约和行数环境开关，沿用 profile 与共享租约配置。页脚从活跃任务行展示实际能力，测试中的假 exec 启动器改用显式传输。
+- **验证**：TypeScript 与 ESLint 退出 0，ESLint 57 条警告。注释与 README 守门通过。隔离 worktree 缺依赖，验证临时副本复用主工作区现有依赖。原环境下 `verify-by-name.mjs` 基线 509 项、3 失败，改后 514 项、2 失败，按名称无新增。租约恢复用例通过，两个剩余失败是 `NO_COLOR` 环境下的看板颜色断言与既有关闭问答的用例。清空 `NO_COLOR` 后复跑，颜色断言通过，验收脚本以 0 退出。
+- **偏离与裁决**：仓库原有 argv 守门实际只校验 exec，本轮继续在 exec 启动路径调用它。SPEC-012/014 与 ADR-021 原有选路顺序按本轮已确定的产品决策更新。自动模式遇到需要 exec 的互动问答时记录降级原因，防止丢失 `/codex-answer` 后续流程。
+- **下一步**：Qoder daemon 的跨进程租约绑定与生命周期仍由后续任务处理。

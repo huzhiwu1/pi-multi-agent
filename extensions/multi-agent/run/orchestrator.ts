@@ -428,7 +428,7 @@ export function createOrchestrator(
 						spec: repairing ? { ...spec, answer: undefined } : spec,
 						resume: resumeThread,
 						forkFrom,
-						appServerPool: services?.appServerPool,
+						appServerPool: services?.appServerPool, board,
 						...steering,
 					},
 					async (spawn) => {
@@ -546,9 +546,9 @@ export function createOrchestrator(
 		);
 	};
 	const runBatch = async (opts: {
-		task?: TaskSpec;
-		tasks?: TaskSpec[];
-		chain?: TaskSpec[];
+		task?: TaskSpec & DelegationPreflightOptions;
+		tasks?: (TaskSpec & DelegationPreflightOptions)[];
+		chain?: (TaskSpec & DelegationPreflightOptions)[];
 		baseCwd: string;
 		serialize?: boolean;
 		/** 顶层会话名：chain/tasks 的各步另有自己的登记名，这里额外登记别名 */

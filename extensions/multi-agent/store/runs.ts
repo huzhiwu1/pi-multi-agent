@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } fr
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { AGENT_DIR, KEEP_DAYS, KEEP_RUNS, MAX_TOTAL_BYTES, RUNS_DIR } from "../core/config.js";
+import { loadAgentsConfig } from "../core/agents-config.js";
 import { dirSize } from "../core/shell.js";
 import { atomicJson, identityAlive, processAlive, processStart, type ProcessIdentity } from "../core/sys.js";
 import type { Job, RunResult, SharedLeases } from "../core/types.js";
@@ -199,23 +200,20 @@ export function pruneRuns(
 	let total = dirs.reduce((a, b) => a + b.size, 0);
 	const dropped: string[] = [];
 
+	// Shared admission means another Pi may still own a run past the local retention limit.
+	const preserveActiveRuns = loadAgentsConfig().sharedLeases === true;
 	dirs.forEach((d, i) => {
-		if (process.env.PI_CODEX_SHARED_LEASES === "1") {
-			try {
-				const meta = JSON.parse(readFileSync(join(d.path, "meta.json"), "utf8"));
-				if (["running", "enqueued", "awaiting"].includes(meta.status)) return;
-			} catch {
-				/* Preserve the existing cleanup policy for unreadable historical runs. */
-			}
+		if (d.mtime >= cutoff && i < KEEP_RUNS && total <= MAX_TOTAL_BYTES) return;
+		try {
+			const meta = JSON.parse(readFileSync(join(d.path, "meta.json"), "utf8"));
+			// Published lease metadata remains authoritative if the config was switched off mid-run.
+			if ((preserveActiveRuns || meta.leaseId) && ["running", "enqueued", "awaiting"].includes(meta.status)) return;
+		} catch {
+			/* Preserve the existing cleanup policy for unreadable historical runs. */
 		}
-		const tooOld = d.mtime < cutoff;
-		const tooMany = i >= KEEP_RUNS;
-		const tooBig = total > MAX_TOTAL_BYTES;
-		if (tooOld || tooMany || tooBig) {
-			dropped.push(d.path);
-			total -= d.size;
-			removed++;
-		}
+		dropped.push(d.path);
+		total -= d.size;
+		removed++;
 	});
 	for (const p of dropped) {
 		// 先拆掉可能存在的隔离 worktree（否则 git 侧留孤儿条目）

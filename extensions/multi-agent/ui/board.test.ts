@@ -56,8 +56,8 @@ test("board limits visible rows and shows failures", () => {
 	for (let i = 0; i < 8; i++) board.boardAdd(String(i), "qoder", `task-${i}`);
 	board.boardDone("7", "capped", 5000);
 	board.boardDraw();
-	assert.equal(lines.length, 7);
-	assert.equal(stripAnsi(lines[0]), "agents 7 个在跑 · 1 失败 · 另有 2 个");
+	assert.equal(lines.length, 6);
+	assert.equal(stripAnsi(lines[0]), "agents 7 个在跑 · 1 失败 · 另有 3 个");
 	assert.match(stripAnsi(lines.at(-1)!), /^✗ qoder · task-7 · 5s · capped$/);
 	if (store.boardTimer) clearTimeout(store.boardTimer);
 });

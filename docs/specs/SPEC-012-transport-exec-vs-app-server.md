@@ -51,12 +51,12 @@ codex app-server generate-ts                                 # 可生成 TS 绑�
 
 | 传输 | 形态 | 优点 | 缺点 | 用在哪 |
 |---|---|---|---|---|
-| **exec**（默认） | 每轮一个进程 + `resume <threadId>` | 稳定、可解析、崩溃隔离、无需管理长连接 | 无中途注入；每轮一次启动开销 | 绝大多数派发、`detach` 长任务、批量 |
-| **app-server（codex）**（可选） | 常驻子进程 + stdio JSON-RPC | `turn/steer`、`turn/interrupt`、审批请求、per-turn 改 cwd/策略 | `[experimental]`，协议会变；要管生命周期、断线重连、孤儿进程 | 需要边跑边纠正、需要人工审批、交互式编排 |
+| **exec** | 每轮一个进程 + `resume <threadId>` | 稳定、可解析、崩溃隔离、无需管理长连接 | 无中途注入；每轮一次启动开销 | Qoder 默认、显式选择、降级场景 |
+| **app-server（Codex 默认）** | 常驻子进程 + stdio JSON-RPC | `turn/steer`、`turn/interrupt`、审批请求、per-turn 改 cwd/策略 | `[experimental]`，协议会变；要管生命周期、断线重连、孤儿进程 | 需要边跑边纠正、需要人工审批、交互式编排 |
 | interactive TUI（不采用） | 伪终端 + 解析屏幕 | 表面上"什么都能做" | 输出是转义序列，脆弱且不可测 | ❌ |
 
-默认使用 exec。只有 Codex 显式选中 `app-server` 才探测当前 profile 的二进制。
-`codex app-server --help` 或实际握手失败时回退 exec，附带 `transportFallback`，并按 exec 校验 argv 和显式能力要求。
+自动模式下，Codex 登录后探测本次启动的二进制，`--help` 失败时尝试 SDK（SPEC-014）。
+显式 app-server 探测失败、或握手失败且任务确定尚未开始时，可以回退 exec。回退结果记录 `transportFallback`，并校验实际 exec argv。
 
 ## 传输无关的契约（这是不被上游绑架的关键）
 
@@ -78,7 +78,7 @@ codex app-server generate-ts                                 # 可生成 TS 绑�
 ## 不变量
 
 1. **传输是实现细节**：换传输不改事件、状态机、回执字段
-2. **默认 exec**：没有明确需要与探测通过，不启用 app-server
+2. **Codex 常驻优先**：自动模式要求已登录且探测通过；Qoder 默认 exec
 3. **降级必须可见**：回退 exec 时记录实际传输及原因。
 4. **一条会话一个传输**：同一 session 中途不换传输（会丢 thread 语义）
 

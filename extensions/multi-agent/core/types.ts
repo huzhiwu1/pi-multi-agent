@@ -150,9 +150,9 @@ export interface BoardRow {
 	tools: number;
 	/** 档位与账户的展示串，例如 `qoder-be · dmodel · effort high`（空 = 没显式设置） */
 	target?: string;
+	transport?: RunResult["transport"];
 	done?: { status: string; ms: number };
 }
-
 export type Status =
 	"running" | "orphaned" | "awaiting" | "completed" | "failed" | "timeout" | "aborted" | "skipped" | "stalled" | "capped";
 
@@ -454,7 +454,7 @@ export interface BoardState {
 export interface Board {
 	boardDraw(): void;
 	boardFlush(): void;
-	boardAdd(id: string, agent: AgentName, label: string, target?: string): void;
+	boardAdd(id: string, agent: AgentName, label: string, target?: string, transport?: RunResult["transport"]): void;
 	boardAction(id: string, text: string, tools?: number, lastOutputAt?: number): void;
 	boardDone(id: string, status: string, ms: number): void;
 }
