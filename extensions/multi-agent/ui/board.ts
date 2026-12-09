@@ -138,22 +138,28 @@ export function createBoard(getCtx: () => ExtensionContext | undefined, store: B
 
 	function boardAdd(id: string, agent: AgentName, label: string, target?: string, transport?: RunResult["transport"]): void {
 		const existing = store.boardRows.get(id);
-		// 同一个 run 会有多次 started：报告重报（repair）与 exec 回退都会再发一次。
-		// 那些二次尝试的 transport 往往就是 exec，直接覆盖会把 qoder 的 sdk-qoder 降级显示成
-		// 「一次性 · 不可插话」——用户看到的能力标签与真实运行对不上（实测）。
-		// 规则：已有更具体的能力（非 exec）时保留它，只有缺 transport 才补。
-		if (existing && existing.transport && existing.transport !== "exec" && transport === "exec") {
-			existing.lastAction = "启动";
-			existing.lastOutputAt = Date.now();
-			return;
+		// 同一个 run 会有多次 boardAdd：exec runner 的 started 事件，以及 sdk-attempt 自己的登记。
+		// exec 是**兜底值**，app-server / sdk-qoder 才是真实能力——标签只能升级不能降级。
+		// 实测：qoder 走 sdk-qoder，但 started 事件先带 exec 到达，页脚因此一直显示
+		// 「一次性 · 不可插话」，与实际运行对不上（用户反复问同一个问题）。
+		if (existing) {
+			if (transport === "exec" && existing.transport && existing.transport !== "exec") {
+				existing.lastAction = "启动";
+				existing.lastOutputAt = Date.now();
+				return;
+			}
+			// 后到的更具体值（sdk-qoder / app-server）要升级已有的 exec 兜底值。
+			if (transport && transport !== "exec") existing.transport = transport;
 		}
 		store.boardRows.set(id, {
 			id,
 			agent,
 			label,
 			target,
-			transport,
-			startedAt: Date.now(),
+			// 用升级后的值：exec 的二次到达不能把 sdk-qoder 覆盖回去。
+			transport: existing?.transport ?? transport,
+			// 二次登记不能把计时归零：用户看到的时长应是这次 run 的真实耗时。
+			startedAt: existing?.startedAt ?? Date.now(),
 			lastAction: "启动",
 			lastOutputAt: Date.now(),
 			tools: 0,

@@ -44,6 +44,20 @@ function flags(t: TestContext, values: Record<string, string>) {
 		});
 	}
 }
+
+/**
+ * 隔离的 ext state：questions 必须落在临时目录。
+ *
+ * createExtensionState() 内部按 PI_CODEX_RUNS_DIR 建 questions，而模块级 env 在
+ * import 时已经算死——单跑本文件就会把 fixture 写进真实的 ~/.pi/agent/codex-runs
+ * （实测积累了几十个 `Which option?` 假问题，出现在用户的待答列表里）。
+ */
+function isolatedState(t: TestContext) {
+	const state = createExtensionState();
+	state.questions = createQuestions(temp(t));
+	return state;
+}
+
 function fixture(t: TestContext, report = blocked) {
 	const root = temp(t),
 		runDir = join(root, "run-one");
