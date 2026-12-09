@@ -288,5 +288,11 @@ Error: 400: {"code":"InvalidParameter","message":"A parameter specified in the r
 - 所有 `Union[Literal]` → `enum`（handoff.kind/confidence、inject.prompt、transport、detail）
 - 剩余 `anyOf` 仅在 `inject`（字符串或对象二选一），用户二分显示该属性返回 200，暂不动
 
-**验证方法**：用 coding-plan provider 跑一次带 tools 的请求（不必真派发），
-看是否还 400；若仍失败，把 `param` 字段的内容发我，逐个属性二分。
+**验证（2026-12-10，真实请求，coding-plan endpoint）**：
+
+| schema | deepseek-v4-pro | kimi-k3.1-pro |
+|---|---|---|
+| 旧（tuple + anyOf/const） | — | **400 InvalidParameter** |
+| 新（array + enum） | **200** | **200** |
+
+同一模型、同一 endpoint、同一个 delegate 工具，唯一变量是 schema → 根因确认，已修复。
