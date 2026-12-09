@@ -153,3 +153,14 @@
   命中后抛一个带类型的 `ModelUnavailableError`，由外层重开一次"不带 model"的 thread+turn，并把原因写进 `modelFallback`。
   当前实现只在 RPC 拒绝路径有效，属层级放错。
 - **当下处置**：公司机 codex 固定 `gpt-6-luna`（实测可用），`/agent-model codex gpt-6-luna`；家机可继续用 sol。
+
+## I-016 定案：sol 不可用是「缓存版本 ≠ 二进制版本 + 刷新超时」，不是账号权限
+
+- **公司机实测（16:04，对齐版本后）**：`~/.codex/models_cache.json` 的 `client_version` 为 **0.175.0**（`fetched_at` 刚刷新，含 `gpt-6.2-sol`），
+  把 `profiles.codex.bin` 指向 0.175 的可执行文件后派发 → **completed 28.4s**，`progress.log` 里 **0 次** `fallback metadata`。
+- **失败期的状态**：binary 0.175 + 缓存 0.173（不一致）→ 客户端判定缓存不可复用 → 去刷新 → 公司网超时 →
+  `Defaulting to fallback metadata` → `turn/start` 400 `model_not_in_accessible_catalog`。
+- **结论**：与安装渠道（pnpm/volta）无关，与账号套餐无关，是"缓存与版本对不上 + 刷新拿不到"的连锁。
+- **处置**：`agents.json` 的 `profiles.codex.bin` 固定为 0.175（或干脆不设，让 `resolveBin` 取最新），模型可继续用 `gpt-6.2-sol`；
+  若再次失败，先看 `<runDir>/app-server.stderr.log` 里有没有 refresh 超时。
+- **待办（未做）**：派发前检查 `models_cache.client_version` 与所选 bin 版本是否一致，不一致时提示"可能触发刷新超时"，并把结论写进回执。
