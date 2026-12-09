@@ -24,7 +24,7 @@ export function registerJobTool(pi: ExtensionAPI, state: ExtensionState) {
 		promptSnippet: "Check a detached codex job: status, progress, final reports",
 		promptGuidelines: ["Use codex_job to read a detached delegate run's status and reports instead of tailing its log files."],
 		async execute(_id, params, _signal, _onUpdate, ctx) {
-			const want = (params as any).job_id as string | undefined;
+			const want = params.job_id;
 			state.runRecovery?.refresh(state.jobs);
 			if (!want) {
 				const loaded = loadJobSnapshots(join(AGENT_DIR, "codex-jobs"));

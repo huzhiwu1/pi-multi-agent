@@ -50,6 +50,8 @@ function paintAccount(palette: Map<string, string>, name: string, text: string):
 
 export function createBoard(getCtx: () => ExtensionContext | undefined, store: BoardState, isolateErrors = false): Board {
 	function boardDraw(): void {
+		// cast 的理由：ctx 由 app 层注入（ExtensionContext），这里是 UI 渲染的旁路，
+		// 只在存在 setWidget 时才用；Pi 的 ctx 类型在扩展间不可结构化表达。
 		const ui: any = (getCtx() as any)?.ui;
 		if (!WIDGET_ON || !ui || typeof ui.setWidget !== "function") return;
 		if (!store.boardRows.size) {

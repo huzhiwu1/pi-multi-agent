@@ -18,6 +18,8 @@
 		"app-server falls back to exec when the availability probe or handshake fails",
 		"上一次没走完关闭流程 → 判为非正常退出（带时间与 pid）",
 		"subscribeBoard 从 started 事件取 profile/model/effort 填进看板行",
-		"session loop without steering preserves legacy result and receipt bytes"
+		"session loop without steering preserves legacy result and receipt bytes",
+		"pooled app-server receipts distinguish a cold connection from a reused connection",
+		"executable mtime or size change reruns version and help probes"
 	]
 }

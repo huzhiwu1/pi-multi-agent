@@ -57,6 +57,9 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 		state.uiCtx = ctx;
 		const baseCwd = resolve(ctx.cwd ?? process.cwd(), ".");
 		// The three dispatch shapes share controls, but each needs its own effective task list.
+		// cast 的理由：delegate 的入参是 TypeBox 生成的联合（task/tasks/chain/resumeRun 四种
+		// 派发形态共享同一批控制字段），TypeBox 只能推出宽类型；这里的字段访问在
+		// `lintDelegateTasks` 与各分支里各自再校验一次，属于 schema 边界内的取值，不是绕过类型。
 		const p = params as any;
 		let hasTask = !!p.task?.trim();
 		const hasTasks = Array.isArray(p.tasks) && p.tasks.length > 0;

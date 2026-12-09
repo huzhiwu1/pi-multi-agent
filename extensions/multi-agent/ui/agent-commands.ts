@@ -425,7 +425,7 @@ export function registerTransportCommand(router: CommandRegistrar): void {
 			if (dryRun) return ctx.ui.notify(`${name}: ${current.transport ?? "auto"} → ${action}（dry-run，未写入）`, "info");
 			if (action === "auto") delete current.transport;
 			else current.transport = action;
-			saveAgentsConfig(config as never);
+			saveAgentsConfig(config);
 			ctx.ui.notify(`${name}: transport 已设为 ${action}（下一次派发生效）`, "info");
 		},
 	});

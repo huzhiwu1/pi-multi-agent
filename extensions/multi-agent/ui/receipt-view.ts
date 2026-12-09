@@ -130,9 +130,9 @@ export function registerOpenCommand(router: CommandRegistrar) {
 			const ref = (args ?? "").trim();
 			let dir = "";
 			try {
-				const dirs = (readdirSync(RUNS_DIR, { withFileTypes: true }) as any[])
-					.filter((e: any) => e.isDirectory())
-					.map((e: any) => e.name)
+				const dirs = readdirSync(RUNS_DIR, { withFileTypes: true })
+					.filter((entry) => entry.isDirectory())
+					.map((entry) => entry.name)
 					.sort()
 					.reverse();
 				const hit = ref ? dirs.find((d: string) => d.includes(ref)) : dirs[0];
