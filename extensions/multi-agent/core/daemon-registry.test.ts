@@ -120,3 +120,16 @@ test("登记文件损坏/结构不对 → 安全返回空数组", () => {
 test("默认登记路径落在 PI_AGENT_DIR 下", () => {
 	assert.match(registryPath(), /daemon-registry\.json$/);
 });
+
+test("daemon 识别：SDK 起的一定带 --sdk；交互式/别的用法不算", async () => {
+	const { isBareQoder } = await import("./reap-daemons.js");
+	const cmd = (...words: string[]) => words.join("\0");
+	// 实测真实命令行（本机）：SDK daemon 带 --sdk 与 --dangerously-skip-permissions
+	assert.equal(isBareQoder(cmd("/home/x/.local/bin/qoderclicn", "--dangerously-skip-permissions", "--sdk")), true);
+	assert.equal(isBareQoder(cmd("/home/x/.local/bin/qoderclicn", "--sdk")), true);
+	// 交互式会话没有 --sdk：不能当 daemon 处理（否则会误登记、可能误杀别人正在用的进程）
+	assert.equal(isBareQoder(cmd("/home/x/.local/bin/qoderclicn")), false);
+	assert.equal(isBareQoder(cmd("/home/x/.local/bin/qoderclicn", "--something-else")), false);
+	assert.equal(isBareQoder(cmd("/bin/sh", "/home/x/qoderclicn", "--sdk")), false);
+	assert.equal(isBareQoder(undefined), false);
+});

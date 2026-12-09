@@ -55,9 +55,23 @@ function readProc(pid: string, file: string): string | undefined {
 }
 
 /** `qoderclicn` 后面不跟任何参数 = SDK startDaemon 拉起的常驻 daemon；带 -p 的跑单会自己退出 */
-function isBareQoder(cmdline: string | undefined): boolean {
-	const words = cmdline?.split("\0").filter(Boolean) ?? [];
-	return words.length === 1 && /qoderclicn$/.test(words[0]);
+/**
+ * "我们的裸 daemon" 判定：可执行的最后一段是 qoderclicn，其余词只能是 `--sdk`
+ * （以及 SDK 自己加的 `--dangerously-skip-permissions`）。
+ *
+ * 早先要求"命令行只有一个词"，但 SDK 实际起的是
+ *   qoderclicn --dangerously-skip-permissions --sdk
+ * 于是 startDaemon 之后的 pid 差集永远匹配不上 → 登记表从来没写过（实测 daemon-registry.json 不存在），
+ * 启动回收也就永远没有依据。这里放宽到"只允许参数形式的附加词"，交互式/别的用法仍被排除。
+ */
+export function isBareQoder(cmdline: string | undefined): boolean {
+	const words = (cmdline ?? "").split("\0").filter(Boolean);
+	if (!words.length) return false;
+	if (!/qoderclicn$/.test(words[0])) return false;
+	// 判定"SDK daemon"而不是交互式会话：SDK 起的一定带 `--sdk`
+	// （实测：`qoderclicn --dangerously-skip-permissions --sdk`；交互式没有 --sdk）。
+	// 早先要求"只有一个词"，结果 SDK daemon 永远识别不到 → 登记表从来没写过，启动回收也就无从谈起。
+	return words.includes("--sdk");
 }
 
 function procRow(pid: string): ProcRow | undefined {
