@@ -108,11 +108,11 @@ sequenceDiagram
 
 | 事实 | 数值 | 出处 |
 |---|---|---|
-| Pi 原生 subagent 并发 | 排队 8 / 并行 4，超出直接报错不排队 | subagent 扩展常量 |
-| 外部 agent 并发 | `/agent parallel N`，默认 4，范围 1-16 | `ui/parallel-command.ts` |
-| qoder 长任务 | ~800s 被上游 SIGTERM（`exitCode 143`） | 实测；长任务一律 `detach` |
-| 事件流 | >512KB 后半段不记录 | 事件落盘路径 |
-| 卡死判据 | `heartbeat.json` 的 `phase`；`finalizing`（写最终 JSON）长时间静默是正常的 | `store/runs.ts` |
+| Pi 原生 subagent 并发 | 排队 8 / 并行 4，超出直接报错不排队 | Pi 的 subagent 扩展（不在本仓库） |
+| 外部 agent 并发 | `/agent parallel N`，默认 4，范围 1-16 | `core/config.ts:46-47` |
+| qoder 长任务 | 本地 `QODER_MAX_SEC=780` 先到；上游 ~800s 会 SIGTERM（`exitCode 143`，实测） | `core/config.ts:90` |
+| 事件流 | 单 run 超过 512KB 轮转新段，默认保留 8 段；单条超限事件会被截断停写 | `core/config.ts:118-120`、`bridge/event-log.ts` |
+| 卡死判据 | `heartbeat.json` 的 `phase`；`finalizing` 阶段静默阈值翻倍（1200s），长时间静默是正常的 | `store/heartbeat.ts`、`bridge/termination.ts:11` |
 
 ## 2.7 并发上限 vs 跨进程锁：两件不同的事
 

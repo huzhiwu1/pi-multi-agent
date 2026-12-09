@@ -244,6 +244,19 @@ export async function runSdkAttempt(
 	const pool = options.lease ? undefined : options.appServerPool;
 	let poolKey: string | undefined;
 	let appServerStartup: ReturnType<typeof startAppServer> | undefined;
+	const boardId = `protocol:${result.id}`;
+	let toolCount = 0;
+	let lastPushAt = 0;
+	/**
+	 * app-server 没有 exec 那样的 progress 回调，只有事件流。
+	 * 不把增量节流推到看板，面板就会停在「启动 0s」——用户以为卡死（实测反馈）。
+	 */
+	const pushProgress = (text: string, force = false) => {
+		const now = Date.now();
+		if (!force && now - lastPushAt < 1000) return;
+		lastPushAt = now;
+		options.board?.boardAction(boardId, text, toolCount);
+	};
 	const consume = async () => {
 		const sdkSpec: SdkRunSpec = {
 			prompt: options.prompt,
@@ -357,6 +370,7 @@ export async function runSdkAttempt(
 					break;
 				case "message.delta":
 					delta += event.text;
+					pushProgress(`生成中 ${delta.length} 字`);
 					break;
 				case "message.completed":
 					delta = "";
@@ -369,7 +383,9 @@ export async function runSdkAttempt(
 						void cancel?.().catch(() => {});
 						throw new Error("报告修复派发调用了工具");
 					}
+					toolCount += 1;
 					result.commands.push(eventToolCommand(event, transport));
+					pushProgress(`[tool] ${event.summary ?? "返回"}`, true);
 					break;
 				case "usage":
 					result.usage = {
@@ -394,7 +410,6 @@ export async function runSdkAttempt(
 	};
 
 	// A protocol attempt gets its own row so exec fallback cannot inherit its capability label.
-	const boardId = `protocol:${result.id}`;
 	try {
 		options.board?.boardAdd(
 			boardId,

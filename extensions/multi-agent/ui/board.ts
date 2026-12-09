@@ -128,6 +128,9 @@ export function createBoard(getCtx: () => ExtensionContext | undefined, store: B
 					/* UI failures do not affect execution. */
 				}
 			}
+			// 有未完成行就继续跳秒：app-server 路径不产生 progress 事件，
+			// 只靠事件驱动会让面板永远停在「启动 0s」，看起来像卡死。
+			if ([...store.boardRows.values()].some((row) => !row.done)) boardFlush();
 		}, 400);
 		// A pending redraw should never keep an otherwise finished session alive.
 		store.boardTimer.unref?.();

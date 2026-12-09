@@ -349,14 +349,32 @@ export async function* runAppServerTurn(
 	try {
 		const source = spec.forkFrom ?? spec.resume;
 		const method = spec.forkFrom ? "thread/fork" : spec.resume ? "thread/resume" : "thread/start";
-		const startThread = (withModel: boolean) =>
-			connection.request(method, {
-				cwd: spec.cwd,
-				sandbox: sandboxModes[spec.sandbox],
-				...(withModel && spec.model ? { model: spec.model } : {}),
-				approvalPolicy: "never",
-				...(source ? { threadId: source, excludeTurns: true } : {}),
-			});
+		const threadParams = {
+			cwd: spec.cwd,
+			sandbox: sandboxModes[spec.sandbox],
+			approvalPolicy: "never",
+			...(source ? { threadId: source, excludeTurns: true } : {}),
+		};
+		/**
+		 * 开 thread；同一 thread 的上一个 writer 未释放时退避重试。
+		 *
+		 * codex 的 ad-store 对同一个 thread 只允许一个 writer：并行派发后紧接的
+		 * report-repair / /codex resume 会在「turn 已结束、writer 尚未关闭」的窗口撞上
+		 * `already has an active writer`（实测：3 并行任务中 2 个因此被判 failed）。
+		 * 重试放在传输层而不是 repair 层，所有 resume 路径（重报、续跑、插话）都受益。
+		 */
+		const startThread = async (withModel: boolean) => {
+			const params = { ...threadParams, ...(withModel && spec.model ? { model: spec.model } : {}) };
+			for (let attempt = 0; ; attempt += 1) {
+				try {
+					return await connection.request(method, params);
+				} catch (error) {
+					const message = error instanceof Error ? error.message : String(error);
+					if (attempt >= 3 || !/already has an active writer/i.test(message)) throw error;
+					await new Promise<void>((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+				}
+			}
+		};
 		// 实测（2026-12-09）：同一账号 exec 能用 gpt-6.2-sol，app-server 的 thread/start 却报
 		// model_not_in_accessible_catalog（它的模型目录刷新超时，退回了受限列表）。
 		// 这里做一次不带 model 的重试：让服务端用它自己的配置，而不是让整轮派发失败。
