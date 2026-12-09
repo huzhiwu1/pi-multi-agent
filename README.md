@@ -207,7 +207,7 @@ PAT 走环境变量（不落盘、不进仓库）：`QODERCN_PERSONAL_ACCESS_TOK
 | 命令 | 作用 |
 |---|---|
 | `/agent-setup [provider] [--check\|--exec-fallback]` | 注册/登录引导、能力状态 |
-| `/agent-transport [profile] [sdk\|exec\|auto] [--dry-run]` | 查看/切换传输 |
+| `/agent-transport [profile] [sdk\|app-server\|exec\|auto] [--dry-run]` | 查看/切换传输 |
 | `/agent-mount [--apply\|--check\|--prune\|--unmount]` | skills/MCP 单真源挂载（**默认 dry-run**） |
 | `/agent-bin [codex\|qoder] [--detect\|<path>]` | 外部 CLI 路径 |
 | `/agent-model <profile> <model> [--effort <档>]` | 模型与思考强度 |
@@ -225,9 +225,9 @@ PAT 走环境变量（不落盘、不进仓库）：`QODERCN_PERSONAL_ACCESS_TOK
 |---|---|---|---|
 | `exec` | 每次派发一个子进程 | 最兼容；参数我们拼 | 默认，永远兜底 |
 | `sdk` | codex-sdk 每次一个子进程；qoder-sdk 常驻 daemon | 类型化事件、参数映射、qoder 可**会话内**插话 | 可用 |
-| `app-server` | codex 常驻 JSON-RPC（stdin 长连） | codex 也可**本轮 steer** | 见 `docs/specs/SPEC-012` |
+| `app-server` | Codex 子进程，每轮保持 stdin 连接 | 类型化事件与会话续接 | 显式启用 |
 
-选择顺序：**SDK → app-server → exec**。不可用会**自动回退 exec 并写 `transportFallback`**，回执里能看到为什么降级。
+默认使用 `exec`。在 Codex profile 设置 `"transport": "app-server"` 即可启用，也可以在单次 `delegate` 请求中传入 `transport: "app-server"`。CLI 探测或握手失败时会回退到 `exec`，并在回执的 `transportFallback` 写明原因。Pi 的 steering 命令仍在轮次边界交付。实现细节见 [SPEC-012](docs/specs/SPEC-012-transport-exec-vs-app-server.md)。
 
 ## 安全模型
 

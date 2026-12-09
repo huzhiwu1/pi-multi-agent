@@ -1,3 +1,7 @@
+import { readFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { resolveBin } from "../core/agents-config.js";
+import { runAppServerTurn, startAppServer } from "./app-server.js";
 import type { AgentName, RunResult, SpawnArgs } from "../core/types.js";
 import { cancellationReason } from "./termination.js";
 import { createRunner } from "./runner.js";
@@ -37,13 +41,24 @@ export interface TransportSelection {
 	reason?: string;
 }
 
+type AppServerLaunch = { bin: string; cwd: string; env?: NodeJS.ProcessEnv };
+
 export interface TransportOptions {
 	agent: AgentName;
 	env?: NodeJS.ProcessEnv;
 	/** profile 里可以用人话 "sdk"（按 agent 归一成 sdk-codex / sdk-qoder） */
 	transport?: TransportName | "sdk";
+	appServer?: AppServerLaunch;
 	loadCodex?: typeof loadCodexSdk;
 	loadQoder?: typeof loadQoderSdk;
+}
+
+async function appServerAvailable(launch: AppServerLaunch): Promise<boolean> {
+	return new Promise((resolve) => {
+		execFile(launch.bin, ["app-server", "--help"], {
+			cwd: launch.cwd, env: launch.env, timeout: 5_000, killSignal: "SIGKILL",
+		}, (error) => resolve(!error));
+	});
 }
 
 async function resolveTransport(options: TransportOptions) {
@@ -53,12 +68,16 @@ async function resolveTransport(options: TransportOptions) {
 	// 这里做一次归一：否则 profile 写 "sdk" 会被当成"这个传输跑不了该 agent"而静默退回 exec。
 	const sdkName = agent === "codex" ? "sdk-codex" : "sdk-qoder";
 	const transport = options.transport === "sdk" ? sdkName : options.transport;
+	// The SDK toggle controls SDK loading. app-server has its own explicit opt-in.
+	if (transport === "app-server") {
+		if (agent !== "codex") return { selection: { name: "exec", reason: `app-server cannot run ${agent}` } as const };
+		const launch = options.appServer ?? { bin: resolveBin(agent) ?? "codex", cwd: process.cwd(), env };
+		if (await appServerAvailable(launch)) return { selection: { name: "app-server" } as const, appServer: launch };
+		return { selection: { name: "exec", reason: "Codex app-server --help failed" } as const };
+	}
 	// Keep the CLI path independent of SDK loading until a caller opts in.
 	if (flag === "0" || transport === "exec" || (flag !== "1" && !transport)) {
 		return { selection: { name: "exec" } as const };
-	}
-	if (transport === "app-server") {
-		return { selection: { name: "exec", reason: "app-server is not implemented" } as const };
 	}
 	if (transport && transport !== sdkName) {
 		return { selection: { name: "exec", reason: `${transport} cannot run ${agent}` } as const };
@@ -77,6 +96,14 @@ async function resolveTransport(options: TransportOptions) {
 	}
 }
 
+export function appServerLaunch(spawn: SpawnArgs, env: NodeJS.ProcessEnv): AppServerLaunch {
+	return {
+		bin: resolveBin(spawn.agent, spawn.binPath) ?? "codex", cwd: spawn.cwd,
+		// The mounted home must win over profile env to keep credentials and config isolated.
+		env: { ...env, ...spawn.envExtra, ...(spawn.configDir ? { CODEX_HOME: spawn.configDir } : {}) },
+	};
+}
+
 export async function selectTransport(options: TransportOptions): Promise<TransportSelection> {
 	return (await resolveTransport(options)).selection;
 }
@@ -88,7 +115,22 @@ export async function runTransport(
 	spawn: SpawnArgs,
 	spec: SdkRunSpec & { resume?: string; qoder?: QoderRunOptions },
 ) {
-	const resolved = await resolveTransport({ ...options, agent: spawn.agent });
+	const resolved = await resolveTransport({ ...options, agent: spawn.agent,
+		appServer: options.appServer ?? (options.transport === "app-server" && spawn.agent === "codex"
+			? appServerLaunch(spawn, options.env ?? process.env) : undefined),
+	});
+	if (resolved.appServer) {
+		const outputSchema: unknown = spawn.outputSchema ? JSON.parse(readFileSync(spawn.outputSchema, "utf8")) : undefined;
+		const deadline = spawn.timeoutMs > 0 ? AbortSignal.timeout(spawn.timeoutMs) : undefined;
+		const signal = deadline && spec.signal ? AbortSignal.any([deadline, spec.signal]) : deadline ?? spec.signal;
+		try {
+			const connection = await startAppServer({ ...resolved.appServer, signal });
+			return { selection: resolved.selection, events: runAppServerTurn(connection, { ...spec, outputSchema, forkFrom: spawn.planOnly ? spec.resume : undefined }) };
+		} catch (error) {
+			signal?.throwIfAborted();
+			return runExec(runner, spawn, `app-server initialization failed: ${String(error)}`);
+		}
+	}
 	if (resolved.codex) {
 		return { selection: resolved.selection, events: runCodexSdk(resolved.codex, spec) };
 	}

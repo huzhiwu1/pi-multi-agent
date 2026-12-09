@@ -55,14 +55,8 @@ codex app-server generate-ts                                 # 可生成 TS 绑�
 | **app-server（codex）**（可选） | 常驻子进程 + stdio JSON-RPC | `turn/steer`、`turn/interrupt`、审批请求、per-turn 改 cwd/策略 | `[experimental]`，协议会变；要管生命周期、断线重连、孤儿进程 | 需要边跑边纠正、需要人工审批、交互式编排 |
 | interactive TUI（不采用） | 伪终端 + 解析屏幕 | 表面上"什么都能做" | 输出是转义序列，脆弱且不可测 | ❌ |
 
-判断规则（写进 provider 能力探测）：
-
-```
-需要中途干预（steer/interrupt/审批）
-  ├─ app-server 可用（generate-json-schema 成功 + 版本在支持区间）→ 用 app-server
-  └─ 不可用 → 退回 exec，并在回执写 steering:"next-turn-only"
-其他所有情况 → exec
-```
+默认使用 exec。只有 Codex 显式选中 `app-server` 才探测当前 profile 的二进制。
+`codex app-server --help` 或实际握手失败时回退 exec，附带 `transportFallback`，并按 exec 校验 argv 和显式能力要求。
 
 ## 传输无关的契约（这是不被上游绑架的关键）
 
@@ -75,32 +69,17 @@ codex app-server generate-ts                                 # 可生成 TS 绑�
 
 ## app-server 传输的实现要点
 
-```ts
-const proc = spawn(bin, ["app-server"], { stdio: ["pipe", "pipe", "inherit"] });
-// 1) 首行握手 + 版本协商（失败 → 回退 exec）
-// 2) thread/start → threadId
-// 3) turn/start { cwd, approvalPolicy }
-// 4) 事件流 → AgentEvent
-// 5) steer → turn/steer { threadId, expectedTurnId, input:[{type:"text", text}] }
-//    expectedTurnId 不匹配 = 该轮已结束 → 降级为"下一轮送达"，不许假装成功
-// 6) cancel → turn/interrupt { threadId, turnId }
-// 7) 退出：关闭 stdin → 等退出码 → 兜底 SIGKILL
-```
-
-风险与防线：
-
-| 风险 | 防线 |
-|---|---|
-| 协议变（experimental） | 每次启动跑一次握手 + 版本；不兼容直接回退 exec 并在回执标注 |
-| 长连接泄漏 | 进程登记到 run，父进程退出时统一收割；`orphan` 检测纳入 reconciler |
-| 半死状态（进程活着但不回事件） | 心跳按 phase 分档（SPEC-001/010），停滞 → `stalled` 可续 |
-| `turn/steer` 竞态 | 必须带 `expectedTurnId`；不匹配视为"这一轮已结束"，转下一轮 |
+- 每次派发启动一个 stdio 子进程，保持 stdin 开放，用数字 ID 匹配请求与响应。握手顺序为 `initialize` → `initialized`。
+- 根据续接意图使用 `thread/start`、`thread/resume` 或 `thread/fork`，显式传递 sandbox 和 `approvalPolicy: "never"`。
+- 用 `turn/start` 提交任务。缓冲早到的通知，按 thread ID 和 turn ID 匹配，映射为共用的 `AgentEvent`。
+- RPC 超时、取消、连接关闭和 turn 结束都清理进程及未完成请求。开始派发后的连接错误保留原传输，避免回退后重复执行。
+- 适配器提供 `turn/steer` 和 `turn/interrupt`。前者要求匹配 `expectedTurnId`。Pi 的命令层仍在轮次边界交付 steering，取消信号关闭连接。
 
 ## 不变量
 
 1. **传输是实现细节**：换传输不改事件、状态机、回执字段
 2. **默认 exec**：没有明确需要与探测通过，不启用 app-server
-3. **降级必须可见**：任何"本想 steer 但这轮送不进去"都要写进回执的 `steering[]` 与 `transport`
+3. **降级必须可见**：回退 exec 时记录实际传输及原因。
 4. **一条会话一个传输**：同一 session 中途不换传输（会丢 thread 语义）
 
 ## 验收
@@ -109,14 +88,14 @@ const proc = spawn(bin, ["app-server"], { stdio: ["pipe", "pipe", "inherit"] });
 node scripts/verify-by-name.mjs
 # 用例：
 #  - exec 传输：steer → 回执 deliveredAtTurn=下一轮（已由 run/session.ts 覆盖）
-#  - app-server 桩：turn/steer 返回 ok → applied；expectedTurnId 不匹配 → 降级 next-turn
+#  - app-server 桩：匹配的 turn/steer 与 turn/interrupt 成功，expectedTurnId 不匹配时拒绝
 #  - 握手失败 → 自动回退 exec，回执 transport="exec" 且 reason 写明
-#  - 进程被杀 → receipt=stalled，无孤儿
+#  - 取消关闭连接并拒绝未完成请求
 ```
 
 ## 未决
 
-- app-server 的握手/鉴权细节（`--print-startup-config` 能验证配置但不等于协议握手）→ 实现时读生成的 schema
+- Pi 命令层的同轮 steering 和人工审批仍待接线。
 ~~qoder 没有 app-server~~ → 已实测确认：`-i` 禁止管道输入、无本地 RPC；qoder 一律走 exec 档（`-p` + `-r`），steering 只在 turn 边界生效
 - `thread/goal/set` 是否比"追加一段话"更适合表达 steer → 待实测行为差异
 

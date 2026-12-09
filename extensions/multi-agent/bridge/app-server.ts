@@ -1,0 +1,220 @@
+/**
+ * Owns the Codex JSONL connection and its lifetime for a single delegated turn.
+ * The adapter exposes the same AgentEvent stream as the SDKs so settlement can
+ * remain in orchestration. RPC replies and notifications share stdout, while
+ * stderr is diagnostic only and is never interpreted as protocol traffic.
+ */
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+import type { AgentEvent, SdkRunSpec } from "./transport.js";
+
+type AppServerOptions = {
+	bin: string;
+	cwd: string;
+	env?: NodeJS.ProcessEnv;
+	signal?: AbortSignal;
+};
+type Notification = { method: string; params: Record<string, unknown> };
+type PendingRequest = { resolve(value: unknown): void; reject(error: Error): void };
+type TurnTarget = { threadId: string; turnId: string };
+
+const requestTimeoutMs = 15_000;
+const sandboxModes = { read: "read-only", workspace: "workspace-write", full: "danger-full-access" } as const;
+const textInput = (text: string) => [{ type: "text", text, text_elements: [] }];
+const record = (value: unknown): Record<string, unknown> =>
+	value && typeof value === "object" ? value as Record<string, unknown> : {};
+const string = (value: unknown) => typeof value === "string" ? value : undefined;
+const number = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : undefined;
+
+export class AppServerExitError extends Error {}
+
+export async function startAppServer(options: AppServerOptions) {
+	options.signal?.throwIfAborted();
+	const child = spawn(options.bin, ["app-server"], { cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "pipe"] });
+	const lines = createInterface({ input: child.stdout });
+	const pending = new Map<number, PendingRequest>();
+	let nextId = 0;
+	let failure: Error | undefined;
+	let stderr = "";
+	let listen: ((notification: Notification) => void) | undefined;
+	let onClose: ((error: Error) => void) | undefined;
+
+	function close(error = new Error("Codex app-server closed")) {
+		if (failure) return;
+		failure = error;
+		options.signal?.removeEventListener("abort", abort);
+		lines.close();
+		child.stdin.destroy();
+		// The connection cannot be reused after a deadline. Kill immediately so
+		// teardown never depends on a server that has already stopped responding.
+		child.kill("SIGKILL");
+		for (const request of pending.values()) request.reject(error);
+		pending.clear();
+		onClose?.(error);
+	}
+
+	const abort = () => close(new Error("Codex app-server aborted", { cause: options.signal?.reason }));
+	options.signal?.addEventListener("abort", abort, { once: true });
+	child.on("error", close);
+	child.stdin.on("error", close);
+	child.stdout.on("error", close);
+	child.stderr.on("data", (chunk) => { stderr = (stderr + String(chunk)).slice(-2048); });
+	child.on("close", (code, signal) => close(new AppServerExitError(`Codex app-server exited (${code ?? signal})${stderr.trim() ? `: ${stderr.trim()}` : ""}`)));
+
+	function send(message: object) {
+		child.stdin.write(JSON.stringify(message) + "\n");
+	}
+
+	lines.on("line", (line) => {
+		if (!line.trim()) return;
+		let envelope: Record<string, unknown>;
+		try {
+			envelope = record(JSON.parse(line));
+		} catch {
+			close(new Error("Invalid JSON from Codex app-server"));
+			return;
+		}
+		const method = string(envelope.method);
+		if (method) {
+			// There is no Pi approval handler on this transport. A server request
+			// must get a reply so an unsupported prompt cannot deadlock the turn.
+			if (envelope.id !== undefined) {
+				send({ id: envelope.id, error: { code: -32601, message: `Unsupported server request: ${method}` } });
+			} else {
+				listen?.({ method, params: record(envelope.params) });
+			}
+			return;
+		}
+		const id = number(envelope.id);
+		const request = id === undefined ? undefined : pending.get(id);
+		if (request) {
+			if (envelope.error) request.reject(new Error(string(record(envelope.error).message) ?? "Codex app-server RPC failed"));
+			else request.resolve(envelope.result);
+		}
+	});
+
+	function request(method: string, params: object): Promise<unknown> {
+		if (failure) return Promise.reject(failure);
+		const id = ++nextId;
+		return new Promise((resolve, reject) => {
+			const timer = setTimeout(() => close(new Error(`Codex app-server RPC timed out: ${method}`)), requestTimeoutMs);
+			const settle = () => { clearTimeout(timer); pending.delete(id); };
+			pending.set(id, {
+				resolve: (value) => { settle(); resolve(value); },
+				reject: (error) => { settle(); reject(error); },
+			});
+			try { send({ id, method, params }); }
+			catch (error) { pending.get(id)?.reject(error instanceof Error ? error : new Error(String(error))); }
+		});
+	}
+
+	try {
+		await request("initialize", { clientInfo: { name: "pi-multi-agent", version: "0.1.0" }, capabilities: {} });
+		if (failure) throw failure;
+		send({ method: "initialized" });
+	} catch (error) {
+		close();
+		throw error;
+	}
+
+	return {
+		request, close,
+		subscribe(notification: (message: Notification) => void, closed: (error: Error) => void) {
+			listen = notification;
+			onClose = closed;
+			if (failure) closed(failure);
+		},
+	};
+}
+
+type AppServerConnection = Awaited<ReturnType<typeof startAppServer>>;
+
+export async function steerTurn(connection: AppServerConnection, target: TurnTarget, expectedTurnId: string, text: string): Promise<void> {
+	if (expectedTurnId !== target.turnId) throw new Error(`Cannot steer: expected turn ${expectedTurnId}, active turn ${target.turnId}`);
+	await connection.request("turn/steer", { threadId: target.threadId, expectedTurnId, input: textInput(text) });
+}
+
+export async function interruptTurn(connection: AppServerConnection, target: TurnTarget): Promise<void> {
+	await connection.request("turn/interrupt", target);
+}
+
+function mapNotification({ method, params }: Notification): AgentEvent | undefined {
+	switch (method) {
+		case "item/agentMessage/delta": {
+			const text = string(params.delta);
+			return text === undefined ? undefined : { kind: "message.delta", text };
+		}
+		case "item/completed": {
+			const item = record(params.item);
+			const text = string(item.text);
+			if (item.type === "agentMessage" && text !== undefined) return { kind: "message.completed", text };
+			const id = string(item.id);
+			if (id && ["commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall", "webSearch"].includes(String(item.type))) {
+				const ok = item.success === true || item.status === "completed" || item.type === "webSearch";
+				return { kind: "tool.result", id, ok, summary: string(item.command) };
+			}
+			return;
+		}
+		case "thread/tokenUsage/updated": {
+			// The total is cumulative across resumed turns. Receipts charge this turn only.
+			const usage = record(record(params.tokenUsage).last);
+			return { kind: "usage", input: number(usage.inputTokens), cached: number(usage.cachedInputTokens),
+				output: number(usage.outputTokens), reasoning: number(usage.reasoningOutputTokens) };
+		}
+		case "turn/completed": {
+			const turn = record(params.turn);
+			return { kind: "turn.finished", status: turn.status === "completed" ? "done" : "failed",
+				reason: string(record(turn.error).message) ?? `Codex turn ${String(turn.status)}` };
+		}
+	}
+}
+
+export async function* runAppServerTurn(
+	connection: AppServerConnection,
+	spec: SdkRunSpec & { resume?: string; forkFrom?: string; outputSchema?: unknown },
+): AsyncGenerator<AgentEvent> {
+	const queue: Notification[] = [];
+	let wake: (() => void) | undefined;
+	let failure: Error | undefined;
+	connection.subscribe((notification) => {
+		if (notification.params.turnId || notification.method === "turn/completed") queue.push(notification);
+		wake?.();
+	}, (error) => { failure = error; wake?.(); });
+
+	try {
+		const source = spec.forkFrom ?? spec.resume;
+		const method = spec.forkFrom ? "thread/fork" : spec.resume ? "thread/resume" : "thread/start";
+		const thread = record(await connection.request(method, {
+			cwd: spec.cwd, sandbox: sandboxModes[spec.sandbox], model: spec.model, approvalPolicy: "never",
+			...(source ? { threadId: source, excludeTurns: true } : {}),
+		}));
+		const threadId = string(record(thread.thread).id);
+		if (!threadId) throw new Error(`Codex app-server ${method} returned no thread ID`);
+		yield { kind: "session.started", id: threadId };
+		const response = record(await connection.request("turn/start", {
+			threadId, input: textInput(spec.prompt), effort: spec.effort, outputSchema: spec.outputSchema,
+		}));
+		const turnId = string(record(response.turn).id);
+		if (!turnId) throw new Error("Codex app-server turn/start returned no turn ID");
+		yield { kind: "turn.started", turn: 1 };
+
+		// A fast turn can send completion before its RPC reply. Buffer first,
+		// then filter by both IDs so a resumed thread cannot settle on old events.
+		while (true) {
+			if (queue.length === 0) {
+				if (failure) throw failure;
+				await new Promise<void>((resolve) => { wake = resolve; });
+				wake = undefined;
+			}
+			for (const notification of queue.splice(0)) {
+				const params = notification.params;
+				if (params.threadId !== threadId || (params.turnId ?? record(params.turn).id) !== turnId) continue;
+				const event = mapNotification(notification);
+				if (event) yield event;
+				if (event?.kind === "turn.finished") return;
+			}
+		}
+	} finally {
+		connection.close();
+	}
+}

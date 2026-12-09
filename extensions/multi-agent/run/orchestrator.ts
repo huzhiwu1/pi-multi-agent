@@ -316,8 +316,8 @@ export function createOrchestrator(
 					signal,
 					onProgress,
 				}, { spec: repairing ? { ...spec, answer: undefined } : spec, resume: resumeThread, forkFrom }, async (spawn) => {
-					const preflightSpec: TaskSpec & DelegationPreflightOptions = spec;
-					const argvPreflight = await validateSpawnArgv(spawn.argv, spawn.agent, spawn.binPath, preflightSpec, prof.profile.transport);
+					/* This callback only launches exec, including after a transport fallback. */ const preflightSpec: TaskSpec & DelegationPreflightOptions = { ...spec, transport: "exec" };
+					const argvPreflight = await validateSpawnArgv(spawn.argv, spawn.agent, spawn.binPath, preflightSpec);
 					if (!argvPreflight.ok) return skipResult(p.name, argvPreflight.errors.join("\n"));
 					const runner = repairing ? createSettledRunner(board, reportRepairBridgeEvents(bridgeEvents, p), undefined, services?.runnerHooks).runCodex : runCodex;
 					return { ...await runner(spawn), argvPreflight };

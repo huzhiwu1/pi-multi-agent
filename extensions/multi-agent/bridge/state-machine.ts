@@ -20,6 +20,11 @@ export interface AgentEventOutcome {
 	bridgeError?: string;
 }
 
+// Keep receipts consistent across both event consumers while preserving the SDK command prefix.
+export function eventToolCommand(event: Extract<AgentEvent, { kind: "tool.result" }>, transport: TransportName) {
+	return { command: `${transport === "app-server" ? transport : "sdk"}:${event.id}`, exitCode: event.ok ? 0 : 1 };
+}
+
 export async function consumeAgentEvents(events: AsyncIterable<AgentEvent>, transport: TransportName): Promise<AgentEventOutcome> {
 	const outcome: AgentEventOutcome = {
 		status: "stalled", usage: { input: 0, cached: 0, output: 0, reasoning: 0 },
@@ -40,7 +45,7 @@ export async function consumeAgentEvents(events: AsyncIterable<AgentEvent>, tran
 					break;
 				case "tool.result":
 					if (!event.id || typeof event.ok !== "boolean") outcome.anomalies.push("tool.result missing id or ok");
-					else if (!finished) outcome.commands.push({ command: `sdk:${event.id}`, exitCode: event.ok ? 0 : 1 });
+					else if (!finished) outcome.commands.push(eventToolCommand(event, transport));
 					break;
 				case "usage":
 					// Usage updates are snapshots with optional fields. A replay after settlement

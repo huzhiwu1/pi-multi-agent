@@ -247,7 +247,7 @@ export interface RunResult {
 	handoffId?: string;
 	reportRepairs?: ReportRepairs;
 	injected?: ResolvedInjection;
-	transport?: "exec" | "sdk-codex" | "sdk-qoder";
+	transport?: "exec" | "sdk-codex" | "sdk-qoder" | "app-server";
 	transportFallback?: string;
 	loginSkipped?: boolean;
 	/** 取消原因（abort/timeout/user/sigterm）。终态仍是 aborted，回执映射成 cancelled。 */

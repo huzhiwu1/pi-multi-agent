@@ -1,0 +1,157 @@
+/**
+ * Exercises the stdio boundary with a real child so pipe lifetime and ordering
+ * match the app-server process. The fixture owns the wire responses to keep
+ * these tests independent of a Codex install, credentials, and model quota.
+ */
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { runAppServerTurn, startAppServer, steerTurn, interruptTurn } from "./app-server.js";
+import { consumeAgentEvents } from "./state-machine.js";
+import { selectTransport } from "./transport.js";
+import type { DelegationPreflightOptions } from "../core/brief-lint.js";
+import type { TaskSpec } from "../core/types.js";
+import { createExtensionState } from "../app/state.js";
+import { createOrchestrator } from "../run/orchestrator.js";
+import { runSelectedAttempt } from "../run/orchestrator/sdk-attempt.js";
+import { skipResult } from "../run/report.js";
+
+function fixture(context: TestContext, mode = "normal") {
+	const cwd = mkdtempSync(join(tmpdir(), "pma-app-server-"));
+	context.after(() => rmSync(cwd, { force: true, recursive: true }));
+	const bin = join(cwd, "codex");
+	writeFileSync(bin, `#!${process.execPath}
+if (process.argv.includes("--help")) process.exit(${mode === "no-help" ? 1 : 0});
+if (process.argv[2] === "exec") {
+	// Exec writes the prompt to the pipe before consuming its JSONL response.
+	process.stdin.resume();
+	process.stdin.once("end", () => {
+		const output = process.argv[process.argv.indexOf("-o") + 1];
+		require("node:fs").writeFileSync(output, "OK");
+		console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "OK" } }));
+		console.log(JSON.stringify({ type: "turn.completed" }));
+	});
+} else {
+const readline = require("node:readline");
+const write = (message) => console.log(JSON.stringify(message));
+let initialized = false;
+const target = { threadId: "thread", turnId: "turn" };
+readline.createInterface({ input: process.stdin }).on("line", line => {
+	const { id, method, params } = JSON.parse(line);
+	const reply = (result) => write({ id, result });
+	switch (method) {
+		case "initialize":
+			if (${JSON.stringify(mode)} === "bad-initialize") write({ id, error: { message: "fixture handshake rejected" } });
+			else reply({});
+			break;
+		case "initialized":
+			initialized = true;
+			break;
+		case "thread/start":
+			if (!initialized || params.sandbox !== "read-only" || params.approvalPolicy !== "never") process.exit(2);
+			reply({ thread: { id: "thread" } });
+			break;
+		case "turn/start":
+			if (${JSON.stringify(mode)} === "abort") return;
+			// A completion from another turn and a completion before the reply
+			// expose adapters that subscribe too late or fail to match both IDs.
+			write({ method: "turn/completed", params: { threadId: "thread", turn: { id: "old", status: "failed" } } });
+			write({ method: "item/completed", params: { ...target, item: { type: "agentMessage", text: "OK" } } });
+			write({ method: "thread/tokenUsage/updated", params: { ...target, tokenUsage: { last: { inputTokens: 3 } } } });
+			write({ method: "turn/completed", params: { threadId: "thread", turn: { id: "turn", status: "completed" } } });
+			reply({ turn: { id: "turn" } });
+			break;
+		case "turn/steer":
+			if (params.expectedTurnId !== "turn" || params.input[0].text !== "more") process.exit(3);
+			reply({ turnId: "turn" });
+			break;
+		case "turn/interrupt":
+			if (params.turnId !== "turn") process.exit(4);
+			reply({});
+			break;
+	}
+});
+}
+`, { mode: 0o700 });
+	return { bin, cwd };
+}
+
+test("app-server settles the matching turn even when notifications precede the response", async (context) => {
+	const launch = fixture(context);
+	const connection = await startAppServer(launch);
+	context.after(() => connection.close());
+	const target = { threadId: "thread", turnId: "turn" };
+	await assert.rejects(steerTurn(connection, target, "old", "more"), /expected turn old/);
+	await Promise.all([steerTurn(connection, target, "turn", "more"), interruptTurn(connection, target)]);
+	const events = runAppServerTurn(connection, { prompt: "Reply OK", cwd: launch.cwd, sandbox: "read" });
+	const messages: string[] = [];
+	const observed = async function* () {
+		for await (const event of events) {
+			if (event.kind === "message.completed") messages.push(event.text);
+			yield event;
+		}
+	};
+	const outcome = await consumeAgentEvents(observed(), "app-server");
+	assert.equal(outcome.status, "done");
+	assert.equal(outcome.threadId, "thread");
+	assert.equal(outcome.usage.input, 3);
+	assert.deepEqual(messages, ["OK"]);
+	await assert.rejects(connection.request("thread/start", {}), /closed/);
+});
+
+test("app-server abort rejects an in-flight request and closes the connection", async (context) => {
+	const launch = fixture(context, "abort");
+	const abort = new AbortController();
+	const connection = await startAppServer({ ...launch, signal: abort.signal });
+	context.after(() => connection.close());
+	const events = runAppServerTurn(connection, { prompt: "Reply OK", cwd: launch.cwd, sandbox: "read" });
+	await events.next();
+	const pending = events.next();
+	abort.abort();
+	await assert.rejects(pending, /aborted/);
+});
+
+test("app-server falls back to exec when the availability probe or handshake fails", async (context) => {
+	for (const mode of ["no-help", "bad-initialize"]) {
+		const { bin, cwd } = fixture(context, mode);
+		const appServer = { bin, cwd };
+		const selected = await selectTransport({ agent: "codex", transport: "app-server", appServer });
+		assert.equal(selected.name, mode === "no-help" ? "exec" : "app-server");
+		let execCalls = 0;
+		const result = await runSelectedAttempt({
+			agent: "codex", binPath: bin, cwd, runDir: cwd, label: mode, argv: ["exec", "-"],
+			prompt: "Reply OK", promptViaStdin: true, timeoutMs: 5_000, sandboxLabel: "read-only",
+		}, { spec: { task: "Reply OK", transport: "app-server" } }, async () => {
+			execCalls++;
+			return { ...skipResult(mode, ""), status: "completed" };
+		});
+		assert.equal(execCalls, 1);
+		assert.equal(result.status, "completed");
+		assert.equal(result.transport, "exec");
+		assert.match(result.transportFallback ?? "", mode === "no-help" ? /--help failed/ : /fixture handshake rejected/);
+	}
+});
+
+
+test("delegation preflights the exec argv after an explicit app-server request falls back", async (context) => {
+	// The fixture uses a plain reply and no Git repository. Report and diff validation have their own tests.
+	const previousValidation = process.env.PI_CODEX_VALIDATE;
+	context.after(() => {
+		if (previousValidation === undefined) delete process.env.PI_CODEX_VALIDATE;
+		else process.env.PI_CODEX_VALIDATE = previousValidation;
+	});
+	process.env.PI_CODEX_VALIDATE = "0";
+	const { bin, cwd } = fixture(context, "no-help");
+	const state = createExtensionState();
+	const task: TaskSpec & DelegationPreflightOptions = {
+		agent: "codex", binPath: bin, sandbox: "read", structured: false, task: "Reply OK", transport: "app-server",
+	};
+	const [result] = await createOrchestrator(state.board).runBatch({ tasks: [task], baseCwd: cwd });
+	assert.equal(result.status, "completed", result.error);
+	assert.equal(result.transport, "exec");
+	assert.match(result.transportFallback ?? "", /app-server --help failed/);
+	assert.ok("argvPreflight" in result);
+	assert.equal(result.lastMessage.trim(), "OK");
+});

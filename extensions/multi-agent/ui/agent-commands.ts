@@ -324,7 +324,7 @@ export function registerAgentCommands(pi: ExtensionAPI, _state: ExtensionState) 
  */
 export function registerTransportCommand(pi: ExtensionAPI): void {
 	pi.registerCommand("agent-transport", {
-		description: "查看/设置 profile 传输：/agent-transport [profile] [sdk|exec|auto] [--dry-run]",
+		description: "查看/设置 profile 传输：/agent-transport [profile] [sdk|app-server|exec|auto] [--dry-run]",
 		handler: async (args, ctx) => {
 			const tokens = (args ?? "").trim().split(/\s+/).filter(Boolean);
 			const dryRun = tokens.includes("--dry-run");
@@ -335,7 +335,7 @@ export function registerTransportCommand(pi: ExtensionAPI): void {
 			if (!profiles.length) return ctx.ui.notify("agents.json 里还没有 profile，先跑 /agent-setup 或手写一个。", "warning");
 
 			// 只带一个参数且它像模式时，视为"未指定 profile：作用于唯一/默认 profile"。
-			const MODES = ["sdk", "exec", "auto"];
+			const MODES = ["sdk", "app-server", "exec", "auto"];
 			const target = profileArg && !MODES.includes(profileArg) ? profileArg : undefined;
 			const action = target ? mode : profileArg;
 			const envFlag = process.env.PI_MULTI_AGENT_SDK === "1" ? "sdk" : process.env.PI_MULTI_AGENT_SDK === "0" ? "exec" : "auto";
@@ -346,7 +346,7 @@ export function registerTransportCommand(pi: ExtensionAPI): void {
 				return ctx.ui.notify(profiles.map(([name, p]) => render(name, (p as { transport?: string }).transport)).join("\n"), "info");
 			}
 			if (!MODES.includes(action)) {
-				return ctx.ui.notify(`用法：/agent-transport [profile] sdk|exec|auto [--dry-run]\n已知 profile：${profiles.map(([n]) => n).join(", ")}`, "warning");
+				return ctx.ui.notify(`用法：/agent-transport [profile] sdk|app-server|exec|auto [--dry-run]\n已知 profile：${profiles.map(([n]) => n).join(", ")}`, "warning");
 			}
 			const name = target ?? String(profiles[0][0]);
 			const current = (config.profiles as Record<string, { transport?: string }>)[name];

@@ -3,6 +3,14 @@
 > 每条：意图 → 改了什么 → 验证 → 偏离/裁决 → 下一步。
 > 判定标准只有一个：**说的和代码一致**。
 
+## 2026-12-09 · M3.9 Codex app-server 派发
+
+- **意图**：显式接入 Codex app-server，并让回退 exec 的预检使用 exec 的能力和参数。
+- **改动**：适配器完成握手、线程启动或续接、turn 事件映射、steer/interrupt RPC 与进程收割。实际 exec 派发覆盖传输字段后再调用 argv 守卫。
+- **验证**：tsc、check-comments、check-readme 通过，verify-by-name 仅 5 个已知不稳定用例，arch-map 为 0 反向依赖和 0 环。本地桩覆盖通知早于响应、取消、探测和握手回退。编排回归验证回退后实际运行 exec。真实只读 turn 收到 `initialize`、`thread/start`、`turn/start` 的响应及 `turn/completed`，上游以 `workspace routing discovery failed` 结束。
+- **偏离与裁决**：按仓库的命令实现，通过 profile 或单次请求启用 app-server。`/agent-transport` 的可写模式仍为 sdk、exec 和 auto。协议字段核对本次派单提供的生成 schema（`/tmp/codex-schema`）。
+- **下一步**：在可访问模型路由的环境复验成功的真实只读 turn。同轮 steering 的命令层接线另行安排。
+
 ## 2026-12-09 · 修 c2 的三条中危（评审→实现闭环）
 
 - `bridge/sdk-qoder.ts:97`：`envExtra` 后展开会覆盖 `QODERCN_CONFIG_DIR` → 改为 configDir 最后展开，显式隔离根优先。
@@ -80,3 +88,15 @@
 - **改动**：`compileBriefing` 接入 orchestrator（无 role 时逐字节不变）、`role-loader.ts` + `delegate.role`、`ui/receipt-view.ts`（≤1000 字符，必保字段）。
 - **验证**：brief baseline 加逐字节 + SHA-256 断言；人工问题块不被截断。
 - **偏离**：reviewer 发现"问题被当摘要截掉却已标 notifiedAt" → 已修。
+## 2026-12-09 · G5 收尾：app-server 传输实测通
+
+- **实现**：`bridge/app-server.ts`（JSONL 握手、id→Promise 配对、thread/turn 生命周期、steer/interrupt、子进程收割）；
+  接进 `bridge/transport.ts`（仅显式 `transport:"app-server"` 走）；`/agent-transport` 支持 `app-server`。
+- **修掉一条逻辑错位**（agent 自己发现的）：回退到 exec 后，预检仍用原始 app-server 请求 →
+  明明能跑却被判不可行。现在**预检针对最终选中的传输**。
+- **端到端实测（我自己跑的，真实 CODEX_HOME）**：
+  `session.started → turn.started → message.delta "ok" → message.completed → usage(in 17271/cached 12288/out 5) → turn.finished(status=done)`
+- **之前"workspace routing discovery failed"的原因**：agent 用了临时 CODEX_HOME（没有 auth），不是协议问题。
+- **验证**：tsc / check-comments / check-readme 通过；arch-map 91 文件 0/0；verify-by-name 5 knownFlaky 0 新增。
+- **遗留**：Pi 命令层的同轮 steering（`turn/steer` 已导出但未接 UI）、人工审批仍未做。
+
