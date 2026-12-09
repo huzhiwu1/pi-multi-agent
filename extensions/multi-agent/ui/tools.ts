@@ -169,6 +169,30 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 			);
 		}
 		const detail = p.detail ?? (p.maxOutputChars === undefined ? "brief" : "full");
+		// 长任务不该占住前台：用户实测"多 agent 一跑就没法和主 agent 交流"。
+		// 判据（未显式指定 detach 时）：多任务/多步链/planFirst/超时预算 > 3 分钟。
+		// 想前台等待就显式传 detach:false。
+		if (p.detach === undefined) {
+			const longRunning =
+				(p.tasks?.length ?? 0) > 1 || (p.chain?.length ?? 0) > 1 || Boolean(p.planFirst) || Number(p.timeoutSec ?? 0) > 180;
+			if (longRunning) {
+				return withWarnings(
+					await startDetachedJob({
+						pi,
+						state,
+						opts: { ...p, detach: true },
+						agent: (p.agent === "qoder" ? "qoder" : "codex") as AgentName,
+						startedAt,
+						hasTask,
+						hasTasks,
+						runBatch,
+						runOptions: opts,
+						summarize,
+						questionJobStatus,
+					}),
+				);
+			}
+		}
 		// 并行前先算内存预算：这台 WSL2 机器上 4 个 agent 同时起会把系统压进 swap，终端会被一起带走。
 		// 有依赖（needs）的批次不能拆，只能提示；无依赖的按预算分批串行，慢一点但不会把机器带下去。
 		const parallel = parallelBudget(Math.max(1, normalizedTasks?.length ?? 1));

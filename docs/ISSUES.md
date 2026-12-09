@@ -68,3 +68,21 @@
   - `core/memory-guard.ts`：新增 swap 判据——swap 使用率 ≥ 30% 时**只串行跑 1 个**（并说明原因）。
   - 仍建议用户侧调小 `.wslconfig`（例如 `memory=12GB`、`swap=8GB`，并考虑 `autoMemoryReclaim=gradual`），
     否则底噪一高还是会被重启。
+
+## I-009 历史记录"变少"：run 只保留 20 条 / 7 天
+
+- **现象**：Pi resume 之后感觉历史记录少了。
+- **证据**：`core/config.ts:114` 曾为 `KEEP_RUNS = 20`、`KEEP_DAYS = 7`；每次派发结束都会 `pruneRuns()`，超过 20 条的 run 目录被删。
+- **影响**：`/codex-runs`、`/codex-log`、回执索引里的旧记录消失；用户以为"落盘持久化有问题"。
+- **当前状态**：`fixed` —— 默认改为 `KEEP_RUNS = 200`、`KEEP_DAYS = 30`（仍可用 `PI_CODEX_KEEP_RUNS` / `PI_CODEX_KEEP_DAYS` 覆盖）。
+
+## I-010 长任务占住前台，无法继续和主 agent 对话
+
+- **现象**：多 agent / 长任务派发期间，前台一直被占着，用户没法继续对话。
+- **当前状态**：`fixed` —— 未显式传 `detach` 时，满足「多任务 / 多步链 / planFirst / timeoutSec>180」任一条件就**自动转后台作业**，立即返回；想前台等待需显式 `detach:false`。
+
+## I-011 app-server 拒绝 exec 可用的模型（兜底已加）
+
+- **现象**：同 I-001。app-server 的 `thread/start` 报 `model_not_in_accessible_catalog`，exec 用同一模型正常。
+- **当前状态**：`mitigated` —— `bridge/app-server.ts` 在收到该错误码时**去掉 model 重试一次**（用服务端默认模型），避免整轮派发失败；
+  根因（app-server 侧模型目录刷新超时）仍待官方文档/实现确认。协议里存在 `model/list` RPC（二进制内可见），下一步应改用它取服务端认可的模型 id。

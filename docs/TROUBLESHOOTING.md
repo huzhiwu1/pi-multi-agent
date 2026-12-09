@@ -269,3 +269,13 @@ cat ~/.pi/agent/codex-runs/<run-id>/heartbeat.json | jq .   # phase 停在哪一
 2. `cat /mnt/c/Users/*/.wslconfig` —— 本机是 `memory=20GB` + `swap=16GB`（宿主机压力大时 vmmem 会杀掉实例）
 3. 建议：`memory=12GB`、`swap=8GB`（够用即可），有条件加 `autoMemoryReclaim=gradual`
 4. 我们这侧：swap 使用率 ≥30% 时派发会自动降到串行（`core/memory-guard.ts`）
+
+## 历史记录变少 / resume 后看不到旧 run
+
+`~/.pi/agent/codex-runs` 是按数量与天数清理的。默认已放宽到 **200 条 / 30 天**；
+要更长用 `PI_CODEX_KEEP_RUNS=1000 PI_CODEX_KEEP_DAYS=90` 覆盖后重启 Pi。
+
+## 长任务占前台
+
+未显式传 `detach` 时，多任务 / 多步链 / planFirst / timeoutSec>180 会自动转后台作业（立即返回，可用 `/codex-jobs` 查看）；
+要前台等待就显式传 `detach:false`。

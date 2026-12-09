@@ -111,8 +111,10 @@ if (MIN_REPORT_CHARS > MAX_INLINE_REPORT_CHARS) {
 	throw new RangeError("PI_CODEX_MIN_REPORT_CHARS must not exceed PI_CODEX_MAX_INLINE_REPORT_CHARS");
 }
 
-export const KEEP_RUNS = num(process.env.PI_CODEX_KEEP_RUNS, 20);
-export const KEEP_DAYS = num(process.env.PI_CODEX_KEEP_DAYS, 7);
+// 历史保留：原来 20 条太短——用户 resume 之后"历史记录没了"，就是这里把旧 run 目录删了。
+// 保留量按"每次派发 ~1MB"估算，200 条约 200MB，与 MAX_TOTAL_BYTES 同量级。
+export const KEEP_RUNS = num(process.env.PI_CODEX_KEEP_RUNS, 200);
+export const KEEP_DAYS = num(process.env.PI_CODEX_KEEP_DAYS, 30);
 export const MAX_RUN_BYTES = 512 * 1024;
 /** events 滚动分段上限：超过就换段，而不是停止记录（研究结论：环形保留尾部 + 明确标注截断） */
 export const MAX_EVENT_SEGMENTS = num(process.env.PI_CODEX_EVENT_SEGMENTS, 8);

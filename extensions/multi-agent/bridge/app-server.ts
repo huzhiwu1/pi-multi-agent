@@ -50,10 +50,11 @@ export async function startAppServer(options: AppServerOptions) {
 	const terminated = options.lease
 		? new Promise<void>((resolve) => {
 				if (child.pid !== undefined) child.once("exit", () => resolve());
-				else child.once("close", () => {
-					options.lease?.spawnFailed();
-					resolve();
-				});
+				else
+					child.once("close", () => {
+						options.lease?.spawnFailed();
+						resolve();
+					});
 			})
 		: undefined;
 	const lines = createInterface({ input: child.stdout });
@@ -64,7 +65,9 @@ export async function startAppServer(options: AppServerOptions) {
 	let signal: AbortSignal | undefined;
 	let interruptTimer: ReturnType<typeof setTimeout> | undefined;
 	let markClosed!: () => void;
-	const closed = new Promise<void>((resolve) => { markClosed = resolve; });
+	const closed = new Promise<void>((resolve) => {
+		markClosed = resolve;
+	});
 	let listen: ((notification: Notification) => void) | undefined;
 	// 当前活动 turn：取消时先按协议 interrupt（ACP 的 cancel 语义），只对它生效。
 	let activeTurn: TurnTarget | undefined;
@@ -197,7 +200,9 @@ export async function startAppServer(options: AppServerOptions) {
 		close,
 		pid: child.pid,
 		closed,
-		get isClosed() { return failure !== undefined; },
+		get isClosed() {
+			return failure !== undefined;
+		},
 		setSignal,
 		// 由 turn 生命周期设置/清除，取消时据此定向 interrupt。
 		trackTurn(target: TurnTarget | undefined) {
@@ -208,14 +213,22 @@ export async function startAppServer(options: AppServerOptions) {
 			listen = notification;
 			onClose = closed;
 			if (failure) closed(failure);
-			return () => { listen = undefined; onClose = undefined; };
+			return () => {
+				listen = undefined;
+				onClose = undefined;
+			};
 		},
 	};
 }
 
 export type AppServerConnection = Awaited<ReturnType<typeof startAppServer>>;
 
-export async function steerTurn(connection: Pick<AppServerConnection, "request">, target: TurnTarget, expectedTurnId: string, text: string): Promise<void> {
+export async function steerTurn(
+	connection: Pick<AppServerConnection, "request">,
+	target: TurnTarget,
+	expectedTurnId: string,
+	text: string,
+): Promise<void> {
 	if (expectedTurnId !== target.turnId) throw new Error(`Cannot steer: expected turn ${expectedTurnId}, active turn ${target.turnId}`);
 	await connection.request("turn/steer", { threadId: target.threadId, expectedTurnId, input: textInput(text) });
 }
@@ -269,6 +282,8 @@ export async function* runAppServerTurn(
 		resume?: string;
 		forkFrom?: string;
 		outputSchema?: unknown;
+		/** 模型退回默认时通知调用方（用于回执/日志，不中断派发） */
+		onModelFallback?: (reason: string) => void;
 		attachSteering?: (target: TurnTarget) => () => void;
 		settleSteering?: () => Promise<unknown>;
 	},
@@ -296,13 +311,23 @@ export async function* runAppServerTurn(
 	try {
 		const source = spec.forkFrom ?? spec.resume;
 		const method = spec.forkFrom ? "thread/fork" : spec.resume ? "thread/resume" : "thread/start";
-		const thread = record(
-			await connection.request(method, {
+		const startThread = (withModel: boolean) =>
+			connection.request(method, {
 				cwd: spec.cwd,
 				sandbox: sandboxModes[spec.sandbox],
-				model: spec.model,
+				...(withModel && spec.model ? { model: spec.model } : {}),
 				approvalPolicy: "never",
 				...(source ? { threadId: source, excludeTurns: true } : {}),
+			});
+		// 实测（2026-12-09）：同一账号 exec 能用 gpt-6.2-sol，app-server 的 thread/start 却报
+		// model_not_in_accessible_catalog（它的模型目录刷新超时，退回了受限列表）。
+		// 这里做一次不带 model 的重试：让服务端用它自己的配置，而不是让整轮派发失败。
+		const thread = record(
+			await startThread(true).catch((error: unknown) => {
+				const message = error instanceof Error ? error.message : String(error);
+				if (!/model_not_in_accessible_catalog|model_not_found/i.test(message) || !spec.model) throw error;
+				spec.onModelFallback?.(message);
+				return startThread(false);
 			}),
 		);
 		const threadId = string(record(thread.thread).id);
@@ -349,7 +374,9 @@ export async function* runAppServerTurn(
 	} finally {
 		detachSteering?.();
 		// The final event can precede an accepted steer RPC reply on the same connection.
-		try { await spec.settleSteering?.(); } finally {
+		try {
+			await spec.settleSteering?.();
+		} finally {
 			connection.trackTurn(undefined);
 			unsubscribe();
 		}
