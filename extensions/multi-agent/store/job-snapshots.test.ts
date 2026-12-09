@@ -208,3 +208,15 @@ test("readJobSnapshotStatus 让 footer 相信磁盘而不是内存", () => {
 		f.done();
 	}
 });
+
+test("从磁盘恢复的作业保留 cwd 与 owner，否则列表会显示目录未知", () => {
+	const f = fixture();
+	try {
+		persistJobSnapshot(f.root, job({ status: "running", cwd: "/repo/a" }));
+		const loaded = loadJobSnapshots(f.root);
+		assert.equal(loaded.jobs[0].cwd, "/repo/a");
+		assert.equal(loaded.jobs[0].ownerPid, process.pid);
+	} finally {
+		f.done();
+	}
+});
