@@ -78,6 +78,15 @@ export function loadJobSnapshots(root: string): JobSnapshotLoad {
 				identityAlive({ pid: r.ownerPid, processStart: r.ownerStart }) === false
 			)
 				status = "orphaned";
+			// 判定为孤立时立刻回写：否则每次启动都重新判一遍，而**运行中的 Pi 用的是启动时加载的快照**，
+			// 期间 footer 会一直把它当"在跑"（用户看到的"没有 agent 在跑但还有 1 个作业在收尾"）。
+			if (status !== r.status) {
+				try {
+					writeFileSync(join(root, name), JSON.stringify({ ...r, status, finishedAt: r.finishedAt ?? Date.now() }, null, 2));
+				} catch {
+					/* 回写失败不影响本次判定 */
+				}
+			}
 			jobs.push({
 				id: r.id,
 				label: r.label,
