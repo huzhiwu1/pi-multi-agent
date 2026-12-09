@@ -365,13 +365,17 @@ export async function* runAppServerTurn(
 		 */
 		const startThread = async (withModel: boolean) => {
 			const params = { ...threadParams, ...(withModel && spec.model ? { model: spec.model } : {}) };
+			// 实测（2026-12-09）：codex daemon 的 writer 在 turn 结束后不会立刻释放，
+			// 重报（repair）紧跟着 resume 时撞锁；退避窗口要够长，否则重试白跑。
+			const delays = [1_000, 2_000, 3_000, 5_000, 8_000];
 			for (let attempt = 0; ; attempt += 1) {
 				try {
 					return await connection.request(method, params);
 				} catch (error) {
 					const message = error instanceof Error ? error.message : String(error);
-					if (attempt >= 3 || !/already has an active writer/i.test(message)) throw error;
-					await new Promise<void>((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+					const delay = delays[attempt];
+					if (delay === undefined || !/already has an active writer/i.test(message)) throw error;
+					await new Promise<void>((resolve) => setTimeout(resolve, delay));
 				}
 			}
 		};
