@@ -64,7 +64,10 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 				return { content: [{ type: "text", text: `续跑失败：${found.error ?? "找不到可续的 run"}` }], details: {}, isError: true };
 			}
 			const resumed = found.run;
-			p.task = continuationPrompt(resumed);
+			// 带新问题时用新问题：三端闭环要「向已完成的后端 run 追问」，此时 task 是问题本身，
+			// 不能覆盖成原任务的续跑提示（否则它会去把原任务再跑一遍）。
+			const asked = typeof p.task === "string" && p.task.trim() ? p.task : undefined;
+			p.task = asked ?? continuationPrompt(resumed);
 			p.agent = resumed.agent;
 			p.resume = resumed.resume;
 			if (resumed.profile && !p.profile) p.profile = resumed.profile;
@@ -72,7 +75,9 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 			hasTask = true;
 		}
 		const hasResume = !!p.resumeRun?.trim();
-		if ([hasTask, hasTasks, hasChain, hasResume].filter(Boolean).length !== 1) {
+		// resumeRun 自己会派生 task，二者不算两个参数；只有 tasks/chain 与它真正互斥。
+		const exclusive = hasResume ? Number(hasTasks) + Number(hasChain) : Number(hasTask) + Number(hasTasks) + Number(hasChain);
+		if (hasResume ? exclusive > 0 : exclusive !== 1) {
 			return {
 				content: [{ type: "text", text: "参数错误：task / tasks / chain / resumeRun 必须且只能给一个。" }],
 				details: {},
