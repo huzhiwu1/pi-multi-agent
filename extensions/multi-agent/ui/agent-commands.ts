@@ -4,8 +4,8 @@ import {
 	describeAgentModel,
 	discoverBins,
 	EFFORT_LEVELS,
+	effortsForAgent,
 	execOk,
-	isEffort,
 	loadAgentsConfig,
 	resolveBin,
 	saveAgentModel,
@@ -186,8 +186,11 @@ export function registerAgentCommands(pi: ExtensionAPI, state: ExtensionState) {
 					configDir = flag("config-dir") ?? flag("config");
 				const clearModel = raw.includes("--clear-model"),
 					clearEffort = raw.includes("--clear-effort");
-				if (effort && !isEffort(effort))
-					return ctx.ui.notify(`思考强度 ${effort} 不合法（可选：${EFFORT_LEVELS.join(" | ")}）`, "warning");
+				if (effort && !effortsForAgent(pf.agent).includes(effort))
+					return ctx.ui.notify(
+						`思考强度 ${effort} 不合法（${pf.agent} 可选：${effortsForAgent(pf.agent).join(" | ")}）`,
+						"warning",
+					);
 				if (!model && !effort && !binPath && !configDir && !clearModel && !clearEffort)
 					return ctx.ui.notify(
 						`用法：/agent-profile set ${name} [--model M] [--effort high] [--bin 路径] [--config-dir 目录] [--clear-model] [--clear-effort]`,
@@ -295,8 +298,12 @@ export function registerAgentCommands(pi: ExtensionAPI, state: ExtensionState) {
 			const parts = rest.filter((x) => x !== "--clear");
 			const clearing = rest.includes("--clear") || !parts.length;
 			const effortRaw = parts[1];
-			if (!clearing && effortRaw && !isEffort(effortRaw))
-				return ctx.ui.notify(`思考强度 ${effortRaw} 不合法（可选：${EFFORT_LEVELS.join(" | ")}）`, "warning");
+			const allowedEfforts = effortsForAgent(profile?.agent ?? target);
+			if (!clearing && effortRaw && !allowedEfforts.includes(effortRaw))
+				return ctx.ui.notify(
+					`思考强度 ${effortRaw} 不合法（${profile?.agent ?? target} 可选：${allowedEfforts.join(" | ")}）`,
+					"warning",
+				);
 
 			// profile 级：只改这个实例的 model/effort（优先级高于 agent 级默认）
 			if (profile) {

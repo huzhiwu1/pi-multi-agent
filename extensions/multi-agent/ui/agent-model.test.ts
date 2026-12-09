@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EFFORT_LEVELS, describeAgentModel, isEffort, resolveModelSpec, saveAgentModel } from "../core/agents-config.js";
+import { EFFORT_LEVELS, effortsForAgent, describeAgentModel, isEffort, resolveModelSpec, saveAgentModel } from "../core/agents-config.js";
 
 test("优先级：任务 > profile > agents.json > 环境变量 > CLI 配置", () => {
 	const cfg = { models: { codex: { model: "saved-luna", effort: "medium" } } };
@@ -27,12 +27,17 @@ test("优先级：任务 > profile > agents.json > 环境变量 > CLI 配置", (
 	});
 });
 
-test("强度白名单包含 max，大小写与未知值一律拒绝", () => {
+test("强度白名单含 codex 的 ultra，但 qoder 侧收窄；大小写与未知值一律拒绝", () => {
 	assert.ok(isEffort("max"));
 	assert.ok(isEffort("medium"));
+	// ultra 来自 codex 自己的模型表（models_cache.json 的 supported_reasoning_levels）
+	assert.ok(isEffort("ultra"));
 	assert.equal(isEffort("MAX"), false);
-	assert.equal(isEffort("ultra"), false);
-	assert.deepEqual([...EFFORT_LEVELS], ["minimal", "low", "medium", "high", "xhigh", "max"]);
+	assert.equal(isEffort("hyper"), false);
+	assert.deepEqual([...EFFORT_LEVELS], ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
+	// qoder CLI 只认到 max：把 ultra 塞给它不会报错，只会静默降级，所以按 agent 收窄
+	assert.deepEqual(effortsForAgent("qoder"), ["minimal", "low", "medium", "high", "xhigh", "max"]);
+	assert.ok(effortsForAgent("codex").includes("ultra"));
 });
 
 test("describeAgentModel 指出当前来源，缺省时说明回到 CLI 配置", () => {

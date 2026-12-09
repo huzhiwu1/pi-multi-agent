@@ -221,3 +221,12 @@
 - **验证**：`tsc` 干净；`eslint` 0 error（50 warnings，新增文件均未超限：setup-menu 211 行 / account-config 67 行 / setup 262 行）；`setup-menu.test.ts` 5 例（状态表为第一项 / 配 PAT 写选中账户 / 手填账户推导名字并设默认 / 扫描跳过已注册 / 切换-传输-删除的确认与 Esc 不写盘）+ `model-flow.test.ts` 3 例 + `setup.test.ts` 6 例全绿；jiti 真实加载 `2 tools + 16 commands`；`verify-by-name` 与改动前基线一致（2 knownFlaky + 6 个环境性 SDK 超时）。
 - **偏离与裁决**：菜单与命令式并存而不是替换——脚本/CI/文档里的命令必须继续可用；`/agent-setup --check` 仍是纯状态表，避免机器解析人机菜单。
 - **下一步**：`/agent-profile` 与 `/agent-transport` 目前只在文档里被指向菜单，是否也做「无参数即菜单」需要先确认没有脚本依赖它们打印列表。
+
+## 修两处交互缺陷：codex 模型只能手打、分步不能回退
+
+- **缺陷 1（codex 模型候选只有一个）**：`discoverModels` 只读 `config.toml` 的根段 `model`，选择框里永远 1 项，用户只能手打模型名——打错不报错，只会静默回落默认模型。修法：读 CLI 自己缓存的模型表 `<CODEX_HOME>/models_cache.json`（实测 0.173，12 个模型 + 每个模型的 `supported_reasoning_levels`），默认模型排第一。
+- **缺陷 2（分步不能回退）**：`ui.select` 的 Esc 返回 undefined，流程把它当"取消整条"，选错目标账户只能重来。修法：新增 `ui/step-nav.ts`（`selectStep`/`inputStep` 统一追加「← 返回上一步」，Esc 等价于后退；第一步再退才取消），`model-flow` 改成步进循环（模型步 ↔ 账户步、强度步 ↔ 模型步），`setup-menu` 的子流程（配 PAT / 改传输 / 删除）同样支持退回主菜单（`BACK_TO_MENU`）。
+- **顺带修**：`effortsFor` 让强度候选按模型来（codex 的 `ultra` 只在 codex 模型表出现），`EFFORT_LEVELS` 补 `ultra`，`effortsForAgent` 给 qoder 收窄到 6 档——把 `ultra` 塞给 qoder 不会报错，只会静默降级。
+- **验证**：`tsc` 干净；`eslint` 0 error（50 warnings）；新增/更新用例 18 例全绿（codex 模型表解析与每模型强度、模型步退账户步、强度步退模型步、配 PAT 退回主菜单、既有取消不写盘）；真实机探针：codex 选择框 12 个模型、qoder-fe 16 个；`verify-by-name` 与基线一致（3 knownFlaky + 6 个环境性 SDK 超时）。
+- **偏离与裁决**：Esc 在"第一步"仍等于取消整体（保留逃生口），只在流程内部等于后退；这与常见向导一致，且避免用户被卡在流程里退不出去。
+- **下一步**：`/agent-model codex <model> ultra` 这类脚本式写法现在也通过校验（EFFORT_LEVELS 含 ultra），但没校验"该模型是否支持 ultra"；要更严可以让命令层也读 `effortsFor`。

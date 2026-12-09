@@ -57,6 +57,7 @@
 | 目标 | SPEC | PLAN | 代码与验证证据 |
 |---|---|---|---|
 | 登录引导一步完成（弹框粘贴 PAT） | SPEC-011 | — | `ui/setup.ts` 的 `promptPat`/`persistPat`/`parseArgs`，`core/providers.ts` 的 `loginHint`。证据：`ui/setup.test.ts` 新增弹框用例（落盘/掩码/取消不写盘），`verify-by-name` 与基线一致。 |
+| 分步交互可回退 + codex 模型候选 | SPEC-011 | — | `ui/step-nav.ts`（上一步约定）、`ui/model-flow.ts`（步进循环）、`core/providers.ts`（models_cache.json + effortsFor）。证据：18 例单测 + 真机探针（codex 12 个模型 / qoder 16 个）。 |
 | 配置入口收成一个菜单 | SPEC-003 | — | `ui/setup-menu.ts`（菜单本体）+ `ui/account-config.ts`（共享零件），`/agent-setup` 无参数触发。证据：`ui/setup-menu.test.ts` 五例 + jiti 真实加载。 |
 | 模型/强度可视化选择 | SPEC-011 | — | `ui/model-flow.ts` 的 `runModelFlow`，接入 `/agent-model`。证据：`ui/model-flow.test.ts` 三例（提问序列/取消不写盘/不设清字段），真实配置列出 CLI 全部模型。 |
 | 账户身份可见（谁是谁） | SPEC-011 | — | `core/account.ts` 的 `readAccountIdentity`/`identityText`，接入 `/agent-profile list`、`/agent-setup` 选择框与回执。证据：`core/account.test.ts` 两例 + 真实机 `/agent-setup --check` 输出带 `账户=qoder-fe 胡志武`。 |

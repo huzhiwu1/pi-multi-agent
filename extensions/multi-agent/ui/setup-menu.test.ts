@@ -68,7 +68,7 @@ test("配 PAT：先选账户再问 token，写进选中的那个账户", async (
 	const { ctx, asked } = ctxWith(["配 PAT（粘贴一次，写进账户）", "qoder-b · CLI 默认", "pt-bbbbbbbbbbbbbbbbbbbbbbbb"]);
 	const result = await runSetupMenu({ ctx, provider: qoder, statusText, persistPat });
 	assert.match(result!, /已把 PAT（pt-bb…bbbb）持久写入 qoder-b\.env/);
-	assert.match(asked[1], /^给哪个账户配 PAT？:2$/);
+	assert.match(asked[1], /^给哪个账户配 PAT？:3$/); // 两个账户 + 「← 返回上一步」
 	assert.equal(read().profiles["qoder-b"].env?.QODERCN_PERSONAL_ACCESS_TOKEN, "pt-bbbbbbbbbbbbbbbbbbbbbbbb");
 });
 
@@ -92,6 +92,13 @@ test("添加账户（扫描）：已注册的目录不再出现在候选里", as
 	const result = await runSetupMenu({ ctx, provider: qoder, statusText, persistPat, scanDirs });
 	assert.match(result!, /qoder-b 已添加/);
 	assert.ok(!result!.includes("known-a"));
+});
+
+test("配 PAT 时可以退回主菜单，而不是退出整个交互", async () => {
+	seed({ profiles: { "qoder-a": { agent: "qoder", configDir: join(directory, "a") } } });
+	// 配 PAT → 账户步选"返回" → 回主菜单 → 选状态表
+	const { ctx } = ctxWith(["配 PAT（粘贴一次，写进账户）", "← 返回上一步", "查看状态（安装 / 登录 / 认证来源 / 模型数）"]);
+	assert.equal(await runSetupMenu({ ctx, provider: qoder, statusText, persistPat }), "status-table");
 });
 
 test("切换默认 / 改传输 / 删除都要显式确认，Esc 一律不写盘", async () => {

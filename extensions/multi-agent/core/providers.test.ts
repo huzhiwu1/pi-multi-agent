@@ -40,3 +40,31 @@ test("Codex auth detection needs only recent file metadata, even if contents can
 	utimesSync(path, stale, stale);
 	assert.equal(provider.detectAuth({ home, env: {} }), false);
 });
+
+test("codex 模型候选来自 CLI 缓存的模型表，默认模型排第一（不然只能手打模型名）", (context) => {
+	const home = mkdtempSync(join(tmpdir(), "provider-codex-models-"));
+	context.after(() => rmSync(home, { recursive: true, force: true }));
+	const provider = PROVIDERS.find((entry) => entry.id === "codex")!;
+	// codexHome 默认是 <home>/.codex：测试也走这条路径，避免只测到 configDir 分支
+	const codexHome = join(home, ".codex");
+	mkdirSync(codexHome, { recursive: true });
+	assert.deepEqual(provider.discoverModels({ home, env: {} }), []);
+
+	writeFileSync(join(codexHome, "config.toml"), 'model = "gpt-6-luna"\nmodel_reasoning_effort = "medium"\n');
+	writeFileSync(
+		join(codexHome, "models_cache.json"),
+		JSON.stringify({
+			models: [
+				{ slug: "gpt-6.2-sol", supported_reasoning_levels: [{ effort: "low" }, { effort: "xhigh" }] },
+				{ slug: "gpt-6-luna", supported_reasoning_levels: [{ effort: "medium" }, { effort: "ultra" }] },
+			],
+		}),
+	);
+	// 默认模型（config.toml 里的）排第一：它就是当前真正在跑的那个
+	assert.deepEqual(provider.discoverModels({ home, env: {} }), ["gpt-6-luna", "gpt-6.2-sol"]);
+	// 强度按模型自己的支持表，不是全局白名单（codex 有 ultra）
+	assert.deepEqual(provider.effortsFor!({ home, env: {} }, "gpt-6-luna"), ["medium", "ultra"]);
+	assert.deepEqual(provider.effortsFor!({ home, env: {} }, "gpt-6.2-sol"), ["low", "xhigh"]);
+	// 没指定模型时用默认模型；查不到就返回空（调用方回落到通用档位）
+	assert.deepEqual(provider.effortsFor!({ home, env: {} }), ["medium", "ultra"]);
+});

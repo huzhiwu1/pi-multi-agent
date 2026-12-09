@@ -18,6 +18,7 @@ import { type CheckedAgentProfile, loadAgentsConfig, resolveBin, saveAgentsConfi
 import type { ProviderDescriptor } from "../core/providers.js";
 import { describeAccount, maskToken, type PromptCtx, promptPat } from "./account-config.js";
 import { runModelFlow } from "./model-flow.js";
+import { BACK_TO_MENU, selectStep } from "./step-nav.js";
 
 const TRANSPORTS = ["exec（命令行，最稳）", "sdk（走 SDK，需要 PAT）", "app-server（codex 专用）", "auto（不写偏好）"] as const;
 
@@ -33,6 +34,8 @@ export type SetupMenuDeps = {
 };
 
 type Config = ReturnType<typeof loadAgentsConfig>;
+/** 子流程可以"回到主菜单"（BACK_TO_MENU），只有最外层 Esc 才是彻底取消 */
+type MenuResult = typeof BACK_TO_MENU;
 
 /** 真实布局：默认账户在 ~/.qoder-cn，多账户在 ~/.qoder-cn-profiles/<名>；有 .auth/user 才算登录过 */
 function scanQoderDirs(): { dir: string; name: string }[] {
@@ -89,20 +92,23 @@ function saveAccount(name: string, dir: string, provider: ProviderDescriptor): s
 	return `${name} 已添加${who ? `（${who}）` : ""}，目录 ${dir}`;
 }
 
-function setupAccountPat({ ctx, provider, persistPat }: SetupMenuDeps): Promise<string | undefined> {
-	return (async () => {
-		const config = loadAgentsConfig();
-		const names = Object.keys(config.profiles ?? {}).filter((name) => config.profiles?.[name]?.agent === provider.agent);
-		if (!names.length) return "还没有账户：先选「添加账户」再配 PAT。";
-		const labels = names.map((name) => accountLabel(config, provider, name));
-		const index = indexOf(labels, await ctx.ui.select("给哪个账户配 PAT？", labels));
-		if (index < 0) return undefined;
-		const asked = await promptPat(ctx, provider, config, names[index], true);
-		if (!asked) return undefined;
+async function setupAccountPat({ ctx, provider, persistPat }: SetupMenuDeps): Promise<string | MenuResult> {
+	const config = loadAgentsConfig();
+	const names = Object.keys(config.profiles ?? {}).filter((name) => config.profiles?.[name]?.agent === provider.agent);
+	if (!names.length) return "还没有账户：先选「添加账户」再配 PAT。";
+	const labels = names.map((name) => accountLabel(config, provider, name));
+
+	// 两步：选账户 → 粘 token。token 步退回可以重选账户，账户步退回回到主菜单
+	for (;;) {
+		const picked = await selectStep(ctx, "给哪个账户配 PAT？", labels);
+		if (picked.kind === "back") return BACK_TO_MENU;
+		const name = names[labels.indexOf(picked.value)];
+		const asked = await promptPat(ctx, provider, config, name, true);
+		if (!asked) continue;
 		if (!persistPat(asked.name, asked.token)) return "写入 agents.json 失败，请检查 Pi 配置目录权限。";
 		const who = describeAccount(provider, config.profiles?.[asked.name] ?? {});
 		return `已把 PAT（${maskToken(asked.token)}）持久写入 ${asked.name}.env${who ? `（${who}）` : ""}，下一次派发即生效。`;
-	})();
+	}
 }
 
 function setupAccountScan({ ctx, provider, scanDirs }: SetupMenuDeps): Promise<string | undefined> {
@@ -150,7 +156,7 @@ function setupDefault({ ctx, provider }: SetupMenuDeps): Promise<string | undefi
 	})();
 }
 
-async function setupTransport({ ctx }: SetupMenuDeps): Promise<string | undefined> {
+async function setupTransport({ ctx }: SetupMenuDeps): Promise<string | MenuResult> {
 	const config = loadAgentsConfig();
 	const names = Object.keys(config.profiles ?? {});
 	if (!names.length) return "没有可配置的账户。";
@@ -158,29 +164,33 @@ async function setupTransport({ ctx }: SetupMenuDeps): Promise<string | undefine
 		const transport = (config.profiles?.[name] as { transport?: string } | undefined)?.transport ?? "auto";
 		return `${name} · 当前 ${transport}`;
 	});
-	const index = indexOf(labels, await ctx.ui.select("改哪个账户的传输？", labels));
-	if (index < 0) return undefined;
-	const name = names[index];
-	const picked = await ctx.ui.select(`把 ${name} 的传输设为：`, [...TRANSPORTS]);
-	if (picked === undefined) return undefined;
-	const mode = picked.split("（")[0];
-	const profile = config.profiles?.[name] as { transport?: string } | undefined;
-	if (!profile) return undefined;
-	if (mode === "auto") delete profile.transport;
-	else profile.transport = mode;
-	saveAgentsConfig(config);
-	return `${name}: transport 已设为 ${mode}（下一次派发生效）。`;
+
+	for (;;) {
+		const picked = await selectStep(ctx, "改哪个账户的传输？", labels);
+		if (picked.kind === "back") return BACK_TO_MENU;
+		const name = names[labels.indexOf(picked.value)];
+		const mode = await selectStep(ctx, `把 ${name} 的传输设为：`, [...TRANSPORTS]);
+		if (mode.kind === "back") continue;
+		const value = mode.value.split("（")[0];
+		const profile = config.profiles?.[name] as { transport?: string } | undefined;
+		if (!profile) return "没有可配置的账户。";
+		if (value === "auto") delete profile.transport;
+		else profile.transport = value;
+		saveAgentsConfig(config);
+		return `${name}: transport 已设为 ${value}（下一次派发生效）。`;
+	}
 }
 
-async function setupRemove({ ctx }: SetupMenuDeps): Promise<string | undefined> {
+async function setupRemove({ ctx }: SetupMenuDeps): Promise<string | MenuResult> {
 	const config = loadAgentsConfig();
 	const names = Object.keys(config.profiles ?? {});
 	if (!names.length) return "没有可删除的账户。";
-	const index = indexOf(names, await ctx.ui.select("删除哪个账户？（只删配置，不删目录与凭据）", names));
-	if (index < 0) return undefined;
-	const name = names[index];
+	const picked = await selectStep(ctx, "删除哪个账户？（只删配置，不删目录与凭据）", names);
+	if (picked.kind === "back") return BACK_TO_MENU;
+	const name = picked.value;
 	// 删除是不可逆的配置改动，二次确认；默认焦点放在"保留"上
-	if ((await ctx.ui.select(`确认删除 ${name}？`, ["保留", "删除"])) !== "删除") return undefined;
+	const confirm = await selectStep(ctx, `确认删除 ${name}？`, ["保留", "删除"]);
+	if (confirm.kind === "back" || confirm.value !== "删除") return BACK_TO_MENU;
 	const profiles = { ...config.profiles };
 	const agent = profiles[name]?.agent;
 	delete profiles[name];
@@ -191,21 +201,34 @@ async function setupRemove({ ctx }: SetupMenuDeps): Promise<string | undefined> 
 }
 
 /** 菜单项与实现的对应关系：顺序就是用户看到的顺序，改一处即可 */
-const ACTIONS: { label: string; run: (deps: SetupMenuDeps) => Promise<string | undefined> | string }[] = [
+const ACTIONS: { label: string; run: (deps: SetupMenuDeps) => Promise<string | MenuResult | undefined> | string }[] = [
 	{ label: "查看状态（安装 / 登录 / 认证来源 / 模型数）", run: ({ statusText }) => statusText() },
 	{ label: "配 PAT（粘贴一次，写进账户）", run: setupAccountPat },
 	{ label: "添加账户（自动扫描已登录目录）", run: setupAccountScan },
 	{ label: "添加账户（手动填目录）", run: setupAccountManual },
 	{ label: "切换默认账户", run: setupDefault },
-	{ label: "改模型 / 思考强度", run: async ({ ctx }) => (await runModelFlow(ctx, loadAgentsConfig()))?.message },
+	{
+		label: "改模型 / 思考强度",
+		run: async ({ ctx }) => {
+			const flow = await runModelFlow(ctx, loadAgentsConfig());
+			// 模型流程里退回第一步 = 取消，落回菜单而不是结束整个交互
+			return flow ? flow.message : BACK_TO_MENU;
+		},
+	},
 	{ label: "改传输（exec / sdk / auto）", run: setupTransport },
 	{ label: "删除账户", run: setupRemove },
 ];
 
-/** 菜单本体：返回一行结果文案；undefined = 用户在任何一步取消 */
+/**
+ * 菜单本体：返回一行结果文案；undefined = 用户在主菜单按 Esc（彻底取消）。
+ * 子流程按「返回上一步」退回主菜单时不会退出交互——否则选错账户只能整条重来。
+ */
 export async function runSetupMenu(deps: SetupMenuDeps): Promise<string | undefined> {
 	const labels = ACTIONS.map((action) => action.label);
-	const index = indexOf(labels, await deps.ctx.ui.select("多 agent 设置：要做哪件事？", labels));
-	if (index < 0) return undefined;
-	return ACTIONS[index].run(deps);
+	for (;;) {
+		const index = indexOf(labels, await deps.ctx.ui.select("多 agent 设置：要做哪件事？", labels));
+		if (index < 0) return undefined;
+		const result = await ACTIONS[index].run(deps);
+		if (result !== BACK_TO_MENU) return result;
+	}
 }

@@ -9,7 +9,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { AgentName } from "./types.js";
 
-type ProviderProbeOptions = {
+export type ProviderProbeOptions = {
 	bin?: string;
 	configDir?: string;
 	home?: string;
@@ -26,10 +26,49 @@ export interface ProviderDescriptor {
 	/** 认证来源的一句话说明：同一个人可能有 PAT 与本地登录两套凭据，状态表要区分 */
 	describeAuth?(options?: ProviderProbeOptions): string;
 	discoverModels(options?: ProviderProbeOptions): string[];
+	/** 该模型实际支持的思考强度（CLI 自己报的）；空数组表示"没有更好的来源，用通用档位" */
+	effortsFor?(options: ProviderProbeOptions, model?: string): string[];
 	healthCheck(options?: ProviderProbeOptions): boolean;
 }
 
 const AUTH_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * codex CLI 把服务端模型表缓存在 `<CODEX_HOME>/models_cache.json`（实测 0.173）。
+ * 只读 config.toml 的话选择框里永远只有一个模型，用户只能手打模型名——
+ * 而手打错一个字符不会报错，只会静默回落到默认模型。
+ */
+/** config.toml 根段的 model：这是 CLI 当前真正生效的那个模型 */
+function codexConfiguredModel(home: string): string | undefined {
+	try {
+		// Only the root model applies by default. A named TOML profile may override it separately.
+		const config = readFileSync(join(home, "config.toml"), "utf8");
+		const root = config.split(/^\s*\[/m, 1)[0];
+		return root.match(/^[ \t]*model[ \t]*=[ \t]*(["'])([^"'\r\n]+)\1[ \t]*(?:#.*)?$/m)?.[2];
+	} catch {
+		return undefined;
+	}
+}
+
+function readCodexModelCache(home: string): { slug: string; efforts: string[] }[] {
+	try {
+		const raw = JSON.parse(readFileSync(join(home, "models_cache.json"), "utf8")) as {
+			models?: { slug?: string; supported_reasoning_levels?: { effort?: string }[] }[];
+		};
+		return (raw.models ?? []).flatMap((entry) =>
+			entry.slug
+				? [
+						{
+							slug: entry.slug,
+							efforts: (entry.supported_reasoning_levels ?? []).flatMap((level) => (level.effort ? [level.effort] : [])),
+						},
+					]
+				: [],
+		);
+	} catch {
+		return [];
+	}
+}
 
 function codexHome(options: ProviderProbeOptions): string {
 	return options.configDir || (options.env ?? process.env).CODEX_HOME || join(options.home ?? homedir(), ".codex");
@@ -85,15 +124,19 @@ export const PROVIDERS: readonly ProviderDescriptor[] = [
 		loginHint: ["在终端运行 codex login，并在浏览器完成登录。", "完成后回到 Pi 重跑 /agent-setup codex。"],
 		detectAuth: detectCodexAuth,
 		discoverModels(options = {}) {
-			try {
-				// Only the root model applies by default. A named TOML profile may override it separately.
-				const config = readFileSync(join(codexHome(options), "config.toml"), "utf8");
-				const root = config.split(/^\s*\[/m, 1)[0];
-				const model = root.match(/^[ \t]*model[ \t]*=[ \t]*(["'])([^"'\r\n]+)\1[ \t]*(?:#.*)?$/m)?.[2];
-				return model ? [model] : [];
-			} catch {
-				return [];
-			}
+			const home = codexHome(options);
+			// 默认模型排第一（它就是 CLI 当前生效的那个），其余按 CLI 缓存顺序
+			const configured = codexConfiguredModel(home);
+			const cached = readCodexModelCache(home).map((entry) => entry.slug);
+			return [...new Set([...(configured ? [configured] : []), ...cached])];
+		},
+		effortsFor(options = {}, model) {
+			const home = codexHome(options);
+			const cached = readCodexModelCache(home);
+			// 没指定模型时用"当前生效的模型"（config.toml），再退回缓存第一条：
+			// 问"这个档位支不支持"必须落在某个具体模型上，否则返空的会让 UI 退回白名单
+			const target = model ?? codexConfiguredModel(home) ?? cached[0]?.slug;
+			return cached.find((entry) => entry.slug === target)?.efforts ?? [];
 		},
 		healthCheck: ({ bin = "codex", env } = {}) => cliOutput(bin, ["--version"], env) !== undefined,
 	},
