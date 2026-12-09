@@ -135,9 +135,15 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 		// 数据源用 board 的在跑行（和右侧 agents 面板同源），名字取账户名，避免 footer 与面板对不上。
 		const rows = [...state.boardRows.values()].filter((row) => !row.done);
 		// Capability comes from the active attempt row because the last receipt may belong to another task.
-		const names = [...new Set(rows.map((row) =>
-			[(row.target ?? row.agent).split(" · ")[0], row.transport && describeTransportCapability(row.transport)].filter(Boolean).join(" · "),
-		))];
+		const names = [
+			...new Set(
+				rows.map((row) =>
+					[(row.target ?? row.agent).split(" · ")[0], row.transport && describeTransportCapability(row.transport)]
+						.filter(Boolean)
+						.join(" · "),
+				),
+			),
+		];
 		// 没有活跃任务但还有作业：要么本目录的作业在收尾（写报告/校验），要么作业属于别的目录。
 		// 这两种情况含义完全不同，必须分开说——之前统一叫"别处"，用户根本不知道"别处"是哪儿。
 		const localJobs = runningJobs.filter((job) => !job.cwd || job.cwd === ctx?.cwd).length;

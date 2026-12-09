@@ -145,9 +145,7 @@ export function reportContractViolations(text: string): string[] {
 	try {
 		const report = JSON.parse(text);
 		const issue = validateReportSchema(report);
-		return issue
-			? [`字段不符合 schema v2：${issue}`]
-			: validateReportRules(normalizeReportDefaults(report) as AgentReport);
+		return issue ? [`字段不符合 schema v2：${issue}`] : validateReportRules(normalizeReportDefaults(report) as AgentReport);
 	} catch (error) {
 		// 只有 JSON.parse 失败才算"不是 JSON"；schema/规则自己抛错说明是我们的 bug，必须原样暴露。
 		if (error instanceof SyntaxError) return ["最终答复须为一个合法 JSON 对象"];

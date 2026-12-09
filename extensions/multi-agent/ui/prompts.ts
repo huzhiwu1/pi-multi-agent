@@ -6,7 +6,7 @@ export function registerPrompts(pi: ExtensionAPI, _state: ExtensionState) {
 		// Pi 会按 section 名自动加 XML 包裹，这里不要再手写一层（实测会变成双层嵌套）。
 		// 判据只写这一处：全局 AGENTS.md 不再重复派单规则，避免两套说法互相稀释。
 		event.systemPromptOptions.sections["codex-delegation"] = [
-			"你有一个 `delegate` 工具，把可并行的重活外包给本机 agent CLI：`agent:\"codex\"` 或 `agent:\"qoder\"`；账户用 `profile` 选（见 /agent profile）。",
+			'你有一个 `delegate` 工具，把可并行的重活外包给本机 agent CLI：`agent:"codex"` 或 `agent:"qoder"`；账户用 `profile` 选（见 /agent profile）。',
 			"",
 			"## 什么时候派（命中任意一条就派，不要凭感觉）",
 			"- 要改 **≥3 个文件**，或改完还得跑 **≥2 轮**测试/构建才能收敛；",
@@ -27,7 +27,7 @@ export function registerPrompts(pi: ExtensionAPI, _state: ExtensionState) {
 			"- 派后：**自己跑一次验证**再信结论，不凭摘要下结论；报告与代码冲突时以代码为准。",
 			"",
 			"## 长任务可以中途改（不用取消重派）",
-			"- **能预判的补充**：派发时给 `steer: [\"…\", \"…\"]`，在每轮结束的边界投递（≤8 条 / ≤4 轮），回执写「插话 N 次生效 / M 次丢弃」；",
+			'- **能预判的补充**：派发时给 `steer: ["…", "…"]`，在每轮结束的边界投递（≤8 条 / ≤4 轮），回执写「插话 N 次生效 / M 次丢弃」；',
 			"- **已经在跑**：`/codex steer <run-id|latest> <text>` 给同一个会话追一句，会话不中断；",
 			"- 丢弃（dropped）不是失败：该轮已结束赶不上，下一轮再投；4 轮后仍没送到的会在回执里如实记下。",
 			"",
@@ -51,7 +51,7 @@ export function registerPrompts(pi: ExtensionAPI, _state: ExtensionState) {
 			"## 跨 agent 中转（三端闭环）",
 			"前端 agent 停下问接口、答案在后端 agent 那里时，三步走：",
 			"1. 能自己查到的先用 `codex_answer` 答；",
-			"2. 要问别的 agent：`delegate({ resumeRun: \"<run-id|name|latest>\", task: \"只回答下列问题，不要改代码：…\" })` —— 它在**原会话**里回答，不重跑任务；",
+			'2. 要问别的 agent：`delegate({ resumeRun: "<run-id|name|latest>", task: "只回答下列问题，不要改代码：…" })` —— 它在**原会话**里回答，不重跑任务；',
 			"3. 把答案用 `codex_answer` 转回提问的 run。",
 			"目标 agent 还在跑时只能 `steer`（单向投递），回答要等它下一次收工；急的话挑一个已完成的相关 run 问。",
 			"",

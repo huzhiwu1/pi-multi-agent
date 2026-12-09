@@ -71,32 +71,34 @@ export function createCommandRouter() {
 		codex: registrar("codex"),
 		agent: registrar("agent"),
 		register(pi: Pick<ExtensionAPI, "registerCommand">, dispatchCodex: CommandHandler, dispatchQoder: CommandHandler) {
-			const route = (namespace: CommandNamespace, dispatch?: CommandHandler): CommandHandler => async (input, ctx) => {
-				const { name, args } = parseCommandInput(input ?? "");
-				const table = commands[namespace];
-				if (!name) {
-					// 无参数先列子命令：子命令化后入口只有三个，不列出来就只能看文档。
-					// 派发入口 `/codex` 也走这里，别再退到 dispatch 去只打一行用法。
+			const route =
+				(namespace: CommandNamespace, dispatch?: CommandHandler): CommandHandler =>
+				async (input, ctx) => {
+					const { name, args } = parseCommandInput(input ?? "");
+					const table = commands[namespace];
+					if (!name) {
+						// 无参数先列子命令：子命令化后入口只有三个，不列出来就只能看文档。
+						// 派发入口 `/codex` 也走这里，别再退到 dispatch 去只打一行用法。
+						return ctx.ui.notify(
+							[
+								`/${namespace} 子命令`,
+								...[...table].map(([sub, command]) => `  /${namespace} ${sub} — ${command.description}`),
+								...(dispatch ? [`  /${namespace} <任务描述> — 直接派发`] : []),
+							].join("\n"),
+							"info",
+						);
+					}
+					const command = table.get(name);
+					if (command) return command.handler(args, ctx);
+					// A disabled feature name is still reserved: intending to inspect
+					// costs or answer a question must never start a paid delegation.
+					if (dispatch && name !== "cost" && name !== "answer") return dispatch(input, ctx);
+					const suggestion = nearestName(name, [...table.keys()]);
 					return ctx.ui.notify(
-						[
-							`/${namespace} 子命令`,
-							...[...table].map(([sub, command]) => `  /${namespace} ${sub} — ${command.description}`),
-							...(dispatch ? [`  /${namespace} <任务描述> — 直接派发`] : []),
-						].join("\n"),
-						"info",
+						`未知子命令 ${name}，可用：${[...table.keys()].join("、")}${suggestion ? `\n你是不是想输入 ${suggestion}？` : ""}`,
+						"warning",
 					);
-				}
-				const command = table.get(name);
-				if (command) return command.handler(args, ctx);
-				// A disabled feature name is still reserved: intending to inspect
-				// costs or answer a question must never start a paid delegation.
-				if (dispatch && name !== "cost" && name !== "answer") return dispatch(input, ctx);
-				const suggestion = nearestName(name, [...table.keys()]);
-				return ctx.ui.notify(
-					`未知子命令 ${name}，可用：${[...table.keys()].join("、")}${suggestion ? `\n你是不是想输入 ${suggestion}？` : ""}`,
-					"warning",
-				);
-			};
+				};
 			pi.registerCommand("codex", {
 				// 子命令列表按实际注册生成：`cost` / `answer` 随开关开关，写死会让菜单列出不存在的命令。
 				description: `派发 Codex 任务；子命令 ${[...commands.codex.keys()].join(" ")}`,

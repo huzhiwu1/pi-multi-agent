@@ -22,9 +22,7 @@ export function registerJobTool(pi: ExtensionAPI, state: ExtensionState) {
 		parameters: Type.Object({ job_id: Type.Optional(Type.String({ description: "Job id (omit to list)" })) }),
 		// 不写 promptSnippet 就不会出现在 <tools> 摘要段：后台任务的进度查询渠道就少了一个入口。
 		promptSnippet: "Check a detached codex job: status, progress, final reports",
-		promptGuidelines: [
-			"Use codex_job to read a detached delegate run's status and reports instead of tailing its log files.",
-		],
+		promptGuidelines: ["Use codex_job to read a detached delegate run's status and reports instead of tailing its log files."],
 		async execute(_id, params) {
 			const want = (params as any).job_id as string | undefined;
 			state.runRecovery?.refresh(state.jobs);

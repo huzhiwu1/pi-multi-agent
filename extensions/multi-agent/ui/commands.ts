@@ -93,7 +93,11 @@ export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
 	registerAgentCommands(agent, state);
 	registerTransportCommand(agent);
 	registerMountCommand(agent);
-	register(pi, (args, ctx) => dispatchCommand("codex", args, ctx), (args, ctx) => dispatchCommand("qoder", args, ctx));
+	register(
+		pi,
+		(args, ctx) => dispatchCommand("codex", args, ctx),
+		(args, ctx) => dispatchCommand("qoder", args, ctx),
+	);
 }
 
 function registerJobsCommand(router: CommandRegistrar, state: ExtensionState) {

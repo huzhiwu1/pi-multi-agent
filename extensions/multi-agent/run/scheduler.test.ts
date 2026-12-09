@@ -170,7 +170,14 @@ test("two orchestrators share admission for detached batches, command-like task 
 	state.scheduler = createScheduler();
 	const a = createOrchestrator(state.board, state),
 		b = createOrchestrator(state.board, state);
-	const spec = (name: string) => ({ task: "read task", transport: "exec" as const, name, sandbox: "read", structured: false, binPath: bin });
+	const spec = (name: string) => ({
+		task: "read task",
+		transport: "exec" as const,
+		name,
+		sandbox: "read",
+		structured: false,
+		binPath: bin,
+	});
 	const results = await Promise.all([
 		a.runBatch({ tasks: [spec("detach-a1"), spec("detach-a2")], jobId: "detach-a", baseCwd: dir }),
 		a.runBatch({ tasks: [spec("detach-b1"), spec("detach-b2")], jobId: "detach-b", baseCwd: dir }),

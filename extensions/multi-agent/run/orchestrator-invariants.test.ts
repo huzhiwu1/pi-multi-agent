@@ -51,8 +51,13 @@ process.exit(0);
 	);
 	const state = createExtensionState();
 	const orchestrator = createOrchestrator(state.board, state);
-	const base = (extra: Partial<TaskSpec> = {}) =>
-		({ task: "do the thing", transport: "exec" as const, binPath: bin, structured: false, ...extra });
+	const base = (extra: Partial<TaskSpec> = {}) => ({
+		task: "do the thing",
+		transport: "exec" as const,
+		binPath: bin,
+		structured: false,
+		...extra,
+	});
 	return { root, cwd, bin, calls, state, orchestrator, base };
 }
 

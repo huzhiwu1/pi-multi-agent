@@ -289,11 +289,7 @@ export async function answerQuestion(
  * 为什么要有它：awaiting 原本只暴露为 `/codex answer` 斜杠命令，而那只有人能敲。
  * 主 agent 看到 blocker 也只能建议用户去答——与「先自己答，答不了再问用户」相反。
  */
-export function registerAnswerTool(
-	pi: ExtensionAPI,
-	state: ExtensionState,
-	launch: (spec: TaskSpec, cwd: string) => Promise<RunResult>,
-) {
+export function registerAnswerTool(pi: ExtensionAPI, state: ExtensionState, launch: (spec: TaskSpec, cwd: string) => Promise<RunResult>) {
 	const questions = state.questions;
 	if (!questions) return;
 	pi.registerTool({

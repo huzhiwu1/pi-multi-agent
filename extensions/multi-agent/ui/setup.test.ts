@@ -30,11 +30,15 @@ async function invoke(
 	const router = createCommandRouter();
 	registerSetupCommand(router.agent);
 	const unexpectedDispatch = async () => assert.fail("setup should not dispatch tasks");
-	router.register({
-		registerCommand(name, options) {
-			if (name === "agent") command = options;
+	router.register(
+		{
+			registerCommand(name, options) {
+				if (name === "agent") command = options;
+			},
 		},
-	}, unexpectedDispatch, unexpectedDispatch);
+		unexpectedDispatch,
+		unexpectedDispatch,
+	);
 	assert.ok(command);
 	await command.handler(`setup ${args}`, {
 		hasUI: extra.hasUI ?? false,

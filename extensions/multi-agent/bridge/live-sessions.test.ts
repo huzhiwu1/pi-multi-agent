@@ -48,7 +48,7 @@ test("live app-server steering waits for acknowledgement and records the active 
 			}
 		},
 		trackTurn() {},
-	resetTurnStderr() {},
+		resetTurnStderr() {},
 	} satisfies Parameters<typeof runAppServerTurn>[0];
 	const attached = checkpoint();
 	const outcome = runTaskSession(undefined, {

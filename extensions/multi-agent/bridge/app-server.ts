@@ -363,18 +363,35 @@ export async function* runAppServerTurn(
 		 * `already has an active writer`（实测：3 并行任务中 2 个因此被判 failed）。
 		 * 重试放在传输层而不是 repair 层，所有 resume 路径（重报、续跑、插话）都受益。
 		 */
+		/**
+		 * 撞 writer 锁时先卸载 thread，再重试。
+		 *
+		 * codex app-server 对同一个 thread 只允许一个 ad-store writer，而协议里释放它的
+		 * 官方手段是 `thread/unsubscribe`（`thread/loaded/list` 可查哪些 thread 还 loaded）。
+		 * 之前只做退避重试——站在原地等一个永远不会自己走的写者，19s 也不够。
+		 *
+		 * 卸载会把这个 thread 从 daemon 内存里摘掉，resume 时从磁盘恢复（多一次读盘），
+		 * 但这比"永远失败"划算；超时保护避免老版本不认该方法时卡住整轮。
+		 */
+		const releaseWriter = async (threadId: string): Promise<void> => {
+			await Promise.race([
+				connection.request("thread/unsubscribe", { threadId }).catch(() => undefined),
+				new Promise<void>((resolve) => setTimeout(resolve, 1_000)),
+			]);
+		};
 		const startThread = async (withModel: boolean) => {
 			const params = { ...threadParams, ...(withModel && spec.model ? { model: spec.model } : {}) };
-			// 实测（2026-12-09）：codex daemon 的 writer 在 turn 结束后不会立刻释放，
-			// 重报（repair）紧跟着 resume 时撞锁；退避窗口要够长，否则重试白跑。
-			const delays = [1_000, 2_000, 3_000, 5_000, 8_000];
+			const delays = [500, 1_000, 2_000];
 			for (let attempt = 0; ; attempt += 1) {
 				try {
 					return await connection.request(method, params);
 				} catch (error) {
 					const message = error instanceof Error ? error.message : String(error);
+					if (!/already has an active writer/i.test(message)) throw error;
+					// 第一次撞锁就卸载；后续再用短退避兜住"卸载与释放之间"的竞态。
+					if (source) await releaseWriter(source);
 					const delay = delays[attempt];
-					if (delay === undefined || !/already has an active writer/i.test(message)) throw error;
+					if (delay === undefined) throw error;
 					await new Promise<void>((resolve) => setTimeout(resolve, delay));
 				}
 			}

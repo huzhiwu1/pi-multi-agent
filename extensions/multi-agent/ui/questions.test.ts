@@ -257,9 +257,7 @@ test("flag disabled preserves blocked posterior report, creates no file and does
 		state = createExtensionState();
 	assert.equal(state.questions, undefined);
 	const commands: string[] = [];
-	registerAnswerCommand({ addCommand: (name: string) => commands.push(name) }, state, async () =>
-		skipResult("unused", ""),
-	);
+	registerAnswerCommand({ addCommand: (name: string) => commands.push(name) }, state, async () => skipResult("unused", ""));
 	assert.deepEqual(commands, []);
 	const [result] = await createOrchestrator(state.board, state).runBatch({
 		baseCwd: f.cwd,

@@ -227,8 +227,17 @@ test("automatic Codex uses the mounted launch for app-server and audits both una
 		writeFileSync(join(cwd, "auth.json"), "{}");
 		const result = await runSelectedAttempt(
 			{
-				agent: "codex", binPath: bin, configDir: cwd, cwd, runDir: cwd, label: mode,
-				argv: ["exec", "-"], prompt: "Reply OK", promptViaStdin: true, timeoutMs: 5000, sandboxLabel: "read-only",
+				agent: "codex",
+				binPath: bin,
+				configDir: cwd,
+				cwd,
+				runDir: cwd,
+				label: mode,
+				argv: ["exec", "-"],
+				prompt: "Reply OK",
+				promptViaStdin: true,
+				timeoutMs: 5000,
+				sandboxLabel: "read-only",
 			},
 			{ spec: { task: "Reply OK" } },
 			async () => {
@@ -258,8 +267,17 @@ test("automatic Codex preserves the exec-only interactive question flow", async 
 	writeFileSync(join(cwd, "auth.json"), "{}");
 	const result = await runSelectedAttempt(
 		{
-			agent: "codex", binPath: bin, configDir: cwd, cwd, runDir: cwd, label: "questions",
-			argv: ["exec", "-"], prompt: "Reply OK", promptViaStdin: true, timeoutMs: 5000, sandboxLabel: "read-only",
+			agent: "codex",
+			binPath: bin,
+			configDir: cwd,
+			cwd,
+			runDir: cwd,
+			label: "questions",
+			argv: ["exec", "-"],
+			prompt: "Reply OK",
+			promptViaStdin: true,
+			timeoutMs: 5000,
+			sandboxLabel: "read-only",
 			questionTask: { task: "Reply OK" },
 		},
 		{ spec: { task: "Reply OK" } },
@@ -314,7 +332,8 @@ test("turn 阶段因模型目录拒绝时，退回不带 model 的会话并上�
 		sandbox: "read",
 		model: "gpt-6.2-sol",
 		onModelFallback: (reason: string) => fallbacks.push(reason),
-	})) events.push(event);
+	}))
+		events.push(event);
 	assert.equal(events[0]?.kind, "session.started");
 	assert.equal(events.at(-1)?.kind, "turn.finished");
 	assert.deepEqual(fallbacks.length, 1, "必须如实上报模型退回");
@@ -339,7 +358,8 @@ test("模型不可用由 turn/completed 通知带回时也要重开（公司机 
 		sandbox: "read",
 		model: "gpt-6.2-sol",
 		onModelFallback: (reason: string) => fallbacks.push(reason),
-	})) events.push(event);
+	}))
+		events.push(event);
 	assert.equal(fallbacks.length, 1, "通知形式的拒绝也要触发退回");
 	assert.match(fallbacks[0], /model_not_in_accessible_catalog/);
 	assert.equal(events.at(-1)?.kind, "turn.finished");

@@ -35,9 +35,7 @@ export function applyResultPostProcess(input: ResultPostProcessInput): void {
 					(fact) => `${fact.ref.path}:${fact.lines[0]}-${fact.lines[1]}=${fact.sha256.slice(0, 12)}`,
 				)
 			: undefined;
-		result.unauditedRoots = [...new Set([...(auditedRoot ? [] : [runCwd]), ...spec.roots])].filter(
-			(root) => root !== auditedRoot,
-		);
+		result.unauditedRoots = [...new Set([...(auditedRoot ? [] : [runCwd]), ...spec.roots])].filter((root) => root !== auditedRoot);
 	}
 	if (promptHash) updateMeta(runDir, { promptHash });
 	// attemptId 只在开了验收时分配：它标识"这次尝试的校验产物"，没有校验就没有身份。
@@ -59,5 +57,8 @@ export function writeSettledMeta(runDir: string, res: RunResult, injected: unkno
 		reportRef: res.reportRef,
 		status: res.status,
 		error: res.error,
+		// 提问身份必须落盘：恢复时 `current()` 用它判断「这个问题还对得上当前 run」。
+		// 漏了这两个字段，awaiting 会立刻被判过期（实测：回答时报 revision 已过期）。
+		...(res.questionId ? { questionId: res.questionId, questionRevision: res.questionRevision } : {}),
 	} as Parameters<typeof updateMeta>[1]);
 }

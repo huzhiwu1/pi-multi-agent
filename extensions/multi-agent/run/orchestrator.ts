@@ -388,55 +388,55 @@ export function createOrchestrator(
 					onStarted?.();
 				}
 				const attemptArgs = {
-						...(lease ? { lease } : {}),
-						...(questions && !repairing
-							? {
-									questionWorktree: wt,
-									questionTask: {
-										...spec,
-										cwd: runCwd,
-										agent,
-										profile: prof.name,
-										binPath: spec.binPath ?? prof.profile.bin,
-									},
-								}
-							: {}),
-						validation: validationContext,
-						extraWriteRoots: !repairing && sandboxMode !== "read-only" ? spec.roots : undefined,
-						// 模型目录不可见而退回默认模型时留痕：回执里能看到"这次跑的不是 sol"。
-						onModelFallback: (reason: string) => {
-							modelFallback = reason;
-						},
-						reportOnly: repairing,
-						trackAdmission: !!scheduler,
-						batchId,
-						argv: built.argv,
-						prompt: attemptPrompt,
-						promptViaStdin: built.promptViaStdin,
-						agent,
-						verify: repairing ? undefined : spec.verify,
-						binPath: spec.binPath ?? prof.profile.bin,
-						configDir: launchConfigDir,
-						mountedMcp,
-						envExtra: prof.profile.env,
-						profileName: prof.name,
-						modelSpec: { model, effort, contextWindow },
-						jobId: spec.jobId,
-						maxTools,
-						outputSchema,
-						cwd: runCwd,
-						runDir: attemptDir,
-						timeoutMs:
-							(agent === "qoder"
-								? Math.min(spec.timeoutSec ?? QODER_MAX_SEC, QODER_MAX_SEC)
-								: (spec.timeoutSec ?? DEFAULT_TIMEOUT_SEC)) * 1000,
-						// 只放任务名：账户/模型由 target 表达，两处都写会重复占宽
-						label: p.name,
-						sandboxLabel: repairing ? SANDBOX.read : sandboxMode,
-						planOnly: !repairing && p.planOnly,
-						signal,
-						onProgress,
-					};
+					...(lease ? { lease } : {}),
+					...(questions && !repairing
+						? {
+								questionWorktree: wt,
+								questionTask: {
+									...spec,
+									cwd: runCwd,
+									agent,
+									profile: prof.name,
+									binPath: spec.binPath ?? prof.profile.bin,
+								},
+							}
+						: {}),
+					validation: validationContext,
+					extraWriteRoots: !repairing && sandboxMode !== "read-only" ? spec.roots : undefined,
+					// 模型目录不可见而退回默认模型时留痕：回执里能看到"这次跑的不是 sol"。
+					onModelFallback: (reason: string) => {
+						modelFallback = reason;
+					},
+					reportOnly: repairing,
+					trackAdmission: !!scheduler,
+					batchId,
+					argv: built.argv,
+					prompt: attemptPrompt,
+					promptViaStdin: built.promptViaStdin,
+					agent,
+					verify: repairing ? undefined : spec.verify,
+					binPath: spec.binPath ?? prof.profile.bin,
+					configDir: launchConfigDir,
+					mountedMcp,
+					envExtra: prof.profile.env,
+					profileName: prof.name,
+					modelSpec: { model, effort, contextWindow },
+					jobId: spec.jobId,
+					maxTools,
+					outputSchema,
+					cwd: runCwd,
+					runDir: attemptDir,
+					timeoutMs:
+						(agent === "qoder"
+							? Math.min(spec.timeoutSec ?? QODER_MAX_SEC, QODER_MAX_SEC)
+							: (spec.timeoutSec ?? DEFAULT_TIMEOUT_SEC)) * 1000,
+					// 只放任务名：账户/模型由 target 表达，两处都写会重复占宽
+					label: p.name,
+					sandboxLabel: repairing ? SANDBOX.read : sandboxMode,
+					planOnly: !repairing && p.planOnly,
+					signal,
+					onProgress,
+				};
 				const result = await runSelectedAttempt(
 					attemptArgs,
 					{
