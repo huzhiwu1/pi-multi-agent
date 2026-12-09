@@ -317,7 +317,9 @@ export PI_AGENT_FORBID_FULL=1
 bash scripts/pi-tmux.sh          # 或把 scripts/pi-tmux.sh 装成 PATH 里的 pit
 ```
 
-行为与 `pi` 一致：参数**原样透传**；区别只是交互式启动会套一层 tmux（按 cwd 分会话，关窗口/断网不丢）。
+行为与 `pi` 一致：参数**原样透传**；区别只是交互式启动会套一层 tmux。
+tmux 会话名**复刻 Pi 自己的会话分桶规则**（`--<cwd 去首斜杠、/ 与 : 换 ->--`，见 Pi 源码 `dist/core/session-manager.js:295`），
+所以同一个目录在 `pit` 和 Pi 的 `sessions/` 目录里是同一个键；只有 tmux 不允许的 `.` 会显示成 `-`。
 一次性命令（`-p` / `--list-models` / `--export` / `install` 等）和非 TTY 场景**直接跑 pi**，不经 tmux。
 
 ### 什么时候该派给外部 agent（判据随扩展走）
