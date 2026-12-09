@@ -371,10 +371,10 @@ node scripts/diagnose-codex-model.mjs --model gpt-6.2-sol
 | `/codex runs` | 查看历史与运行目录占用 |
 | `/codex open` | 查看回执和产物目录 |
 | `/codex steer <run-id\|latest> <text>` | 给进行中的派发追加指示 |
-| `/codex answer <id> <答复>` | 回答 agent 的追问（`awaiting` 状态） |
+| `/codex answer <id> <答复>` | 回答 agent 的追问（`awaiting` 状态）；需 `PI_CODEX_QUESTIONS=1` |
 | `/codex merge` | 把 worktree 补丁合回工作区（过三门：状态/验证/漂移） |
 | `/codex budget [n\|reset]` | 本会话派发上限 |
-| `/codex cost` | 成本统计 |
+| `/codex cost` | 成本统计；需 `PI_CODEX_COST=1` |
 
 ## 传输：exec / SDK / app-server
 
