@@ -212,6 +212,7 @@ PAT 走环境变量（不落盘、不进仓库）：`QODERCN_PERSONAL_ACCESS_TOK
 |---|---|
 | `/agent-setup [provider] [--check\|--exec-fallback]` | 注册/登录引导、能力状态 |
 | `/agent-transport [profile] [sdk\|app-server\|exec\|auto] [--dry-run]` | 查看/切换传输 |
+| `/agent-parallel [n]` | **本会话**最多同时调用几个外部 agent（默认 4，范围 1-16） |
 | `/agent-mount [--apply\|--check\|--prune\|--unmount]` | skills/MCP 单真源挂载（**默认 dry-run**） |
 | `/agent-bin [codex\|qoder] [--detect\|<path>]` | 外部 CLI 路径 |
 | `/agent-model <profile> <model> [--effort <档>]` | 模型与思考强度 |

@@ -13,7 +13,7 @@ import { createRunnerSettlement } from "../run/runner-settlement.js";
 import { createScheduler } from "../run/scheduler.js";
 import { createBridgeEvents } from "../bridge/bridge-events.js";
 import { createCostLedger } from "../store/cost.js";
-import { MAX_PARALLEL } from "../core/config.js";
+import { getMaxParallel } from "../core/config.js";
 import { createSharedLeases, type SharedLeases } from "../run/leases.js";
 import { createRunRecovery } from "../store/runs.js";
 import { readRepositoryFacts } from "../bridge/git.js";
@@ -32,7 +32,7 @@ export function createExtensionState(leaseService?: SharedLeases): ExtensionStat
 		delegations: 0,
 		questions: process.env.PI_CODEX_QUESTIONS === "1" ? createQuestions() : undefined,
 		costs: createCostLedger(),
-		scheduler: process.env.PI_CODEX_SCHEDULER === "1" || leases ? createScheduler({ maxParallel: MAX_PARALLEL, leases }) : undefined,
+		scheduler: process.env.PI_CODEX_SCHEDULER === "1" || leases ? createScheduler({ maxParallel: getMaxParallel(), leases }) : undefined,
 		lastCtx: undefined,
 		uiCtx: undefined,
 		jobs: new Map(),

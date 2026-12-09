@@ -103,7 +103,8 @@ function selectQueuedEntry(
 	}
 }
 export function createScheduler(opts: { maxParallel?: number; now?: () => number; random?: () => number; leases?: SharedLeases } = {}) {
-	const ceiling = Math.max(1, Math.floor(Math.min(3, opts.maxParallel ?? 3)));
+	// 会话级并发上限由调用方（/agent-parallel）决定，不再硬性压到 3。
+	let ceiling = Math.max(1, Math.floor(opts.maxParallel ?? 3));
 	const now = opts.now ?? Date.now;
 	const random = opts.random ?? Math.random;
 	let effective = Math.min(2, ceiling),
@@ -224,6 +225,12 @@ export function createScheduler(opts: { maxParallel?: number; now?: () => number
 	}
 	// 供页脚显示"还要等多久"：所有被额度封锁的组里最长的剩余冷却时间。
 	const cooling = () => Math.max(0, ...[...groups.values()].filter((g) => g.blocked).map((g) => g.until - now()));
-	return { run, observe, stop, cooling, snapshot: () => ({ active, queued: queue.length, effective, ceiling, stopped }) };
+	const setMaxParallel = (value: number) => {
+		ceiling = Math.max(1, Math.floor(value));
+		effective = Math.min(effective, ceiling);
+		// 上调后立刻放一批排队任务，否则要等下一次 pump 定时器。
+		pump();
+	};
+	return { run, observe, stop, cooling, setMaxParallel, snapshot: () => ({ active, queued: queue.length, effective, ceiling, stopped }) };
 }
 export type Scheduler = ReturnType<typeof createScheduler>;

@@ -13,13 +13,15 @@ import {
 	saveAgentsConfig,
 } from "../core/agents-config.js";
 import { join, resolve } from "node:path";
+import { getMaxParallel, setMaxParallel } from "../core/config.js";
 import { homedir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 
 import { registerSetupCommand } from "./setup.js";
 
-export function registerAgentCommands(pi: ExtensionAPI, _state: ExtensionState) {
+export function registerAgentCommands(pi: ExtensionAPI, state: ExtensionState) {
+	registerParallelCommand(pi, state);
 	registerSetupCommand(pi);
 	pi.registerCommand("agent-bin", {
 		description: "查看/保存外部 agent 的二进制路径：/agent-bin [codex|qoder] [--detect | <绝对路径>]",
@@ -359,6 +361,30 @@ export function registerTransportCommand(pi: ExtensionAPI): void {
 			else current.transport = action;
 			saveAgentsConfig(config as never);
 			ctx.ui.notify(`${name}: transport 已设为 ${action}（下一次派发生效）`, "info");
+		},
+	});
+}
+
+/** 会话级并发上限：这个 Pi 会话最多同时调用几个外部 agent（与账户额度、跨进程锁无关）。 */
+function registerParallelCommand(pi: ExtensionAPI, state: ExtensionState) {
+	pi.registerCommand("agent-parallel", {
+		description: "查看/设置本会话并发上限：/agent-parallel [n]（默认 4，范围 1-16）",
+		handler: async (args, ctx) => {
+			const raw = (args ?? "").trim();
+			if (!raw) {
+				const snap = state.scheduler?.snapshot?.();
+				const running = snap ? snap.active : state.jobs.size;
+				return ctx.ui.notify(
+					`并发上限 ${getMaxParallel()}（当前运行 ${running}${snap ? ` / 排队 ${snap.queued}` : ""}）\n` +
+						"这是**本会话**的并发数，不是账户额度；跨进程仓库锁是另一件事（默认关）。",
+					"info",
+				);
+			}
+			const n = Number(raw);
+			if (!Number.isFinite(n) || n < 1) return ctx.ui.notify("用法：/agent-parallel <1-16>", "warning");
+			const applied = setMaxParallel(n);
+			state.scheduler?.setMaxParallel?.(applied);
+			ctx.ui.notify(`并发上限已改为 ${applied}（本会话生效，重启回到默认）`, "info");
 		},
 	});
 }

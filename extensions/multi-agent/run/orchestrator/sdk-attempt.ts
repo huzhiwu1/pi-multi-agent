@@ -224,7 +224,8 @@ export async function runSdkAttempt(
 	};
 
 	// Shared leases retain the child PID until exit, so leased attempts still own their process.
-	const pool = options.lease ? undefined : options.appServerPool;
+	// 连接复用与会话级并发无关：即使启用共享租约也照样复用（租约只约束"能不能跑"，不约束"进程归属"）。
+	const pool = options.appServerPool;
 	let poolKey: string | undefined;
 	let appServerStartup: ReturnType<typeof startAppServer> | undefined;
 	const consume = async () => {

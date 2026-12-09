@@ -37,7 +37,22 @@ export const num = (v: string | undefined, d: number) => {
  * **没有排队、没有 429**。所以那不是硬限流，而是产品定位/软性建议，不该拿来压本地并行度。
  * 真正的节流是 TPM/RPM（模型页 TPM 1,200,000 动态限流），不是「agent 个数」。
  */
-export const MAX_PARALLEL = Math.max(1, Math.min(8, num(process.env.PI_CODEX_MAX_PARALLEL, 8)));
+/**
+ * 会话级并发上限：这个 Pi 会话最多同时调用几个外部 agent。
+ *
+ * 默认 4 而不是 8：每个 agent 都在跑自己的模型循环，并发越多，
+ * 单任务质量越容易漂（同仓库多任务时尤甚）。要更多请显式 `/agent-parallel N`。
+ */
+export const DEFAULT_MAX_PARALLEL = 4;
+let maxParallel = Math.max(1, Math.min(16, num(process.env.PI_CODEX_MAX_PARALLEL, DEFAULT_MAX_PARALLEL)));
+/** 会话级并发上限（本进程内生效，重启回到默认）。 */
+export const getMaxParallel = () => maxParallel;
+export const setMaxParallel = (value: number) => {
+	maxParallel = Math.max(1, Math.min(16, Math.floor(value)));
+	return maxParallel;
+};
+/** @deprecated 用 getMaxParallel()：这个值现在会在运行期变化。 */
+export const MAX_PARALLEL = maxParallel;
 /** 派发上限的默认值：环境变量优先，其次 8 */
 export const DEFAULT_MAX_DELEGATIONS = num(process.env.PI_CODEX_MAX_DELEGATIONS, 8);
 /** /codex-budget 的持久化文件：会话内改的上限要能扛住 /reload 与重连 */
