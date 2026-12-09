@@ -167,3 +167,13 @@
 - **待办（未做）**：派发前检查 `models_cache.client_version` 与所选 bin 版本是否一致，不一致时提示"可能触发刷新超时"，并把结论写进回执。
 - **状态**：`fixed`。公司机对齐至 0.175.0 后，派发 `completed`，耗时 28.4s，`progress.log` 中 fallback 警告 0 次。
 - **交叉引用**：[codex 报 model_not_in_accessible_catalog](TROUBLESHOOTING.md#codex-报-model_not_in_accessible_catalog)。
+
+## I-017 smoke.sh 只认 pnpm 全局路径，装了 Pi 也报"找不到加载器"
+
+- **现象**（公司机实测）：`bash scripts/smoke.sh` → `找不到 typebox（Pi 的依赖）`；
+  装上 typebox 后 → `找不到全局 Pi 的扩展加载器（先装 Pi）`，而 Pi 明明装在 volta。
+- **原因**：脚本只在 pnpm 全局目录（`~/Library/pnpm/global`、`~/.local/share/pnpm/global`、`~/.pnpm/global`）
+  里找 `typebox` 与 `@earendil-works/pi-coding-agent` 的 loader，volta/npm 全局渠道一律不认。
+- **处置**：loader 增加 volta / `npm root -g` / `/usr/local` / `/usr/lib` 四个候选路径；
+  typebox 走 `pnpm add -g typebox`（已装）。
+- **验证**：`bash scripts/smoke.sh` → `ok: 2 tools + 18 commands`。

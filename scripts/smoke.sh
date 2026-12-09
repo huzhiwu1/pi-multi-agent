@@ -28,8 +28,19 @@ echo "== typecheck ==" && (cd "$W" && tsc -p tsconfig.json) && echo ok
 echo "== build ==" && (cd "$W" && tsc -p tsconfig.build.json) && echo ok
 
 echo "== Pi/jiti source load =="
+# Pi 的安装渠道不止 pnpm 一种：volta/npm 全局都在各自的 node_modules 下。
+# 只认 pnpm 全局会让"装了 Pi 的机器"也报找不到（公司机实测），所以逐个渠道探测。
 PI_LOADER="$(pj_global '@earendil-works+pi-coding-agent@*/node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/loader.js')"
-[ -n "$PI_LOADER" ] || { echo "找不到全局 Pi 的扩展加载器（先装 Pi）"; exit 1; }
+if [ -z "$PI_LOADER" ]; then
+	for candidate in \
+		"$HOME"/.volta/tools/image/packages/@earendil-works/pi-coding-agent/lib/node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/loader.js \
+		"$(npm root -g 2>/dev/null)/@earendil-works/pi-coding-agent/dist/core/extensions/loader.js" \
+		/usr/local/lib/node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/loader.js \
+		/usr/lib/node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/loader.js; do
+		[ -f "$candidate" ] && { PI_LOADER="$candidate"; break; }
+	done
+fi
+[ -n "$PI_LOADER" ] && [ -f "$PI_LOADER" ] || { echo "找不到 Pi 的扩展加载器；检查：npm root -g / volta / pnpm 全局是否装了 @earendil-works/pi-coding-agent"; exit 1; }
 
 SMOKE_PI_LOADER="$PI_LOADER" SMOKE_ROOT="$W" node --input-type=module <<'JS'
 import assert from "node:assert/strict";
