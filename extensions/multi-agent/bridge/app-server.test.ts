@@ -26,7 +26,8 @@ function fixture(context: TestContext, mode = "normal") {
 		bin,
 		`#!${process.execPath}
 if (process.argv.includes("--help")) process.exit(${mode === "no-help" ? 1 : 0});
-if (process.argv[2] === "exec") {
+// 全局参数（如 -a never）现在出现在 exec 之前，不能再假设 argv[2] 是 exec
+if (process.argv.includes("exec")) {
 	// Exec writes the prompt to the pipe before consuming its JSONL response.
 	process.stdin.resume();
 	process.stdin.once("end", () => {

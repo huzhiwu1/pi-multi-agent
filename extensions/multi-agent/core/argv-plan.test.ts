@@ -17,7 +17,8 @@ test("plan-only resume forks the thread and passes the read-only sandbox", () =>
 		planOnly: true,
 	};
 	const { argv } = buildArgv("codex", config);
-	assert.deepEqual(argv.slice(0, 5), ["exec", "-C", "/repo", "-s", "read-only"]);
+	// 全局参数 -a 必须在 exec 之前（clap 只接受 `codex -a never exec ...`）
+	assert.deepEqual(argv.slice(0, 7), ["-a", "never", "exec", "-C", "/repo", "-s", "read-only"]);
 	assert.ok(argv.indexOf("fork") < argv.indexOf("thread-id"), "fork 必须在 -C/-s 之后");
 	assert.equal(argv[argv.indexOf("-s") + 1], "read-only");
 });

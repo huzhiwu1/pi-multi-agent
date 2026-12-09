@@ -20,13 +20,13 @@ const base: ArgvCfg = {
 test("codex fresh invocation keeps cwd, sandbox, model, effort and output schema", () => {
 	assert.deepEqual(buildArgv("codex", { ...base, model: "model", effort: "high", outputSchema: "/tmp/schema.json" }), {
 		argv: [
+			"-a",
+			"never",
 			"exec",
 			"-C",
 			base.cwd,
 			"-s",
 			"workspace-write",
-			"-a",
-			"never",
 			"--add-dir",
 			base.cwd,
 			"--json",
@@ -51,13 +51,13 @@ test("codex read-only does not add a writable directory", () => {
 });
 test("codex resume 也带 -C/-s：sandbox 不再静默沿用上一轮（plan 的 read-only 带进实现阶段）", () => {
 	assert.deepEqual(buildArgv("codex", { ...base, resumeThread: "thread", outputSchema: "/schema" }).argv, [
+		"-a",
+		"never",
 		"exec",
 		"-C",
 		base.cwd,
 		"-s",
 		"workspace-write",
-		"-a",
-		"never",
 		"--add-dir",
 		base.cwd,
 		"resume",
@@ -74,7 +74,7 @@ test("codex resume 也带 -C/-s：sandbox 不再静默沿用上一轮（plan 的
 test("codex fork takes precedence over resume and restores cwd and sandbox", () => {
 	const { argv } = buildArgv("codex", { ...base, resumeThread: "old", forkFrom: "fork", outputSchema: "/schema" });
 	// -C/-s 必须在 fork 之前（exec 级选项），fork 之后不接任何执行级开关
-	assert.deepEqual(argv.slice(0, 7), ["exec", "-C", base.cwd, "-s", "workspace-write", "-a", "never"]);
+	assert.deepEqual(argv.slice(0, 7), ["-a", "never", "exec", "-C", base.cwd, "-s", "workspace-write"]);
 	assert.ok(argv.indexOf("fork") < argv.indexOf("--json"));
 	assert.ok(argv.includes("--output-schema"));
 });

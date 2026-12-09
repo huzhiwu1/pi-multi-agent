@@ -10,7 +10,7 @@ import type { DelegationPreflightOptions } from "./brief-lint.js";
 import type { AgentName } from "./types.js";
 
 // cwd、sandbox、附加目录属于 Codex exec 父命令；其余旗标以当前子命令的帮助为准。
-const execOnlyFlags = new Set(["-C", "--cd", "-s", "--sandbox", "--add-dir"]);
+const execOnlyFlags = new Set(["-C", "--cd", "-s", "--sandbox", "--add-dir", "-a", "--ask-for-approval"]);
 
 export type ArgvValidation = { ok: true; skipped?: true; reason?: string } | { ok: false; errors: string[] };
 
@@ -42,12 +42,18 @@ export function validateArgv(
 		}
 	}
 	let scope = dialect === "codex" ? capabilities.exec : capabilities.root;
-	if (dialect === "codex" && (tokens[0] !== "exec" || !scope)) errors.push("缺少受支持的 Codex exec 子命令");
+	// codex 允许**全局参数出现在 exec 之前**（例如 `-a never exec ...`），
+	// 所以既不能假设 tokens[0]==="exec"，也不能把 exec 前的 token 当位置参数。
+	const execIndex = dialect === "codex" ? tokens.indexOf("exec") : 0;
+	if (dialect === "codex" && (execIndex < 0 || !scope)) errors.push("缺少受支持的 Codex exec 子命令");
 	let subcommand: string | undefined;
 	let positionalCount = 0;
 	let positionalOnly = false;
-	for (let index = dialect === "codex" ? 1 : 0; index < tokens.length; index++) {
+	for (let index = 0; index < tokens.length; index++) {
 		const token = tokens[index];
+		// exec 之前的 token 是 codex 的全局参数（如 `-a never`）：对顶层作用域校验，且不算位置参数。
+		// `exec` 这个 token 本身也要跳过：它不是位置参数，也不是子命令。
+		const beforeExec = dialect === "codex" && index <= execIndex;
 		if (!positionalOnly && token === "--") {
 			positionalOnly = true;
 			continue;
@@ -58,10 +64,11 @@ export function validateArgv(
 			// 有些开关是 CLI 的**全局参数**（例如 codex 的 -a/--ask-for-approval），
 			// 它们的声明只出现在顶层 usage 里。只看子命令作用域会把合法参数判成非法，
 			// 所以子命令里找不到时回退到顶层再查一次。
-			const arity =
-				(misplaced ? capabilities.exec?.flags[flag] : scope?.flags[flag]) ??
-				capabilities.root?.flags[flag] ??
-				capabilities.exec?.flags[flag];
+			const arity = beforeExec
+				? capabilities.root?.flags[flag]
+				: ((misplaced ? capabilities.exec?.flags[flag] : scope?.flags[flag]) ??
+					capabilities.root?.flags[flag] ??
+					capabilities.exec?.flags[flag]);
 			if (misplaced) errors.push(`${flag} 必须放在 ${subcommand} 之前`);
 			else if (arity === undefined) errors.push(`${flag} 未出现在 ${subcommand ?? dialect} 的 --help 中`);
 			if (arity === 1 && !token.includes("=")) {
@@ -70,6 +77,7 @@ export function validateArgv(
 			}
 			continue;
 		}
+		if (beforeExec) continue;
 		if (!positionalOnly && dialect === "codex" && !subcommand && positionalCount === 0 && (token === "resume" || token === "fork")) {
 			subcommand = token;
 			scope = capabilities.subcommands[token];

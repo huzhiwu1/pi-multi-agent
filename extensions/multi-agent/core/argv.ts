@@ -37,14 +37,14 @@ export function buildArgv(agent: AgentName, c: ArgvCfg & { mountedMcpConfig?: st
 		argv.push(c.prompt);
 		return { argv, promptViaStdin: false };
 	}
-	const argv: string[] = ["exec"];
+	// `-a` 是 codex 的**全局**参数，只能出现在 `exec` 之前：
+	//   codex -a never exec ...   ✅
+	//   codex exec -a never ...   ❌ unexpected argument '-a'（实测 clap 直接报错）
+	const argv: string[] = ["-a", "never", "exec"];
 	// -C/-s/--add-dir 是 exec 级选项，必须放在 resume/fork 子命令**之前**：
 	// 子命令不接受它们（clap 报 unexpected argument），而一旦不传 -s，
 	// resume 会沿用上一轮的 sandbox —— plan 阶段留下的 read-only 会被静默带进实现阶段。
 	argv.push("-C", c.cwd, "-s", c.sandboxMode);
-	// 桥是无 TTY 的后台进程：一旦模型请求审批，没有人能回答，进程会**卡住直到超时**
-	// （表现就是"跑到一半停住"）。审批策略必须显式关掉；权限边界由 -s 沙箱控制，不靠交互。
-	argv.push("-a", "never");
 	if (c.sandboxMode !== "read-only") argv.push("--add-dir", c.cwd);
 	// resume 绑定首轮 cwd；要换 cwd 就 fork（fork 接受 exec 级 -C，且保留原会话上下文）
 	if (c.forkFrom) argv.push("fork", c.forkFrom);
