@@ -135,11 +135,17 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 		// detach 派发在工具返回后仍继续跑：footer 要说清"谁在跑"，不能只报一个总数。
 		// 数据源用 board 的在跑行（和右侧 agents 面板同源），名字取账户名，避免 footer 与面板对不上。
 		const rows = [...state.boardRows.values()].filter((row) => !row.done);
+		// 哪些 run 正在等人回答：面板行据此打 ❓ 标记（footer 只给数字，不说是谁在等）。
+		const waitingRuns = new Set((state.questions?.open?.() ?? []).map((q) => q.runId));
 		// Capability comes from the active attempt row because the last receipt may belong to another task.
 		const names = [
 			...new Set(
 				rows.map((row) =>
-					[(row.target ?? row.agent).split(" · ")[0], row.transport && describeTransportCapability(row.transport)]
+					[
+						(row.target ?? row.agent).split(" · ")[0],
+						row.transport && describeTransportCapability(row.transport),
+						waitingRuns.has(row.id) ? "❓等回答" : "",
+					]
 						.filter(Boolean)
 						.join(" · "),
 				),

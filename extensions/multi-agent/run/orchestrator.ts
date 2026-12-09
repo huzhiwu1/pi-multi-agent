@@ -9,8 +9,9 @@ import type { Lease } from "./leases.js";
 import type { AgentName, Board, ExtensionState, PrepOk, RunResult, TaskSpec } from "../core/types.js";
 import { AdmissionError } from "./scheduler.js";
 import { createSettledRunner } from "./runner-settlement.js";
-import { applyResultPostProcess, writeSettledMeta } from "./orchestrator/result-post.js";
-import { loadThreads, saveThreads, updateMeta } from "../store/runs.js";
+import { applyResultPostProcess, attemptContext, settleAwaiting, writeSettledMeta } from "./orchestrator/result-post.js";
+import { runChain } from "./orchestrator/chain-branch.js";
+import { updateMeta } from "../store/runs.js";
 import {
 	AGENT_DIR,
 	BRIEF_INLINE_CHARS,
@@ -399,26 +400,24 @@ export function createOrchestrator(
 					onStarted?.();
 				}
 				const attemptArgs = {
-					...(lease ? { lease } : {}),
-					...(questions && !repairing
-						? {
-								questionWorktree: wt,
-								questionTask: {
-									...spec,
-									cwd: runCwd,
-									agent,
-									profile: prof.name,
-									binPath: spec.binPath ?? prof.profile.bin,
-								},
-							}
-						: {}),
-					validation: validationContext,
-					extraWriteRoots: !repairing && sandboxMode !== "read-only" ? spec.roots : undefined,
-					// 模型目录不可见而退回默认模型时留痕：回执里能看到"这次跑的不是 sol"。
-					onModelFallback: (reason: string) => {
-						modelFallback = reason;
-					},
-					reportOnly: repairing,
+					...attemptContext({
+						lease,
+						questions: !!questions,
+						repairing,
+						worktree: wt,
+						spec,
+						runCwd,
+						agent,
+						profileName: prof.name,
+						binPath: prof.profile.bin,
+						validation: validationContext,
+						roots: spec.roots,
+						sandboxMode,
+						onModelFallback: (reason: string) => {
+							modelFallback = reason;
+						},
+						reportOnly: repairing,
+					}),
 					trackAdmission: !!scheduler,
 					batchId,
 					argv: built.argv,
@@ -441,7 +440,6 @@ export function createOrchestrator(
 						(agent === "qoder"
 							? Math.min(spec.timeoutSec ?? QODER_MAX_SEC, QODER_MAX_SEC)
 							: (spec.timeoutSec ?? DEFAULT_TIMEOUT_SEC)) * 1000,
-					// 只放任务名：账户/模型由 target 表达，两处都写会重复占宽
 					label: p.name,
 					sandboxLabel: repairing ? SANDBOX.read : sandboxMode,
 					planOnly: !repairing && p.planOnly,
@@ -471,18 +469,13 @@ export function createOrchestrator(
 					},
 					{ transport: prof.profile.transport as TransportName | undefined, loginSkipped: prof.profile.loginSkipped },
 				);
-				// app-server / sdk 路径不经过 exec 的 runner settle：awaiting 判定要在这里补，
-				// 否则「agent 停下提问」只有 exec 传输能生效（实测 app-server 里 blocked 直接变 failed）。
-				if (!repairing) {
-					questions?.finish(result, attemptArgs);
-					// 新问题落地后立刻重绘：footer 的「?N 待答」只在渲染时算，不重绘就一直是旧值。
-					if (result.status === "awaiting") refreshAgentStatus?.(lastCtx);
-				}
-				// A mounted config alone cannot establish which inventory the child loaded.
+				// app-server/sdk 不走 exec 的 runner settle：awaiting 判定必须在这里补（实测 app-server 里 blocked 会直接变 failed）。
+				if (!repairing) settleAwaiting(result, () => questions?.finish(result, attemptArgs), refreshAgentStatus, lastCtx);
 				result.controlLevel = resolveControlLevel({ agent, configDir: launchConfigDir });
 				// 模型被服务端拒绝时把"下一步该敲什么"写进回执（不做自动换模型）
 				result.error = withModelFixHint(result.error, prof.name, spec.model);
 
+				const nativeInventory = nativeInventoryForBrief(agent, configDir) ? "enumerated" : "unknown";
 				applyResultPostProcess({
 					result,
 					spec,
@@ -490,8 +483,8 @@ export function createOrchestrator(
 					runCwd,
 					runDir: p.runDir,
 					validation: validationContext,
+					nativeInventory,
 					promptHash: phase.promptHash,
-					nativeInventory: nativeInventoryForBrief(agent, configDir) ? "enumerated" : "unknown",
 				});
 				if (repairBaseline && !repairBaseline.error) checkRepairWorkspace(result, runCwd, repairBaseline);
 				if (validationContext && !writeValidation({ ...result, runDir: p.runDir }, attemptCount, kind)) scheduler?.stop();
@@ -593,44 +586,14 @@ export function createOrchestrator(
 			return results;
 		}
 		if (task) return [await spawnOne(tagged(task), baseCwd, signal, onProgress, onStarted, batchId)];
-		if (chain?.length) {
-			const out: RunResult[] = [];
-			let prev = "";
-			for (const [i, step] of chain.entries()) {
-				const dispatchIntent = resolveDispatchIntent(step.sandbox ?? chain[0].sandbox, Boolean(step.planOnly));
-				if (!dispatchIntent.ok) {
-					out.push(skipResult(step.name ?? `chain-${i + 1}`, dispatchIntent.error));
-					break;
-				}
-				const spec: TaskSpec = {
-					...step,
-					name: step.name ?? `chain-${i + 1}`,
-					task: step.task.replace(/\{previous\}/g, prev),
-					resume: i === 0 ? step.resume : out[i - 1]?.threadId,
-					cwd: step.cwd ?? chain[0].cwd,
-					sandbox: dispatchIntent.intent.sandbox,
-					planOnly: dispatchIntent.intent.planOnly,
-				};
-				const r = await spawnOne(tagged(spec), baseCwd, signal, onProgress, onStarted, batchId);
-				out.push(r);
-				prev = r.lastMessage || prev;
-				if (r.status !== "completed") break;
-			}
-			const last = out[out.length - 1];
-			if (name && last?.threadId) {
-				const registry = loadThreads();
-				const runs = registry[name]?.threadId === last.threadId ? registry[name].runs : 0;
-				registry[name] = {
-					threadId: last.threadId,
-					cwd: resolve(baseCwd, chain[0].cwd ?? "."),
-					sandbox: chain[0].sandbox ?? "workspace",
-					lastActiveAt: Date.now(),
-					runs: runs + 1,
-				};
-				saveThreads(registry);
-			}
-			return out;
-		}
+		if (chain?.length)
+			return runChain({
+				chain,
+				name,
+				batchId,
+				baseCwd,
+				spawn: (sp) => spawnOne(tagged(sp), baseCwd, signal, onProgress, onStarted, batchId),
+			});
 		const list = tasks ?? [];
 		const writers = list.filter((t) => (t.sandbox ?? "workspace") !== "read").length;
 		const useWorktree = !serialize && writers > 1 && isGitRepo(baseCwd);

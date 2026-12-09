@@ -62,3 +62,58 @@ export function writeSettledMeta(runDir: string, res: RunResult, injected: unkno
 		...(res.questionId ? { questionId: res.questionId, questionRevision: res.questionRevision } : {}),
 	} as Parameters<typeof updateMeta>[1]);
 }
+
+/**
+ * 提问落地 + 界面刷新。
+ *
+ * finish() 在纯函数层（拿不到 ctx），而 footer 的「?N 待答」只在渲染时算——
+ * 不重绘就一直是旧数字（实测：文件里 0 个 open 问题，footer 还显示 ?1）。
+ * 合成一个函数是为了让编排层保持一行调用，不因此越过 eslint 的 max-lines。
+ */
+export function settleAwaiting(result: RunResult, finish: () => void, refresh?: (ctx: unknown) => void, ctx?: unknown): void {
+	finish();
+	if (result.status === "awaiting") refresh?.(ctx);
+}
+
+/**
+ * 一次 attempt 的入参：把「问题上下文」与「校验上下文」的拼装收在一处。
+ *
+ * 提到这里不只是为了行数——这两块字段（questionWorktree/questionTask）是提问功能
+ * 与编排层之间唯一的契约，散在 400 行的闭包里时没人找得到。
+ */
+export function attemptContext(args: {
+	lease?: unknown;
+	questions: boolean;
+	repairing: boolean;
+	worktree?: string;
+	spec: TaskSpec;
+	runCwd: string;
+	agent: TaskSpec["agent"];
+	profileName: string;
+	binPath?: string;
+	validation?: unknown;
+	roots?: string[];
+	sandboxMode: string;
+	onModelFallback: (reason: string) => void;
+	reportOnly: boolean;
+}): Record<string, unknown> {
+	return {
+		...(args.lease ? { lease: args.lease } : {}),
+		...(args.questions && !args.repairing
+			? {
+					questionWorktree: args.worktree,
+					questionTask: {
+						...args.spec,
+						cwd: args.runCwd,
+						agent: args.agent,
+						profile: args.profileName,
+						binPath: args.spec.binPath ?? args.binPath,
+					},
+				}
+			: {}),
+		validation: args.validation,
+		extraWriteRoots: !args.repairing && args.sandboxMode !== "read-only" ? args.roots : undefined,
+		onModelFallback: args.onModelFallback,
+		reportOnly: args.reportOnly,
+	};
+}
