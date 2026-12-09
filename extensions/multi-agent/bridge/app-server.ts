@@ -29,6 +29,9 @@ const number = (value: unknown) => (typeof value === "number" && Number.isFinite
 
 export class AppServerExitError extends Error {}
 
+/** 取消时的协议中断窗口：先发 interrupt 让模型自己收尾（ACP 的 cancel 语义），超时才 kill。 */
+const INTERRUPT_GRACE_MS = 3_000;
+
 function spawnAppServer(options: AppServerOptions) {
 	options.lease?.launching();
 	try {
@@ -59,6 +62,8 @@ export async function startAppServer(options: AppServerOptions) {
 	let failure: Error | undefined;
 	let stderr = "";
 	let listen: ((notification: Notification) => void) | undefined;
+	// 当前活动 turn：取消时先按协议 interrupt（ACP 的 cancel 语义），只对它生效。
+	let activeTurn: TurnTarget | undefined;
 	let onClose: ((error: Error) => void) | undefined;
 
 	function close(error = new Error("Codex app-server closed")) {
@@ -75,7 +80,20 @@ export async function startAppServer(options: AppServerOptions) {
 		onClose?.(error);
 	}
 
-	const abort = () => close(new Error("Codex app-server aborted", { cause: options.signal?.reason }));
+	const abort = () => {
+		const error = new Error("Codex app-server aborted", { cause: options.signal?.reason });
+		// 先礼后兵：给模型一个收尾机会，超时才强杀。直接 SIGKILL 会丢掉已经写了一半的产物，
+		// 也让"取消"和"崩溃"在上游看起来一样（ACP 区分 cancelled 与 error）。
+		const target = activeTurn;
+		if (!target) return close(error);
+		try {
+			send({ id: nextId++, method: "turn/interrupt", params: target });
+		} catch {
+			return close(error);
+		}
+		const timer = setTimeout(() => close(error), INTERRUPT_GRACE_MS);
+		timer.unref?.();
+	};
 	options.signal?.addEventListener("abort", abort, { once: true });
 	child.on("error", close);
 	child.stdin.on("error", close);
@@ -161,6 +179,10 @@ export async function startAppServer(options: AppServerOptions) {
 	return {
 		request,
 		close,
+		// 由 turn 生命周期设置/清除，取消时据此定向 interrupt。
+		trackTurn(target: TurnTarget | undefined) {
+			activeTurn = target;
+		},
 		terminated,
 		subscribe(notification: (message: Notification) => void, closed: (error: Error) => void) {
 			listen = notification;
@@ -279,6 +301,7 @@ export async function* runAppServerTurn(
 		activeTarget = target;
 		// Completion may already be buffered by the time turn/start replies.
 		if (!failure && !queue.some((event) => completesTarget(event, target))) detachSteering = spec.attachSteering?.(target);
+		connection.trackTurn({ threadId, turnId });
 		yield { kind: "turn.started", turn: 1 };
 
 		// A fast turn can send completion before its RPC reply. Buffer first,
@@ -296,7 +319,10 @@ export async function* runAppServerTurn(
 				if (params.threadId !== threadId || (params.turnId ?? record(params.turn).id) !== turnId) continue;
 				const event = mapNotification(notification);
 				if (event) yield event;
-				if (event?.kind === "turn.finished") return;
+				if (event?.kind === "turn.finished") {
+					connection.trackTurn(undefined);
+					return;
+				}
 			}
 		}
 	} finally {

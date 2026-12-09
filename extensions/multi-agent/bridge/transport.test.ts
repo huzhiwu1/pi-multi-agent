@@ -26,23 +26,24 @@ test("transport selection opts in, honors forced exec, and explains import failu
 	const env = { PI_MULTI_AGENT_SDK: "1" };
 	assert.deepEqual(await selectTransport({ agent: "codex", env, loadCodex }), { name: "sdk-codex" });
 	assert.deepEqual(await selectTransport({ agent: "qoder", env, loadQoder }), { name: "sdk-qoder" });
-	assert.deepEqual(await selectTransport({ agent: "codex", env: {}, loadCodex }), { name: "exec" });
+	// 未显式指定时按"登录优先"自动选择：无 auth.json → 直接 exec（不起进程）
+	const loggedOut = await selectTransport({ agent: "codex", env: { CODEX_HOME: "/nonexistent-codex-home" }, loadCodex });
+	assert.equal(loggedOut.name, "exec");
+	assert.match(loggedOut.reason ?? "", /未登录|不可用/);
 	assert.deepEqual(await selectTransport({ agent: "codex", transport: "sdk-codex", env: { PI_MULTI_AGENT_SDK: "0" }, loadCodex }), {
 		name: "exec",
 	});
-	assert.deepEqual(
-		await selectTransport({
-			agent: "codex",
-			env,
-			loadCodex: async () => {
-				throw new Error("module missing");
-			},
-		}),
-		{
-			name: "exec",
-			reason: "sdk-codex unavailable: module missing",
+	// 显式要求 SDK 时，加载失败要带真实原因回退（而不是笼统的"不可用"）
+	const boom = await selectTransport({
+		agent: "codex",
+		transport: "sdk-codex",
+		env,
+		loadCodex: async () => {
+			throw new Error("module missing");
 		},
-	);
+	});
+	assert.equal(boom.name, "exec");
+	assert.match(boom.reason ?? "", /module missing/);
 });
 
 test("Codex maps session, completed items, usage, and failed resumed turns", async () => {

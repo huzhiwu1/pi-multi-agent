@@ -44,6 +44,7 @@ test("live app-server steering waits for acknowledgement and records the active 
 					assert.fail(method);
 			}
 		},
+		trackTurn() {},
 		close() {},
 	} satisfies Omit<Parameters<typeof runAppServerTurn>[0], "terminated">;
 	const attached = checkpoint();

@@ -1,5 +1,8 @@
 import { readFileSync } from "node:fs";
 import { execFile } from "node:child_process";
+import { statSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { resolveBin } from "../core/agents-config.js";
 import { runAppServerTurn, startAppServer } from "./app-server.js";
 import type { AgentName, RunResult, SpawnArgs } from "../core/types.js";
@@ -98,9 +101,24 @@ async function resolveTransport(options: TransportOptions) {
 		if (await appServerAvailable(launch)) return { selection: { name: "app-server" } as const, appServer: launch };
 		return { selection: { name: "exec", reason: "Codex app-server --help failed" } as const };
 	}
-	// Keep the CLI path independent of SDK loading until a caller opts in.
-	if (flag === "0" || transport === "exec" || (flag !== "1" && !transport)) {
-		return { selection: { name: "exec" } as const };
+	// 显式选择永远优先；`PI_MULTI_AGENT_SDK=0` 是"强制 exec"的运维开关。
+	if (flag === "0" || transport === "exec") return { selection: { name: "exec" } as const };
+	// 没显式指定时按"登录优先"自动选择：能登录就走协议（app-server / SDK），
+	// 只有拿不到凭据或 CLI 不支持时才退回 exec —— exec 是兜底，不是默认。
+	if (!transport) {
+		if (agent === "codex") {
+			const launch = options.appServer ?? { bin: resolveBin(agent) ?? "codex", cwd: process.cwd(), env };
+			// app-server / SDK 走的是同一份 codex 登录态：没有 auth 就都起不来，
+			// 这时直接 exec（并带原因），不要白起进程再回退。
+			if (!codexLoggedIn(env)) return { selection: { name: "exec", reason: "codex 未登录（无 auth.json），已降级 exec" } as const };
+			if (await appServerAvailable(launch)) return { selection: { name: "app-server" } as const, appServer: launch };
+			const sdk = await tryLoadSdk(options);
+			if (sdk) return sdk;
+			return { selection: { name: "exec", reason: "codex 未登录或 app-server 不可用" } as const };
+		}
+		const sdk = await tryLoadSdk(options);
+		if (sdk) return sdk;
+		return { selection: { name: "exec", reason: "qoder 无可用凭据（PAT）或 SDK 不可加载" } as const };
 	}
 	if (transport && transport !== sdkName) {
 		return { selection: { name: "exec", reason: `${transport} cannot run ${agent}` } as const };
@@ -116,6 +134,33 @@ async function resolveTransport(options: TransportOptions) {
 		// Keep the load failure visible so callers can distinguish fallback from deliberate exec selection.
 		const detail = error instanceof Error ? error.message : String(error);
 		return { selection: { name: "exec", reason: `${sdkName} unavailable: ${detail}` } as const };
+	}
+}
+
+/**
+ * codex 是否已登录：只看 `~/.codex/auth.json` 是否存在（不读内容、不解析 token）。
+ * 为什么只判存在：我们不该碰凭据；判存在足以决定"要不要起 app-server 进程"。
+ */
+function codexLoggedIn(env: NodeJS.ProcessEnv): boolean {
+	try {
+		const home = env.CODEX_HOME || join(homedir(), ".codex");
+		return statSync(join(home, "auth.json")).size > 0;
+	} catch {
+		return false;
+	}
+}
+
+async function tryLoadSdk(options: TransportOptions) {
+	const { agent } = options;
+	try {
+		if (agent === "codex") {
+			const sdk = await (options.loadCodex ?? loadCodexSdk)();
+			return { selection: { name: "sdk-codex" } as const, codex: sdk };
+		}
+		const sdk = await (options.loadQoder ?? loadQoderSdk)();
+		return { selection: { name: "sdk-qoder" } as const, qoder: sdk };
+	} catch {
+		return undefined;
 	}
 }
 
@@ -146,9 +191,11 @@ export async function runTransport(
 			options.appServer ??
 			(options.transport === "app-server" && spawn.agent === "codex"
 				? appServerLaunch(spawn, options.env ?? process.env)
-				: undefined),
+				: spawn.agent === "codex" && !options.transport
+					? appServerLaunch(spawn, options.env ?? process.env)
+					: undefined),
 	});
-	if (resolved.appServer) {
+	if ("appServer" in resolved && resolved.appServer) {
 		const outputSchema: unknown = spawn.outputSchema ? JSON.parse(readFileSync(spawn.outputSchema, "utf8")) : undefined;
 		const deadline = spawn.timeoutMs > 0 ? AbortSignal.timeout(spawn.timeoutMs) : undefined;
 		const signal = deadline && spec.signal ? AbortSignal.any([deadline, spec.signal]) : (deadline ?? spec.signal);
@@ -163,10 +210,10 @@ export async function runTransport(
 			return runExec(runner, spawn, `app-server initialization failed: ${String(error)}`);
 		}
 	}
-	if (resolved.codex) {
+	if ("codex" in resolved && resolved.codex) {
 		return { selection: resolved.selection, events: runCodexSdk(resolved.codex, spec) };
 	}
-	if (resolved.qoder && spec.qoder) {
+	if ("qoder" in resolved && resolved.qoder && spec.qoder) {
 		let initError: unknown;
 		const session = await runQoderSdk(resolved.qoder, spec, spec.qoder).catch((error) => {
 			initError = error;
@@ -177,7 +224,8 @@ export async function runTransport(
 		const detail = initError instanceof Error ? initError.message : String(initError);
 		return runExec(runner, spawn, `sdk-qoder failed to initialize: ${detail}`);
 	}
-	return runExec(runner, spawn, resolved.qoder ? "sdk-qoder requires a profile and CN CLI path" : resolved.selection.reason);
+	const reason = "reason" in resolved.selection ? resolved.selection.reason : "sdk-qoder requires a profile and CN CLI path";
+	return runExec(runner, spawn, reason);
 }
 
 async function runExec(

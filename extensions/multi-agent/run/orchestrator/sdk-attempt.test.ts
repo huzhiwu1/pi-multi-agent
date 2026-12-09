@@ -144,9 +144,11 @@ test("SDK stream exception falls back to exec and finalization records its reaso
 
 test("SDK is disabled by default and dispatch returns the original exec result", async (testContext) => {
 	const spawn = fixture(testContext);
-	const env = {};
+	// 未登录时不加载 SDK（app-server/SDK 都要 auth），直接 exec
+	const env = { CODEX_HOME: "/nonexistent-codex-home" };
 	const loadCodex = async () => assert.fail("unexpected SDK load");
-	assert.deepEqual(await selectTransport({ agent: spawn.agent, env, loadCodex }), { name: "exec" });
+	const selected = await selectTransport({ agent: spawn.agent, env, loadCodex });
+	assert.equal(selected.name, "exec");
 	const expected = execResult(spawn);
 	let calls = 0;
 	const result = await runSelectedAttempt(

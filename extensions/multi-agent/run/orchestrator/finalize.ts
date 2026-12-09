@@ -23,6 +23,8 @@ export async function finalizeSpawnPhase(
 		result.worktree = worktree;
 		result.patchPath = patch?.patchPath || undefined;
 		result.patchStat = patch?.stat;
+		// 导出失败是**桥的问题**，不是"没改动"：必须写进回执，否则合并阶段会静默丢产物。
+		if (patch && "error" in patch && patch.error) result.bridgeError = patch.error;
 		updateMeta(prepared.runDir, { worktree, patch: result.patchPath ?? "", patchStat: result.patchStat ?? "" });
 	}
 	if (services.memory) await appendLedger(prepared.cwd, result, services.memory);

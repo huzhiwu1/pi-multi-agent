@@ -58,18 +58,25 @@ export function createWorktree(repoCwd: string, runId: string): { path?: string;
 }
 
 /** 把 worktree 里的改动导出成补丁（不 commit，不 push） */
-export function makePatch(wt: string, runDir: string): { patchPath: string; stat: string } | undefined {
+export function makePatch(
+	wt: string,
+	runDir: string,
+): { patchPath: string; stat: string; error?: undefined } | { patchPath: ""; stat: ""; error: string } | undefined {
 	try {
 		sh("git", ["add", "-A"], wt, 20000);
 		const r = spawnSync("git", ["diff", "--cached", "--binary"], { cwd: wt, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-		// Preserve legacy trimming and empty-patch handling even if Git exits nonzero.
+		// **退出码必须参与判定**：`git diff` 失败时 stdout 也是空串，
+		// 早先直接把空 stdout 当"无改动"，于是"导出失败"和"确实没改"在回执里长得一模一样，
+		// 合并阶段会以为没有补丁可合（或以为任务成功但产物丢失）。
+		const detail = (r.error?.message ?? (r.stderr ?? "")).trim().split("\n").slice(-2).join(" ");
+		if (r.error || r.status !== 0) return { patchPath: "", stat: "", error: `git diff 失败（exit ${r.status}）${detail ? `：${detail}` : ""}` };
 		const patch = (r.stdout || "").trim();
 		if (!patch) return { patchPath: "", stat: "（无改动）" };
 		const patchPath = join(runDir, "changes.patch");
 		writeFileSync(patchPath, `${patch}\n`);
 		const stat = sh("git", ["diff", "--cached", "--stat"], wt, 20000).split("\n").slice(0, 20).join("\n");
 		return { patchPath, stat };
-	} catch {
-		return undefined;
+	} catch (e) {
+		return { patchPath: "", stat: "", error: `补丁导出异常：${e instanceof Error ? e.message : String(e)}` };
 	}
 }
