@@ -143,3 +143,16 @@
 - 验证：类型检查、注释守门和 README 检查通过。新增 8 条配置、守卫、传输、等级和回执用例。按名称验收退出 1，5 个 knownFlaky 外仍有本工作区上一轮已记录的 reapStale 失败。
 - 偏离与裁决：结构化校验仍要求 `changedFiles` 通过单仓库白名单并与主快照一致。brief 编译只有角色技能段，现有能力探测没有可作为完整原生清单的契约。保留现有报告校验规则和完整注入。
 - 下一步：明确额外根自报路径如何参与报告比较，以及哪份原生清单能作为技能和 MCP 去重依据。
+
+## qoder 登录引导修复：PAT 落地方式与多账户
+
+- **意图**：`/agent-setup` 的 qoder 提示只说"设置环境变量、重启 Pi"，没给变量值从哪来、多账户怎么隔离、PAT 与 `qoderclicn login` 谁能跑 SDK；用户按提示操作后状态表仍报"未就绪"，实际是探测没看 profile 配置。
+- **改了什么**：
+  - `core/providers.ts:88-103` 新增 `qoderAuth`：PAT（进程环境或 profile.env 两个变量名）与 `<configDir>/.auth/user` 分开探测，`detectAuth` 两者都算可跑，`describeAuth` 输出认证来源（`PAT` / `本地登录（仅 exec）`）。
+  - `core/providers.ts:107-121` 提示改成可照抄的四步：建 PAT 的 URL、全局 export vs 按账户写 `profile.env`、一账户一 profile 的加法与切换、SDK 只认 PAT。
+  - `ui/setup.ts:38-58` 探测按 `defaults.<agent>` 解析到真正会被派发的 profile（此前固定查名为 `qoder-cn` 的 profile，qoder-fe 的 bin/configDir/env 全被忽略）；探针合并 `profile.env`（profile 覆盖进程环境），状态表加"认证来源"列。
+  - `ui/setup.ts:100-106` 注册写入解析后的 profile 名，避免另建一个没人用的 `qoder-cn`。
+  - `README.md` 公司机/多账户段落重写：注册、切默认、两种 PAT 落地、凭据能力对照表、落盘风险。
+- **验证**：`tsc -p tsconfig.json` 无输出；`eslint extensions` 0 error；`check-comments` / `check-readme` 通过；`node scripts/verify-by-name.mjs` 失败集合 8 个（2 knownFlaky + 6 个 SDK 传输用例），与改动前 stash 基线**完全相同**（6 个是 5s 超时的环境问题，非本次回归）。新增用例 `providers.test.ts` "qoder 认证区分 PAT 与本地登录" 通过。真实配置探针：默认 profile `qoder-fe` → `detectAuth: true / describeAuth: PAT`。
+- **偏离与裁决**：README 原先写"PAT 不落盘"，改为"优先不落盘，公司机可落 `agents.json`（600，明文）"——按用户实际部署形态裁决；`detectAuth` 纳入本地登录态是因为 `qoderclicn login` 确实能跑 exec，报"未就绪"属于错误引导。
+- **下一步**：`/agent-profile` 尚无写 `env` 的子命令，配 PAT 仍需手改 `agents.json`；如需一键配置再补参数（注意 PAT 会进命令历史）。

@@ -4,7 +4,7 @@
  * cannot accidentally become part of its output or saved configuration.
  */
 import { spawnSync } from "node:child_process";
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { AgentName } from "./types.js";
@@ -23,6 +23,8 @@ export interface ProviderDescriptor {
 	loginKind: "oauth" | "pat";
 	loginHint: readonly string[];
 	detectAuth(options?: ProviderProbeOptions): boolean;
+	/** 认证来源的一句话说明：同一个人可能有 PAT 与本地登录两套凭据，状态表要区分 */
+	describeAuth?(options?: ProviderProbeOptions): string;
 	discoverModels(options?: ProviderProbeOptions): string[];
 	healthCheck(options?: ProviderProbeOptions): boolean;
 }
@@ -47,6 +49,19 @@ function cliOutput(bin: string, args: string[], env?: NodeJS.ProcessEnv): string
 	// Bound probes so a faulty executable cannot indefinitely block the Pi command.
 	const result = spawnSync(bin, args, { encoding: "utf8", timeout: 5000, killSignal: "SIGKILL", env });
 	return result.status === 0 ? result.stdout : undefined;
+}
+
+/**
+ * qoder 有两套互不等价的凭据，混为一谈会让用户按错误的提示去修一个没坏的配置：
+ * - PAT（`QODERCN_PERSONAL_ACCESS_TOKEN`，来自进程环境或 agents.json 的 profile.env）：SDK 传输唯一认的凭据
+ * - `<configDir>/.auth/user`（`qoderclicn login` 写的本地登录态）：只有 exec 传输能用
+ * 所以这里分开探测：能跑 ≠ 能跑 sdk。
+ */
+function qoderAuth(options: ProviderProbeOptions = {}): { pat?: string; cliLogin: boolean } {
+	const env = options.env ?? process.env;
+	const pat = [env.QODERCN_PERSONAL_ACCESS_TOKEN, env.QODER_PERSONAL_ACCESS_TOKEN].map((value) => value?.trim()).find((value) => value);
+	const configDir = options.configDir || env.QODERCN_CONFIG_DIR || join(options.home ?? homedir(), ".qoder-cn");
+	return { pat, cliLogin: existsSync(join(configDir, ".auth", "user")) };
 }
 
 function discoverQoderModels(options: ProviderProbeOptions = {}): string[] {
@@ -86,12 +101,29 @@ export const PROVIDERS: readonly ProviderDescriptor[] = [
 		agent: "qoder",
 		bin: "qoderclicn",
 		loginKind: "pat",
+		// 提示直接写成可照抄的步骤：只说"设置环境变量"等于没说，多账户场景下用户
+		// 既不知道该设哪个变量，也不知道不同账户的 PAT 会不会互相覆盖。
 		loginHint: [
-			"在 https://qoder.cn/account/integrations 创建 PAT。",
-			"在启动 Pi 的终端设置 QODERCN_PERSONAL_ACCESS_TOKEN，再从该终端启动 Pi。",
-			"本地 CLI 登录可运行 qoderclicn login。SDK 仍需要上述 PAT。",
+			"1) 建 PAT：https://qoder.cn/account/integrations → 生成后整串复制（形如 pt-…）。",
+			"2) 落地二选一：",
+			"   a. 全局：在启动 Pi 的终端 export QODERCN_PERSONAL_ACCESS_TOKEN=pt-… 再重启 Pi（不落盘）。",
+			"   b. 分账户：写进 agents.json 的 profile.env，派发时立即生效、不必重启：",
+			'      "qoder-fe": { "agent": "qoder", "configDir": "~/.qoder-cn",',
+			'                    "env": { "QODERCN_PERSONAL_ACCESS_TOKEN": "pt-…" } }',
+			"3) 多账户：一个账户 = 一个 profile（各自 configDir + 各自 env.PAT），互不覆盖；",
+			"   新账户 /agent-profile add qoder-b qoder --config-dir ~/.qoder-cn-b 后再补 env，",
+			"   切换默认账户 /agent-profile use qoder-b（默认账户决定 /agent-setup 探测谁）。",
+			"4) SDK 传输只认 PAT；qoderclicn login 的本地登录态只能跑 exec 传输。",
 		],
-		detectAuth: ({ env = process.env } = {}) => Boolean(env.QODERCN_PERSONAL_ACCESS_TOKEN?.trim()),
+		detectAuth: (options = {}) => {
+			const { pat, cliLogin } = qoderAuth(options);
+			return Boolean(pat) || cliLogin;
+		},
+		describeAuth(options = {}) {
+			const { pat, cliLogin } = qoderAuth(options);
+			if (pat) return "PAT";
+			return cliLogin ? "本地登录（仅 exec）" : "未认证";
+		},
 		discoverModels: discoverQoderModels,
 		healthCheck: ({ bin = "qoderclicn", env } = {}) => cliOutput(bin, ["--version"], env) !== undefined,
 	},

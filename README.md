@@ -203,22 +203,52 @@ delegate({
 
 ### 公司机 / 多账户
 
-同一台机器上多个 qoder 账户、且沙箱受限时：
+qoder 一个账户 = 一个 profile：**独立 configDir + 独立 PAT**，互不覆盖。先注册账户目录：
 
 ```bash
-# 每个账户一个 profile，各自的 config-dir 与 bin 互不干扰
-/agent-profile add qoder-a --dir ~/.qoder-cn-a
-/agent-profile add qoder-b --dir ~/.qoder-cn-b
-/agent-profile add qoder-c --dir ~/.qoder-cn-c
+/agent-profile detect --save            # 扫本机已登录的 ~/.qoder-cn* 一次注册
+# 或手填
+/agent-profile add qoder-b qoder --config-dir ~/.qoder-cn-b
+/agent-profile use qoder-b              # 切默认账户（默认账户决定 /agent-setup 探谁）
+```
 
+然后给每个 profile 配 PAT。两种落地方式，按账户隔离就选 b：
+
+```bash
+# a. 全局一份：只适合单账户。export 后必须重启 Pi（进程环境已定型）
+export QODERCN_PERSONAL_ACCESS_TOKEN=pt-…
+```
+
+```jsonc
+// b. 按账户：写进 agents.json 对应 profile 的 env，下一次派发即生效，不必重启
+{
+  "profiles": {
+    "qoder-fe":  { "agent": "qoder", "configDir": "~/.qoder-cn",
+                   "env": { "QODERCN_PERSONAL_ACCESS_TOKEN": "pt-…" } },
+    "qoder-agent": { "agent": "qoder", "configDir": "~/.qoder-cn-profiles/agent",
+                   "env": { "QODERCN_PERSONAL_ACCESS_TOKEN": "pt-…" } }
+  }
+}
+```
+
+| 凭据 | 来源 | 能跑 exec | 能跑 SDK |
+|---|---|---|---|
+| PAT | `QODERCN_PERSONAL_ACCESS_TOKEN`（进程环境或 profile.env） | ✅ | ✅ |
+| 本地登录 | `qoderclicn login` → `<configDir>/.auth/user` | ✅ | ❌ |
+
+PAT 优先不落盘（README/仓库里永不出现）；公司机沙箱受限、需要无人值守时再落 `agents.json`，
+该文件默认 600，但仍是明文——PAT 泄露就直接去 integrations 页吊销重发。
+`/agent-setup --check` 的「认证来源」列会显示 `PAT` / `本地登录（仅 exec）`，据此判断能不能上 SDK。
+
+其他公司机设置：
+
+```bash
 # 受限环境禁止 full 沙箱：桥会拒绝 sandbox:"full" 并说明原因
 export PI_AGENT_FORBID_FULL=1
 
-# 单真源挂载一次，三个账户共用同一份 skills/MCP
+# 单真源挂载一次，多个账户共用同一份 skills/MCP
 /agent-mount --apply
 ```
-
-PAT 走环境变量（不落盘、不进仓库）：`QODERCN_PERSONAL_ACCESS_TOKEN`（CN）/ `QODER_PERSONAL_ACCESS_TOKEN`（国际版）。
 
 ## 命令速查
 
