@@ -27,13 +27,32 @@ export function createBoard(getCtx: () => ExtensionContext | undefined, store: B
 		const rows = [...store.boardRows.values()].slice(-WIDGET_ROWS);
 		// 一行一个任务，前缀只用**账户名**（qoder-be / codex），不再先写 "qoder [qoder-be · 模型 · effort]"：
 		// agent 名是冗余的（账户已经唯一决定它是哪家），模型/强度在回执里，widget 只回答"谁在干什么、多久、有没有动静"。
-		const who = (r: { target?: string; agent: string }) => r.target?.split(" · ")[0] || r.agent;
+		// target 形如 "qoder-be · Qwen3.8-Flash · effort max"：账户 + 模型 + 强度都在里面，
+		// 所以面板不必再单开字段，直接拆出来用；模型是选型/计费的直接依据，必须可见。
+		const parts = (r: { target?: string; agent: string }) => {
+			const [profile, model, effort] = (r.target ?? "").split(" · ");
+			return {
+				who: profile || r.agent,
+				model: model ?? "",
+				effort: effort ? effort.replace(/^effort\s+/, "") : "",
+			};
+		};
 		const lines = rows.map((r) => {
-			if (r.done) return `${r.done.status === "completed" ? "✓" : "✗"} ${who(r)} · ${r.label} · ${(r.done.ms / 1000).toFixed(0)}s`;
-			const bits = [`● ${who(r)} · ${r.label} · ${((now - r.startedAt) / 1000).toFixed(0)}s`];
-			if (r.tools) bits.push(`${r.tools} 次工具`);
+			const { who, model, effort } = parts(r);
+			// 顺序：账户 → 模型/强度 → 任务 → 时长 → 工具数 → 动作。
+			// 模型与强度是"这次花了什么代价"的直接依据，用户明确要求可见；账户在前是因为它才决定钱从哪出。
+			const tag = [who, [model, effort].filter(Boolean).join("/")].filter(Boolean).join(" ");
+			if (r.done) {
+				const ok = r.done.status === "completed";
+				return `${paint(ok ? "ok" : "fail", ok ? "✓" : "✗")} ${tag} · ${r.label} · ${paint("dim", `${(r.done.ms / 1000).toFixed(0)}s`)}`;
+			}
+			const secs = ((now - r.startedAt) / 1000).toFixed(0);
 			const silent = Math.round((now - r.lastOutputAt) / 1000);
-			if (silent > 30) bits.push(`静默 ${silent}s`);
+			// 45s 没输出 = 可能卡住（模型在想 / 上游挂了），这是运行期唯一值得打断视线的信号
+			const glyph = silent > 45 ? paint("warn", "⚠") : paint("run", "●");
+			const bits = [`${glyph} ${tag} · ${r.label} · ${paint("dim", `${secs}s`)}`];
+			if (r.tools) bits.push(paint("dim", `${r.tools} 次工具`));
+			if (silent > 45) bits.push(paint("warn", `静默 ${silent}s`));
 			// 动作文本可能来自工具返回（大段原文），面板只要一句人话：去掉标记、压空白、截断
 			const action = r.lastAction
 				.replace(/^\[tool 返回\]\s*/u, "")
