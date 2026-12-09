@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { createQuestions, questionJobStatus, registerAnswerCommand } from "./questions.js";
+import { createQuestions, questionJobStatus, registerAnswerCommand, registerAskUserTool } from "./questions.js";
 import { createExtensionState } from "../app/state.js";
 import { createOrchestrator } from "../run/orchestrator.js";
 import { isTransportFailure } from "../bridge/runner.js";
@@ -377,11 +377,26 @@ test("codex-jobs and codex-answer rebuild pending list from disk without in-memo
 		{ registerCommand: (name: string, command: any) => handlers.set(name, command.handler) } as unknown as ExtensionAPI,
 		state,
 	);
-	const ctx = { cwd: f.root, ui: { notify: (text: string) => notices.push(text) } } as unknown as ExtensionContext;
+	// 无参数 answer 现在是交互式选择：用「取消」证明它读到了磁盘上的问题（文案里带 run 名）。
+	const ctx = {
+		cwd: f.root,
+		ui: {
+			notify: (text: string) => notices.push(text),
+			select: async () => undefined,
+			input: async () => undefined,
+		},
+	} as unknown as ExtensionContext;
 	await handlers.get("codex")("jobs", ctx);
 	await handlers.get("codex")("answer", ctx);
 	assert.equal(notices.length, 2);
-	assert.ok(notices.every((text) => text.includes(f.result.questionId!)));
+	assert.ok(
+		notices.some((text) => text.includes(f.result.questionId!)),
+		"jobs 输出要带 questionId",
+	);
+	assert.ok(
+		notices.some((text) => /已取消/.test(text)),
+		"取消作答不能消费问题",
+	);
 });
 
 test("question notification remains pending when rendering is empty, incomplete, or throws", (context) => {
@@ -470,4 +485,88 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
 	assert.equal(result.transport, "app-server");
 	assert.equal(result.status, "awaiting", `expected awaiting, got ${result.status}: ${result.error ?? ""}`);
 	assert.ok(result.questionId);
+});
+
+/**
+ * ask_user：把「只有人能定」的问题交给人，并区分「取消」与「回答」。
+ *
+ * 取消必须被明确标注：外部 agent 的 awaiting 还挂着，主 agent 若把「用户没答」
+ * 当成答案转回去，等于替人做了一个空决定。
+ */
+test("ask_user 在开关打开时注册，回答/取消/选项三条路径都可区分", async (t) => {
+	flags(t, { PI_CODEX_QUESTIONS: "1" });
+	const state = createExtensionState();
+	const tools: { name: string; execute: (...a: unknown[]) => Promise<any> }[] = [];
+	const pi = { registerTool: (def: { name: string; execute: (...a: unknown[]) => Promise<any> }) => tools.push(def) } as never;
+	registerAskUserTool(pi, state);
+	const tool = tools.find((entry) => entry.name === "ask_user");
+	assert.ok(tool, "QUESTIONS=1 时必须注册 ask_user");
+
+	const answered = await tool.execute("id", { question: "用哪个方案？" }, undefined, undefined, {
+		ui: { input: async () => "  方案 B  " },
+	});
+	assert.equal(answered.content[0].text, "方案 B");
+	assert.equal(answered.details.answered, true);
+
+	const cancelled = await tool.execute("id", { question: "用哪个方案？" }, undefined, undefined, {
+		ui: { input: async () => undefined },
+	});
+	assert.equal(cancelled.details.answered, false);
+	assert.match(cancelled.content[0].text, /不要把这个当答案/);
+
+	const picked = await tool.execute("id", { question: "选一个", options: ["A", "B"] }, undefined, undefined, {
+		ui: { select: async () => "B" },
+	});
+	assert.equal(picked.content[0].text, "B");
+	assert.equal(picked.details.answered, true);
+});
+
+test("ask_user 在 PI_CODEX_QUESTIONS 关闭时不注册", (t) => {
+	flags(t, { PI_CODEX_QUESTIONS: "0" });
+	const state = createExtensionState();
+	const tools: unknown[] = [];
+	registerAskUserTool({ registerTool: (def: unknown) => tools.push(def) } as never, state);
+	assert.equal(tools.length, 0);
+});
+
+/**
+ * 无参数 /codex answer = 交互式作答：用户看到 footer 的「?N 待答」后只敲命令，
+ * 由选择器认出问题、输入框收答复。取消必须保留问题（不能默默消费掉）。
+ */
+test("无参数 /codex answer 走交互：选中问题-输入答复后派发，取消则保留", async (t) => {
+	flags(t, { PI_CODEX_QUESTIONS: "1" });
+	const f = fixture(t);
+	const state = createExtensionState();
+	state.questions = f.questions;
+	const commands: Record<string, { handler: (args: string, ctx: unknown) => Promise<unknown> }> = {};
+	const launched: string[] = [];
+	registerAnswerCommand(
+		{
+			addCommand: (name: string, def: { handler: (args: string, ctx: unknown) => Promise<unknown> }) => {
+				commands[name] = def;
+			},
+		} as never,
+		state,
+		async (spec) => {
+			launched.push(spec.answer?.prompt ?? "");
+			return { ...skipResult("run-one", ""), status: "completed", id: "run-one" };
+		},
+	);
+
+	const notices: string[] = [];
+	const ctx = (answer?: string) => ({
+		cwd: f.root,
+		ui: {
+			notify: (text: string) => notices.push(text),
+			input: async () => answer,
+			select: async () => undefined,
+		},
+	});
+	await commands.answer.handler("", ctx(undefined));
+	assert.deepEqual(launched, [], "取消时不能派发");
+	assert.match(notices.join("\n"), /已取消/);
+
+	await commands.answer.handler("", ctx("选方案 B"));
+	assert.equal(launched.length, 1);
+	assert.match(launched[0], /选方案 B/);
 });

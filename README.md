@@ -335,6 +335,21 @@ bash scripts/pi-tmux.sh          # 或把 scripts/pi-tmux.sh 装成 PATH 里的 
 装好本扩展就会在系统提示词里注入 `<codex-delegation>` 段（何时派 / 何时自己做 / 拿不准先做一轮），
 **不需要改任何 `AGENTS.md` 才生效**；完整判据与"要不要收敛自己 AGENTS.md"的说明见 `docs/DELEGATION-POLICY.md`。
 
+### 外部 agent 停下来问你（交互式作答）
+
+外部 agent 遇到必须人决定的事会停下（`status: awaiting`），状态栏会出现 `?1 待答 · /codex answer`。
+**它可以一直搁置**——run 停在磁盘上，Pi 继续做别的活，不会阻塞。
+
+回答方式有两种：
+
+```bash
+/codex answer                    # 交互式：选问题 → 输入答复（Esc 取消，问题保留）
+/codex answer q-xxxx <答复>       # 直接答，适合脚本或已知道 id
+```
+
+主 agent 也可以替你答：它先自己查代码/文档，查得到就用 `codex_answer` 工具直接答；
+查不到才用 `ask_user` 弹窗问你。答复会 **resume 同一会话**，不重跑已做的工作。
+
 ### 跨 agent 中转（三端闭环）
 
 前端 agent 发现接口问题，答案在后端 agent 那里时：

@@ -322,6 +322,29 @@ export function registerAnswerTool(pi: ExtensionAPI, state: ExtensionState, laun
 	});
 }
 
+/**
+ * 选一个待答问题：一个就直接用，多个让用户挑。
+ *
+ * 为什么不要求用户记 questionId：footer 只写了「?N 待回答」，人回来时多半已经忘了 id；
+ * 让他从问题原文里认，比让他翻 /codex log 找 20 位哈希现实。
+ */
+async function pickOpenQuestion(questions: Questions, ctx: ExtensionContext): Promise<Question | undefined> {
+	const open = questions.open();
+	if (!open.length) {
+		ctx.ui.notify("没有待回答的问题", "info");
+		return undefined;
+	}
+	if (open.length === 1) return open[0];
+	const labels = open.map((q) => `${q.runId.slice(0, 16)} · ${q.question.replace(/\s+/g, " ").slice(0, 48)}`);
+	const picked = await ctx.ui.select("选择要回答的问题", labels);
+	const index = picked ? labels.indexOf(picked) : -1;
+	if (index < 0) {
+		ctx.ui.notify("已取消，问题仍保留", "info");
+		return undefined;
+	}
+	return open[index];
+}
+
 export function registerAnswerCommand(
 	router: CommandRegistrar,
 	state: ExtensionState,
@@ -337,8 +360,20 @@ export function registerAnswerCommand(
 			try {
 				const match = (args ?? "").trim().match(/^(\S+)\s+([\s\S]+)$/);
 				if (!match) {
+					// 无参数 = 交互式作答：用户看到 footer 的「?N 待回答」后只敲命令，
+					// 不必记 questionId。问题可以搁置很久，随时回来答都行。
 					questions.recover();
-					return ctx.ui.notify(questions.listing(), "info");
+					const target = await pickOpenQuestion(questions, ctx);
+					if (!target) return;
+					const typed = await ctx.ui.input(`${target.question}\n\n下一步：${target.nextStep}`, "输入答复，回车提交（Esc 取消）");
+					if (!typed?.trim()) return ctx.ui.notify("已取消，问题仍保留", "info");
+					const answered = await answerQuestion(questions, state, target.questionId, typed.trim(), ctx.cwd ?? process.cwd(), launch);
+					return ctx.ui.notify(
+						answered.status === "awaiting"
+							? `已答复，${answered.id} 再次提问：${answered.structured?.blocker ?? ""}`
+							: `${answered.id}: ${answered.status}`,
+						answered.status === "failed" ? "error" : "info",
+					);
 				}
 				const result = await answerQuestion(questions, state, match[1], match[2], ctx.cwd ?? process.cwd(), launch);
 				const notice = questions.claimNotifications([result]);
@@ -370,4 +405,45 @@ export function questionJobStatus(results: RunResult[]): "done" | "failed" | "aw
 	// A failure unrelated to a pending answer still takes precedence over the waiting branch.
 	if (results.some((r) => r.status !== "completed" && r.status !== "awaiting" && !(r.taskId && waiting.has(r.taskId)))) return "failed";
 	return results.some((r) => r.status === "awaiting") ? "awaiting" : "done";
+}
+
+/**
+ * ask_user 工具：主 agent 把「只有人能定」的问题问出来，并等到答复。
+ *
+ * 为什么要有它：外部 agent 的问题里混着两类——一类主 agent 查代码就能定（codex_answer），
+ * 另一类是产品取舍/外部约束，只能问人。没有这个工具时，主 agent 只能把问题贴在回复里
+ * 等用户下次开口，awaiting 的 run 就干等着（实测：一次派发要等用户自己发现）。
+ *
+ * 取消（undefined）必须显式区分：不能把「用户没答」当成答案转给外部 agent。
+ */
+export function registerAskUserTool(pi: ExtensionAPI, state: ExtensionState) {
+	if (!state.questions) return;
+	pi.registerTool({
+		name: "ask_user",
+		label: "Ask the user a question",
+		description:
+			"Ask the user a question and wait for the answer. Use it when an external agent's question cannot be settled from the repo or the user's instructions (product tradeoffs, external constraints, credentials). Then pass the answer to codex_answer.",
+		promptSnippet: "Ask the user when a decision is theirs",
+		promptGuidelines: [
+			"Ask the user only after trying the repo, docs and prior receipts; then relay the answer with codex_answer.",
+		],
+		parameters: Type.Object({
+			question: Type.String({ description: "What you need the user to decide, in one question" }),
+			options: Type.Optional(Type.Array(Type.String(), { description: "Optional choices; shown as a picker" })),
+		}),
+		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+			const picked = params.options?.length
+				? await ctx.ui.select(params.question, params.options)
+				: await ctx.ui.input(params.question);
+			const answer = picked?.trim();
+			if (!answer) {
+				// 显式区分取消：这条回给模型的是「没拿到答案」，它不能拿它去 codex_answer。
+				return {
+					content: [{ type: "text" as const, text: "用户没有回答（取消或不作答）。不要把这个当答案转给外部 agent；保留 awaiting 并说明卡点。" }],
+					details: { answered: false },
+				};
+			}
+			return { content: [{ type: "text" as const, text: answer }], details: { answered: true } };
+		},
+	});
 }

@@ -31,7 +31,7 @@ import { recentRuns } from "../store/recent-runs.js";
 import { duplicateRunWarning } from "../core/dispatch-guard.js";
 import { resolveDispatchIntent, resolveTaskDispatch, sandboxFor } from "../core/sandbox.js";
 import { withPlanFirst } from "../core/chain-plan.js";
-import { registerAnswerTool } from "./questions.js";
+import { registerAnswerTool, registerAskUserTool } from "./questions.js";
 export function registerTools(pi: ExtensionAPI, state: ExtensionState) {
 	const { runBatch, spawnOne } = createOrchestrator(state.board, state);
 	pi.registerTool({
@@ -41,6 +41,8 @@ export function registerTools(pi: ExtensionAPI, state: ExtensionState) {
 	registerJobTool(pi, state);
 	// awaiting 的回答通道：主 agent 能自己答，不必只能建议用户敲 /codex answer。
 	registerAnswerTool(pi, state, (spec, cwd) => spawnOne(spec, cwd, undefined, undefined, () => state.delegations++));
+	// 答不了的问题要能直接问人：没有它，主 agent 只能把问题贴进回复里干等。
+	registerAskUserTool(pi, state);
 }
 const refuse = (text: string) => ({
 	content: [{ type: "text" as const, text }],

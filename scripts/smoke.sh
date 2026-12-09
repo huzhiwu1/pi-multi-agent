@@ -64,7 +64,10 @@ const ext = loaded.extensions[0];
 assert.ok(ext.tools.has("delegate"), "缺少 delegate 工具");
 assert.ok(ext.tools.has("codex_job"), "缺少 codex_job 工具");
 // codex_answer 只在 PI_CODEX_QUESTIONS=1 时注册（主 agent 的回答通道）。
-if (process.env.PI_CODEX_QUESTIONS === "1") assert.ok(ext.tools.has("codex_answer"), "缺少 codex_answer 工具");
+if (process.env.PI_CODEX_QUESTIONS === "1") {
+  assert.ok(ext.tools.has("codex_answer"), "缺少 codex_answer 工具");
+  assert.ok(ext.tools.has("ask_user"), "缺少 ask_user 工具");
+}
 const names = [...ext.commands.keys()].sort();
 // 3 个命名空间入口 + 扁平别名。cost / answer 随功能开关条件注册，不能写死进期望值，
 // 否则默认配置与开开关的环境会互相对不上（只读核对任务实测发现）。
