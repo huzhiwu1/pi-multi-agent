@@ -206,6 +206,7 @@ delegate({
 qoder 一个账户 = 一个 profile：**独立 configDir + 独立 PAT**，互不覆盖。先注册账户目录：
 
 ```bash
+/agent-profile list                     # 每个账户都带「名字」列（取自 CLI status 的 Username）
 /agent-profile detect --save            # 扫本机已登录的 ~/.qoder-cn* 一次注册
 # 或手填
 /agent-profile add qoder-b qoder --config-dir ~/.qoder-cn-b

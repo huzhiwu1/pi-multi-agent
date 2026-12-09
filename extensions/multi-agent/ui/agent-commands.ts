@@ -13,6 +13,7 @@ import {
 	saveAgentsConfig,
 } from "../core/agents-config.js";
 import { join, resolve } from "node:path";
+import { identityText, readAccountIdentity } from "../core/account.js";
 import { getMaxParallel, setMaxParallel } from "../core/config.js";
 import { homedir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -79,8 +80,15 @@ export function registerAgentCommands(pi: ExtensionAPI, state: ExtensionState) {
 					? names.map((n) => {
 							const pf = profiles[n];
 							const star = cfg.defaults?.[pf.agent] === n ? " ★" : "";
+							// 账户名必须显示：qoder-agent 这种名字判断不出是谁的账户，写错 PAT 就是拿别人的额度跑
+							const who =
+								pf.label ??
+								(pf.agent === "qoder"
+									? identityText(readAccountIdentity(resolveBin("qoder") ?? "qoderclicn", pf.configDir))
+									: "");
 							const bits = [
 								pf.agent,
+								who ? `名字=${who}` : "",
 								pf.bin ? `bin=${pf.bin}` : "bin=自动发现",
 								pf.configDir ? `config=${pf.configDir}` : "",
 								pf.model ? `model=${pf.model}` : "",

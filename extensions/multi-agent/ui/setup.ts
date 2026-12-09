@@ -8,6 +8,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { binCache, checkAgentsConfig, type CheckedAgentsConfig, execOk, resolveBin, saveAgentsConfig } from "../core/agents-config.js";
+import { identityText, readAccountIdentity } from "../core/account.js";
 import { PROVIDERS, type ProviderDescriptor } from "../core/providers.js";
 import type { CheckedAgentProfile } from "../core/agents-config.js";
 import type { AgentsConfig } from "../core/types.js";
@@ -45,9 +46,11 @@ async function promptPat(
 	let name = defaultName;
 	// 已经用 --profile 指名账户时不再问一遍：新用户加第二个账户只要一条命令
 	if (!explicit && candidates.length > 1) {
-		const labels = candidates.map(
-			([key, profile]) => `${key}${profile.label ? ` · ${profile.label}` : ""}${key === defaultName ? "（默认）" : ""}`,
-		);
+		// 带上 CLI 自报的姓名/邮箱：只知道 profile 名（qoder-agent）判断不出这是谁的账户
+		const labels = candidates.map(([key, profile]) => {
+			const who = profile.label ?? describeAccount(provider, profile);
+			return `${key}${who ? ` · ${who}` : ""}${key === defaultName ? "（默认）" : ""}`;
+		});
 		const choice = await ctx.ui.select("给哪个账户配置 PAT？", labels);
 		const index = choice === undefined ? -1 : labels.indexOf(choice);
 		if (index < 0) return undefined;
@@ -93,15 +96,28 @@ function createProbe(config: CheckedAgentsConfig, override?: string) {
 	return { profileNameFor, profileFor, probe };
 }
 
+/** 只有 qoder 系 CLI 提供可读身份；其它 provider 不花这次子进程 */
+function describeAccount(provider: ProviderDescriptor, profile: { bin?: string; configDir?: string }): string {
+	if (provider.agent !== "qoder") return "";
+	return identityText(readAccountIdentity(profile.bin ?? provider.bin, profile.configDir));
+}
+
 /** PAT 写进 profile.env 是唯一生效路径（派发时由 orchestrator 注入），失败即视为没配 */
 function persistPat(config: CheckedAgentsConfig, provider: ProviderDescriptor, name: string, token: string): boolean {
 	const target: CheckedAgentProfile | undefined = config.profiles?.[name];
+	// 回填 label：写一次 PAT 就把"这个 profile 是谁"固定下来，以后列表不用再问 CLI
+	const who = target?.label ? "" : describeAccount(provider, target ?? {});
 	try {
 		saveAgentsConfig({
 			...config,
 			profiles: {
 				...config.profiles,
-				[name]: { agent: provider.agent, ...target, env: { ...target?.env, QODERCN_PERSONAL_ACCESS_TOKEN: token } },
+				[name]: {
+					agent: provider.agent,
+					...target,
+					...(who ? { label: who.split(" · ")[0] } : {}),
+					env: { ...target?.env, QODERCN_PERSONAL_ACCESS_TOKEN: token },
+				},
 			},
 			defaults: { [provider.agent]: name, ...config.defaults },
 		});
@@ -147,14 +163,23 @@ function parseArgs(args: string): ParsedArgs {
 type Probe = ReturnType<typeof createProbe>;
 
 /** 状态表：安装 / 登录 / 认证来源 / 模型数 / 健康 —— 缺哪列用户就得靠猜 */
-function renderStatus(provider: ProviderDescriptor | undefined, probe: Probe["probe"], profileFor: Probe["profileFor"]): string {
+function renderStatus(
+	provider: ProviderDescriptor | undefined,
+	probe: Probe["probe"],
+	profileFor: Probe["profileFor"],
+	profileNameFor: Probe["profileNameFor"],
+): string {
 	const rows = (provider ? [provider] : PROVIDERS).map((entry) => {
 		const { options, healthy, loggedIn, auth } = probe(entry);
 		const installed = healthy || execOk(options.bin);
 		// Qoder model discovery may need account access even though the version probe does not.
 		const count = healthy && loggedIn ? entry.discoverModels(options).length : "—";
 		const limited = profileFor(entry)?.loginSkipped === true ? " · 能力受限：未登录" : "";
-		return `${entry.id} | ${installed ? "是" : "未确认"} | ${loggedIn ? "是" : "未就绪"} | ${auth} | ${count} | ${healthy ? "通过" : "未通过"}${limited}`;
+		// 行尾点名探测的是哪个 profile：多账户机子上"qoder-cn 已就绪"回答不了"哪个账户就绪"
+		const account = profileFor(entry);
+		const who = account?.label ?? "";
+		const scope = ` · 账户=${account ? `${profileNameFor(entry)}${who ? ` ${who}` : ""}` : "未注册"}`;
+		return `${entry.id} | ${installed ? "是" : "未确认"} | ${loggedIn ? "是" : "未就绪"} | ${auth} | ${count} | ${healthy ? "通过" : "未通过"}${limited}${scope}`;
 	});
 	return ["Provider | 安装 | 登录 | 认证来源 | 模型数 | 健康", ...rows].join("\n");
 }
@@ -226,7 +251,7 @@ export function registerSetupCommand(pi: ExtensionAPI): void {
 			}
 			const { profileNameFor, profileFor, probe } = createProbe(config, profileName);
 			if (!provider || mode === "check") {
-				return ctx.ui.notify(renderStatus(provider, probe, profileFor), "info");
+				return ctx.ui.notify(renderStatus(provider, probe, profileFor, profileNameFor), "info");
 			}
 
 			const previous = profileFor(provider);
@@ -235,12 +260,14 @@ export function registerSetupCommand(pi: ExtensionAPI): void {
 			}
 
 			const commitPat = (name: string, token: string): boolean => {
+				// 身份照 CLI 自报的姓名/邮箱显示：只回一个 profile 名，用户没法确认给对了账户
+				const who = describeAccount(provider, config.profiles?.[name] ?? {});
 				if (!persistPat(config, provider, name, token)) {
 					ctx.ui.notify("写入 agents.json 失败，请检查 Pi 配置目录权限。", "error");
 					return false;
 				}
 				ctx.ui.notify(
-					`已把 PAT（${maskToken(token)}）持久写入 ${name}.env，下一次派发即生效；\n复核：/agent-setup ${provider.id} --check`,
+					`已把 PAT（${maskToken(token)}）持久写入 ${name}.env${who ? `（${who}）` : ""}，下一次派发即生效；\n复核：/agent-setup ${provider.id} --profile ${name} --check`,
 					"info",
 				);
 				return true;

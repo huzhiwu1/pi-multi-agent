@@ -183,3 +183,16 @@
 - **验证**：`tsc` 干净；`eslint extensions` 0 error（warning 50→49，setup.ts 不再超限）；新增两例测试（指定账户只写它且默认不变 / 账户名拼错拒绝写入）；`setup.test.ts` 6/6 通过；`check-comments`、`check-readme` 通过；`verify-by-name` 失败集合与基线一致。
 - **偏离与裁决**：`--profile` 指向已认证账户时仍会弹框，允许原地换 PAT（吊销重发场景），而不是要求用户先删配置。
 - **下一步**：用真实第二个账户 PAT 走一次弹框，确认 `/agent-setup --check` 认证来源列显示 PAT。
+
+## 账户身份可见（谁是谁）
+
+- **意图**：多账户机子上 `qoder-agent` 这种 profile 名判断不出是谁的账户，用户不知道该把哪个 PAT 写给哪个目录；写错就是拿别人的额度跑。
+- **事实**：`<configDir>/.auth/user` 是加密二进制，读不出人话；`qoderclicn --config-dir <dir> status` 会给出 `Username / Email`（实测三个目录分别对应 胡志武/张许瑞/胡瑶）。
+- **改了什么**：
+  - 新增 `core/account.ts`：`readAccountIdentity` 只读探测 status（20s 超时，失败返回空对象）+ `identityText`。
+  - `ui/agent-commands.ts` 的 `/agent-profile list`：每行带 `名字=`（label 为空时才去问 CLI，避免每次 list 都起子进程）。
+  - `ui/setup.ts`：选择框标签变 `qoder-be · 胡瑶`；回执变 `已把 PAT（pt-…）持久写入 qoder-be.env（胡瑶 · yao.hu@qlchat.com）`；写 PAT 时若 profile 没有 label 自动回填；状态表行尾补 `· 账户=qoder-fe 胡志武`。
+  - `core/account.test.ts`：解析成功 / 失败 / 二进制缺失三种情况。
+- **验证**：`tsc` 干净；`eslint` 0 error；真实配置跑 `/agent-setup --check` 输出 `qoder-cn | 是 | 是 | PAT | 17 | 通过 · 账户=qoder-fe 胡志武`；`/agent-profile list` 三行都带姓名；新增 2 例 + 既有 6 例测试全绿。
+- **偏离与裁决**：identity 只在需要时探测（label 缺失、选择框、回执），不进热路径——`status` 会校验登录态，公司网下可能 2~3s。
+- **下一步**：若某账户换了人，`/agent-profile set <名> --clear-label` 之类的重置入口还没做，当前只能手改 agents.json 的 label。
