@@ -176,7 +176,7 @@ export interface ReapResult {
 
 /**
  * 回收"确定没东西可丢"的 worktree。默认真删（只删 safe 档）；`dryRun` 时只报不删。
- * 脏副本一律不删——宁可留一堆目录让 `/agent-cleanup` 列出来，也不能吞掉别人的改动。
+ * 脏副本一律不删——宁可留一堆目录让 `/agent cleanup` 列出来，也不能吞掉别人的改动。
  */
 export function reapCleanWorktrees(options: { worktreeDir: string; runsDir?: string; repoCwd: string; dryRun?: boolean }): ReapResult {
 	const entries = inspectWorktrees(options);

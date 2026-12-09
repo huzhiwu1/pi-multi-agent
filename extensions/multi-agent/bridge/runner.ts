@@ -203,7 +203,7 @@ function launchAgent(context: RunContext, child: ReturnType<typeof createAgentSp
 	const { a, result } = context;
 	const bin = resolveBin(a.agent, a.binPath);
 	if (!bin) {
-		result.error = `找不到 ${a.agent} 的可执行文件。三种办法：① 在 PATH 里装好（\`command -v ${a.agent === "qoder" ? "qoderclicn" : "codex"}\` 能通）；② \`/agent-bin ${a.agent} <绝对路径>\` 存进 ~/.pi/agent/agents.json；③ 设环境变量 ${a.agent === "qoder" ? "PI_QODER_BIN" : "PI_CODEX_BIN"}。探测到的候选：${discoverBins(a.agent).join(" | ") || "无"}`;
+		result.error = `找不到 ${a.agent} 的可执行文件。三种办法：① 在 PATH 里装好（\`command -v ${a.agent === "qoder" ? "qoderclicn" : "codex"}\` 能通）；② \`/agent bin ${a.agent} <绝对路径>\` 存进 ~/.pi/agent/agents.json；③ 设环境变量 ${a.agent === "qoder" ? "PI_QODER_BIN" : "PI_CODEX_BIN"}。探测到的候选：${discoverBins(a.agent).join(" | ") || "无"}`;
 		child.finish(null);
 		return;
 	}

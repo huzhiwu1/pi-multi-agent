@@ -1,8 +1,8 @@
 /**
- * `/agent-setup` 无参数时的主菜单：把「配账户 / 加账户 / 切默认 / 改模型 / 改传输」收进一个入口。
+ * `/agent setup` 无参数时的主菜单：把「配账户 / 加账户 / 切默认 / 改模型 / 改传输」收进一个入口。
  *
- * 为什么要有它：命令式用法（`/agent-setup qoder-cn --profile qoder-be`、
- * `/agent-profile add ... --config-dir ...`、`/agent-model ...`）各管一摊，
+ * 为什么要有它：命令式用法（`/agent setup qoder-cn --profile qoder-be`、
+ * `/agent profile add ... --config-dir ...`、`/agent model ...`）各管一摊，
  * 新用户得先读文档才知道敲哪条、参数顺序是什么。菜单只要求"选一项"。
  *
  * 边界：
@@ -207,7 +207,7 @@ async function setupInstallSdk({ ctx }: SetupMenuDeps): Promise<string | MenuRes
 		const result = await installSdk(agent);
 		lines.push(result.ok ? `${agent}: ${result.detail}` : `${agent}: 安装失败 — ${result.detail}`);
 	}
-	lines.push("安装后可用 /agent-transport <profile> sdk 选择 SDK。");
+	lines.push("安装后可用 /agent transport <profile> sdk 选择 SDK。");
 	return lines.join("\n");
 }
 

@@ -27,7 +27,7 @@ export function recentRuns(withinMs: number, limit = 40): RecentRunSummary[] {
 			.map((entry: any) => entry.name)
 			// run id 是时间前缀，倒序即最近的在前。
 			// **不能在这里截断**：没有 meta.json 的目录也会占用 limit，
-			// 结果窗口内本来有效的记录根本没被读到（实测：清理过一半的目录会让 /codex-runs 少显示几条）。
+			// 结果窗口内本来有效的记录根本没被读到（实测：清理过一半的目录会让 /codex runs 少显示几条）。
 			.sort()
 			.reverse();
 	} catch {

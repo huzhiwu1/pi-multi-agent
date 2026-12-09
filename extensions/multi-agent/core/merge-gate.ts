@@ -35,6 +35,6 @@ export function mergeRefusal(input: {
 	const ref = String(input.ref ?? "").trim() || "latest";
 	return (
 		`不合并：这次 run 自报 status=${declared || "未知"}${blocker ? `（blocker：${blocker}）` : ""}。\n` +
-		`先读 ${input.runDir}/report.md 决定下一步；确认要合就用 /codex-merge ${ref} --force（会跳过本门禁，验证门禁仍然生效）。`
+		`先读 ${input.runDir}/report.md 决定下一步；确认要合就用 /codex merge ${ref} --force（会跳过本门禁，验证门禁仍然生效）。`
 	);
 }

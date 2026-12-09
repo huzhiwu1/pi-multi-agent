@@ -29,6 +29,8 @@ report.md          = 只写了一半
 
 ## 接口
 
+Pi 扩展注册 `/codex`、`/qoder`、`/agent`。Codex 首词优先匹配子命令，其余输入继续直接派发。关闭功能时，`cost` 和 `answer` 保留为命令名并提示不可用。Qoder 继续直接派发。Agent 无参数列出子命令，未知子命令返回提示。子命令参数见 [README 命令速查](../../README.md#命令速查)。
+
 ```jsonc
 // call.json —— 派发前落盘
 {
@@ -69,7 +71,7 @@ report.md          = 只写了一半
 
 - `call.json` / `receipt.json` 写进 `~/.pi/agent/codex-runs/<runId>/`，与 `meta.json` 并存，不破坏旧字段
 - 子进程被 SIGKILL/超时：由 orchestrator 补写 `stalled|failed` + `commands[].timedOut=true`，**绝不留空**
-- reconciler：Pi 启动与 `/codex-jobs` 时扫一遍，`call` 无 `receipt` → 写 `orphan.json` 并在看板标红
+- reconciler：Pi 启动与 `/codex jobs` 时扫一遍，`call` 无 `receipt` → 写 `orphan.json` 并在看板标红
 - `delegate` 返回值恒为「receipt 摘要 + artifacts」，不再返回半截报告；detach 唤醒前同样必须有 receipt
 - `report.md` / `result.json` / `validation.json` 降级为回执附件
 

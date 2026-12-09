@@ -1,7 +1,7 @@
 /**
  * 续跑（resume）而不是从 0 开始：找到上次那个 run，用它的会话标识重新派发。
  *
- * 为什么单独一个模块：`/codex-resume` 命令与 `delegate({resumeRun})` 都要用同一套判定——
+ * 为什么单独一个模块：`/codex resume` 命令与 `delegate({resumeRun})` 都要用同一套判定——
  * 哪个 run、能不能续、续的时候该带哪个 id（codex=threadId，qoder=sessionId）。
  * 判定写在一处，避免两处口径漂移（本仓库历史上多次因此返工）。
  *

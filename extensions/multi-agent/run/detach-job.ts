@@ -82,7 +82,7 @@ export function startDetachedJob({
 		}
 		persistJobSnapshot(join(AGENT_DIR, "codex-jobs"), job, job.runDirs);
 		// 作业终态 = 外部 agent 进程已收工、结果已落盘：此刻才是回收 worktree 的安全时机。
-		// 只清"无改动、无独立提交"的副本，有产物的保留并由 /agent-cleanup 列出。
+		// 只清"无改动、无独立提交"的副本，有产物的保留并由 /agent cleanup 列出。
 		reapWorktreesQuietly(process.cwd());
 		// 终态必须主动重画 footer：否则最后一句会停在"正在收尾"（用户看到的就是幽灵作业）
 		refreshAgentRunStatus(state);
@@ -148,13 +148,13 @@ export function startDetachedJob({
 				try {
 					pi.sendMessage(message, { deliverAs: "followUp" });
 				} catch {
-					/* 唤醒失败：结果仍在 /codex-jobs 里可查 */
+					/* 唤醒失败：结果仍在 /codex jobs 里可查 */
 				}
 			}
 		})
 		.catch((e) => {
 			const cancelled = controller.signal.aborted;
-			finish("failed", job.results, cancelled ? "已取消（/codex-jobs cancel）" : `失败：${e?.message ?? e}`);
+			finish("failed", job.results, cancelled ? "已取消（/codex jobs cancel）" : `失败：${e?.message ?? e}`);
 			try {
 				state.runRecovery?.save(job);
 			} catch {
@@ -166,7 +166,7 @@ export function startDetachedJob({
 					label,
 					ok: false,
 					ms: Date.now() - startedAt,
-					text: cancelled ? "已取消（/codex-jobs cancel）" : `失败：${e?.message ?? e}`,
+					text: cancelled ? "已取消（/codex jobs cancel）" : `失败：${e?.message ?? e}`,
 				});
 			} catch {
 				/* ignore */
@@ -197,7 +197,7 @@ export function startDetachedJob({
 		content: [
 			{
 				type: "text" as const,
-				text: `${agent} 后台任务已启动：job ${jobId}（${label}）。Pi 不用等它：可以继续别的活。${wakeOn === "done" ? "完成后自动把报告推给你（多 1 次请求）" : "成功后只留档、不唤醒（0 额外请求），失败才唤醒你"}。用 /codex-jobs 或 codex_job({job_id:"${jobId}"}) 查进度。`,
+				text: `${agent} 后台任务已启动：job ${jobId}（${label}）。Pi 不用等它：可以继续别的活。${wakeOn === "done" ? "完成后自动把报告推给你（多 1 次请求）" : "成功后只留档、不唤醒（0 额外请求），失败才唤醒你"}。用 /codex jobs 或 codex_job({job_id:"${jobId}"}) 查进度。`,
 			},
 		],
 		details: { jobId, detached: true, wakeOn },

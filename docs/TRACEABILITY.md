@@ -10,14 +10,16 @@
 | G1 | 派发必须**调用↔回执成对闭环**，失败也有回执 | SPEC-001 | M2.15 / M3.5 | `store/receipt.ts`、`run/orchestrator/finalize.ts` | ✅ | `store/receipt.test.ts`；失败派发仍有 `receipt.json` |
 | G2 | **可会话化**：取消 / steering / 多轮 | SPEC-002 | M3.1/M3.3/M3.4 | `run/session-loop.ts`、`run/session.ts`、`bridge/agent-spawn.ts` | ✅ 文本 steering 多轮（≤8 条/≤4 轮）；`mutate(策略)` 仍属计划 | `run/session-loop.test.ts` 6/6；`sdk-cancellation.test.ts`；`process-group.test.ts` |
 | G3 | **账户 × 模型二维解耦**（单账户多模型、多账户各持目录） | SPEC-011 | M2.19 前置 | `core/agents-config.ts` `resolveModelSpec` | ✅ | `core/agents-config` 单测；本机 `agents.json` 别名实跑 |
-| G4 | **skills/MCP 单一真源** | SPEC-015 | M2.20 | `core/mount.ts`、`ui/mount-command.ts`、`core/argv.ts`、`bridge/sdk-qoder.ts` | ✅ | `core/mount.test.ts` 8/8；`/agent-mount --dry-run` 四类输出 |
+| G4 | **skills/MCP 单一真源** | SPEC-015 | M2.20 | `core/mount.ts`、`ui/mount-command.ts`、`core/argv.ts`、`bridge/sdk-qoder.ts` | ✅ | `core/mount.test.ts` 8/8；`/agent mount --dry-run` 四类输出 |
 | G5 | **传输：Codex 常驻优先，Qoder 一次性默认** | SPEC-012/014 | M2.18/M3.9 | `bridge/{transport,sdk-codex,sdk-qoder,app-server}.ts` | ✅ 默认选路与降级矩阵已验证，失败集合较基线缩小 | `bridge/app-server.test.ts`；真实只读 turn 事件序列；`transport.test.ts` |
 | G5.1 | **app-server 会话内复用**：三元键、空闲关闭、故障重连、会话退出清理 | SPEC-012 | M3.9 | `bridge/app-server-pool.ts`、`run/orchestrator/sdk-attempt.ts`、`ui/events.ts` | 🔨 普通派发已接入，共享租约仍等待子进程退出 | `bridge/app-server-pool.test.ts` 五项真实子进程用例 |
 | G5.2 | **实际传输回执**：传输、降级原因与池化连接证据 | SPEC-001/012/014 | M2.18/M3.9 | `run/orchestrator/sdk-attempt.ts`、`bridge/app-server-pool.ts`、`store/receipt.ts` | 🔨 已接线。启动前阻塞的回执口径待裁决 | `run/orchestrator/sdk-attempt.test.ts` 未登录降级回执；`bridge/app-server.test.ts` 自动选路、冷暖池化与探测失败 |
-| G6 | **登录必经**：注册 provider 引导登录，拒绝才降级并留痕 | SPEC-013 | M2.19 | `core/providers.ts`、`ui/setup.ts` | ✅ `/agent-setup` 四种用法；不读 auth 内容、不存 token | `providers.test.ts`、`setup.test.ts` 3/3；smoke 15 命令 |
+| G6 | **登录必经**：注册 provider 引导登录，拒绝才降级并留痕 | SPEC-013 | M2.19 | `core/providers.ts`、`ui/setup.ts` | ✅ `/agent setup` 四种用法；不读 auth 内容、不存 token | `providers.test.ts`、`setup.test.ts` 3/3；smoke 15 命令 |
 | G7 | 回执/报告要**可机器判读**：结构化 schema + 稳定字段 | SPEC-001/010 | M2.13b/M2.13c | `ui/report.ts`（v2）、`core/report-repair.ts` | ✅ | `report.schema-v2.test.ts`、`report-repair.test.ts` |
 | G8 | **跨 agent 只传结论 + 证据指针** | SPEC-016 | M2.21 | `core/handoff.ts`、`delegate.handoff` | ✅ | `core/handoff.test.ts`；实测 verified 无证据被拒、超 2000 token 被拒、不传时 brief 字节不变 |
 | G9 | 文档**人能读**（Mermaid 内嵌）+ AI 能读（可检索） | — | M4.2/M4.3 | `docs/TECHNICAL-DESIGN.md`（19 图）、`docs/PRODUCTION-CASES.md` | ✅ | mmdc 全量渲染通过 |
+
+| 命令命名空间 | **三个顶层入口**，子命令保持原有处理逻辑 | SPEC-001 | PLAN 命令命名空间 | `ui/command-router.ts`、`ui/commands.ts` | ✅ 已接线 | `command-router.test.ts`、`setup.test.ts`、`metrics.test.ts` |
 
 | G10 | **架构边界**：依赖单向、装配根独立、可扩展 | — | R1/R2 | `app/state.ts`、`core/{report,steering,sys}.ts`、`run/brief.ts`、`run/runner-settlement.ts` | ✅ 反向依赖 10→**0**、目录环 9→**0**；runner 470→263、runs 501→227；store 内零 spawn | `docs/ARCH-MAP.md`（87 文件 / 0 / 0） |
 
@@ -62,9 +64,9 @@
 | 派发边界的模型/档位校验 | SPEC-011 | — | `core/model-guard.ts` + `ui/tools.ts:modelEffortGuard`（用 CLI 清单，`force` 可跳）。证据：`model-guard.test.ts` 四例。 |
 | 模型/档位以厂商 CLI 为准，本项目只保存 | SPEC-011 | — | `core/model-catalog.ts`（探针 + 缓存 + 放行语义）、`core/providers.ts`（qoder 快照 / codex 模型表）、`ui/model-flow.ts`（探测为空只给手动输入）。证据：`model-catalog.test.ts` 5 例、`dispatch-model-chain.test.ts` 5 例（四传输）、真机 probe 8 档 + `system/init` 回显模型。 |
 | 分步交互可回退 + codex 模型候选 | SPEC-011 | — | `ui/step-nav.ts`（上一步约定）、`ui/model-flow.ts`（步进循环）、`core/providers.ts`（models_cache.json + effortsFor）。证据：18 例单测 + 真机探针（codex 12 个模型 / qoder 16 个）。 |
-| 配置入口收成一个菜单 | SPEC-003 | — | `ui/setup-menu.ts`（菜单本体）+ `ui/account-config.ts`（共享零件），`/agent-setup` 无参数触发。证据：`ui/setup-menu.test.ts` 五例 + jiti 真实加载。 |
-| 模型/强度可视化选择 | SPEC-011 | — | `ui/model-flow.ts` 的 `runModelFlow`，接入 `/agent-model`。证据：`ui/model-flow.test.ts` 三例（提问序列/取消不写盘/不设清字段），真实配置列出 CLI 全部模型。 |
-| 账户身份可见（谁是谁） | SPEC-011 | — | `core/account.ts` 的 `readAccountIdentity`/`identityText`，接入 `/agent-profile list`、`/agent-setup` 选择框与回执。证据：`core/account.test.ts` 两例 + 真实机 `/agent-setup --check` 输出带 `账户=qoder-fe 胡志武`。 |
+| 配置入口收成一个菜单 | SPEC-003 | — | `ui/setup-menu.ts`（菜单本体）+ `ui/account-config.ts`（共享零件），`/agent setup` 无参数触发。证据：`ui/setup-menu.test.ts` 五例 + jiti 真实加载。 |
+| 模型/强度可视化选择 | SPEC-011 | — | `ui/model-flow.ts` 的 `runModelFlow`，接入 `/agent model`。证据：`ui/model-flow.test.ts` 三例（提问序列/取消不写盘/不设清字段），真实配置列出 CLI 全部模型。 |
+| 账户身份可见（谁是谁） | SPEC-011 | — | `core/account.ts` 的 `readAccountIdentity`/`identityText`，接入 `/agent profile list`、`/agent setup` 选择框与回执。证据：`core/account.test.ts` 两例 + 真实机 `/agent setup --check` 输出带 `账户=qoder-fe 胡志武`。 |
 | 多账户逐账户配置（不改默认） | SPEC-011 | — | `ui/setup.ts` 的 `--profile` 解析与 `createProbe(config, override)`。证据：`ui/setup.test.ts`「指定第二个账户只写它」「账户名拼错拒绝写入」。 |
 
 ## 真机协作验证（2026-12-09）
@@ -73,5 +75,5 @@
 |---|---|
 | delegate → qoder 真实链路可用 | 运行 `mxfnr4rz-…` 状态 completed / 19.1s，回执 `DELEGATE-OK`；事件流 `system/init` 回显 `model=DeepSeek-V4-Pro`。|
 
-| 并行派发不再压垮机器 | — | — | `core/memory-guard.ts`（内存闸门）、`core/reap-daemons.ts` + `/agent-cleanup`（孤儿 daemon）。证据：两组单测 + 真机回收后 MemAvailable 6.4→11.7GB。 |
+| 并行派发不再压垮机器 | — | — | `core/memory-guard.ts`（内存闸门）、`core/reap-daemons.ts` + `/agent cleanup`（孤儿 daemon）。证据：两组单测 + 真机回收后 MemAvailable 6.4→11.7GB。 |
 | 提示词随包装配（开箱即用） | — | — | `ui/prompts.ts`（section）、`ui/delegate-schema.ts`（guidelines 点名 delegate）、`ui/job-tool.ts`（promptSnippet）、`skills/multi-agent/SKILL.md` + `package.json` 的 `pi.skills`。证据：`check-comments`/`check-readme` 通过，`verify-by-name` 失败集合与基线同名。 |

@@ -77,7 +77,7 @@ bash install.sh            # 幂等，可重复执行
 
 ```bash
 bash install.sh --check    # 仓库是否最新 / Pi 是否加载
-bash scripts/smoke.sh      # 真实加载扩展：2 tools + 18 commands
+bash scripts/smoke.sh      # 真实加载扩展：2 tools + 3 commands
 ```
 
 装完在 Pi 里 `/reload`（或新开会话）生效。
@@ -89,14 +89,14 @@ bash scripts/smoke.sh      # 真实加载扩展：2 tools + 18 commands
 ### 1. 让 Pi 认识你的 agent
 
 ```bash
-/agent-setup              # 四列状态：安装 / 登录 / 模型数 / 健康
-/agent-setup qoder-cn        # 未登录会打印具体步骤（PAT 页 + 环境变量名）
+/agent setup              # 四列状态：安装 / 登录 / 模型数 / 健康
+/agent setup qoder-cn        # 未登录会打印具体步骤（PAT 页 + 环境变量名）
 ```
 
 不想登录也可以，但能力受限——这时用降级路径，回执会长期标记：
 
 ```bash
-/agent-setup qoder-cn --exec-fallback   # 写 loginSkipped:true + transport:exec
+/agent setup qoder-cn --exec-fallback   # 写 loginSkipped:true + transport:exec
 ```
 
 ### 2. 派第一个任务
@@ -111,10 +111,10 @@ delegate({ task: "把这仓库的 CI 配置从 pnpm 9 升到 10，跑通测试" 
 状态：completed
 回执：~/.pi/agent/codex-runs/<run-id>/receipt.json
 下一步：无需操作
-日志全文：/codex-log <run-id>
+日志全文：/codex log <run-id>
 ```
 
-要看细节：`/codex-log <run-id>`、`/codex-open`、`detail: "full"`。
+要看细节：`/codex log <run-id>`、`/codex open`、`detail: "full"`。
 
 ### 3. 需要多轮 / 中途补话
 
@@ -127,9 +127,9 @@ delegate({
 
 这两句话会在**每轮结束的边界**投递给同一个会话（最多 4 轮、8 条），没送到的会记 `dropped` + 原因。
 
-后台派发进行中，在同一个 Pi 会话输入 `/codex-steer <run-id|latest> <text>`。`latest` 选最近开始且仍在运行的派发。
+后台派发进行中，在同一个 Pi 会话输入 `/codex steer <run-id|latest> <text>`。`latest` 选最近开始且仍在运行的派发。
 Codex app-server 的当前轮或 Qoder SDK 的输入流可接收实时指示。exec、Codex SDK 或连接尚未就绪时，指示排到下一轮，页脚显示 `↳N 待投递`。
-最终回执记录实际投递轮次 `applied`，或者未投递的 `dropped` 和原因。已结束的 run 可用 `/codex-log` 查看后决定是否续跑。
+最终回执记录实际投递轮次 `applied`，或者未投递的 `dropped` 和原因。已结束的 run 可用 `/codex log` 查看后决定是否续跑。
 
 ### 4. 引用原文事实（避免"凭记忆复述"）
 
@@ -202,23 +202,23 @@ delegate({
 | `exec` | Qoder 默认、显式 `exec`，或所需的登录态和协议传输不可用 | **一次性**，每次派发一个 `codex exec` 或 `qoderclicn -p`，不可插话 |
 
 并行会先过内存闸门：每次派发前读 `MemAvailable`，按每个 agent 约 1.8GB（CLI + 它的 MCP 子进程）算这次最多并行几个；
-不够就自动分批串行并提示（有依赖的批次不拆，直接让你降 `/agent-parallel`）。WSL2 上 4 个 agent 同时起会把整机压进 swap，
+不够就自动分批串行并提示（有依赖的批次不拆，直接让你降 `/agent parallel`）。WSL2 上 4 个 agent 同时起会把整机压进 swap，
 最坏的结果是会话被回收、终端直接退出——这个闸门就是为它设的。
 
-用 `/agent-setup` 的「安装 SDK」选项把 SDK 安装到 `~/.pi/agent/sdk`，再用 `/agent-transport <profile> sdk` 选择。
-自动模式下，启用 `/codex-answer` 互动问答的派发使用 exec。派发实际采用的传输与回退原因可在回执的 `transport`、`transportFallback` 查看。
+用 `/agent setup` 的「安装 SDK」选项把 SDK 安装到 `~/.pi/agent/sdk`，再用 `/agent transport <profile> sdk` 选择。
+自动模式下，启用 `/codex answer` 互动问答的派发使用 exec。派发实际采用的传输与回退原因可在回执的 `transport`、`transportFallback` 查看。
 跨进程共享租约由 `agents.json` 的 `sharedLeases` 控制。实时看板固定显示 5 行。
 
 传输不用手改文件：
 
 ```bash
-/agent-transport                     # 看每个 profile 的传输偏好和能力
-/agent-transport codex sdk --dry-run # 只看会怎么改
-/agent-transport codex sdk           # 写入，下一次派发生效
+/agent transport                     # 看每个 profile 的传输偏好和能力
+/agent transport codex sdk --dry-run # 只看会怎么改
+/agent transport codex sdk           # 写入，下一次派发生效
 ```
 
 
-### 一个入口：`/agent-setup`（菜单）
+### 一个入口：`/agent setup`（菜单）
 
 日常只用记这一条——不带参数会弹菜单，选一项就够，不必记子命令与参数顺序：
 
@@ -245,7 +245,7 @@ delegate({
 
 探测结果按「CLI 版本 + 账户 configDir」缓存在 `~/.pi/agent/model-catalog.json`，CLI 升级自动失效。
 
-qoder 的上下文窗口要单独设：`/agent-model <账户>` 流程的第 4 步（或 `/agent-profile set <账户> --context-window 1000000`）。
+qoder 的上下文窗口要单独设：`/agent model <账户>` 流程的第 4 步（或 `/agent profile set <账户> --context-window 1000000`）。
 原因：实测（2026-12-09）我们用 `-m` 走 headless 时 qoder 日志是 `context_window=none`——**settings.json 里的窗口不会自动带到这里**，
 而同一账户的交互会话是 `context_window=1000000`。不设就是用模型默认，长 brief 有被提前压缩的风险。
 探测不到（旧版 / 未登录 / 离线）时就只剩「手动输入」，不会给你一张我们自造的表；脚本写错值则原样保存、由 CLI 自己报错。
@@ -257,24 +257,24 @@ qoder 的上下文窗口要单独设：`/agent-model <账户>` 流程的第 4 �
 qoder 一个账户 = 一个 profile：**独立 configDir + 独立 PAT**，互不覆盖。先注册账户目录：
 
 ```bash
-/agent-profile list                     # 每个账户都带「名字」列（取自 CLI status 的 Username）
-/agent-profile detect --save            # 扫本机已登录的 ~/.qoder-cn* 一次注册
+/agent profile list                     # 每个账户都带「名字」列（取自 CLI status 的 Username）
+/agent profile detect --save            # 扫本机已登录的 ~/.qoder-cn* 一次注册
 # 或手填
-/agent-profile add qoder-b qoder --config-dir ~/.qoder-cn-b
-/agent-profile use qoder-b              # 切默认账户（默认账户决定 /agent-setup 探谁）
+/agent profile add qoder-b qoder --config-dir ~/.qoder-cn-b
+/agent profile use qoder-b              # 切默认账户（默认账户决定 /agent setup 探谁）
 ```
 
 然后配 PAT。交互里就一条命令，弹框粘进去即可（只回显掩码，不会写进会话记录）：
 
 ```bash
-/agent-setup qoder-cn                    # 弹框粘贴 PAT；多账户时会先问给哪个账户
-/agent-setup qoder-cn --profile qoder-b  # 指定账户：只写它，不改默认派发对象
+/agent setup qoder-cn                    # 弹框粘贴 PAT；多账户时会先问给哪个账户
+/agent setup qoder-cn --profile qoder-b  # 指定账户：只写它，不改默认派发对象
 ```
 
 写进去的是 `agents.json` 的 `profile.env`，持久生效，重启 Pi / 换终端都不用重配。脚本或 CI 可用：
 
 ```bash
-/agent-setup qoder-cn --pat pt-…   # 参数会进会话记录，交互环境不建议用
+/agent setup qoder-cn --pat pt-…   # 参数会进会话记录，交互环境不建议用
 ```
 
 手写形式（只改文件时）：
@@ -292,11 +292,11 @@ qoder 一个账户 = 一个 profile：**独立 configDir + 独立 PAT**，互不
 
 | 凭据 | 来源 | 能跑 exec | 能跑 SDK |
 |---|---|---|---|
-| PAT | `profile.env.QODERCN_PERSONAL_ACCESS_TOKEN`（`/agent-setup` 写入） | ✅ | ✅ |
+| PAT | `profile.env.QODERCN_PERSONAL_ACCESS_TOKEN`（`/agent setup` 写入） | ✅ | ✅ |
 | 本地登录 | `qoderclicn login` → `<configDir>/.auth/user` | ✅ | ❌ |
 
 PAT 明文存在 `agents.json`（默认 600），仓库里永不出现；泄露了就去 integrations 页吊销重发。
-`/agent-setup --check` 的「认证来源」列会显示 `PAT` / `本地登录（仅 exec）`，据此判断能不能上 SDK。
+`/agent setup --check` 的「认证来源」列会显示 `PAT` / `本地登录（仅 exec）`，据此判断能不能上 SDK。
 
 其他公司机设置：
 
@@ -305,11 +305,11 @@ PAT 明文存在 `agents.json`（默认 600），仓库里永不出现；泄露�
 export PI_AGENT_FORBID_FULL=1
 
 # 单真源挂载一次，多个账户共用同一份 skills/MCP
-/agent-mount --apply
+/agent mount --apply
 ```
 
 挂载的方向是**单向链接**：`~/.pi/agent/skills/<name>` → 外部 agent 的配置根（codex: `<CODEX_HOME>/plugins/pi-bundle/skills/`，qoder: `<configDir>/skills/`），靠 marker 文件记录归属。
-**本扩展自带一个 skill**（`skills/multi-agent`，派发运行期事实：并发上限、失败处置、回传提取），随 `pi install` 加载；`/agent-mount` 搬的是用户自己的 `~/.pi/agent/skills`，不改写技能内容。MCP 同理（源是 `~/.pi/agent/mcp.json`）。
+**本扩展自带一个 skill**（`skills/multi-agent`，派发运行期事实：并发上限、失败处置、回传提取），随 `pi install` 加载；`/agent mount` 搬的是用户自己的 `~/.pi/agent/skills`，不改写技能内容。MCP 同理（源是 `~/.pi/agent/mcp.json`）。
 
 ### 在 tmux 里跑 Pi（关窗口不丢会话）
 
@@ -342,26 +342,30 @@ node scripts/diagnose-codex-model.mjs --model gpt-6.2-sol
 
 | 命令 | 作用 |
 |---|---|
-| `/agent-setup [provider] [--check\|--exec-fallback]` | 注册/登录引导、能力状态 |
-| `/agent-transport [profile] [sdk\|app-server\|exec\|auto] [--dry-run]` | 查看/切换传输 |
-| `/agent-parallel [n]` | **本会话**最多同时调用几个外部 agent（默认 4，范围 1-16）；实际并行数还会被内存闸门压到更小 |
-| `/codex-resume <run-id\|latest>` | 续跑上次被中止的派发（**不从头开始**）；主 agent 也可用 `delegate({resumeRun:"latest"})` |
-| `/agent-cleanup [--yes]` | 回收孤儿 qoder daemon（Pi 被强杀后留下的，默认只报告） |
-| `/agent-mount [--apply\|--check\|--prune\|--unmount]` | skills/MCP 单真源挂载（**默认 dry-run**） |
-| `/agent-bin [codex\|qoder] [--detect\|<path>]` | 外部 CLI 路径 |
-| `/agent-mem` | 只读内存盘点：可用内存 / swap / 裸 qoder daemon 占用（不杀进程） |
-| `/agent-model [<profile>\|<agent>]` | 不带参数就弹选择框：账户 → 模型 → 强度 → 上下文窗口（qoder） |
-| `/agent-model <profile> <model> [<档>]` | 脚本式一条命令设置；`--clear` 清空回落下一层 |
-| `/agent-profile set <名> --context-window N` | 单独设上下文窗口（`--clear-context` 清除） |
-| `/agent-profile` | 账户/实例注册 |
-| `/codex` `/qoder` | 直接派发（等价于 delegate） |
-| `/codex-jobs [--status running\|done\|failed]` | 后台任务；超过 24h 的旧记录自动归档到 `~/.pi/agent/codex-jobs/archive/` |
-| `/codex-log` `/codex-runs` `/codex-open` | 日志、历史、产物目录 |
-| `/codex-steer <run-id\|latest> <text>` | 给进行中的派发追加指示 |
-| `/codex-answer <id> <答复>` | 回答 agent 的追问（`awaiting` 状态） |
-| `/codex-merge` | 把 worktree 补丁合回工作区（过三门：状态/验证/漂移） |
-| `/codex-budget [n\|reset]` | 本会话派发上限 |
-| `/codex-cost` | 成本统计 |
+| `/agent` | 列出配置和管理子命令 |
+| `/agent setup [provider] [--check\|--exec-fallback]` | 注册/登录引导、能力状态 |
+| `/agent transport [profile] [sdk\|app-server\|exec\|auto] [--dry-run]` | 查看/切换传输 |
+| `/agent parallel [n]` | **本会话**最多同时调用几个外部 agent（默认 4，范围 1-16）；实际并行数还会被内存闸门压到更小 |
+| `/codex resume <run-id\|latest>` | 续跑上次被中止的派发（**不从头开始**）；主 agent 也可用 `delegate({resumeRun:"latest"})` |
+| `/agent cleanup [--yes]` | 回收孤儿 qoder daemon（Pi 被强杀后留下的，默认只报告） |
+| `/agent mount [--apply\|--check\|--prune\|--unmount]` | skills/MCP 单真源挂载（**默认 dry-run**） |
+| `/agent bin [codex\|qoder] [--detect\|<path>]` | 外部 CLI 路径 |
+| `/agent mem` | 只读内存盘点：可用内存 / swap / 裸 qoder daemon 占用（不杀进程） |
+| `/agent model [<profile>\|<agent>]` | 不带参数就弹选择框：账户 → 模型 → 强度 → 上下文窗口（qoder） |
+| `/agent model <profile> <model> [<档>]` | 脚本式一条命令设置；`--clear` 清空回落下一层 |
+| `/agent profile set <名> --context-window N` | 单独设上下文窗口（`--clear-context` 清除） |
+| `/agent profile` | 账户/实例注册 |
+| `/codex <任务>` | 直接派发 Codex 任务（首词匹配子命令时执行对应命令） |
+| `/qoder <任务>` | 直接派发 Qoder 任务 |
+| `/codex jobs [--status running\|done\|failed]` | 后台任务；超过 24h 的旧记录自动归档到 `~/.pi/agent/codex-jobs/archive/` |
+| `/codex log` | 查看派发日志 |
+| `/codex runs` | 查看历史与运行目录占用 |
+| `/codex open` | 查看回执和产物目录 |
+| `/codex steer <run-id\|latest> <text>` | 给进行中的派发追加指示 |
+| `/codex answer <id> <答复>` | 回答 agent 的追问（`awaiting` 状态） |
+| `/codex merge` | 把 worktree 补丁合回工作区（过三门：状态/验证/漂移） |
+| `/codex budget [n\|reset]` | 本会话派发上限 |
+| `/codex cost` | 成本统计 |
 
 ## 传输：exec / SDK / app-server
 
@@ -403,11 +407,11 @@ Codex app-server 派发按 CLI 路径、CODEX_HOME 和启动目录复用连接�
 <summary><b>为什么回执只有一行？我要看完整报告</b></summary>
 
 默认 `detail: "brief"`（≤1000 字符，必保状态/路径/原因/下一步）。
-要全文用 `detail: "full"`，或 `/codex-log <run-id>`。
+要全文用 `detail: "full"`，或 `/codex log <run-id>`。
 </details>
 
 <details>
-<summary><b><code>/agent-mount</code> 会不会覆盖我自己的 MCP 配置？</b></summary>
+<summary><b><code>/agent mount</code> 会不会覆盖我自己的 MCP 配置？</b></summary>
 
 不会。只动**带标记**的块/软链；没有标记的既有一律报 `conflict` 跳过。默认 dry-run，`--apply` 才写。
 </details>

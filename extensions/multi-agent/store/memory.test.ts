@@ -317,7 +317,7 @@ test("only accepted and actually applied patches become verified through codex-m
 		} as unknown as ExtensionAPI,
 		state,
 	);
-	await commands.get("codex-merge").handler(id, {
+	await commands.get("codex").handler(`merge ${id}`, {
 		cwd: f.repo,
 		ui: {
 			setStatus() {},

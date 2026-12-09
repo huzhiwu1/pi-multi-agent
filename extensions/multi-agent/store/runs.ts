@@ -53,7 +53,7 @@ function recoveredJobStatus(
  * `scopeCwd` 决定「接管哪些任务」：只接管在同一个工作目录里发起的任务。
  * 理由：board 是实时进度流，两个 Pi 窗口各自接管对方目录的任务会导致重复通知、
  * 甚至让 A 窗口看到 B 窗口任务在等回答。跨目录任务留给它自己的窗口，
- * `/codex-jobs` 仍然从磁盘快照读全局列表（管理视角不受影响）。
+ * `/codex jobs` 仍然从磁盘快照读全局列表（管理视角不受影响）。
  * 历史记录没有 cwd 字段的按「无法判断」处理，仍然接管，避免老任务变成孤儿。
  */
 export function createRunRecovery(

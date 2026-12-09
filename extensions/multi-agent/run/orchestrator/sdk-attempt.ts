@@ -116,7 +116,7 @@ export async function runSelectedAttempt(
 		sharedLeases: spawn.lease ? true : options.sharedLeases,
 	});
 	if (selected.name === "exec") return exec(selected.reason);
-	// The exec runner owns BLOCKED registration, so automatic selection preserves /codex-answer.
+	// The exec runner owns BLOCKED registration, so automatic selection preserves /codex answer.
 	if (!transport && spawn.questionTask) return exec("互动问答需要 exec");
 	const sandbox =
 		spawn.planOnly || spawn.sandboxLabel === "read-only" ? "read" : spawn.sandboxLabel === "danger-full-access" ? "full" : "workspace";

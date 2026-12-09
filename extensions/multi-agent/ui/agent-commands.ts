@@ -1,4 +1,4 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { CommandRegistrar } from "./command-router.js";
 import type { AgentName, ExtensionState } from "../core/types.js";
 import {
 	describeAgentModel,
@@ -39,12 +39,12 @@ function effortVerdict(
 	return { ...checkEffort(allowed, effort), allowed };
 }
 
-export function registerAgentCommands(pi: ExtensionAPI, state: ExtensionState) {
-	registerParallelCommand(pi, state);
-	registerCleanupCommand(pi, state);
-	registerSetupCommand(pi);
-	pi.registerCommand("agent-bin", {
-		description: "查看/保存外部 agent 的二进制路径：/agent-bin [codex|qoder] [--detect | <绝对路径>]",
+export function registerAgentCommands(router: CommandRegistrar, state: ExtensionState) {
+	registerParallelCommand(router, state);
+	registerCleanupCommand(router, state);
+	registerSetupCommand(router);
+	router.addCommand("bin", {
+		description: "查看/保存外部 agent 的二进制路径：/agent bin [codex|qoder] [--detect | <绝对路径>]",
 		handler: async (args, ctx) => {
 			const raw = (args ?? "").trim();
 			const [who, ...rest] = raw.split(/\s+/);
@@ -58,7 +58,7 @@ export function registerAgentCommands(pi: ExtensionAPI, state: ExtensionState) {
 					[
 						`${agent} 当前解析到：${cur ?? "（未找到）"}`,
 						cands.length ? `探测到的候选：\n${cands.map((c) => `  ${c}`).join("\n")}` : "PATH 与常见目录都没找到",
-						`改默认：/agent-bin ${agent} <绝对路径>　或　设 ${agent === "qoder" ? "PI_QODER_BIN" : "PI_CODEX_BIN"}`,
+						`改默认：/agent bin ${agent} <绝对路径>　或　设 ${agent === "qoder" ? "PI_QODER_BIN" : "PI_CODEX_BIN"}`,
 					].join("\n"),
 					cur ? "info" : "warning",
 				);
@@ -67,7 +67,7 @@ export function registerAgentCommands(pi: ExtensionAPI, state: ExtensionState) {
 			// --detect：从候选里挑第一个可执行的存下来
 			if (arg === "--detect") {
 				const first = cands.map((c) => c.replace(/\s*\(.*\)$/, "")).find((c) => execOk(c));
-				if (!first) return ctx.ui.notify(`没探测到可执行的 ${agent} CLI；装好后用 /agent-bin ${agent} <路径>`, "warning");
+				if (!first) return ctx.ui.notify(`没探测到可执行的 ${agent} CLI；装好后用 /agent bin ${agent} <路径>`, "warning");
 				saveAgentsBin(agent, first);
 				return ctx.ui.notify(`已保存 ${agent} → ${first}（写入 ~/.pi/agent/agents.json）`, "info");
 			}
@@ -80,7 +80,7 @@ export function registerAgentCommands(pi: ExtensionAPI, state: ExtensionState) {
 		},
 	});
 
-	pi.registerCommand("agent-profile", {
+	router.addCommand("profile", {
 		description:
 			"管理外部 agent 实例/账户：list | use <名> | add <名> <codex|qoder> [--config-dir D] [--bin P] [--model M] | rm <名> | detect [--save]",
 		handler: async (args, ctx) => {
@@ -125,10 +125,10 @@ export function registerAgentCommands(pi: ExtensionAPI, state: ExtensionState) {
 						...rows,
 						"",
 						`默认：codex=${cfg.defaults?.codex ?? "-"}　qoder=${cfg.defaults?.qoder ?? "-"}`,
-						"日常不用记这些子命令：直接 /agent-setup（无参数）走菜单。",
-						"用法：/agent-profile add qwen-a qoder --config-dir ~/qoder/a --model dfmodel --effort high",
-						"　　　/agent-profile set qoder-be --model dmodel --effort high　（改已注册 profile，保留 label/bin/configDir）",
-						"　　　/agent-profile detect --save　（扫 ~ 下带 .auth 的 qoder 目录）",
+						"日常不用记这些子命令：直接 /agent setup（无参数）走菜单。",
+						"用法：/agent profile add qwen-a qoder --config-dir ~/qoder/a --model dfmodel --effort high",
+						"　　　/agent profile set qoder-be --model dmodel --effort high　（改已注册 profile，保留 label/bin/configDir）",
+						"　　　/agent profile detect --save　（扫 ~ 下带 .auth 的 qoder 目录）",
 					].join("\n"),
 					"info",
 				);
@@ -176,7 +176,7 @@ export function registerAgentCommands(pi: ExtensionAPI, state: ExtensionState) {
 				}
 				if (!cands.length)
 					return ctx.ui.notify(
-						"没扫到带登录态的 qoder 目录（可以 /agent-profile add <名> qoder --config-dir <目录> 手填）",
+						"没扫到带登录态的 qoder 目录（可以 /agent profile add <名> qoder --config-dir <目录> 手填）",
 						"warning",
 					);
 				if (!raw.includes("--save")) {
@@ -200,7 +200,7 @@ export function registerAgentCommands(pi: ExtensionAPI, state: ExtensionState) {
 				// 只改已注册 profile 的单个字段：不整条重写，避免丢 label / configDir
 				const name = rest[0];
 				const pf = name ? profiles[name] : undefined;
-				if (!pf) return ctx.ui.notify(`没有 profile "${name ?? ""}"；先 /agent-profile list`, "warning");
+				if (!pf) return ctx.ui.notify(`没有 profile "${name ?? ""}"；先 /agent profile list`, "warning");
 				const model = flag("model"),
 					effort = flag("effort"),
 					binPath = flag("bin"),
@@ -230,7 +230,7 @@ export function registerAgentCommands(pi: ExtensionAPI, state: ExtensionState) {
 					!raw.includes("--clear-context")
 				)
 					return ctx.ui.notify(
-						`用法：/agent-profile set ${name} [--model M] [--effort high] [--context-window N] [--bin 路径] [--config-dir 目录] [--clear-model] [--clear-effort] [--clear-context]`,
+						`用法：/agent profile set ${name} [--model M] [--effort high] [--context-window N] [--bin 路径] [--config-dir 目录] [--clear-model] [--clear-effort] [--clear-context]`,
 						"warning",
 					);
 				if (model) pf.model = model;
@@ -253,7 +253,7 @@ export function registerAgentCommands(pi: ExtensionAPI, state: ExtensionState) {
 			if (sub === "use") {
 				const name = rest[0];
 				const pf = name ? profiles[name] : undefined;
-				if (!pf) return ctx.ui.notify(`没有 profile "${name ?? ""}"；先 /agent-profile list`, "warning");
+				if (!pf) return ctx.ui.notify(`没有 profile "${name ?? ""}"；先 /agent profile list`, "warning");
 				cfg.defaults = { ...(cfg.defaults ?? {}), [pf.agent]: name };
 				saveAgentsConfig(cfg);
 				return ctx.ui.notify(`默认 ${pf.agent} → ${name}（之后 delegate 不传 profile 就用它）`, "info");
@@ -272,7 +272,7 @@ export function registerAgentCommands(pi: ExtensionAPI, state: ExtensionState) {
 				const [name, agentArg] = rest;
 				if (!name)
 					return ctx.ui.notify(
-						"用法：/agent-profile add <名> <codex|qoder> [--config-dir 目录] [--bin 路径] [--model 模型] [--effort high]",
+						"用法：/agent profile add <名> <codex|qoder> [--config-dir 目录] [--bin 路径] [--model 模型] [--effort high]",
 						"warning",
 					);
 				const agent: AgentName = agentArg === "qoder" ? "qoder" : "codex";
@@ -292,14 +292,14 @@ export function registerAgentCommands(pi: ExtensionAPI, state: ExtensionState) {
 		},
 	});
 
-	pi.registerCommand("agent-mem", {
+	router.addCommand("mem", {
 		description: "只读内存盘点：可用内存 / swap / 裸 qoder daemon 占用（不杀任何进程）",
 		handler: async (_args, ctx) => ctx.ui.notify(describeMemory(), "info"),
 	});
 
-	pi.registerCommand("agent-model", {
+	router.addCommand("model", {
 		description:
-			"查看/设置模型与思考强度：/agent-model [codex|qoder|<profile 名>] [<model> [<effort>]] [--clear]（profile 名 = 只改该账户）",
+			"查看/设置模型与思考强度：/agent model [codex|qoder|<profile 名>] [<model> [<effort>]] [--clear]（profile 名 = 只改该账户）",
 		handler: async (args, ctx) => {
 			const raw = (args ?? "").trim();
 			const [who, ...rest] = raw.split(/\s+/);
@@ -326,8 +326,8 @@ export function registerAgentCommands(pi: ExtensionAPI, state: ExtensionState) {
 						describeAgentModel("qoder"),
 						...(profileRows.length ? ["", "profile 级档位（优先级高于 agent 级）：", ...profileRows] : []),
 						"",
-						"设置：/agent-model <codex|qoder|<profile 名>> <model> [effort]",
-						"强度候选由各厂商 CLI 自己提供（见 /agent-model 的选择框）；探测不到时可以手动输入。",
+						"设置：/agent model <codex|qoder|<profile 名>> <model> [effort]",
+						"强度候选由各厂商 CLI 自己提供（见 /agent model 的选择框）；探测不到时可以手动输入。",
 						"codex/qoder 写 agent 级默认；profile 名只改那一个账户（公司机给 qoder-fe/be/agent 分别配模型就用这个）",
 						"任务级 delegate({model,effort}) 仍然最优先。",
 					].join("\n"),
@@ -384,14 +384,14 @@ export function registerAgentCommands(pi: ExtensionAPI, state: ExtensionState) {
 }
 
 /**
- * `/agent-transport`：查看/设置某个 profile 的传输偏好。
+ * `/agent transport`：查看/设置某个 profile 的传输偏好。
  *
  * 命令写入 profile 后下一次派发即生效。列表只展示偏好对应的能力，
  * 因为实际选路还取决于启动账户的登录态、CLI 探测与任务约束。
  */
-export function registerTransportCommand(pi: ExtensionAPI): void {
-	pi.registerCommand("agent-transport", {
-		description: "查看/设置 profile 传输：/agent-transport [profile] [sdk|app-server|exec|auto] [--dry-run]",
+export function registerTransportCommand(router: CommandRegistrar): void {
+	router.addCommand("transport", {
+		description: "查看/设置 profile 传输：/agent transport [profile] [sdk|app-server|exec|auto] [--dry-run]",
 		handler: async (args, ctx) => {
 			const tokens = (args ?? "").trim().split(/\s+/).filter(Boolean);
 			const dryRun = tokens.includes("--dry-run");
@@ -399,7 +399,7 @@ export function registerTransportCommand(pi: ExtensionAPI): void {
 			const [profileArg, mode] = rest;
 			const config = loadAgentsConfig();
 			const profiles = Object.entries(config.profiles ?? {});
-			if (!profiles.length) return ctx.ui.notify("agents.json 里还没有 profile，先跑 /agent-setup 或手写一个。", "warning");
+			if (!profiles.length) return ctx.ui.notify("agents.json 里还没有 profile，先跑 /agent setup 或手写一个。", "warning");
 
 			// 只带一个参数且它像模式时，视为"未指定 profile：作用于唯一/默认 profile"。
 			const MODES = ["sdk", "app-server", "exec", "auto"];
@@ -415,7 +415,7 @@ export function registerTransportCommand(pi: ExtensionAPI): void {
 			}
 			if (!MODES.includes(action)) {
 				return ctx.ui.notify(
-					`用法：/agent-transport [profile] sdk|app-server|exec|auto [--dry-run]\n已知 profile：${profiles.map(([n]) => n).join(", ")}`,
+					`用法：/agent transport [profile] sdk|app-server|exec|auto [--dry-run]\n已知 profile：${profiles.map(([n]) => n).join(", ")}`,
 					"warning",
 				);
 			}

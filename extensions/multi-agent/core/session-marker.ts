@@ -104,12 +104,12 @@ export function readLastExitMarker(dir = AGENT_DIR): ExitMarker | undefined {
 export function describeInterrupted(runs: InterruptedRun[], limit = 3): string {
 	const shown = runs.slice(0, limit).map((run) => `${run.agent} · ${run.runId}`);
 	const more = runs.length > limit ? ` 等 ${runs.length} 个` : "";
-	return `上次退出中止了 ${runs.length} 个任务${more}：${shown.join("、")}。续跑用 /codex-resume <run-id>（不会自动重派）。`;
+	return `上次退出中止了 ${runs.length} 个任务${more}：${shown.join("、")}。续跑用 /codex resume <run-id>（不会自动重派）。`;
 }
 
 /** 给用户看的一句话；时间用本地时间，便于和终端/系统日志对照。 */
 export function describeUncleanExit(marker: ExitMarker, now = Date.now()): string {
 	const when = new Date(marker.at).toLocaleString();
 	const gap = Math.max(1, Math.round((now - marker.at) / 1000));
-	return `上次非正常退出：${when}（pid=${marker.pid}，未走到关闭流程；距今 ${gap}s）。之后如果有残留常驻进程/作业，用 /agent-cleanup 与 /codex-jobs 核对。`;
+	return `上次非正常退出：${when}（pid=${marker.pid}，未走到关闭流程；距今 ${gap}s）。之后如果有残留常驻进程/作业，用 /agent cleanup 与 /codex jobs 核对。`;
 }

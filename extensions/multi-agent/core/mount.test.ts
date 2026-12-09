@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync,
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { createCommandRouter } from "../ui/command-router.js";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { buildArgv } from "./argv.js";
 import { buildQoderQueryOptions } from "../bridge/sdk-qoder.js";
@@ -214,11 +215,14 @@ test("/agent-mount --dry-run shows all four action classes without writing", asy
 	setup.setMcp({ files: { command: "node", args: ["server.js"] } });
 	let mountCommand: Parameters<ExtensionAPI["registerCommand"]>[1] | undefined;
 	const cli = {
-		registerCommand: (_name: string, command: typeof mountCommand) => {
-			mountCommand = command;
+		registerCommand: (name: string, command: typeof mountCommand) => {
+			if (name === "agent") mountCommand = command;
 		},
 	};
-	registerMountCommand(cli as ExtensionAPI, () => setup.target, setup.agentDir);
+	const router = createCommandRouter();
+	registerMountCommand(router.agent, () => setup.target, setup.agentDir);
+	const unexpectedDispatch = async () => assert.fail("mount should not dispatch tasks");
+	router.register(cli, unexpectedDispatch, unexpectedDispatch);
 	let output = "";
 	assert.ok(mountCommand);
 	const commandContext = {
@@ -228,7 +232,7 @@ test("/agent-mount --dry-run shows all four action classes without writing", asy
 			},
 		},
 	};
-	await mountCommand.handler("--dry-run --prune", commandContext as Parameters<typeof mountCommand.handler>[1]);
+	await mountCommand.handler("mount --dry-run --prune", commandContext as Parameters<typeof mountCommand.handler>[1]);
 	assert.match(output, /^挂载计划（dry-run）/);
 	for (const action of ["新增", "更新", "冲突", "删除"]) assert.match(output, new RegExp(`^${action} `, "m"));
 	assert.equal(existsSync(join(setup.skills, "new")), false);

@@ -568,7 +568,7 @@ export function createOrchestrator(
 		serialize?: boolean;
 		/** 顶层会话名：chain/tasks 的各步另有自己的登记名，这里额外登记别名 */
 		name?: string;
-		/** detach 的后台任务 id（写进每个 run 的 meta，供 /codex-log job 聚合） */
+		/** detach 的后台任务 id（写进每个 run 的 meta，供 /codex log job 聚合） */
 		jobId?: string;
 		signal?: AbortSignal;
 		onProgress?: (t: string) => void;

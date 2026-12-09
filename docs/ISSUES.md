@@ -13,7 +13,7 @@
     `~/.codex/sessions/2026/12/09/rollout-2026-12-09T14-08-03-*.jsonl` 全文只出现 `gpt-6.2-sol`
   - CLI 自身日志同刻报 `failed to refresh available models: request timed out`（模型表刷新失败，可能因此回退到受限目录）
   - 本机存在多个 codex 二进制：`~/.pi/agent/bin/codex`=0.164.0、`~/.codex/packages/app-server-daemon/releases/{0.174,0.175}/bin/codex`
-- **影响**：模型选择看起来"不可用"，用户被迫用 CLI 默认模型；`/agent-setup` 的模型清单与实际可用性不一致。
+- **影响**：模型选择看起来"不可用"，用户被迫用 CLI 默认模型；`/agent setup` 的模型清单与实际可用性不一致。
 - **当前状态**：`mitigated` —— codex profile 暂设 `transport: "exec"`（exec 对 sol 可用），根因（app-server 侧的模型目录刷新/校验）未定位。
 
 ## I-002 footer 对 codex 与 qoder 的区别对待
@@ -47,7 +47,7 @@
   - **强杀路径**：`core/daemon-registry.ts` 把每次 `startDaemon` 的 pid + `processStart` + owner Pi 原子写入
     `~/.pi/agent/daemon-registry.json`（SDK 的 Daemon 对象不暴露 pid，靠起前/起后扫 `/proc` 取差集）。
     新会话启动时自愈一次（不阻塞启动），只回收"owner 确认已退出 + daemon 标识对得上 + 父进程是 1 或那个死 owner"三条全中的；
-    任何一条读不到就不动手。人工路径仍是 `/agent-cleanup [--yes]`，两档判据见 `docs/TROUBLESHOOTING.md`。
+    任何一条读不到就不动手。人工路径仍是 `/agent cleanup [--yes]`，两档判据见 `docs/TROUBLESHOOTING.md`。
   - 遗留：本次修复之前泄漏的 daemon 没有登记记录，只能靠 ppid=1 启发式识别，因此**必须人工 `--yes`**；
     多个 Pi 实例并发写登记表可能丢一条记录（丢的那条之后不会被自动回收，只会被报告）。
 
@@ -85,7 +85,7 @@
 
 - **现象**：Pi resume 之后感觉历史记录少了。
 - **证据**：`core/config.ts:114` 曾为 `KEEP_RUNS = 20`、`KEEP_DAYS = 7`；每次派发结束都会 `pruneRuns()`，超过 20 条的 run 目录被删。
-- **影响**：`/codex-runs`、`/codex-log`、回执索引里的旧记录消失；用户以为"落盘持久化有问题"。
+- **影响**：`/codex runs`、`/codex log`、回执索引里的旧记录消失；用户以为"落盘持久化有问题"。
 - **当前状态**：`fixed` —— 默认改为 `KEEP_RUNS = 200`、`KEEP_DAYS = 30`（仍可用 `PI_CODEX_KEEP_RUNS` / `PI_CODEX_KEEP_DAYS` 覆盖）。
 
 ## I-010 长任务占住前台，无法继续和主 agent 对话
@@ -116,10 +116,10 @@
   - 该 subreason 只出现在 CLI 的遥测字段表里，官方文档没有对应说明章节。
 - **结论**：这是**账号套餐权限**问题，不是登录态问题；重新 `codex login` 不会改变权限。旧版 CLI 之所以"能跑"，是因为它 `Defaulting to fallback metadata` 静默回退到了别的模型。
 - **改动**：
-  - `/agent-setup codex` 的提示新增两点：`codex login status` 怎么查、以及"模型被拒 = 套餐不含，换模型或升级套餐，重登无效"。
+  - `/agent setup codex` 的提示新增两点：`codex login status` 怎么查、以及"模型被拒 = 套餐不含，换模型或升级套餐，重登无效"。
   - `core/model-catalog.ts` 新增 `markModelUnavailable` / `unavailableModels`：把运行时被服务器拒过的模型记进能力缓存；
     `ui/tools.ts` 在失败结果里识别 `model_not_in_accessible_catalog` / `Model metadata … not found` 并落记；
-    `/agent-model` 的模型候选会把这个模型剔除（CLI 列表里它仍然在，但选了必然 400）。
+    `/agent model` 的模型候选会把这个模型剔除（CLI 列表里它仍然在，但选了必然 400）。
 - **状态**：`mitigated`（权限在厂商侧；我们能做的是如实反映、不再把它当可选项）
 
 ## I-014 codex 的 gpt-6.2-sol：**exec 能用，app-server 不能用**
@@ -153,7 +153,7 @@
 - **修法（下一步，未做）**：把"模型不可用"的判定移到**通知消费处**（`turn.failed` 分支），
   命中后抛一个带类型的 `ModelUnavailableError`，由外层重开一次"不带 model"的 thread+turn，并把原因写进 `modelFallback`。
   当前实现只在 RPC 拒绝路径有效，属层级放错。
-- **当下处置**：公司机 codex 固定 `gpt-6-luna`（实测可用），`/agent-model codex gpt-6-luna`；家机可继续用 sol。
+- **当下处置**：公司机 codex 固定 `gpt-6-luna`（实测可用），`/agent model codex gpt-6-luna`；家机可继续用 sol。
 
 ## I-016 定案：sol 不可用是「缓存版本 ≠ 二进制版本 + 刷新超时」，不是账号权限
 

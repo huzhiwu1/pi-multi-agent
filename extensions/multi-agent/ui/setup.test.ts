@@ -14,6 +14,7 @@ writeFileSync(executable, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
 process.env.PI_CODEX_BIN = executable;
 const configPath = join(directory, "agents.json");
 
+const { createCommandRouter } = await import("./command-router.js");
 const { registerSetupCommand } = await import("./setup.js");
 const { runSelectedAttempt } = await import("../run/orchestrator/sdk-attempt.js");
 const { buildReceipt } = await import("../store/receipt.js");
@@ -26,13 +27,16 @@ async function invoke(
 ): Promise<string> {
 	let output = "";
 	let command: Parameters<ExtensionAPI["registerCommand"]>[1] | undefined;
-	registerSetupCommand({
+	const router = createCommandRouter();
+	registerSetupCommand(router.agent);
+	const unexpectedDispatch = async () => assert.fail("setup should not dispatch tasks");
+	router.register({
 		registerCommand(name, options) {
-			assert.equal(name, "agent-setup");
-			command = options;
+			if (name === "agent") command = options;
 		},
-	} as Pick<ExtensionAPI, "registerCommand"> as ExtensionAPI);
-	await command!.handler(args, {
+	}, unexpectedDispatch, unexpectedDispatch);
+	assert.ok(command);
+	await command.handler(`setup ${args}`, {
 		hasUI: extra.hasUI ?? false,
 		ui: {
 			notify(message: string) {
@@ -82,7 +86,7 @@ test("agent-setup --exec-fallback saves loginSkipped and exec and carries the ma
 	assert.equal(result.loginSkipped, true);
 	assert.equal(result.transport, "exec");
 	assert.equal(buildReceipt(result.id, result)?.loginSkipped, true);
-	assert.match(renderDelegateReceipts([result]).text, /⚠ 未登录，能力受限（\/agent-setup 可修复）/);
+	assert.match(renderDelegateReceipts([result]).text, /⚠ 未登录，能力受限（\/agent setup 可修复）/);
 });
 
 test("agent-setup --pat 把 PAT 持久写进 profile.env，回显只给掩码", async () => {

@@ -36,7 +36,7 @@ worktree 清理与 ledger 记账。
 
 1. **写任务默认隔离**：`sandbox ∈ {workspace, full}` 且未显式 `worktree:false` → 建 worktree（路径含 runId 与 baseSha）
 2. **基线绑定**：worktree 记录 `baseSha`；合并前若主仓 HEAD 已移动 → 判 `base-drift`，不静默 3way
-3. **合并三门**：`verify` 通过 + 无 `protected` 命中 + 无 `escaped`/越界 root → 才允许 `/codex-merge`
+3. **合并三门**：`verify` 通过 + 无 `protected` 命中 + 无 `escaped`/越界 root → 才允许 `/codex merge`
 4. **冲突不丢**：3way 失败一律保留 worktree 与 patch，回执给出可复制的修复指引
 5. **不代提交**：合并只落到工作区（`git apply`），commit/push 由人做；ledger 记 `merged` 事件与 patch hash
 6. **目录所有权**：并行写任务的 `files` 第一层目录不得重叠；重叠 → 拒绝并行，降级串行

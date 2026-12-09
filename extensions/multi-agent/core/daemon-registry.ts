@@ -76,7 +76,7 @@ export function listDaemons(path = registryPath()): DaemonRecord[] {
 /**
  * 读-改-写整体是同步的，单进程内不会交错，所以这里不需要锁。
  * 跨进程（两个 Pi 同时起 daemon）可能丢一次更新：漏登记的后果只是那个 daemon 之后不享受
- * 自动回收、仍能被人工 /agent-cleanup --yes 处理——比加一层文件锁划算。
+ * 自动回收、仍能被人工 /agent cleanup --yes 处理——比加一层文件锁划算。
  */
 function save(entries: DaemonRecord[], path: string): void {
 	// 顺手清掉进程已经不在了的记录：没有别的角色会回收这个文件，不清就只增不减。

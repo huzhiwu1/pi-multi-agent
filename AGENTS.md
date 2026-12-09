@@ -33,7 +33,7 @@
 |---|---|
 | `./node_modules/.bin/tsc -p tsconfig.json` | 类型检查（pnpm 无 TTY 时用这个） |
 | `node scripts/verify-by-name.mjs` | 按失败用例名验收；无用例汇总行会 exit 2（防假绿灯） |
-| `bash scripts/smoke.sh` | jiti 真实加载扩展，2 tools + 18 commands |
+| `bash scripts/smoke.sh` | jiti 真实加载扩展，2 tools + 3 commands（`/codex` `/qoder` `/agent`） |
 | `bash install.sh --check` | 安装自检 |
 
 ## 报告格式

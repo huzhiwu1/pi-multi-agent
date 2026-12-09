@@ -1,5 +1,5 @@
 /**
- * `/agent-model` 的交互式选择流程：目标是让「给某个账户换模型/换强度」变成三次选择，
+ * `/agent model` 的交互式选择流程：目标是让「给某个账户换模型/换强度」变成三次选择，
  * 而不是记住模型名（GLM-5.4 / DeepSeek-V4-Pro / Qwen3.8-Flash…）+ 记住 tier 名 + 记住语法。
  *
  * 边界：只负责交互与写盘，解析优先级仍归 `core/agents-config.ts`（profile 级 > agent 级 > env > CLI）。

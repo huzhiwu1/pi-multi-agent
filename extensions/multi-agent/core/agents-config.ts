@@ -10,7 +10,7 @@ import { homedir } from "node:os";
  * 外部 agent CLI 的入口解析。**不写死路径**——按四层优先级在运行时决定：
  *   1) 调用方传的 binPath（Pi 可以自己 bash 探测后传进来）
  *   2) 环境变量 PI_QODER_BIN / PI_CODEX_BIN
- *   3) ~/.pi/agent/agents.json 里保存的路径（/agent-bin qoder <path> 写入）
+ *   3) ~/.pi/agent/agents.json 里保存的路径（/agent bin qoder <path> 写入）
  *   4) 运行时发现：PATH（command -v）→ 常见目录 → 版本化目录取最新
  * 找不到就返回 undefined，由调用方给出可操作的报错（而不是 spawn ENOENT）。
  */
@@ -77,7 +77,7 @@ export function pickProfile(nameOrAgent?: string, injected?: AgentsConfig): { na
 			return {
 				name: key,
 				profile: { agent: "qoder" },
-				error: `这台机器没有注册 qoder profile：先用 /agent-profile add qoder-fe ... 注册，或显式指定 profile（现有：${Object.keys(profiles).join(", ") || "无"}）`,
+				error: `这台机器没有注册 qoder profile：先用 /agent profile add qoder-fe ... 注册，或显式指定 profile（现有：${Object.keys(profiles).join(", ") || "无"}）`,
 			};
 		return { name: key, profile: { agent: key, bin: cfg[key]?.bin } };
 	}
@@ -86,7 +86,7 @@ export function pickProfile(nameOrAgent?: string, injected?: AgentsConfig): { na
 		return {
 			name: key,
 			profile: { agent: "codex" },
-			error: `未知 profile "${key}"：先用 /agent-profile add 注册（现有：${Object.keys(profiles).join(", ") || "无"}）`,
+			error: `未知 profile "${key}"：先用 /agent profile add 注册（现有：${Object.keys(profiles).join(", ") || "无"}）`,
 		};
 	// 以下只处理「完全没给 profile/agent」的默认回落
 	const fallback = defaults.codex;
@@ -149,7 +149,7 @@ export function hintDirs(agent: AgentName): { file: string; dir?: string }[] {
 	];
 }
 
-/** 探测所有能找到的候选（给 /agent-bin 与报错信息用） */
+/** 探测所有能找到的候选（给 /agent bin 与报错信息用） */
 export function discoverBins(agent: AgentName): string[] {
 	const names = agent === "qoder" ? ["qoderclicn", "qoder"] : ["codex"];
 	const found: string[] = [];
@@ -263,7 +263,7 @@ export function resolveBin(agent: AgentName, override?: string): string | undefi
  * 模型档位解析优先级（高 → 低）：
  *   1) 任务级（delegate 的 model/effort）
  *   2) profile 级（agents.json 的 profiles[<名>].model/effort）
- *   3) agent 默认（agents.json 的 models[<agent>]，由 /agent-model 写入）
+ *   3) agent 默认（agents.json 的 models[<agent>]，由 /agent model 写入）
  *   4) 环境变量（PI_CODEX_MODEL/PI_CODEX_EFFORT、PI_QODER_MODEL/PI_QODER_EFFORT）
  *   5) CLI 自己的配置（codex: ~/.codex/config.toml；qoder: 自带默认）—— 我们不加 -m 就是这一层
  * 返回 source 仅用于给人和日志看，不影响行为。
@@ -316,7 +316,7 @@ export function saveAgentModel(agent: AgentName, choice: { model?: string; effor
 	return cfg;
 }
 
-/** 人可读的当前档位（/agent-model 无参时打印） */
+/** 人可读的当前档位（/agent model 无参时打印） */
 export function describeAgentModel(agent: AgentName): string {
 	const cfg = loadAgentsConfig();
 	const saved = cfg.models?.[agent] ?? {};

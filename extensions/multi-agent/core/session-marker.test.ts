@@ -62,7 +62,7 @@ test("退出时中止过任务 → 记录在标记里，下次启动能说清为
 		assert.equal(marker?.interrupted?.length, 1);
 		assert.equal(marker?.interrupted?.[0].resume, "thread-1");
 		assert.match(describeInterrupted(marker!.interrupted!), /上次退出中止了 1 个任务/);
-		assert.match(describeInterrupted(marker!.interrupted!), /\/codex-resume/);
+		assert.match(describeInterrupted(marker!.interrupted!), /\/codex resume/);
 	} finally {
 		f.done();
 	}

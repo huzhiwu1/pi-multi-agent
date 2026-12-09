@@ -54,6 +54,6 @@ assert.equal(loaded.extensions.length, 1);
 const ext = loaded.extensions[0];
 assert.ok(ext.tools.has("delegate"), "缺少 delegate 工具");
 assert.ok(ext.tools.has("codex_job"), "缺少 codex_job 工具");
-assert.ok(ext.commands.size >= 10, `命令数量 ${ext.commands.size} < 10`);
+assert.deepEqual([...ext.commands.keys()].sort(), ["agent", "codex", "qoder"]);
 console.log(`ok: 2 tools + ${ext.commands.size} commands`);
 JS

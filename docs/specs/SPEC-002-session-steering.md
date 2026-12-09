@@ -57,7 +57,7 @@ type SteeringMessage = {
 | `delegate({...})` | 建 Session 并跑第 1 轮 |
 | `delegate_steer({ sessionId, text, applyAt })` | 插消息（等价 `/codex-say`） |
 | `delegate_mutate({ sessionId, patch })` | 热改策略（等价 `/codex-policy`） |
-| `delegate_cancel({ sessionId \| runId })` | 取消（等价 `/codex-jobs cancel`） |
+| `delegate_cancel({ sessionId \| runId })` | 取消（等价 `/codex jobs cancel`） |
 
 ## 不变量
 
@@ -113,4 +113,4 @@ node scripts/verify-by-name.mjs
 
 - codex 是否能用 `app-server` / `remote-control` 做到**本轮**注入（需实测，见 SPEC-005 探测项）
 - steering 文本如何进 prompt：追加到 stdin（简单）vs 写成 brief 附件并让 agent 读（更稳但多一轮）
-- 取消时是否自动 `git stash` 保留半成品：倾向保留 worktree 不清理，交由 `/codex-merge` 决定
+- 取消时是否自动 `git stash` 保留半成品：倾向保留 worktree 不清理，交由 `/codex merge` 决定

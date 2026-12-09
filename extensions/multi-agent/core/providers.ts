@@ -142,7 +142,7 @@ export const PROVIDERS: readonly ProviderDescriptor[] = [
 		loginHint: [
 			"在终端运行 codex login，并在浏览器完成登录（`codex login status` 可查：本机已登录 ChatGPT）。",
 			"登录只解决身份；**模型能不能用由账号套餐决定**：报 model_not_in_accessible_catalog 就说明该套餐不含这个模型，重新登录不会改变。",
-			"遇到这种情况：换一个模型（/agent-model）或升级账号套餐；本机会把被拒的模型记下来，选择框里不再推荐。",
+			"遇到这种情况：换一个模型（/agent model）或升级账号套餐；本机会把被拒的模型记下来，选择框里不再推荐。",
 		],
 		detectAuth: detectCodexAuth,
 		discoverModels(options = {}) {
@@ -170,13 +170,13 @@ export const PROVIDERS: readonly ProviderDescriptor[] = [
 		// 只给一条路：写进 agents.json。一次性 export 会随终端消失，用户复现不了也没法排障。
 		loginHint: [
 			"1) 建 PAT：https://qoder.cn/account/integrations → 生成后整串复制（形如 pt-…）。",
-			"2) 回到交互里重跑 /agent-setup qoder-cn，弹框直接粘进去（只回显掩码）。",
-			"   脚本/CI 可用 /agent-setup qoder-cn --pat pt-…（会进会话记录，慎用）。",
+			"2) 回到交互里重跑 /agent setup qoder-cn，弹框直接粘进去（只回显掩码）。",
+			"   脚本/CI 可用 /agent setup qoder-cn --pat pt-…（会进会话记录，慎用）。",
 			"3) 写入位置是 agents.json 的 profile.env.QODERCN_PERSONAL_ACCESS_TOKEN，重启 Pi 也不用重配。",
 			"4) 多账户：一账户一 profile（各自 configDir + 各自 env.PAT）。已有账户直接指名：",
-			"   /agent-setup qoder-cn --profile qoder-b（弹框粘该账户 PAT，不改默认账户）；",
-			"   新账户先 /agent-profile add qoder-b qoder --config-dir ~/.qoder-cn-b，",
-			"   要换派发对象再 /agent-profile use qoder-b。",
+			"   /agent setup qoder-cn --profile qoder-b（弹框粘该账户 PAT，不改默认账户）；",
+			"   新账户先 /agent profile add qoder-b qoder --config-dir ~/.qoder-cn-b，",
+			"   要换派发对象再 /agent profile use qoder-b。",
 			"5) SDK 传输只认 PAT；qoderclicn login 的本地登录态只能跑 exec 传输。",
 		],
 		capabilities(options = {}) {

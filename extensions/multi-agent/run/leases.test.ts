@@ -359,7 +359,7 @@ test("shared config alone installs scheduler, records metadata and reloads /code
 		},
 	} as unknown as ExtensionContext;
 	registerCommands(api, reloaded);
-	await commands.get("codex-jobs").handler("", ctx);
+	await commands.get("codex").handler("jobs", ctx);
 	assert.match(notices.pop()!, /外部手动 Codex/);
 	saveAgentsConfig({ ...config, sharedLeases: false });
 	const legacy = createExtensionState();
@@ -367,7 +367,7 @@ test("shared config alone installs scheduler, records metadata and reloads /code
 	assert.equal(legacy.runRecovery, undefined);
 	assert.equal(legacy.scheduler, undefined);
 	registerCommands(api, legacy);
-	await commands.get("codex-jobs").handler("", ctx);
+	await commands.get("codex").handler("jobs", ctx);
 	assert.equal(notices.pop(), "（没有后台任务）");
 	const dir = join(f.root, "legacy-run");
 	mkdirSync(dir);

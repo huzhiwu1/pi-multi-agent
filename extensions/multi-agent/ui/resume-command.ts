@@ -1,5 +1,5 @@
 /**
- * `/codex-resume <run-id|latest>`：接着上次被中止的派发继续，不从头开始。
+ * `/codex resume <run-id|latest>`：接着上次被中止的派发继续，不从头开始。
  *
  * 为什么单独一条命令（而不是只靠 `delegate({resumeRun})`）：
  * 用户自然语言说"继续上面的任务"时主 agent 会调工具；但用户也可能直接敲命令，
@@ -7,16 +7,17 @@
  *
  * 边界：只续"有会话标识"的 run；`latest` 只挑被打断/未结账的，续一个已完成的任务比不续更糟。
  */
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { CommandRegistrar } from "./command-router.js";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { AgentName, ExtensionState } from "../core/types.js";
 import { createOrchestrator } from "../run/orchestrator.js";
 import { continuationPrompt, findResumableRun } from "../core/resume-run.js";
 import { AGENT_RUN_STATUS_KEY } from "./agent-status.js";
 import { summarize } from "./report.js";
 
-export function registerResumeCommand(pi: ExtensionAPI, state: ExtensionState): void {
-	pi.registerCommand("codex-resume", {
-		description: "续跑上次被中止的派发（不从头开始）：/codex-resume <run-id|latest>",
+export function registerResumeCommand(router: CommandRegistrar, state: ExtensionState): void {
+	router.addCommand("resume", {
+		description: "续跑上次被中止的派发（不从头开始）：/codex resume <run-id|latest>",
 		handler: async (args: string | undefined, ctx: ExtensionContext) => {
 			const selector = (args ?? "").trim() || "latest";
 			const found = findResumableRun(selector);

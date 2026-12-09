@@ -53,10 +53,10 @@ args = ["-y", "@modelcontextprotocol/server-filesystem", "/repo"]
 ## 命令
 
 ```text
-/agent-mount --profile codex --dry-run
-/agent-mount --profile qoder-be --apply
-/agent-mount --profile qoder-be --prune --apply
-/agent-mount --profile qoder-be --unmount --apply
+/agent mount --profile codex --dry-run
+/agent mount --profile qoder-be --apply
+/agent mount --profile qoder-be --prune --apply
+/agent mount --profile qoder-be --unmount --apply
 ```
 
 默认 dry-run，`--check` 也只读。计划逐项显示新增、更新、冲突和删除的路径及原因。

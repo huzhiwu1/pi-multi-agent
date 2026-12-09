@@ -96,7 +96,7 @@ const REASON_BY_STATUS: Record<ReceiptStatus, string> = {
 const NEXT_BY_STATUS: Record<ReceiptStatus, string | null> = {
 	done: null,
 	blocked: "检查 brief / sandbox / 能力探测结果后重派",
-	failed: "看 /codex-log <run> 的 report 与 commands，定位后重派",
+	failed: "看 /codex log <run> 的 report 与 commands，定位后重派",
 	stalled: "确认进程已结束；resume 同一 thread 或带 handoff 摘要重派",
 	cancelled: "如需继续：resume 同一 thread，或新派发并附上已完成部分",
 };

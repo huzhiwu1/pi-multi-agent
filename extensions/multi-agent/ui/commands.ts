@@ -1,11 +1,13 @@
 /**
- * 斜杠命令注册入口（`/codex`、`/qoder`、`/codex-jobs`、`/codex-log`、`/codex-answer`、`/agent-*`…）。
+ * 斜杠命令注册入口（`/codex`、`/qoder`、`/agent`）。
  *
  * 这一层只做三件事：解析人话参数 → 交给编排层 → 把结果渲染给人。三条边界：
  * 1. **不直接落盘**：命令只调编排/存储的公开函数，否则 UI 里会长出第二套真相；
  * 2. **派发前先预检**：brief 五项 + 配置 schema，在 spawn 之前拒绝（避免白烧额度）；
- * 3. **答案先落盘再执行**：`/codex-answer` 的预检失败必须让问题留在 open 状态，不能吞答复。
+ * 3. **答案先落盘再执行**：`/codex answer` 的预检失败必须让问题留在 open 状态，不能吞答复。
  */
+import { createCommandRouter, type CommandRegistrar } from "./command-router.js";
+import { registerResumeCommand } from "./resume-command.js";
 import { AGENT_RUN_STATUS_KEY } from "./agent-status.js";
 import { registerOpenCommand } from "./receipt-view.js";
 import { registerSteerCommand } from "./steer-command.js";
@@ -31,10 +33,11 @@ import { findRunsByJobId, matchSnapshot, orderAndLimitJobSnapshots } from "../st
 
 // 命令层共享同一个 orchestrator 实例：它是"派发"的唯一入口，重复创建会让调度/租约各算各的。
 export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
+	const { codex, agent, register } = createCommandRouter();
 	const { runBatch, spawnOne } = createOrchestrator(state.board, state);
-	registerCostCommand(pi, state.metrics);
+	registerCostCommand(codex, state.metrics);
 	// 答复续跑也要过 brief 预检：否则用户回答完才发现派发不可能成立，答案已经消费掉了。
-	registerAnswerCommand(pi, state, (spec, cwd) => {
+	registerAnswerCommand(codex, state, (spec, cwd) => {
 		const diagnostics = lintDelegateTasks([spec], cwd);
 		if (diagnostics.errors.length) throw new Error(diagnostics.errors.join("\n"));
 		if (diagnostics.warnings.length) state.uiCtx?.ui.notify(diagnostics.warnings.join("\n"), "warning");
@@ -79,33 +82,23 @@ export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
 		pruneRuns(pruneWorktrees);
 	};
 
-	pi.registerCommand("codex", {
-		description: "把任务派给 codex 并等结果（后台用 delegate 工具的 detach:true）",
-		handler: async (args, ctx) => dispatchCommand("codex", args ?? "", ctx),
-	});
-
-	pi.registerCommand("qoder", {
-		description: "把任务派给本机 qoderclicn（credits 计费；--read 只读）",
-		handler: async (args, ctx) => dispatchCommand("qoder", args ?? "", ctx),
-	});
-
-	registerJobsCommand(pi, state);
-	registerRunsCommand(pi);
-	registerLogCommand(pi, state);
-	registerSteerCommand(pi, state.liveSessions);
-	registerBudgetCommand(pi, state);
-
-	registerOpenCommand(pi);
-	registerMergeCommand(pi, state);
-
-	registerAgentCommands(pi, state);
-	registerTransportCommand(pi);
-	registerMountCommand(pi);
+	registerJobsCommand(codex, state);
+	registerRunsCommand(codex);
+	registerLogCommand(codex, state);
+	registerSteerCommand(codex, state.liveSessions);
+	registerBudgetCommand(codex, state);
+	registerOpenCommand(codex);
+	registerMergeCommand(codex, state);
+	registerResumeCommand(codex, state);
+	registerAgentCommands(agent, state);
+	registerTransportCommand(agent);
+	registerMountCommand(agent);
+	register(pi, (args, ctx) => dispatchCommand("codex", args, ctx), (args, ctx) => dispatchCommand("qoder", args, ctx));
 }
 
-function registerJobsCommand(pi: ExtensionAPI, state: ExtensionState) {
-	pi.registerCommand("codex-jobs", {
-		description: "列出/取消后台任务：/codex-jobs [--status running|done|failed] [cancel <job-id|latest>]",
+function registerJobsCommand(router: CommandRegistrar, state: ExtensionState) {
+	router.addCommand("jobs", {
+		description: "列出/取消后台任务：/codex jobs [--status running|done|failed] [cancel <job-id|latest>]",
 		handler: async (args, ctx) => {
 			state.runRecovery?.refresh(state.jobs);
 			if (!state.runRecovery) state.questions?.recover();
@@ -119,7 +112,7 @@ function registerJobsCommand(pi: ExtensionAPI, state: ExtensionState) {
 					// 跨目录误杀代价太大：latest 落在别的目录时，要求显式 job id
 					if (job.cwd && job.cwd !== ctx.cwd)
 						return ctx.ui.notify(
-							`最近的后台任务是别的目录的：${job.id}（${job.label} @${job.cwd}）\n确认要杀它请显式执行：/codex-jobs cancel ${job.id}`,
+							`最近的后台任务是别的目录的：${job.id}（${job.label} @${job.cwd}）\n确认要杀它请显式执行：/codex jobs cancel ${job.id}`,
 							"warning",
 						);
 				}
@@ -161,7 +154,7 @@ function registerJobsCommand(pi: ExtensionAPI, state: ExtensionState) {
 						? "共享租约仅覆盖同主机/仓库/quotaGroup 且开启开关的桥接任务；外部手动 Codex 与未开启的 Pi 不在额度内。\n\n"
 						: "") +
 					(rows
-						? `后台任务${wantStatus ? `（${wantStatus}）` : ""}：\n${rows}\n\n进度：/codex-log latest | 取消：/codex-jobs cancel latest`
+						? `后台任务${wantStatus ? `（${wantStatus}）` : ""}：\n${rows}\n\n进度：/codex log latest | 取消：/codex jobs cancel latest`
 						: wantStatus
 							? `（没有 ${wantStatus} 状态的后台任务）`
 							: "（没有后台任务）") +
@@ -175,9 +168,9 @@ function registerJobsCommand(pi: ExtensionAPI, state: ExtensionState) {
 	});
 }
 
-function registerRunsCommand(pi: ExtensionAPI) {
-	pi.registerCommand("codex-runs", {
-		description: "查看 codex 运行目录占用；/codex-runs prune 立即清理",
+function registerRunsCommand(router: CommandRegistrar) {
+	router.addCommand("runs", {
+		description: "查看 codex 运行目录占用；/codex runs prune 立即清理",
 		handler: async (args, ctx) => {
 			if ((args ?? "").trim() === "prune") {
 				const r = pruneRuns(pruneWorktrees);
@@ -213,12 +206,12 @@ function registerRunsCommand(pi: ExtensionAPI) {
 	});
 }
 
-function registerLogCommand(pi: ExtensionAPI, state: ExtensionState) {
-	pi.registerCommand("codex-log", {
-		description: "看派发进展：/codex-log [run-id|latest] [行数]；/codex-log job <job-id> 聚合后台任务的所有 run",
+function registerLogCommand(router: CommandRegistrar, state: ExtensionState) {
+	router.addCommand("log", {
+		description: "看派发进展：/codex log [run-id|latest] [行数]；/codex log job <job-id> 聚合后台任务的所有 run",
 		handler: async (args, ctx) => {
 			const parts = (args ?? "").trim().split(/\s+/).filter(Boolean);
-			// /codex-log job <job-id>：聚合一个后台任务下的所有 run（并行/chain 各有自己的 run）
+			// /codex log job <job-id>：聚合一个后台任务下的所有 run（并行/chain 各有自己的 run）
 			if (parts[0] === "job") {
 				return showJobLogs(state, parts, ctx);
 			}
@@ -260,9 +253,9 @@ function registerLogCommand(pi: ExtensionAPI, state: ExtensionState) {
 	});
 }
 
-function registerBudgetCommand(pi: ExtensionAPI, state: ExtensionState) {
-	pi.registerCommand("codex-budget", {
-		description: "查看/修改本会话派发上限：/codex-budget [n]",
+function registerBudgetCommand(router: CommandRegistrar, state: ExtensionState) {
+	router.addCommand("budget", {
+		description: "查看/修改本会话派发上限：/codex budget [n]",
 		handler: async (args, ctx) => {
 			const v = (args ?? "").trim();
 			if (!v) return ctx.ui.notify(`本会话已派发 ${state.delegations} 次，上限 ${getMaxDelegations()}`, "info");
@@ -271,19 +264,19 @@ function registerBudgetCommand(pi: ExtensionAPI, state: ExtensionState) {
 				return ctx.ui.notify(`codex: 上限已恢复默认 ${restored}`, "info");
 			}
 			const n = Number(v);
-			if (!Number.isFinite(n) || n <= 0) return ctx.ui.notify("用法：/codex-budget <正整数> | reset", "warning");
+			if (!Number.isFinite(n) || n <= 0) return ctx.ui.notify("用法：/codex budget <正整数> | reset", "warning");
 			setMaxDelegations(n);
 			ctx.ui.notify(
-				`codex: 上限已提高到 ${n}（写入 ${join(AGENT_DIR, "codex-budget.json")}，重启/重载后仍生效；/codex-budget reset 恢复默认）`,
+				`codex: 上限已提高到 ${n}（写入 ${join(AGENT_DIR, "codex-budget.json")}，重启/重载后仍生效；/codex budget reset 恢复默认）`,
 				"info",
 			);
 		},
 	});
 }
 
-function registerMergeCommand(pi: ExtensionAPI, state: ExtensionState) {
-	pi.registerCommand("codex-merge", {
-		description: "把某次 worktree 运行的补丁合并回当前工作区：/codex-merge [run-id 前缀]",
+function registerMergeCommand(router: CommandRegistrar, state: ExtensionState) {
+	router.addCommand("merge", {
+		description: "把某次 worktree 运行的补丁合并回当前工作区：/codex merge [run-id 前缀]",
 		handler: async (args, ctx) => {
 			const raw = (args ?? "").trim();
 			const forceMerge = /--force(?![\w-])/.test(raw);
@@ -344,7 +337,7 @@ function registerMergeCommand(pi: ExtensionAPI, state: ExtensionState) {
 				if (vr.status !== 0) {
 					const tail = out.trim().split("\n").slice(-15).join("\n");
 					return ctx.ui.notify(
-						`验证未通过（exit ${vr.status}）→ **不合并**。\n$ ${verifyCmd}\n${tail}\n\nworktree 保留：${meta.worktree}（修好后再 /codex-merge）`,
+						`验证未通过（exit ${vr.status}）→ **不合并**。\n$ ${verifyCmd}\n${tail}\n\nworktree 保留：${meta.worktree}（修好后再 /codex merge）`,
 						"error",
 					);
 				}
@@ -358,7 +351,7 @@ function registerMergeCommand(pi: ExtensionAPI, state: ExtensionState) {
 
 function showJobLogs(state: ExtensionState, parts: string[], ctx: ExtensionContext) {
 	const jobId = parts[1];
-	if (!jobId) return ctx.ui.notify("用法：/codex-log job <job-id>（id 见 /codex-jobs）", "warning");
+	if (!jobId) return ctx.ui.notify("用法：/codex log job <job-id>（id 见 /codex jobs）", "warning");
 	const found = state.jobs.get(jobId)
 		? { job: state.jobs.get(jobId)!, matchedBy: "id" as const }
 		: matchSnapshot(loadJobSnapshots(join(AGENT_DIR, "codex-jobs")).jobs, jobId);

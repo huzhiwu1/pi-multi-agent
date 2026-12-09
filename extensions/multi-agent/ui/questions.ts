@@ -1,7 +1,8 @@
+import type { CommandRegistrar } from "./command-router.js";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { AgentName, ExtensionState, RunResult, SpawnArgs, TaskSpec } from "../core/types.js";
 import { KEEP_DAYS, RUNS_DIR } from "../core/config.js";
 import { lintDelegateTasks } from "../core/brief-lint.js";
@@ -233,7 +234,7 @@ export function createQuestions(root = RUNS_DIR) {
 			const file = load(result.id);
 			const question = file.questions.find((item) => item.questionId === result.questionId);
 			if (!question || question.notifiedAt || question.state !== "open") return render("");
-			const notice = `待人工回答 ${question.questionId} (revision=${question.revision})：${question.question}\n/codex-answer ${question.questionId} <answer>`;
+			const notice = `待人工回答 ${question.questionId} (revision=${question.revision})：${question.question}\n/codex answer ${question.questionId} <answer>`;
 			const text = render(notice);
 			if (text.trim() && text.includes(notice)) {
 				question.notifiedAt = Date.now();
@@ -253,14 +254,14 @@ export function createQuestions(root = RUNS_DIR) {
 export type Questions = ReturnType<typeof createQuestions>;
 
 export function registerAnswerCommand(
-	pi: ExtensionAPI,
+	router: CommandRegistrar,
 	state: ExtensionState,
 	launch: (spec: TaskSpec, cwd: string) => Promise<RunResult>,
 ) {
 	const questions = state.questions;
 	if (!questions) return;
-	pi.registerCommand("codex-answer", {
-		description: "列待答问题或回答：/codex-answer <questionId|runId> <answer...>",
+	router.addCommand("answer", {
+		description: "列待答问题或回答：/codex answer <questionId|runId> <answer...>",
 		handler: async (args, ctx: ExtensionContext) => {
 			state.lastCtx = ctx;
 			state.uiCtx = ctx;

@@ -2,7 +2,7 @@
 
 > 这份文件是**唯一的进度账本**。对话会被压缩，仓库不会。
 > 每次任务收尾都必须改这里的状态，否则视为任务未完成。
-> 规范见 [`SDD.md`](SDD.md)；当前快照见 [`STATUS.md`](STATUS.md)。
+> 规范见 [`SDD.md`](SDD.md)；对齐表见 [`TRACEABILITY.md`](TRACEABILITY.md)。
 
 ## 1. 目标与非目标
 
@@ -83,14 +83,15 @@ Pi (宿主)
 | M2.10 | **权限模型**：`roots` 多仓库、`protected` 可配置、`protectedAllow` 例外留痕、`.git` 双向保护（SPEC-007） | `core/permissions.ts` + 配置 schema | 仓库内自由不判失败；写 `.env`/`.git` 被拦；跨 root 通过；例外单列 | 🔨 配置、exec 与回执已接线，跨根结构化验证待对齐 |
 | M2.11 | **接管等级与去重注入**：L1/L2/L3 探测、native skills/MCP 对齐、不重复注入（SPEC-009） | `core/control.ts`、`capabilities/probe.ts` | qoder 有 native skill 时不注入；codex 在启用隔离配置时走 L2；L3 四段安全块缺失 → 拒绝启动 | 🔨 已记录实际等级，原生清单与去重待接入 |
 | M2.13c | **结构化重试**：schema 校验不过 → resume 要求只重报 JSON（≤3 次）→ 才退回宽容解析；回执记 `reportRepairs`（§8.5⑤） | `ui/report.ts`、`run/orchestrator.ts` | 非法 JSON/缺字段/语义规则 三种触发；取消/超时/无会话不重试；三次后标 report-not-completed | ⏳ |
-| M2.12b | **回执索引三层**：`index.json`（bytes/sha256/lines/head/firstError）、`/codex-log --range/--grep` 窗口读取、`summarySource` 区分程序抽取与模型摘要（TECHNICAL-DESIGN §8.4） | `store/receipt.ts`、`ui/commands.ts` | 一次派发回执 ≤1000 字符且能指到任何原件；同一内容同 sha 只索引一次 | ⏳ |
-| M2.12 | **回执瘦身**：`delegate` 默认 ≤250 token，全文走 `/codex-log` 或 `detail:"full"`；记忆块条件注入（SPEC-006） | `ui/tools.ts`、`ui/memory.ts` | 默认回执 token 实测 ≤250；正常会话无记忆块；报告只在显式请求时进上下文 | ⏳ |
+| M2.12b | **回执索引三层**：`index.json`（bytes/sha256/lines/head/firstError）、`/codex log --range/--grep` 窗口读取、`summarySource` 区分程序抽取与模型摘要（TECHNICAL-DESIGN §8.4） | `store/receipt.ts`、`ui/commands.ts` | 一次派发回执 ≤1000 字符且能指到任何原件；同一内容同 sha 只索引一次 | ⏳ |
+| M2.12 | **回执瘦身**：`delegate` 默认 ≤250 token，全文走 `/codex log` 或 `detail:"full"`；记忆块条件注入（SPEC-006） | `ui/tools.ts`、`ui/memory.ts` | 默认回执 token 实测 ≤250；正常会话无记忆块；报告只在显式请求时进上下文 | ⏳ |
 | M2.13 | **统一 provider + 归一化事件流**：`AgentProvider` 接口、`AgentEvent` 映射（codex `--json` / qoder `stream-json`）、事件驱动状态机（SPEC-010） | `bridge/provider.ts`、`bridge/stream.ts`、`bridge/state-machine.ts` | fixture 回放两个方言均到 `done`；未知事件计数不崩 | ⏳ |
 | M2.18a | **SDK 适配器 + 传输选择（默认关闭）**：`selectTransport`（sdk→app-server→exec）、codex/qoder 两个适配器、回执 `transport` 字段 | `bridge/{transport,sdk-codex,sdk-qoder}.ts` | ✅ tsc 通过；verify-by-name 0 新增失败；假 SDK 用例覆盖选择/回退/映射/开关 | ✅ |
 | M2.18b | **接线**：`runSelectedAttempt` 接进 `execute()`，SDK 失败自动回退 exec，`transport/transportFallback` 写进回执 | `run/orchestrator/sdk-attempt.ts` | ✅ 5 条假 SDK 用例；默认 exec 未变；verify-by-name 0 新增失败 | ✅ |
-| M2.18c | **会话内开关**：profile 级传输偏好 + `/agent-transport` 命令 | `core/agents-config.ts`、`ui/commands.ts` | 改配置/命令即生效；`--dry-run` 预览配置变更 | ✅ |
+| M2.18c | **会话内开关**：profile 级传输偏好 + `/agent transport` 命令 | `core/agents-config.ts`、`ui/commands.ts` | 改配置/命令即生效；`--dry-run` 预览配置变更 | ✅ |
+| 命令命名空间 | 21 个顶层命令归入 `/codex`、`/qoder`、`/agent`（SPEC-001） | `ui/command-router.ts`、`ui/commands.ts` | 仅注册三个入口，迁移原命令调用和功能开关断言 | ✅ |
 | M2.21 | **跨 agent handoff**：结构化 claim/evidence 指针/repro/ask/doNot/confidence | `core/handoff.ts`、`ui/tools.ts` | ✅ 三条硬规则实测；`## 9 上游交接`；`handoff/<id>.json` | ✅ |
-| M2.20 | **单一真源挂载**：codex 走本地 marketplace、qoder exec/sdk 共用运行级 MCP 快照 | `core/mount.ts`、`ui/mount-command.ts` | ✅ 8 条用例；`/agent-mount` 默认 dry-run | ✅ |
+| M2.20 | **单一真源挂载**：codex 走本地 marketplace、qoder exec/sdk 共用运行级 MCP 快照 | `core/mount.ts`、`ui/mount-command.ts` | ✅ 8 条用例；`/agent mount` 默认 dry-run | ✅ |
 | M2.19 | **注册与登录引导（登录必经）** | `ui/setup.ts`、`core/providers.ts` | ✅ 四种用法；`loginSkipped` 从 profile 传到回执；不代登录/不存 token | ✅ |
 | M2.17 | **传输抽象**：`Transport = exec | app-server`，能力探测（`app-server generate-json-schema` 是否可用）、不可用自动回退 exec，回执写 `transport`（SPEC-012） | `bridge/transport.ts` | 握手失败回退用例；回执含 transport 字段 | ⏳ |
 | M2.16 | **账户×模型二维**：profile 内 `models` 别名目录、strictModels、按账户算并发（SPEC-011） | `core/agents-config.ts`、`core/types.ts` | 别名展开/覆盖/透传/多账户隔离 6 条用例已过；maxParallel 接入留待 M3.1 | ✅ |

@@ -206,14 +206,17 @@ test("partial attempt history and absent qoder credits remain incomplete even wi
 test("cost switch must be exactly 1; off registers no command and budget output stays unchanged", async (t) => {
 	flags(t, "true");
 	delete process.env.PI_CODEX_COST;
-	assert.equal(commands().registered.has("codex-cost"), false);
+	const defaults = commands();
+	await defaults.registered.get("codex")!.handler("cost", defaults.ctx);
+	assert.match(defaults.notices[0], /^未知子命令 cost，可用：/);
 	process.env.PI_CODEX_COST = "true";
 	const off = createExtensionState(),
 		api = commands(off);
 	assert.equal(off.metrics, undefined);
 	assert.equal(off.bridgeEvents, undefined);
-	assert.equal(api.registered.has("codex-cost"), false);
-	await api.registered.get("codex-budget")!.handler("", api.ctx);
+	await api.registered.get("codex")!.handler("cost", api.ctx);
+	assert.match(api.notices.shift()!, /^未知子命令 cost，可用：/);
+	await api.registered.get("codex")!.handler("budget", api.ctx);
 	assert.match(api.notices[0], /^本会话已派发 0 次，上限 \d+$/);
 	process.env.PI_CODEX_COST = "1";
 	const on = createExtensionState();
@@ -221,11 +224,11 @@ test("cost switch must be exactly 1; off registers no command and budget output 
 	assert.ok(on.bridgeEvents); // COST alone retains failed/retried attempts.
 	on.metrics = createCostMetrics(temp(t));
 	const enabled = commands(on);
-	await enabled.registered.get("codex-cost")!.handler("--json --limit 2", enabled.ctx);
+	await enabled.registered.get("codex")!.handler("cost --json --limit 2", enabled.ctx);
 	assert.deepEqual(JSON.parse(enabled.notices[0]), on.metrics.snapshot(2));
-	await enabled.registered.get("codex-budget")!.handler("", enabled.ctx);
+	await enabled.registered.get("codex")!.handler("budget", enabled.ctx);
 	assert.equal(enabled.notices[1], api.notices[0]);
-	await enabled.registered.get("codex-cost")!.handler("--limit 0", enabled.ctx);
+	await enabled.registered.get("codex")!.handler("cost --limit 0", enabled.ctx);
 	assert.match(enabled.notices[2], /用法/);
 });
 
@@ -267,7 +270,7 @@ for (const mode of ["green", "red", "apply-failed", "no-verify", "off", "write-f
 		if (mode === "write-failed") mkdirSync(join(dir, "merge.json"));
 		const api = commands();
 		api.ctx.cwd = repo;
-		await api.registered.get("codex-merge")!.handler(`${id}${mode === "no-verify" ? " --no-verify" : ""}`, api.ctx);
+		await api.registered.get("codex")!.handler(`merge ${id}${mode === "no-verify" ? " --no-verify" : ""}`, api.ctx);
 		if (mode === "green") {
 			const receipt = readMergeReceipt(dir)!;
 			assert.ok(receipt, api.notices.join("\n"));

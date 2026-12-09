@@ -59,7 +59,7 @@ export function registerEvents(pi: ExtensionAPI, state: ExtensionState) {
 		state.reset();
 		// 上一次 Pi 可能是被强杀的：回收"主人已退出"的池进程（owner 还活着的一律不动）。
 		state.appServerPool?.reapStale?.();
-		// 先把"有产物、没回执"的 run 补一条未结账回执：否则 /codex-runs 看不到结论，
+		// 先把"有产物、没回执"的 run 补一条未结账回执：否则 /codex runs 看不到结论，
 		// 回收器也判不了这些 worktree 能不能删。只补"人已死 + 已陈旧"的，不碰正在写的。
 		const reconciled = reconcileQuietly();
 		if (reconciled) ctx.ui.notify(`已为 ${reconciled} 个未结账的 run 补写回执（Pi 上次未正常退出）`, "info");

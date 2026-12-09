@@ -1,4 +1,4 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { CommandRegistrar } from "./command-router.js";
 import { spawnSync } from "node:child_process";
 import { readdirSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
@@ -34,9 +34,9 @@ function briefReceipt(result: RunResult, notice: string, pending: number | undef
 				"";
 	const next =
 		result.status === "awaiting" && result.questionId
-			? `/codex-answer ${result.questionId} <answer>`
+			? `/codex answer ${result.questionId} <answer>`
 			: result.structured?.nextStep || receipt?.next || "无需后续操作";
-	const log = result.runDir ? `/codex-log ${basename(result.runDir)}` : "/codex-log";
+	const log = result.runDir ? `/codex log ${basename(result.runDir)}` : "/codex log";
 	const repairs = result.reportRepairs ?? receipt?.reportRepairs;
 	const injection = result.injected ?? receipt?.injected;
 	const steering = receipt?.steering?.length || pending ? summarizeSteeringReceipt(receipt?.steering ?? [], pending) : undefined;
@@ -46,9 +46,9 @@ function briefReceipt(result: RunResult, notice: string, pending: number | undef
 		`回执：${path}${result.status === "awaiting" ? "（待终态写入）" : ""}`,
 		// 子 agent 的问题是**给人的**：主 agent 只能代答"自己有据可依"的部分，
 		// 拿不准就必须原样转达，否则等于替用户做了决定。
-		result.status === "awaiting" && "需要你回答：主 agent 不得代答不确定的问题，按下面的 /codex-answer 原样回答即可",
+		result.status === "awaiting" && "需要你回答：主 agent 不得代答不确定的问题，按下面的 /codex answer 原样回答即可",
 		notice,
-		(result.loginSkipped === true || receipt?.loginSkipped === true) && "⚠ 未登录，能力受限（/agent-setup 可修复）",
+		(result.loginSkipped === true || receipt?.loginSkipped === true) && "⚠ 未登录，能力受限（/agent setup 可修复）",
 		steering &&
 			shorten(
 				`插话：${steering.applied} 次生效 / ${steering.dropped} 次丢弃${steering.deferred ? ` / ${steering.deferred} 待投递` : ""}${steering.reasons.length ? `（${steering.reasons.join("；")}）` : ""}`,
@@ -123,9 +123,9 @@ export function renderDelegateReceipts(
 }
 
 /** Open the directory that owns the artifacts linked by receipts. */
-export function registerOpenCommand(pi: ExtensionAPI) {
-	pi.registerCommand("codex-open", {
-		description: "打开某次 codex 运行的产物目录：/codex-open [run-id 前缀]（默认最新）",
+export function registerOpenCommand(router: CommandRegistrar) {
+	router.addCommand("open", {
+		description: "打开某次 codex 运行的产物目录：/codex open [run-id 前缀]（默认最新）",
 		handler: async (args, ctx) => {
 			const ref = (args ?? "").trim();
 			let dir = "";
@@ -140,7 +140,7 @@ export function registerOpenCommand(pi: ExtensionAPI) {
 			} catch {
 				dir = "";
 			}
-			if (!dir) return ctx.ui.notify(`没找到 run${ref ? `（${ref}）` : ""}；先 /codex-runs 看看`, "warning");
+			if (!dir) return ctx.ui.notify(`没找到 run${ref ? `（${ref}）` : ""}；先 /codex runs 看看`, "warning");
 			const opener = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open";
 			try {
 				spawnSync(opener, [dir], { stdio: "ignore" });

@@ -103,7 +103,7 @@ function selectQueuedEntry(
 	}
 }
 export function createScheduler(opts: { maxParallel?: number; now?: () => number; random?: () => number; leases?: SharedLeases } = {}) {
-	// 会话级并发上限由调用方（/agent-parallel）决定，不再硬性压到 3。
+	// 会话级并发上限由调用方（/agent parallel）决定，不再硬性压到 3。
 	let ceiling = Math.max(1, Math.floor(opts.maxParallel ?? 3));
 	const now = opts.now ?? Date.now;
 	const random = opts.random ?? Math.random;

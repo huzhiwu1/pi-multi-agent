@@ -3,7 +3,7 @@
  * Argument handling stays here while the core owns filesystem ownership checks.
  * The same formatted plan is shown with or without permission to apply it.
  */
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { CommandRegistrar } from "./command-router.js";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { pickProfile } from "../core/agents-config.js";
@@ -59,14 +59,14 @@ function parseMountArgs(raw: string) {
 		(flags.has("--prune") && flags.has("--unmount")) ||
 		(flags.has("--apply") && (flags.has("--dry-run") || flags.has("--check")))
 	) {
-		throw new Error("用法：/agent-mount [--profile <名称>] [--dry-run|--check|--apply] [--prune|--unmount] [--include-unreviewed]");
+		throw new Error("用法：/agent mount [--profile <名称>] [--dry-run|--check|--apply] [--prune|--unmount] [--include-unreviewed]");
 	}
 	const mode = flags.has("--unmount") ? "unmount" : flags.has("--prune") ? "prune" : "sync";
 	return { profile, mode, apply: flags.has("--apply"), includeUnreviewed: flags.has("--include-unreviewed") } as const;
 }
 
-export function registerMountCommand(pi: ExtensionAPI, targetFor = resolveMountTarget, agentDir = AGENT_DIR): void {
-	pi.registerCommand("agent-mount", {
+export function registerMountCommand(router: CommandRegistrar, targetFor = resolveMountTarget, agentDir = AGENT_DIR): void {
+	router.addCommand("mount", {
 		description: "预览 Pi skills/MCP 挂载，使用 --apply 写入",
 		handler: async (raw, ctx) => {
 			try {

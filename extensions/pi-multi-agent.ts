@@ -4,7 +4,6 @@ import { registerTools } from "./multi-agent/ui/tools.js";
 import { registerCommands } from "./multi-agent/ui/commands.js";
 import { registerEvents } from "./multi-agent/ui/events.js";
 import { registerPrompts } from "./multi-agent/ui/prompts.js";
-import { registerResumeCommand } from "./multi-agent/ui/resume-command.js";
 import { shutdownAll } from "./multi-agent/bridge/sdk-qoder.js";
 import { reapOrphansOnStartup } from "./multi-agent/core/reap-daemons.js";
 
@@ -16,7 +15,6 @@ export default function (pi: ExtensionAPI) {
 	const state = createExtensionState();
 	registerTools(pi, state);
 	registerCommands(pi, state);
-	registerResumeCommand(pi, state);
 	registerEvents(pi, state);
 	registerPrompts(pi, state);
 	/**
@@ -36,7 +34,7 @@ export default function (pi: ExtensionAPI) {
 					setTimeout(() => ctx.ui.setStatus("daemon-reap", undefined), 8_000).unref?.();
 				})
 				.catch(() => {
-					/* 自愈失败不影响会话：还有 /agent-cleanup 这条人工路 */
+					/* 自愈失败不影响会话：还有 /agent cleanup 这条人工路 */
 				});
 		});
 	});

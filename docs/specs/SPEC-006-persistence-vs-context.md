@@ -43,7 +43,7 @@
 | 规则 | 值 |
 |---|---|
 | `delegate` 默认回执 | **≤250 token**：`status / runId / 一行摘要 / artifacts 路径 / verify exitCode / next` |
-| 全文报告 | 只在 `/codex-log <run>` 或 `delegate({ detail:"full" })` 时读 |
+| 全文报告 | 只在 `/codex log <run>` 或 `delegate({ detail:"full" })` 时读 |
 | 派发记忆块 | **条件注入**：只有未结算/失败的 run 才注入（≤200 token）；一切正常时 **0 token** |
 | 能力/插件探测结果 | 只落 `capabilities.json`，不进上下文 |
 | 长任务 | 默认 `detach`，主会话不等待、不重读过程日志 |
@@ -71,7 +71,7 @@
 |---|---|---|---|
 | **L0 摘要**（默认） | `status / reason / next / 一行结论` | 每次派发默认 | ≤250 token |
 | **L1 索引** | `artifacts[]`：path + bytes + sha256 + 一行描述；`checks[]`；`commands[]` 摘要 | 产物多或需人判断时，默认附上 | ≤150 token |
-| **L2 全文** | report / 文件正文 | 仅 `/codex-log <run>` 或 `delegate({detail:"full"})` 显式请求 | 进上下文一次，之后只给指针 |
+| **L2 全文** | report / 文件正文 | 仅 `/codex log <run>` 或 `delegate({detail:"full"})` 显式请求 | 进上下文一次，之后只给指针 |
 
 降级规则：
 1. 默认回 L0+L1，**L2 永远不在默认路径**

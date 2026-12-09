@@ -101,7 +101,7 @@ flowchart LR
 
 | 文件 | 谁写 | 谁读 | 一句话 |
 |---|---|---|---|
-| `meta.json` | runner（启动时）、`updateMeta`（收尾） | 看板、`/codex-log`、checkpoint | 这次跑的"身份证"（argv、pid、threadId、终态） |
+| `meta.json` | runner（启动时）、`updateMeta`（收尾） | 看板、`/codex log`、checkpoint | 这次跑的"身份证"（argv、pid、threadId、终态） |
 | `events.jsonl` | runner 逐行追加 | 人（排障）、诊断【计划】 | 过程流水，只追加不改写 |
 | `heartbeat.json` | runner | 停滞判定、看板 | 还活着的证据（phase 分档，`finalizing` 静默不算卡死） |
 | `progress.log` | runner | 人 | 阶段摘要，模型不看 |
@@ -525,7 +525,7 @@ stateDiagram-v2
 | 能力 | 状态 |
 |---|---|
 | 单轮派发 + `resume` 同一 thread | 【已实现】 |
-| 取消（`/codex-jobs cancel`） | 【已实现】后台 job 入口 |
+| 取消（`/codex jobs cancel`） | 【已实现】后台 job 入口 |
 | 多轮自动循环（Turn 1 结束自动组 Turn 2） | 【部分】组 prompt 与续轮判定已有，派发生命周期待接入（M3.1） |
 | steering 入队、送达、回执 `steering[]` | 【部分】队列与结局标记已有，运行入口和回执待接入（M3.3） |
 | `mutate` 热改 + `policy.jsonl` | 【计划】M3.2 |
@@ -659,7 +659,7 @@ flowchart LR
     S["秘密: key/token/私钥 → 仅 env 引用"]
   end
   F -->|按需取| R
-  E -->|显式请求 /codex-log| R
+  E -->|显式请求 /codex log| R
 ```
 
 图注：磁盘保留完整可审计事实，上下文只接收有预算的恢复摘要。
@@ -699,7 +699,7 @@ flowchart LR
 ```mermaid
 flowchart LR
   L0["L0 回执（进上下文）<br/>状态 / 路径 / 原因 / next<br/>≤1000 字符"] --> L1["L1 索引（进上下文，按需）<br/>artifacts: path+bytes+sha256+行数+首错行"]
-  L1 --> L2["L2 窗口（按需读）<br/>/codex-log --grep / --range a:b"]
+  L1 --> L2["L2 窗口（按需读）<br/>/codex log --grep / --range a:b"]
   L2 --> L3["L3 原件（基本不进上下文）<br/>events.jsonl / diff / report 全文"]
 ```
 
@@ -707,7 +707,7 @@ flowchart LR
 |---|---|---|---|
 | L0 回执 | `ui/receipt-view.ts` | 总是 | ≤1000 字符（必保项可突破） |
 | L1 索引 | `store/receipt.ts` 的 `artifacts[]` | 主 agent 要才给 | ≤300 字符/条 |
-| L2 窗口 | `/codex-log <run> --range`【计划】 | 显式请求 | ≤200 行/次 |
+| L2 窗口 | `/codex log <run> --range`【计划】 | 显式请求 | ≤200 行/次 |
 | L3 原件 | runner 落盘 | 只给人 | 无（磁盘） |
 
 #### 索引记录长什么样

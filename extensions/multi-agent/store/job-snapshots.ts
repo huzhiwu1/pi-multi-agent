@@ -103,7 +103,7 @@ export function loadJobSnapshots(root: string): JobSnapshotLoad {
 					/* 回写失败不影响本次判定 */
 				}
 			}
-			// 孤立作业也必须有结果：否则 /codex-jobs 里是一条"失败但什么都没有"的记录，
+			// 孤立作业也必须有结果：否则 /codex jobs 里是一条"失败但什么都没有"的记录，
 			// 用户只能看到"还在跑/在收尾"这类没有内容的状态。
 			const results =
 				status === "orphaned"
@@ -116,7 +116,7 @@ export function loadJobSnapshots(root: string): JobSnapshotLoad {
 				startedAt: r.startedAt,
 				...(typeof r.finishedAt === "number" ? { finishedAt: r.finishedAt } : {}),
 				...(typeof r.reason === "string" ? { reason: r.reason } : {}),
-				// cwd 必须带出来：/codex-jobs 靠它区分"本目录/别的目录"，丢了就显示"目录未知"
+				// cwd 必须带出来：/codex jobs 靠它区分"本目录/别的目录"，丢了就显示"目录未知"
 				...(typeof r.cwd === "string" && r.cwd ? { cwd: r.cwd } : {}),
 				// owner 字段同样带出：恢复出来的作业要能回答"这个主人还活着吗"
 				...(typeof r.ownerPid === "number" ? { ownerPid: r.ownerPid } : {}),
@@ -134,7 +134,7 @@ export function loadJobSnapshots(root: string): JobSnapshotLoad {
 /**
  * 把超过 `olderThanMs` 的终态快照挪到 `archive/` 子目录。
  *
- * 为什么按目录挪而不是删除：`/codex-jobs` 的价值一半在"事后回看"，
+ * 为什么按目录挪而不是删除：`/codex jobs` 的价值一半在"事后回看"，
  * 直接删会让人查不到历史；但全留在列表里又会把最近的任务挤到看不见。
  * 只在**终态**（done/failed/cancelled）上做，运行中的绝不动。
  */

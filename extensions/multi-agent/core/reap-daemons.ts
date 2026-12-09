@@ -7,7 +7,7 @@
  * - registry 档（`autoReapable`）：core/daemon-registry.ts 里有记录，owner Pi 已退出、
  *   daemon 启动标识对得上、父进程是那个死掉的 Pi 或 1。只有这一档允许**无人确认**就回收。
  * - heuristic 档：没登记（本次修复之前泄漏的那些）的老 daemon，只凭 ppid==1 + 裸 cmdline + 年龄。
- *   认不出主人是谁 → 可能是别的 bot 在用 → 只在人敲了 /agent-cleanup --yes 后才动。
+ *   认不出主人是谁 → 可能是别的 bot 在用 → 只在人敲了 /agent cleanup --yes 后才动。
  * 两档都在发信号前再核一次启动标识：pid 会被复用，只凭 pid 杀过错终端（I-004 同源坑）。
  *
  * 边界：只读 /proc + 发信号；登记的读写在 core/daemon-registry.ts，启动/收尾在 bridge/sdk-qoder.ts。

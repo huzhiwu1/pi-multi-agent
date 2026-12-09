@@ -56,7 +56,7 @@ sequenceDiagram
     C->>C: 发现brief 有歧义（比如"要不要删旧表"）
     C-->>P: 停下来提问（报告 status=awaiting + questions[]）
     P-->>U: 回执：?1 待回答 + 问题正文
-    U->>P: /codex-answer <id> 删，但要先备份
+    U->>P: /codex answer <id> 删，但要先备份
     P->>C: 带着答复 resume 同一 thread（等价 steer）
     C->>P: 继续执行 → completed
 ```
@@ -64,7 +64,7 @@ sequenceDiagram
 要点：
 
 1. **`awaiting` 是一个正式终态**，不是失败：回执里写明问题、`next` 告诉你怎么办。
-2. 答复走 `/codex-answer`，内部是**同一个 thread 的续跑**——和 `delegate({steer:[...]})` 是同一条通道。
+2. 答复走 `/codex answer`，内部是**同一个 thread 的续跑**——和 `delegate({steer:[...]})` 是同一条通道。
 3. 所以：**yolo 只影响"要不要按键"，不影响"能不能问"**。它甚至更容易问——不用等人守着终端。
 
 ---
@@ -75,7 +75,7 @@ sequenceDiagram
 |---|---|---|
 | 子 agent 自己 | 有明确事实的部分 | 停下来，写 `questions[]` |
 | 主 agent（Pi） | **有据可依**的（brief/代码/文档里能查到） | **不猜**：把问题原样转给人 |
-| 人 | 决策、取舍、外部信息 | `/codex-answer <id> <答复>` |
+| 人 | 决策、取舍、外部信息 | `/codex answer <id> <答复>` |
 
 规则是硬的：**主 agent 不得代答"不确定"的问题**——代答等于替用户做决定，而且子 agent 会把它当事实继续执行。
 回执在 `awaiting` 时除了问题正文，还会显式写一行"需要你回答"，就是提醒这条边界。
@@ -106,7 +106,7 @@ sequenceDiagram
 
 | 问题 | 机制 | 默认 |
 |---|---|---|
-| 这个会话一次能跑几个外部 agent？ | **会话级并发上限**（`/agent-parallel N`，默认 4，范围 1-16） | 开 |
+| 这个会话一次能跑几个外部 agent？ | **会话级并发上限**（`/agent parallel N`，默认 4，范围 1-16） | 开 |
 | 另一个 Pi 会不会跟我抢同一仓库？ | 跨进程共享租约（`agents.json` 中的 `"sharedLeases": true`） | **关** |
 
 第二条是**用户自己的运维问题**，不是框架要解决的：本项目只保证"本会话内的并发可控 + 进程不泄漏"。
@@ -136,20 +136,20 @@ Pi 被 `kill -9` 时，正常关闭路径（`session_shutdown`）不会执行，
 | 身份无法确认（probe 返回 undefined） | **不动** |
 
 为什么默认 4：每个 agent 都在跑自己的模型循环，并发越多单任务质量越容易漂；
-要更多请显式 `/agent-parallel 8`（上调后立刻放行排队任务）。
+要更多请显式 `/agent parallel 8`（上调后立刻放行排队任务）。
 
 ## 3. 出问题时的三步诊断
 
 ```bash
 # 1) 看回执的状态与原因（唯一真相）
-/codex-log <run-id>          # 或直接看 ~/.pi/agent/codex-runs/<run-id>/receipt.json
+/codex log <run-id>          # 或直接看 ~/.pi/agent/codex-runs/<run-id>/receipt.json
 
 # 2) 看它卡在哪个阶段（不是"卡住"就一定是审批）
 cat ~/.pi/agent/codex-runs/<run-id>/meta.json | jq '{status, phase, attempt, transport}'
 cat ~/.pi/agent/codex-runs/<run-id>/heartbeat.json | jq .   # phase 停在哪一档
 
 # 3) 看后台任务视角
-/codex-jobs                  # 在跑/排队/卡住的都在这里
+/codex jobs                  # 在跑/排队/卡住的都在这里
 ```
 
 判读规则：
@@ -159,13 +159,13 @@ cat ~/.pi/agent/codex-runs/<run-id>/heartbeat.json | jq .   # phase 停在哪一
 | `stalled` | 心跳超时，进程可能还活着 | `resume` 续跑，不要重派 |
 | `failed` + `bridgeError` | 桥自身出错（含"曾可能已执行"） | 看 `threadId`，用 resume 而不是新派 |
 | `blocked` + `reason: queue-timeout` | 没真正开始跑 | 看额度冷却/并发，不要重试 |
-| `awaiting` + `questions[]` | 在等你回答 | `/codex-answer` |
+| `awaiting` + `questions[]` | 在等你回答 | `/codex answer` |
 
 ---
 
 ### 页脚显示「待投递」
 
-用 `/codex-steer <run-id|latest> <text>` 补话后，如果传输只能在下一轮接收，页脚会显示 `↳N 待投递`。若当前轮完成且能续接，下一轮会带上这些指示。达到四轮上限、取消或无法续接时，用 `/codex-log <run-id>` 定位回执，查看 `dropped` 的原因。已经结束的 run 如需补话，请先从日志确认可续接的会话。
+用 `/codex steer <run-id|latest> <text>` 补话后，如果传输只能在下一轮接收，页脚会显示 `↳N 待投递`。若当前轮完成且能续接，下一轮会带上这些指示。达到四轮上限、取消或无法续接时，用 `/codex log <run-id>` 定位回执，查看 `dropped` 的原因。已经结束的 run 如需补话，请先从日志确认可续接的会话。
 
 ## 4. 配置建议（按"少停住"排序）
 
@@ -188,7 +188,7 @@ cat ~/.pi/agent/codex-runs/<run-id>/heartbeat.json | jq .   # phase 停在哪一
 | 想少停住、少人工 | 写任务 `sandbox: "workspace"`（codex: `workspace-write`；qoder: yolo） |
 | 公司机受限 | `export PI_AGENT_FORBID_FULL=1`，桥会拒绝 `sandbox:"full"` 并说明原因 |
 | 只读审计 | `sandbox: "read"`（codex `-s read-only` / qoder `dont_ask`） |
-| 要中途改需求 | 用 `delegate({steer:[...]})` 或 `/codex-answer`，别重派 |
+| 要中途改需求 | 用 `delegate({steer:[...]})` 或 `/codex answer`，别重派 |
 
 ---
 
@@ -213,19 +213,19 @@ cat ~/.pi/agent/codex-runs/<run-id>/heartbeat.json | jq .   # phase 停在哪一
 - 交互会话：`model=dfmodel reasoning_effort=max context_window=1000000`（来自 `settings.json` 的 `model.preferences["qoder/<别名>"].contextWindow`）
 - **我们派发（`-m` + headless）**：`context_window=none` —— 账户里声明的窗口**不会**自动带过去
 
-对齐办法：`/agent-model <账户>` 第 4 步选「沿用账户设置」，或 `/agent-profile set <账户> --context-window 1000000`。
+对齐办法：`/agent model <账户>` 第 4 步选「沿用账户设置」，或 `/agent profile set <账户> --context-window 1000000`。
 之后我们会在 argv 里加 `--context-window <n>`（qoder SDK 走 `extraArgs["context-window"]`），日志应显示该数字。
 
 ## 手改 agents.json 被"吃掉"字段
 
 运行中的 Pi 进程用的是**它启动时**加载的扩展代码。如果旧代码不认识的字段（例如新增的 `contextWindow`）
-在这个过程中被 `/agent-setup` / `/agent-model` 的某次保存覆盖，字段会消失。改完配置或升级扩展后，
+在这个过程中被 `/agent setup` / `/agent model` 的某次保存覆盖，字段会消失。改完配置或升级扩展后，
 先重启 Pi 再做配置操作，避免新旧代码互相覆盖。
 
 ## qoder 一直在跑 exec，明明配了 PAT
 
-先看 `/agent-setup --check` 末尾的 `SDK=`：`未装` 就会退回 exec（exec 能用，但不是常驻）。
-`/agent-setup` → 「安装 SDK（让传输走常驻进程）」装到 `~/.pi/agent/sdk`，装完下一次派发即生效。
+先看 `/agent setup --check` 末尾的 `SDK=`：`未装` 就会退回 exec（exec 能用，但不是常驻）。
+`/agent setup` → 「安装 SDK（让传输走常驻进程）」装到 `~/.pi/agent/sdk`，装完下一次派发即生效。
 回执里若是 `SDK 未安装（@qoder-ai/qoder-agent-sdk），已用 exec`，就是这个原因（不是凭据问题）。
 
 ## 派发多个 agent 时终端直接退出
@@ -236,26 +236,26 @@ cat ~/.pi/agent/codex-runs/<run-id>/heartbeat.json | jq .   # phase 停在哪一
 
 现在的防护：
 1. **派发前内存闸门**：`core/memory-guard.ts` 读 `MemAvailable`，按 1.8GB/agent + 2GB 余量算最大并行数，超了自动分批串行并提示。
-2. **孤儿 daemon 回收**：`/agent-cleanup`（Pi 被强杀后 SDK daemon 会以 ppid=1 留好几天）。实测这台机器回收后 `MemAvailable` 从 6.4GB → 11.7GB。
+2. **孤儿 daemon 回收**：`/agent cleanup`（Pi 被强杀后 SDK daemon 会以 ppid=1 留好几天）。实测这台机器回收后 `MemAvailable` 从 6.4GB → 11.7GB。
    判据分两档，写在这里是因为它决定"哪些能自动杀、哪些必须人点头"：
    - **registry 档**（可自动回收）：`~/.pi/agent/daemon-registry.json` 里有我们起的记录 ——
      owner Pi 已退出（pid 不在了，或 `processStart` 变了 = pid 被复用）、daemon 自身 `processStart` 与登记一致、
      父进程是 1 或那个已死的 owner。三条全中才动手，任何一条**读不到就按"不回收"处理**。
    - **ppid1 档**（只报告）：本次修复之前泄漏的 daemon 没有登记，只能凭"裸 `qoderclicn` + ppid=1 + 跑够 1 小时"认。
      这档**默认不杀**——机器上有些 `qoderclicn` 是别的 bot 常驻的，杀了是打断别人的活；
-     确认是自己的就敲 `/agent-cleanup --yes`（清单里会标 `[仅启发式]`）。
+     确认是自己的就敲 `/agent cleanup --yes`（清单里会标 `[仅启发式]`）。
    两档发信号前都会再核一次启动标识，先 SIGTERM、5s 没走才 SIGKILL（`core/reap-daemons.ts`）。
    新会话启动时还会自动做一次 registry 档回收（`extensions/pi-multi-agent.ts`，不阻塞启动，结果写状态栏一行）。
-3. 降并发：`/agent-parallel 2`；或用 `detach:true` 让任务排队跑而不是一次性全起。
+3. 降并发：`/agent parallel 2`；或用 `detach:true` 让任务排队跑而不是一次性全起。
 
 ## 并行派发后终端消失 / Pi 进程被杀
 
 不是某个任务报错，而是**整机内存压力**。依次看：
 
-1. `/agent-mem`：可用内存、swap 使用量、裸 `qoderclicn` daemon 数量与占用（只读，不会杀进程）
+1. `/agent mem`：可用内存、swap 使用量、裸 `qoderclicn` daemon 数量与占用（只读，不会杀进程）
 2. 单次派发实测增量 ≈350~500MB（跑单 +230MB、它那份 MCP +130MB）；并行 N 个 ≈ N×600MB
 3. 常见底噪：泄漏的 SDK daemon（Pi 被强杀时不会 `shutdownAll()`，可累积到 GB 级）、qoder 自带服务、webpack、多个 Pi 实例
-4. 现在派发前会按 `MemAvailable` 自动降并发并提示；要手动限就是 `/agent-parallel 2`
+4. 现在派发前会按 `MemAvailable` 自动降并发并提示；要手动限就是 `/agent parallel 2`
 
 ## 并行派发后终端自己关闭（已修）
 
@@ -281,7 +281,7 @@ cat ~/.pi/agent/codex-runs/<run-id>/heartbeat.json | jq .   # phase 停在哪一
 
 ## 长任务占前台
 
-未显式传 `detach` 时，多任务 / 多步链 / planFirst / timeoutSec>180 会自动转后台作业（立即返回，可用 `/codex-jobs` 查看）；
+未显式传 `detach` 时，多任务 / 多步链 / planFirst / timeoutSec>180 会自动转后台作业（立即返回，可用 `/codex jobs` 查看）；
 要前台等待就显式传 `detach:false`。
 
 ## "一个外部 agent 怎么会吃这么多内存？"
@@ -296,7 +296,7 @@ cat ~/.pi/agent/codex-runs/<run-id>/heartbeat.json | jq .   # phase 停在哪一
 
 所以别把锅算在派发逻辑上；真正吃内存的是：
 
-1. 历史遗留的裸 `qoderclicn` daemon（本次实测 15 个 ≈3.7GB；已加 `session_shutdown` 回收 + `/agent-mem` 只读盘点）
+1. 历史遗留的裸 `qoderclicn` daemon（本次实测 15 个 ≈3.7GB；已加 `session_shutdown` 回收 + `/agent mem` 只读盘点）
 2. qoder 自带服务 `qoder-cn-server` ≈1.6GB
 3. 多个 Pi 实例 + webpack 等常驻进程
 4. **WSL 2.0.5 不主动回收内存**：`.wslconfig` 的 `memory=20GB swap=16GB` 一旦被吃满，宿主机会重启整个实例（`uptime` 归零）

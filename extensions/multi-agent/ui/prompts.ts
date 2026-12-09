@@ -6,7 +6,7 @@ export function registerPrompts(pi: ExtensionAPI, _state: ExtensionState) {
 		// Pi 会按 section 名自动加 XML 包裹，这里不要再手写一层（实测会变成双层嵌套）。
 		// 判据只写这一处：全局 AGENTS.md 不再重复派单规则，避免两套说法互相稀释。
 		event.systemPromptOptions.sections["codex-delegation"] = [
-			"你有一个 `delegate` 工具，把可并行的重活外包给本机 agent CLI：`agent:\"codex\"` 或 `agent:\"qoder\"`；账户用 `profile` 选（见 /agent-profile）。",
+			"你有一个 `delegate` 工具，把可并行的重活外包给本机 agent CLI：`agent:\"codex\"` 或 `agent:\"qoder\"`；账户用 `profile` 选（见 /agent profile）。",
 			"",
 			"## 什么时候派（命中任意一条就派，不要凭感觉）",
 			"- 要改 **≥3 个文件**，或改完还得跑 **≥2 轮**测试/构建才能收敛；",

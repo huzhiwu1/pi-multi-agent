@@ -218,7 +218,7 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 			const hasDeps = normalizedTasks.some((task) => Boolean((task as { needs?: unknown[] })?.needs?.length));
 			if (hasDeps) {
 				return {
-					...refuse(`${parallel.note ?? ""}\n这批任务之间有依赖，不能自动拆批；请先 /agent-parallel 降并发再派。`),
+					...refuse(`${parallel.note ?? ""}\n这批任务之间有依赖，不能自动拆批；请先 /agent parallel 降并发再派。`),
 					isError: true,
 				};
 			}
@@ -278,7 +278,7 @@ function checkDelegationGuards(p: any, state: ExtensionState, hasTask: boolean) 
 	if (catalogIssue) return refuse(catalogIssue);
 	const maxDelegations = getMaxDelegations();
 	if (state.delegations >= maxDelegations && !p.force) {
-		return refuse(`本会话已派发 ${state.delegations} 次（上限 ${maxDelegations}）。剩下的自己做，或用 /codex-budget <n> 放开上限。`);
+		return refuse(`本会话已派发 ${state.delegations} 次（上限 ${maxDelegations}）。剩下的自己做，或用 /codex budget <n> 放开上限。`);
 	}
 }
 /** 只在调用方显式给了 model/effort 时校验：profile 级配置是用户自己设的，改由选择框（有探测）把关 */
@@ -299,7 +299,7 @@ function modelEffortGuard(p: any): string | undefined {
 }
 /**
  * 把"服务器拒了这个模型"记进本地能力缓存：账号套餐导致的拒绝只会在运行时暴露，
- * CLI 的模型列表里它照样在。记下来，下次 /agent-model 的候选就不再摆它。
+ * CLI 的模型列表里它照样在。记下来，下次 /agent model 的候选就不再摆它。
  */
 function rememberRejectedModels(results: RunResult[]): void {
 	for (const result of results) {

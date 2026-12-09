@@ -29,7 +29,7 @@ test("default delegate receipt fits 1000 characters and retains the path, status
 	assert.match(text, /原因：Sandbox rejection/);
 	assert.match(text, /下一步：Select a read role/);
 	assert.match(text, /结论：Review stopped/);
-	assert.match(text, /\/codex-log test-run/);
+	assert.match(text, /\/codex log test-run/);
 });
 
 test("full delegate receipt retains the entire report within the existing long report budget", () => {

@@ -19,7 +19,7 @@
 
 > 表是**唯一事实源**：UI、文档、安装脚本都从这里读，不允许各自维护一份。
 
-## 注册流程（`/agent-setup`，也可 `pi-multi-agent setup` 非交互跑）
+## 注册流程（`/agent setup`，也可 `pi-multi-agent setup` 非交互跑）
 
 ```
 1) 探测       扫 PATH + 已知安装位置 → 列出：已安装（版本）/ 未安装 / 版本过低
@@ -32,7 +32,7 @@
                   （写 shell rc 或 secret manager，**我们不落盘**）
                登录成功后立刻跑一次最小调用验证；**验证没过不算成功**
                用户明确拒绝登录 → 记 profile.transport="exec" + loginSkipped=true，
-               并在每次回执里提醒"能力受限：无中途干预、无结构化控制面"，同时告诉他一键补登录：`/agent-setup login <profile>`
+               并在每次回执里提醒"能力受限：无中途干预、无结构化控制面"，同时告诉他一键补登录：`/agent setup login <profile>`
               多账户：让用户指定 configDir（如 ~/.qoder-cn-profiles/be），命名 qoder-be
 5) 模型发现   qoder: --list-models 解析；codex: config.toml + SDK；失败则退化为手填
 6) 写配置     生成 profile（agent/bin/configDir/models 目录），已存在则合并，不覆盖用户自定义
@@ -108,7 +108,7 @@ node scripts/verify-by-name.mjs
 | 未登录 | **阻塞**：不写"可用"状态，只给登录入口 |
 | 用户明确拒绝 | 写 `loginSkipped`，用 exec；回执每轮带一句"能力受限"，并给补登录命令 |
 | 登录了但 SDK 验证失败 | 不假装成功：降级 exec + 回执写 `transport:"exec"` 与失败原因 |
-| 之后补登录 | `/agent-setup login <profile>` → 重新验证 → 切回 SDK |
+| 之后补登录 | `/agent setup login <profile>` → 重新验证 → 切回 SDK |
 
 ## PAT 获取（SDK 传输的必要条件，实测）
 

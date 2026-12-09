@@ -1,5 +1,5 @@
 /**
- * `/agent-cleanup`：两件卫生工作放一起——孤儿 qoder daemon + 残留 worktree。
+ * `/agent cleanup`：两件卫生工作放一起——孤儿 qoder daemon + 残留 worktree。
  *
  * 为什么单独一个文件：agent-commands.ts 已到 450 行上限（本仓库硬约束），
  * 而这条命令的判定逻辑（登记表/启发式/worktree 三档）本身够独立，适合拆出来。
@@ -7,7 +7,7 @@
  * 共同原则：**默认只报告，`--yes` 才动手**。这台机器上有些 qoderclicn 是别的 bot 起的，
  * worktree 里也可能有还没合并的产物——静默删除的代价远大于留一堆目录。
  */
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { CommandRegistrar } from "./command-router.js";
 import type { ExtensionState } from "../core/types.js";
 import { WORKTREE_DIR } from "../core/config.js";
 import { inspectWorktrees, reapCleanWorktrees } from "../core/worktree-reap.js";
@@ -18,8 +18,8 @@ import { findOrphanDaemons, reapOrphanDaemonsConfirming } from "../core/reap-dae
  * 默认只报清单（含判定依据）；`--yes` 才真回收，走同一套判据。
  * 为什么默认不杀：这台机器上有些 qoderclicn 是别的 bot 起的，只有登记过的才敢确认主人已死。
  */
-export function registerCleanupCommand(pi: ExtensionAPI, _state?: ExtensionState): void {
-	pi.registerCommand("agent-cleanup", {
+export function registerCleanupCommand(router: CommandRegistrar, _state?: ExtensionState): void {
+	router.addCommand("cleanup", {
 		description: "回收孤儿 qoder daemon（默认只报告，加 --yes 才杀）",
 		handler: async (args, ctx) => {
 			const yes = (args ?? "").includes("--yes");
@@ -49,7 +49,7 @@ export function registerCleanupCommand(pi: ExtensionAPI, _state?: ExtensionState
 						`孤儿 qoder daemon ${orphans.length} 个，回收可释放约 ${totalMb}MB：`,
 						...lines,
 						worktreeReport,
-						"确认回收：/agent-cleanup --yes",
+						"确认回收：/agent cleanup --yes",
 					].join("\n"),
 					"warning",
 				);

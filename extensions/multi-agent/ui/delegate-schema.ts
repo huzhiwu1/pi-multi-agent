@@ -103,7 +103,7 @@ export function delegateDefinition() {
 			"Use it when the work would cost MORE than ~3 Pi requests (multi-file change + test loop), needs parallel independent investigations, needs a long autonomous loop, needs an isolated context window, or needs a second reviewer.",
 			"Do NOT use it for one-file tweaks, single greps, or questions you can answer from context: it costs 1 Pi request plus a ~17k-token codex prefix and minutes of latency.",
 			"Modes: `task` (single), `tasks` (parallel, write tasks auto-serialized), `chain` (sequential, same codex thread, `{previous}` placeholder), `resume` (continue a named thread), `detach` (background job, wakes Pi when done).",
-			"Use `detach: true` for anything长于 ~2 分钟或 `chain` 多步：Pi 立刻返回，用户还能继续对话/打听/查日志/取消（/codex-log、/codex-jobs cancel），完成后再唤醒 Pi。",
+			"Use `detach: true` for anything长于 ~2 分钟或 `chain` 多步：Pi 立刻返回，用户还能继续对话/打听/查日志/取消（/codex log、/codex jobs cancel），完成后再唤醒 Pi。",
 		].join(" "),
 		promptSnippet: "Delegate heavy/parallel/long work to codex and get a compressed report back",
 		promptGuidelines: [
@@ -188,15 +188,15 @@ export function delegateDefinition() {
 			cwd: Type.Optional(Type.String({ description: "Working directory (defaults to the session cwd)" })),
 			agent: Type.Optional(Type.String({ description: "codex (default) | qoder — 用哪个外部 agent CLI 干活" })),
 			binPath: Type.Optional(
-				Type.String({ description: "显式指定 CLI 路径（不确定在哪时先 bash 探测，再传进来；也可用 /agent-bin 存成默认）" }),
+				Type.String({ description: "显式指定 CLI 路径（不确定在哪时先 bash 探测，再传进来；也可用 /agent bin 存成默认）" }),
 			),
 			profile: Type.Optional(Type.String({ description: `用哪个已注册的实例/账户；不填用该 agent 的默认 profile。${profiles}` })),
 			sandbox: Type.Optional(Type.String({ description: "read | workspace (default) | full (needs force)" })),
 			verify: Type.Optional(
-				Type.String({ description: '合并前必须通过的验证命令（如 "npm test"）；/codex-merge 会先在 worktree 里跑它，绿灯才合并' }),
+				Type.String({ description: '合并前必须通过的验证命令（如 "npm test"）；/codex merge 会先在 worktree 里跑它，绿灯才合并' }),
 			),
 			worktree: Type.Optional(
-				Type.Boolean({ description: "在隔离 git worktree 里跑（≥2 个写任务默认开启），产出 changes.patch 供 /codex-merge" }),
+				Type.Boolean({ description: "在隔离 git worktree 里跑（≥2 个写任务默认开启），产出 changes.patch 供 /codex merge" }),
 			),
 			model: Type.Optional(Type.String({ description: "codex model override (default: ~/.codex/config.toml)" })),
 			effort: Type.Optional(Type.String({ description: "reasoning effort override (default high)" })),

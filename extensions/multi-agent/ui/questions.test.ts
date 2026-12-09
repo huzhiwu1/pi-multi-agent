@@ -79,7 +79,7 @@ test("extracts one question, preserves original text, bounds context, atomically
 	assert.equal(q.context.length, 2000);
 	assert.equal(q.agent, "codex");
 	assert.equal(q.revision, 1);
-	assert.match(f.questions.claimNotifications([f.result]), /codex-answer q-/);
+	assert.match(f.questions.claimNotifications([f.result]), /codex answer q-/);
 	assert.equal(createQuestions(f.root).claimNotifications([f.result]), "");
 	f.result.status = "completed";
 	f.questions.finish(f.result, f.args);
@@ -257,7 +257,7 @@ test("flag disabled preserves blocked posterior report, creates no file and does
 		state = createExtensionState();
 	assert.equal(state.questions, undefined);
 	const commands: string[] = [];
-	registerAnswerCommand({ registerCommand: (name: string) => commands.push(name) } as unknown as ExtensionAPI, state, async () =>
+	registerAnswerCommand({ addCommand: (name: string) => commands.push(name) }, state, async () =>
 		skipResult("unused", ""),
 	);
 	assert.deepEqual(commands, []);
@@ -356,14 +356,14 @@ for (const wakeOn of ["fail", "done", "never"])
 				undefined,
 				ctx,
 			);
-			// 假 CLI 起进程偶发 >2s（实测 2242ms）；2000ms 上限会造成间歇性误红，且会让 /codex-merge 绿灯门禁随机变红
+			// 假 CLI 起进程偶发 >2s（实测 2242ms）；2000ms 上限会造成间歇性误红，且会让 /codex merge 绿灯门禁随机变红
 			for (let i = 0; i < 400 && !messages.length; i++) await new Promise((resolve) => setTimeout(resolve, 20));
 			assert.equal(messages.length, 1);
 			assert.deepEqual(
 				messages[0].options,
 				wakeOn === "never" ? { deliverAs: "nextTurn" } : idle ? { triggerTurn: true } : { deliverAs: "followUp" },
 			);
-			assert.match(messages[0].text, /codex-answer q-/);
+			assert.match(messages[0].text, /codex answer q-/);
 			assert.equal([...state.jobs.values()][0].status, "awaiting");
 			assert.equal(state.questions!.claimNotifications([...state.jobs.values()][0].results), "");
 		});
@@ -380,8 +380,8 @@ test("codex-jobs and codex-answer rebuild pending list from disk without in-memo
 		state,
 	);
 	const ctx = { cwd: f.root, ui: { notify: (text: string) => notices.push(text) } } as unknown as ExtensionContext;
-	await handlers.get("codex-jobs")("", ctx);
-	await handlers.get("codex-answer")("", ctx);
+	await handlers.get("codex")("jobs", ctx);
+	await handlers.get("codex")("answer", ctx);
 	assert.equal(notices.length, 2);
 	assert.ok(notices.every((text) => text.includes(f.result.questionId!)));
 });
@@ -415,7 +415,7 @@ test("brief receipt displays an oversized human question verbatim before marking
 	const receiptPath = join(result.runDir, "receipt.json");
 	assert.ok(text.indexOf("状态：awaiting") < text.indexOf(receiptPath));
 	assert.ok(text.indexOf(receiptPath) < text.indexOf(`待人工回答 ${result.questionId}`));
-	assert.ok(text.includes(`${questionText}\n/codex-answer ${result.questionId} <answer>`));
+	assert.ok(text.includes(`${questionText}\n/codex answer ${result.questionId} <answer>`));
 	assert.ok(questions.open()[0].notifiedAt);
 	assert.equal(questions.claimNotifications([result]), "");
 });

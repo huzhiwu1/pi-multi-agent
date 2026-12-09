@@ -90,9 +90,9 @@ export interface AgentsConfig {
 	profiles?: Record<string, AgentProfile>;
 	/** 每个 agent 的默认 profile 名 */
 	defaults?: Partial<Record<AgentName, string>>;
-	/** 每个 agent 的默认模型档位（/agent-model 写入；优先级：任务 > profile > 这里 > 环境变量 > CLI 自身配置） */
+	/** 每个 agent 的默认模型档位（/agent model 写入；优先级：任务 > profile > 这里 > 环境变量 > CLI 自身配置） */
 	models?: Partial<Record<AgentName, ModelChoice>>;
-	/** 兼容旧字段（/agent-bin 写这里） */
+	/** 兼容旧字段（/agent bin 写这里） */
 	codex?: { bin?: string };
 	qoder?: { bin?: string };
 }
@@ -252,7 +252,7 @@ export interface TaskSpec {
 	binPath?: string;
 	/** profile 名（多账户/多实例）；不填则用该 agent 的默认 profile */
 	profile?: string;
-	/** 所属后台任务（detach 时由 runBatch 注入，供 /codex-log job 聚合查看） */
+	/** 所属后台任务（detach 时由 runBatch 注入，供 /codex log job 聚合查看） */
 	jobId?: string;
 	/**
 	 * 允许**新建**的文件（进 brief §3 白名单）。
@@ -349,7 +349,7 @@ export interface Job {
 	reason?: string;
 	results: RunResult[];
 	runDirs?: string[];
-	/** 任务发起时的工作目录：footer 与 /codex-jobs 用它区分「本目录」和「别的目录」 */
+	/** 任务发起时的工作目录：footer 与 /codex jobs 用它区分「本目录」和「别的目录」 */
 	cwd?: string;
 	ownerPid?: number;
 	ownerStart?: string;

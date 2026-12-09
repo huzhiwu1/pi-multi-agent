@@ -147,7 +147,7 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 			: localJobs
 				? `▶ 这次派发的任务都跑完了，正在收尾（写报告/校验）· ${localJobs} 个批次`
 				: otherJobs
-					? `▶ 别的目录还有 ${otherJobs} 个派发在跑（/codex-jobs 看列表）`
+					? `▶ 别的目录还有 ${otherJobs} 个派发在跑（/codex jobs 看列表）`
 					: "";
 		const line = [labels.join(" · "), background].filter(Boolean).join(" · ");
 		if (typeof ctx?.ui?.setStatus === "function") ctx.ui.setStatus(AGENT_RUN_STATUS_KEY, line || undefined);

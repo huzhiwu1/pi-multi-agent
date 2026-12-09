@@ -19,7 +19,7 @@ export const CODEX_MODEL = process.env.PI_CODEX_MODEL || "";
 export const CODEX_EFFORT = process.env.PI_CODEX_EFFORT || "";
 
 // 默认空 = 不传 -m，沿用 qoder 自己的 settings.json（model.name / preferences.contextWindow）
-// 想显式锁定就用 /agent-model qoder <model> [effort] 或 PI_QODER_MODEL；
+// 想显式锁定就用 /agent model qoder <model> [effort] 或 PI_QODER_MODEL；
 // 注意 --list-models 里实际可用的名字形如 DeepSeek-Flash / Qwen3.8-Flash，写错 CLI 会静默回退 auto。
 export const QODER_MODEL = process.env.PI_QODER_MODEL || "";
 export const QODER_EFFORT = process.env.PI_QODER_EFFORT || "";
@@ -41,7 +41,7 @@ export const num = (v: string | undefined, d: number) => {
  * 会话级并发上限：这个 Pi 会话最多同时调用几个外部 agent。
  *
  * 默认 4 而不是 8：每个 agent 都在跑自己的模型循环，并发越多，
- * 单任务质量越容易漂（同仓库多任务时尤甚）。要更多请显式 `/agent-parallel N`。
+ * 单任务质量越容易漂（同仓库多任务时尤甚）。要更多请显式 `/agent parallel N`。
  */
 export const DEFAULT_MAX_PARALLEL = 4;
 let maxParallel = Math.max(1, Math.min(16, num(process.env.PI_CODEX_MAX_PARALLEL, DEFAULT_MAX_PARALLEL)));
@@ -55,13 +55,13 @@ export const setMaxParallel = (value: number) => {
 export const MAX_PARALLEL = maxParallel;
 /** 派发上限的默认值：环境变量优先，其次 8 */
 export const DEFAULT_MAX_DELEGATIONS = num(process.env.PI_CODEX_MAX_DELEGATIONS, 8);
-/** /codex-budget 的持久化文件：会话内改的上限要能扛住 /reload 与重连 */
+/** /codex budget 的持久化文件：会话内改的上限要能扛住 /reload 与重连 */
 export const BUDGET_FILE = join(AGENT_DIR, "codex-budget.json");
 
 /**
  * 读取持久化的派发上限。
  *
- * 背景（2026-12-07 实测）：`/codex-budget 40` 提示成功，但 `delegate` 仍然按 8 拦截。
+ * 背景（2026-12-07 实测）：`/codex budget 40` 提示成功，但 `delegate` 仍然按 8 拦截。
  * 根因是上限只存在模块变量里，扩展重新加载（/reload、重连、bundle 重新实例化）后
  * 回落到环境变量默认值，用户看到「已提高」却依旧被拦。这里改成读文件兜底。
  */
@@ -81,7 +81,7 @@ export let MAX_DELEGATIONS = readPersistedBudget() ?? DEFAULT_MAX_DELEGATIONS;
  * 当前派发上限。
  *
  * 必须走函数读取，不要在调用点直接 import 这个 let 变量：
- * 扩展被按 CJS 打包时 `import { MAX_DELEGATIONS }` 会复制值，`/codex-budget` 改了变量，
+ * 扩展被按 CJS 打包时 `import { MAX_DELEGATIONS }` 会复制值，`/codex budget` 改了变量，
  * 工具侧仍是旧值（这正是 8 → 40 不生效的第二个原因）。
  */
 export const getMaxDelegations = (): number => MAX_DELEGATIONS;

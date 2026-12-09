@@ -4,7 +4,7 @@
  * 凭据只走"写进 agents.json"这一条路：临时 export 会随终端一起消失，用户记不住也排不掉，
  * 因此本命令提供 --pat 一次性落盘，不再引导任何一次性方案。
  */
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { CommandRegistrar } from "./command-router.js";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { binCache, checkAgentsConfig, type CheckedAgentsConfig, execOk, resolveBin, saveAgentsConfig } from "../core/agents-config.js";
@@ -14,12 +14,12 @@ import { resolveSdkFromRoot } from "../core/sdk-install.js";
 import { runSetupMenu } from "./setup-menu.js";
 import type { CheckedAgentProfile } from "../core/agents-config.js";
 
-const usage = "/agent-setup [codex|qoder-cn] [--check | --pat <token> | --profile <名> | --exec-fallback]";
+const usage = "/agent setup [codex|qoder-cn] [--check | --pat <token> | --profile <名> | --exec-fallback]";
 
 /**
  * 探测上下文：profile 解析 + 合并 profile.env 后探测。
  * 解析按 defaults.<agent>——探测对象必须是"真正会被派发的那个 profile"，
- * 否则 /agent-setup 名义上检查 qoder-cn，实际 qoder-fe 的 configDir / env.PAT 全被忽略。
+ * 否则 /agent setup 名义上检查 qoder-cn，实际 qoder-fe 的 configDir / env.PAT 全被忽略。
  */
 function createProbe(config: CheckedAgentsConfig, override?: string) {
 	const profileNameFor = (entry: ProviderDescriptor) => {
@@ -77,7 +77,7 @@ type ParsedArgs = { provider?: ProviderDescriptor; mode: SetupMode; patToken?: s
 /** 参数不合法时只回 usage：把判断集中在这里，避免 handler 里堆满 if */
 function parseArgs(args: string): ParsedArgs {
 	const words = args.trim().split(/\s+/).filter(Boolean);
-	// 裸 /agent-setup 与 /agent-setup --check 都是看状态表
+	// 裸 /agent setup 与 /agent setup --check 都是看状态表
 	if (!words.length || (words.length === 1 && words[0] === "--check")) return { mode: "check" };
 	const provider = PROVIDERS.find((entry) => entry.id === words[0]);
 	if (!provider) return { mode: "check", error: usage };
@@ -169,25 +169,25 @@ function registerProfile(
 	}
 	return {
 		message: fallback
-			? `${provider.id} 已保存 exec。能力受限：未登录（/agent-setup 可修复）`
-			: `${provider.id} 已保存，默认模型：${profile.model ?? "CLI 默认"}。下一步运行 /agent-transport 或直接派发。`,
+			? `${provider.id} 已保存 exec。能力受限：未登录（/agent setup 可修复）`
+			: `${provider.id} 已保存，默认模型：${profile.model ?? "CLI 默认"}。下一步运行 /agent transport 或直接派发。`,
 		level: fallback ? "warning" : "info",
 	};
 }
 
 function loginHintText(provider: ProviderDescriptor): string {
-	return [...provider.loginHint, `如需跳过登录：/agent-setup ${provider.id} --exec-fallback`].join("\n");
+	return [...provider.loginHint, `如需跳过登录：/agent setup ${provider.id} --exec-fallback`].join("\n");
 }
 
-export function registerSetupCommand(pi: ExtensionAPI): void {
-	pi.registerCommand("agent-setup", {
+export function registerSetupCommand(router: CommandRegistrar): void {
+	router.addCommand("setup", {
 		description: `探测外部 agent 并引导登录：${usage}`,
 		async handler(args, ctx) {
 			const parsed = parseArgs(args);
 			if (parsed.error) return ctx.ui.notify(parsed.error, "warning");
 			const { provider, mode, patToken, profileName } = parsed;
 			const { config, errors } = checkAgentsConfig();
-			if (errors.length) return ctx.ui.notify("请先修复 agents.json，再运行 /agent-setup。", "warning");
+			if (errors.length) return ctx.ui.notify("请先修复 agents.json，再运行 /agent setup。", "warning");
 
 			const probeCtx = createProbe(config, profileName);
 
@@ -208,7 +208,7 @@ export function registerSetupCommand(pi: ExtensionAPI): void {
 			// 显式指定的账户必须已注册：拼错名字就写成新 profile，等于悄悄建了个没人用的账户
 			if (profileName && config.profiles?.[profileName]?.agent !== provider!.agent) {
 				return ctx.ui.notify(
-					`没有 ${provider!.agent} 账户 "${profileName}"；先 /agent-profile add ${profileName} ${provider!.agent} 或用 /agent-profile list 看已有账户。`,
+					`没有 ${provider!.agent} 账户 "${profileName}"；先 /agent profile add ${profileName} ${provider!.agent} 或用 /agent profile list 看已有账户。`,
 					"warning",
 				);
 			}
@@ -230,7 +230,7 @@ export function registerSetupCommand(pi: ExtensionAPI): void {
 					return false;
 				}
 				ctx.ui.notify(
-					`已把 PAT（${maskToken(token)}）持久写入 ${name}.env${who ? `（${who}）` : ""}，下一次派发即生效；\n复核：/agent-setup ${provider.id} --profile ${name} --check`,
+					`已把 PAT（${maskToken(token)}）持久写入 ${name}.env${who ? `（${who}）` : ""}，下一次派发即生效；\n复核：/agent setup ${provider.id} --profile ${name} --check`,
 					"info",
 				);
 				return true;

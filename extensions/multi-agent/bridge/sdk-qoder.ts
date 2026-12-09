@@ -130,7 +130,7 @@ export function buildQoderQueryOptions(
 }
 
 export async function loadQoderSdk(): Promise<QoderSdkLike> {
-	// 裸导入找不到时回落到 <PI_AGENT_DIR>/sdk（由 /agent-setup 菜单或 /agent-sdk 安装）
+	// 裸导入找不到时回落到 <PI_AGENT_DIR>/sdk（由 /agent setup 菜单或 /agent-sdk 安装）
 	const sdk = (await importSdk("qoder")) as Partial<QoderSdkLike>;
 	for (const method of ["accessTokenFromEnv", "startDaemon", "shutdownDaemon", "query"] as const) {
 		if (typeof sdk[method] !== "function") throw new Error(`incompatible SDK: missing ${method}`);
