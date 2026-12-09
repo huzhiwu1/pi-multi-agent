@@ -172,7 +172,9 @@ test("Qoder exec and SDK consume the same marked per-attempt MCP snapshot", (con
 		mountedMcpConfig: snapshot.path,
 	});
 	const index = argv.indexOf("--mcp-config");
-	assert.deepEqual(argv.slice(index, index + 3), ["--mcp-config", snapshot.path, "--strict-mcp-config"]);
+	// 默认不 strict：strict 会屏蔽用户自己的 MCP（browser/搜索），研究类任务直接不可用
+	assert.deepEqual(argv.slice(index, index + 2), ["--mcp-config", snapshot.path]);
+	assert.equal(argv.includes("--strict-mcp-config"), false);
 	const options = buildQoderQueryOptions(
 		{ cwd: setup.root, prompt: "test", sandbox: "workspace" },
 		{
@@ -193,7 +195,8 @@ test("Qoder exec and SDK consume the same marked per-attempt MCP snapshot", (con
 	});
 	assert.equal(probe.status, 0);
 	assert.equal(probe.stdout, "fixture-credential");
-	assert.equal(options.strictMcpConfig, true);
+	// 默认不收紧：让 SDK 合并用户自己的 MCP；需要隔离时用 PI_MULTI_AGENT_STRICT_MCP=1
+	assert.equal(options.strictMcpConfig, false);
 	applyMcpBlocks(planMcpBlocks(setup.agentDir, setup.target, "unmount"));
 	assert.equal(prepareQoderMcp(setup.agentDir, "review", join(setup.root, "next-run")), undefined);
 	assert.deepEqual(JSON.parse(readFileSync(snapshot.path, "utf8")), snapshotJson);

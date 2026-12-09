@@ -107,7 +107,8 @@ export function buildQoderQueryOptions(
 	// SDK options preserve the transport boundary and match the exec strict-config policy.
 	if (options.mcpServers) {
 		queryOptions.mcpServers = options.mcpServers;
-		queryOptions.strictMcpConfig = true;
+		// 只在我们显式托管时才收紧；否则让 SDK 合并用户自己的 MCP（browser / 搜索等）
+		queryOptions.strictMcpConfig = process.env.PI_MULTI_AGENT_STRICT_MCP === "1";
 	}
 	if (options.effort) queryOptions.extraArgs = { "reasoning-effort": options.effort };
 	if (options.maxTurns && options.maxTurns > 0) queryOptions.maxTurns = options.maxTurns;

@@ -18,7 +18,14 @@ export function buildArgv(agent: AgentName, c: ArgvCfg & { mountedMcpConfig?: st
 		const argv = ["-p", "-o", "stream-json", "--permission-mode", mode, "-w", c.cwd];
 		if (c.configDir) argv.push("--config-dir", c.configDir);
 		// Strict mode keeps the reviewed run snapshot from merging with ambient MCP settings.
-		if (c.mountedMcpConfig) argv.push("--mcp-config", c.mountedMcpConfig, "--strict-mcp-config");
+		// 默认**不加** --strict-mcp-config：跑题不等于封锁。
+		// strict 的语义是"只准用这份配置里的 MCP，忽略用户自己配的"，
+		// 会把 browser / 搜索类 MCP 一起屏蔽掉——研究类任务直接用不了。
+		// 需要完全隔离的机器（公司合规）用 PI_MULTI_AGENT_STRICT_MCP=1 显式打开。
+		if (c.mountedMcpConfig) {
+			argv.push("--mcp-config", c.mountedMcpConfig);
+			if (process.env.PI_MULTI_AGENT_STRICT_MCP === "1") argv.push("--strict-mcp-config");
+		}
 		if (mode === "bypass_permissions") argv.push("--dangerously-skip-permissions");
 		if (c.resumeThread) argv.push("-r", c.resumeThread);
 		// 显式值 > 环境变量；都没有就交给 qoder 自身配置（不加 -m / --reasoning-effort）
