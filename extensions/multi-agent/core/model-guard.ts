@@ -32,6 +32,13 @@ export function modelCatalogRefusal(input: {
  * "这个模型用不了"时给用户的**一步动作**：我们不做自动换模型（判定复杂度会扩散到派发链），
  * 但必须把可执行指令交到手上——否则用户只知道失败，不知道该敲什么。
  */
+export function withModelFixHint(error: string | undefined, profileName: string, model?: string): string | undefined {
+	// 只认"模型层面被拒"的报错：编译/test 挂掉不该混进模型建议
+	if (!error || !/model_not_in_accessible_catalog|model_not_found/i.test(error)) return error;
+	const hint = modelFixHint(profileName, model);
+	return `${error}\n${hint}`;
+}
+
 export function modelFixHint(profileName: string, model?: string): string {
 	return `该账户用不了 ${model ?? "这个模型"}：用 /agent-model ${profileName} 看候选，再 /agent-model ${profileName} <模型> --effort <强度> 固定下来`;
 }
