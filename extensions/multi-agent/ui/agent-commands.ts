@@ -14,6 +14,7 @@ import {
 } from "../core/agents-config.js";
 import { join, resolve } from "node:path";
 import { identityText, readAccountIdentity } from "../core/account.js";
+import { runModelFlow } from "./model-flow.js";
 import { getMaxParallel, setMaxParallel } from "../core/config.js";
 import { homedir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -250,6 +251,12 @@ export function registerAgentCommands(pi: ExtensionAPI, state: ExtensionState) {
 		handler: async (args, ctx) => {
 			const raw = (args ?? "").trim();
 			const [who, ...rest] = raw.split(/\s+/);
+			// 没带参数（或只带目标）就弹选择框：记住模型名和 tier 名不该是使用前提
+			const wantsPicker = ctx.hasUI && (who === undefined || (rest.length === 0 && who !== "--clear" && !who.startsWith("-")));
+			if (wantsPicker) {
+				const flow = await runModelFlow(ctx, loadAgentsConfig(), who === undefined ? undefined : who);
+				return ctx.ui.notify(flow ? flow.message : "已取消，未改动任何档位。", flow ? flow.level : "info");
+			}
 			if (!raw || who === "--clear" || who.startsWith("-")) {
 				if (who === "--clear") {
 					saveAgentModel("codex", { model: "", effort: "" });

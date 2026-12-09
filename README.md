@@ -266,7 +266,8 @@ export PI_AGENT_FORBID_FULL=1
 | `/agent-parallel [n]` | **本会话**最多同时调用几个外部 agent（默认 4，范围 1-16） |
 | `/agent-mount [--apply\|--check\|--prune\|--unmount]` | skills/MCP 单真源挂载（**默认 dry-run**） |
 | `/agent-bin [codex\|qoder] [--detect\|<path>]` | 外部 CLI 路径 |
-| `/agent-model <profile> <model> [--effort <档>]` | 模型与思考强度 |
+| `/agent-model [<profile>\|<agent>]` | 模型与思考强度：不带参数就弹选择框（账户 → 模型 → 强度） |
+| `/agent-model <profile> <model> [<档>]` | 脚本式一条命令设置；`--clear` 清空回落下一层 |
 | `/agent-profile` | 账户/实例注册 |
 | `/codex` `/qoder` | 直接派发（等价于 delegate） |
 | `/codex-jobs [--status running\|done\|failed]` | 后台任务；超过 24h 的旧记录自动归档到 `~/.pi/agent/codex-jobs/archive/` |

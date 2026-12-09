@@ -57,5 +57,6 @@
 | 目标 | SPEC | PLAN | 代码与验证证据 |
 |---|---|---|---|
 | 登录引导一步完成（弹框粘贴 PAT） | SPEC-011 | — | `ui/setup.ts` 的 `promptPat`/`persistPat`/`parseArgs`，`core/providers.ts` 的 `loginHint`。证据：`ui/setup.test.ts` 新增弹框用例（落盘/掩码/取消不写盘），`verify-by-name` 与基线一致。 |
+| 模型/强度可视化选择 | SPEC-011 | — | `ui/model-flow.ts` 的 `runModelFlow`，接入 `/agent-model`。证据：`ui/model-flow.test.ts` 三例（提问序列/取消不写盘/不设清字段），真实配置列出 CLI 全部模型。 |
 | 账户身份可见（谁是谁） | SPEC-011 | — | `core/account.ts` 的 `readAccountIdentity`/`identityText`，接入 `/agent-profile list`、`/agent-setup` 选择框与回执。证据：`core/account.test.ts` 两例 + 真实机 `/agent-setup --check` 输出带 `账户=qoder-fe 胡志武`。 |
 | 多账户逐账户配置（不改默认） | SPEC-011 | — | `ui/setup.ts` 的 `--profile` 解析与 `createProbe(config, override)`。证据：`ui/setup.test.ts`「指定第二个账户只写它」「账户名拼错拒绝写入」。 |

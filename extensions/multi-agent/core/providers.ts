@@ -72,7 +72,8 @@ function discoverQoderModels(options: ProviderProbeOptions = {}): string[] {
 		const model = line.match(/^\s*(?:[-*]\s+)?([\w][\w./-]*)(?:\s{2,}.*|\s+[-–—]\s+.*|\s*)$/)?.[1];
 		return model && /[a-z]/i.test(model) ? [model] : [];
 	});
-	return [...new Set(modelLines)];
+	// `--list-models` 第一行是表头 MODEL（实测），当成模型名会让选择框凭空多一项
+	return [...new Set(modelLines)].filter((model) => model !== "MODEL");
 }
 
 export const PROVIDERS: readonly ProviderDescriptor[] = [

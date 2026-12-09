@@ -196,3 +196,15 @@
 - **验证**：`tsc` 干净；`eslint` 0 error；真实配置跑 `/agent-setup --check` 输出 `qoder-cn | 是 | 是 | PAT | 17 | 通过 · 账户=qoder-fe 胡志武`；`/agent-profile list` 三行都带姓名；新增 2 例 + 既有 6 例测试全绿。
 - **偏离与裁决**：identity 只在需要时探测（label 缺失、选择框、回执），不进热路径——`status` 会校验登录态，公司网下可能 2~3s。
 - **下一步**：若某账户换了人，`/agent-profile set <名> --clear-label` 之类的重置入口还没做，当前只能手改 agents.json 的 label。
+
+## `/agent-model` 交互化（产品视角）
+
+- **意图**：用户要换某个账户的模型/强度，得记住真实模型名（`DeepSeek-V4-Pro` 这类）与 tier 名（`xhigh`?），且改错了没有反馈。改成三步选择：账户 → 模型（候选来自 CLI `--list-models`）→ 强度（白名单）。
+- **改了什么**：
+  - 新增 `ui/model-flow.ts`：`runModelFlow(ctx, cfg, target?)`，依次 `select` 账户 / 模型 / 强度；任一步取消即返回 undefined、不写盘；模型可"手动输入"或"不设（回落下一层）"；保存后按生效值回显（`pickProfile` 复核）。
+  - `ui/agent-commands.ts`：`/agent-model` 不带参数、或只带目标时走选择框（`--clear` 与脚本式语法保持不变）。
+  - `core/providers.ts:discoverQoderModels` 过滤掉 `--list-models` 的表头 `MODEL`（否则选择框凭空多一项）。
+  - `ui/model-flow.test.ts`：问几次/问什么、取消不写盘、选「不设」清字段三例。
+- **验证**：`tsc` 干净；真实配置跑 `qoder-be` 选择框列出 16 个模型（表头已滤掉）+ 手动输入 + 不设；`model-flow.test.ts` 3/3；既有 setup/providers 用例全绿；`check-readme` 通过。
+- **偏离与裁决**：保留 `--clear` 显式清空语义，`/agent-model qoder-fe`（无模型）从"清空"改为"弹框"——语义变化按用户体验优先，`--clear` 仍是脚本可用的确定行为。
+- **下一步**：模型目录别名（`profiles.<名>.models` 的 sol/luna）还没进选择框；若要"账户 × 用途"多档，需要在 flow 里加一层用途选择。
