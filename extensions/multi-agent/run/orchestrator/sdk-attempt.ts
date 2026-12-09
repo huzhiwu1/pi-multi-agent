@@ -45,7 +45,8 @@ function fallbackReason(spawn: SpawnArgs, context: AttemptContext, env: NodeJS.P
 	// app-server 能自己 resume（且会先 thread/unsubscribe 释放 writer）；SDK 的续跑语义
 	// 不保证能把答复插进原会话，仍退回 exec。早先这里一律退回 exec，结果 exec 去 resume
 	// 正好撞上常驻 daemon 持有的 writer——answering 每次都 ad-store conflict（实测）。
-	if (context.spec.answer && transport !== "app-server") return `${transport} cannot resume an interactive answer`;
+	if (context.spec.answer && transport !== "app-server" && transport !== "sdk-qoder")
+		return `${transport} cannot resume an interactive answer`;
 	if (spawn.reportOnly) return `${transport} cannot enforce text-only report repair`;
 	if (transport === "app-server") {
 		if (context.spec.maxTools) return "app-server has no tool-call limit (exec only)";
@@ -119,7 +120,10 @@ export async function runSelectedAttempt(
 	});
 	if (selected.name === "exec") return exec(selected.reason);
 	// The exec runner owns BLOCKED registration, so automatic selection preserves /codex answer.
-	if (!transport && spawn.questionTask) return exec("互动问答需要 exec");
+	// 之前这里一律降级 exec（当时认为 SDK 无法把答复插回原会话）。exec 是一次性进程，
+	// 丢掉常驻的热启动与插话能力；qoder SDK 的 options.resume 与 codex app-server 同理，
+	// 允许它保留常驻，只有真正不支持 resume 的传输才降级。
+	if (!transport && spawn.questionTask && selected.name !== "sdk-qoder") return exec("互动问答需要 exec");
 	const sandbox =
 		spawn.planOnly || spawn.sandboxLabel === "read-only" ? "read" : spawn.sandboxLabel === "danger-full-access" ? "full" : "workspace";
 	const reason = fallbackReason(spawn, context, env, selected.name);
