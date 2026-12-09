@@ -3,6 +3,7 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { identityAlive, processStart } from "../core/sys.js";
 import type { Job } from "../core/types.js";
+import { syntheticFailure } from "../run/report.js";
 
 // The disk index lets job listings survive the owning Pi process.
 // Results stay in the run directory so listing jobs remains a bounded read.
@@ -23,6 +24,7 @@ export function persistJobSnapshot(root: string, job: Job, runDirs: string[] = j
 			status: job.status,
 			startedAt: job.startedAt,
 			...(job.finishedAt === undefined ? {} : { finishedAt: job.finishedAt }),
+			...(job.reason ? { reason: job.reason } : {}),
 			ownerPid: process.pid,
 			ownerStart: processStart(process.pid) ?? "",
 			hostname: hostname(),
@@ -87,13 +89,20 @@ export function loadJobSnapshots(root: string): JobSnapshotLoad {
 					/* 回写失败不影响本次判定 */
 				}
 			}
+			// 孤立作业也必须有结果：否则 /codex-jobs 里是一条"失败但什么都没有"的记录，
+			// 用户只能看到"还在跑/在收尾"这类没有内容的状态。
+			const results =
+				status === "orphaned"
+					? [syntheticFailure(r.label, `owner Pi 进程(${r.ownerPid ?? "?"})已退出，作业中断；无终态结果（重启或强杀导致）`)]
+					: [];
 			jobs.push({
 				id: r.id,
 				label: r.label,
 				status,
 				startedAt: r.startedAt,
 				...(typeof r.finishedAt === "number" ? { finishedAt: r.finishedAt } : {}),
-				results: [],
+				...(typeof r.reason === "string" ? { reason: r.reason } : {}),
+				results,
 				runDirs: Array.isArray(r.runDirs) ? r.runDirs.filter((d: unknown) => typeof d === "string") : [],
 			});
 		} catch {

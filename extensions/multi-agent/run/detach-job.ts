@@ -4,6 +4,7 @@ import { AGENT_DIR } from "../core/config.js";
 import { join } from "node:path";
 import { slug } from "../core/shell.js";
 import { persistJobSnapshot } from "../store/job-snapshots.js";
+import { syntheticFailure } from "./report.js";
 import { pruneWorktrees } from "../bridge/git.js";
 import { pruneRuns } from "../store/runs.js";
 import { renderReports } from "./report.js";
@@ -57,14 +58,34 @@ export function startDetachedJob({
 	state.jobs.set(jobId, job);
 	persistJobSnapshot(join(AGENT_DIR, "codex-jobs"), job);
 
+	/**
+	 * 终态收口：作业必须**恰好一次**落到 done/failed/awaiting，并且**一定带 results**。
+	 *
+	 * 为什么要这个函数：以前 then 和 catch 各写一遍收尾，catch 只改 status、不填 results，
+	 * 于是"作业失败了但一条结果都没有"——UI 上就成了"没有 agent 在跑、却有个作业在收尾"。
+	 * 调用与回复必须成对：哪怕进程抛错、被取消、超时，也要合成一条 failed 结果落盘。
+	 */
+	const finish = (status: Job["status"], results: RunResult[], reason?: string): void => {
+		if (job.status !== "running") return;
+		job.results = results.length ? results : [syntheticFailure(label, reason ?? "作业未产出结果")];
+		job.runDirs = job.results.map((r) => r.id).filter((id) => id && id !== "n/a");
+		job.status = status;
+		job.finishedAt = Date.now();
+		if (reason) job.reason = reason;
+		try {
+			state.runRecovery?.save(job);
+		} catch {
+			/* 恢复记录写失败不该影响终态 */
+		}
+		persistJobSnapshot(join(AGENT_DIR, "codex-jobs"), job, job.runDirs);
+	};
+
 	void runBatch({ ...opts, signal: controller.signal, jobId })
 		.then((results) => {
-			job.results = results;
-			job.runDirs = results.map((r) => r.id);
-			job.status = state.questions ? questionJobStatus(results) : results.every((r) => r.status === "completed") ? "done" : "failed";
-			job.finishedAt = Date.now();
-			state.runRecovery?.save(job);
-			persistJobSnapshot(join(AGENT_DIR, "codex-jobs"), job, job.runDirs);
+			finish(
+				state.questions ? questionJobStatus(results) : results.every((r) => r.status === "completed") ? "done" : "failed",
+				results,
+			);
 			const ok = results.every((r) => r.status === "completed");
 			const questionNotice = state.questions?.claimNotifications(results);
 			const rendered = renderReports(results, { maxInlineReportChars: 6000 });
@@ -121,9 +142,7 @@ export function startDetachedJob({
 		})
 		.catch((e) => {
 			const cancelled = controller.signal.aborted;
-			job.status = "failed";
-			job.finishedAt = Date.now();
-			persistJobSnapshot(join(AGENT_DIR, "codex-jobs"), job, job.runDirs);
+			finish("failed", job.results, cancelled ? "已取消（/codex-jobs cancel）" : `失败：${e?.message ?? e}`);
 			try {
 				state.runRecovery?.save(job);
 			} catch {

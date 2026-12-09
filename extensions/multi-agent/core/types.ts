@@ -341,6 +341,8 @@ export interface Job {
 	status: "orphaned" | "running" | "done" | "failed" | "awaiting";
 	startedAt: number;
 	finishedAt?: number;
+	/** 终态原因（失败/取消/中断）：保证"失败的作业也有话说"，而不是只留一个 status */
+	reason?: string;
 	results: RunResult[];
 	runDirs?: string[];
 	/** 任务发起时的工作目录：footer 与 /codex-jobs 用它区分「本目录」和「别的目录」 */

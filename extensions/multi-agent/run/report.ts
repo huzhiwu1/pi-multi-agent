@@ -11,6 +11,16 @@ import { resolve } from "node:path";
 
 import { parseAgentReport } from "../core/report.js";
 
+/**
+ * 合成一条"失败结果"：用于**进程级异常**（作业 runner 抛错、owner 进程消失）这类
+ * 根本没机会产出结果的场景。调用与回复必须成对——没有它，作业会以"失败但没有结果"落盘，
+ * UI 上就表现为"没人跑、却一直显示在收尾"。
+ */
+export function syntheticFailure(name: string, error: string): RunResult {
+	const base = skipResult(name, error);
+	return { ...base, status: "failed" as Status };
+}
+
 export function skipResult(name: string, error: string): RunResult {
 	return {
 		id: "n/a",

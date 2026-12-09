@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, utimesSync, existsSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadJobSnapshots, persistJobSnapshot, archiveStaleJobs } from "./job-snapshots.js";
@@ -162,5 +162,37 @@ test("archiveStaleJobs 只归档 24h 前的终态任务，运行中的绝不动"
 		assert.ok(existsSync(join(root, "old-running.json")), "运行中的任务不能归档");
 	} finally {
 		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("孤立作业也带一条合成结果（调用与回复必须成对）", () => {
+	const f = fixture();
+	try {
+		// ownerPid 指向一个必然不存在的 pid，且 processStart 故意给错值 → 判定为孤立
+		writeFileSync(
+			join(f.root, "job-orphan.json"),
+			JSON.stringify({
+				schemaVersion: 1,
+				id: "job-orphan",
+				label: "example",
+				status: "running",
+				startedAt: 100,
+				ownerPid: 999_999_999,
+				ownerStart: "999999999:0",
+				hostname: hostname(),
+				runDirs: [],
+			}),
+		);
+		const loaded = loadJobSnapshots(f.root);
+		const orphan = loaded.jobs.find((j) => j.id === "job-orphan");
+		assert.equal(orphan?.status, "orphaned");
+		assert.equal(orphan?.results.length, 1, "孤立作业必须补一条结果，否则 UI 只有空状态");
+		assert.equal(orphan?.results[0].status, "failed");
+		assert.match(orphan?.results[0].error ?? "", /owner Pi/);
+		// 回写后磁盘上也应是终态，避免下次启动再判一遍
+		const persisted = JSON.parse(readFileSync(join(f.root, "job-orphan.json"), "utf8"));
+		assert.equal(persisted.status, "orphaned");
+	} finally {
+		f.done();
 	}
 });
