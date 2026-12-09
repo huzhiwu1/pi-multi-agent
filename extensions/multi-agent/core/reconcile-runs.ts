@@ -22,6 +22,31 @@ import { readHeartbeat } from "../store/heartbeat.js";
 import { buildReceipt, writeReceipt } from "../store/receipt.js";
 import { syntheticFailure } from "../run/report.js";
 
+/**
+ * 退出路径专用：对自己登记过、已写 `interrupted.json` 的 run **立刻**补回执。
+ *
+ * 正常退出时进程还活着、心跳也新鲜，三条门槛全不满足；但这正是最该结账的时刻——
+ * 调用与结果必须成对（tool_call ↔ tool_result），否则下次启动只剩"没回执"的空记录。
+ */
+export function closeInterruptedRuns(runDirs: string[]): number {
+	let closed = 0;
+	for (const runDir of runDirs) {
+		if (existsSync(join(runDir, "receipt.json"))) continue;
+		const name = runDir.split("/").pop() ?? runDir;
+		const result = syntheticFailure(name, "未结账：Pi 退出时中止（策略：退出即作废，不续跑）");
+		result.runDir = runDir;
+		const receipt = buildReceipt(name, result, undefined);
+		if (!receipt) continue;
+		try {
+			writeReceipt(runDir, receipt);
+			closed += 1;
+		} catch {
+			/* 写不进去也不阻止退出 */
+		}
+	}
+	return closed;
+}
+
 export interface ReconcileResult {
 	closed: { runId: string; reason: string }[];
 	skipped: number;

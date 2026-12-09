@@ -51,3 +51,19 @@ test("正常关闭后不报；同一进程重载也不算异常", () => {
 		f.done();
 	}
 });
+
+test("退出时中止过任务 → 记录在标记里，下次启动能说清为什么需要续跑", async () => {
+	const { describeInterrupted, markSessionEnd } = await import("./session-marker.js");
+	const f = withDir();
+	try {
+		markSessionStart(1000, 111, f.dir);
+		markSessionEnd(2000, 111, f.dir, [{ runId: "run-a", agent: "codex", resume: "thread-1" }]);
+		const marker = readExitMarker(f.dir);
+		assert.equal(marker?.interrupted?.length, 1);
+		assert.equal(marker?.interrupted?.[0].resume, "thread-1");
+		assert.match(describeInterrupted(marker!.interrupted!), /上次退出中止了 1 个任务/);
+		assert.match(describeInterrupted(marker!.interrupted!), /\/codex-resume/);
+	} finally {
+		f.done();
+	}
+});

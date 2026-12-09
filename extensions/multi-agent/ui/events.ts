@@ -4,15 +4,20 @@ import { pruneWorktrees } from "../bridge/git.js";
 import { reapWorktreesQuietly } from "../core/worktree-reap.js";
 import { pruneRuns } from "../store/runs.js";
 import { refreshAgentRunStatus, registerAgentStatus } from "./agent-status.js";
-import { describeUncleanExit, markSessionEnd, markSessionStart } from "../core/session-marker.js";
-import { reconcileQuietly } from "../core/reconcile-runs.js";
+import { describeInterrupted, describeUncleanExit, markSessionEnd, markSessionStart } from "../core/session-marker.js";
+import { closeInterruptedRuns, reconcileQuietly } from "../core/reconcile-runs.js";
+import { markInterrupted } from "../core/active-runs.js";
+import { readLastExitMarker } from "../core/session-marker.js";
 
 export function registerEvents(pi: ExtensionAPI, state: ExtensionState) {
 	registerAgentStatus(pi, state);
 	pi.on("session_start", async (_e, ctx) => {
 		// 先判上一次是怎么结束的：被 SIGKILL / 终端消失时关闭钩子不跑，只有脏标记能留下证据
+		// 先读旧标记（markSessionStart 会立刻覆盖它），否则拿不到"上次中止过哪些任务"
+		const lastExit = readLastExitMarker();
 		const { unclean } = markSessionStart();
 		if (unclean) ctx.ui.notify(describeUncleanExit(unclean), "warning");
+		if (lastExit?.interrupted?.length) ctx.ui.notify(describeInterrupted(lastExit.interrupted), "warning");
 		state.lastCtx = ctx;
 		state.uiCtx = ctx;
 		state.appServerPool?.closeAll();
@@ -32,6 +37,24 @@ export function registerEvents(pi: ExtensionAPI, state: ExtensionState) {
 		reapWorktreesQuietly(ctx?.cwd ?? process.cwd());
 	});
 	pi.on("session_shutdown", async () => {
+		// 退出即作废：先把活动 run 标成 interrupted 并立刻补回执（调用与结果必须成对），
+		// 再关掉常驻进程——顺序不能反，反了就丢账。
+		const interrupted = markInterrupted();
+		if (interrupted.length) {
+			closeInterruptedRuns(interrupted.map((entry) => entry.runDir));
+			markSessionEnd(
+				Date.now(),
+				process.pid,
+				undefined,
+				interrupted.map((entry) => ({
+					runId: entry.runDir.split("/").pop() ?? entry.runDir,
+					agent: entry.agent,
+					...(entry.resume ? { resume: entry.resume } : {}),
+				})),
+			);
+		}
+		// 策略 1：连正在跑的那条也关，不留"活着但没人管"的连接
+		state.appServerPool?.closeAllNow?.();
 		state.appServerPool?.closeAll();
 		markSessionEnd();
 	});

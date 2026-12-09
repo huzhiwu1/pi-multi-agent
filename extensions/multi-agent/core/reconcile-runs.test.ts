@@ -59,3 +59,20 @@ test("pid 还活着 → 不碰；已有回执 → 幂等跳过", () => {
 		f.done();
 	}
 });
+
+test("退出路径立刻结账：调用与结果必须成对（tool_call ↔ tool_result）", async () => {
+	const { closeInterruptedRuns } = await import("./reconcile-runs.js");
+	const f = fixture();
+	try {
+		const runDir = f.run("run-exiting", { phase: "tool", at: Date.now(), pid: process.pid });
+		const closed = closeInterruptedRuns([runDir]);
+		assert.equal(closed, 1);
+		const receipt = JSON.parse(readFileSync(join(runDir, "receipt.json"), "utf8"));
+		assert.equal(receipt.status, "failed");
+		assert.match(receipt.reason ?? "", /Pi 退出时中止/);
+		// 幂等：已有回执不再写第二份
+		assert.equal(closeInterruptedRuns([runDir]), 0);
+	} finally {
+		f.done();
+	}
+});

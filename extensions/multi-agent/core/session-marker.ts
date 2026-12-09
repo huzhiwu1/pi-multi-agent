@@ -18,11 +18,20 @@ import { AGENT_DIR } from "./config.js";
 // 目录可注入：用例要隔离，否则测试会覆盖真实会话的标记文件（那样连"上次异常退出"都测不准）
 const markerPath = (dir: string) => join(dir, "last-exit.json");
 
+export interface InterruptedRun {
+	runId: string;
+	agent: string;
+	/** 续跑标识：codex=threadId，qoder=sessionId */
+	resume?: string;
+}
+
 export interface ExitMarker {
 	pid: number;
 	at: number;
 	clean: boolean;
 	finishedAt?: number;
+	/** 退出时被中止的任务：下次启动要能回答"为什么需要续跑" */
+	interrupted?: InterruptedRun[];
 }
 
 function write(marker: ExitMarker, dir: string): void {
@@ -43,6 +52,8 @@ export function readExitMarker(dir = AGENT_DIR): ExitMarker | undefined {
 			at: parsed.at,
 			clean: parsed.clean === true,
 			...(typeof parsed.finishedAt === "number" ? { finishedAt: parsed.finishedAt } : {}),
+			// 中止清单必须带回：启动提示要用它说清"为什么需要续跑"
+			...(Array.isArray(parsed.interrupted) ? { interrupted: parsed.interrupted as InterruptedRun[] } : {}),
 		};
 	} catch {
 		return undefined;
@@ -57,8 +68,34 @@ export function markSessionStart(now = Date.now(), pid = process.pid, dir = AGEN
 	return { unclean: previous };
 }
 
-export function markSessionEnd(now = Date.now(), pid = process.pid, dir = AGENT_DIR): void {
-	write({ pid, at: readExitMarker(dir)?.at ?? now, clean: true, finishedAt: now }, dir);
+export function markSessionEnd(now = Date.now(), pid = process.pid, dir = AGENT_DIR, interrupted?: InterruptedRun[]): void {
+	write(
+		{
+			pid,
+			at: readExitMarker(dir)?.at ?? now,
+			clean: true,
+			finishedAt: now,
+			...(interrupted?.length ? { interrupted } : {}),
+		},
+		dir,
+	);
+}
+
+/**
+ * 上一次会话写的退出标记。
+ *
+ * 为什么单独暴露：`markSessionStart` 会立刻把标记覆盖成"进行中"，之后再读就拿不到
+ * "上次中止过哪些任务"了——启动提示要靠它。
+ */
+export function readLastExitMarker(dir = AGENT_DIR): ExitMarker | undefined {
+	return readExitMarker(dir);
+}
+
+/** 上次退出中止过任务时，启动就该把"中止了什么、怎么续"说清楚。 */
+export function describeInterrupted(runs: InterruptedRun[], limit = 3): string {
+	const shown = runs.slice(0, limit).map((run) => `${run.agent} · ${run.runId}`);
+	const more = runs.length > limit ? ` 等 ${runs.length} 个` : "";
+	return `上次退出中止了 ${runs.length} 个任务${more}：${shown.join("、")}。续跑用 /codex-resume <run-id>（不会自动重派）。`;
 }
 
 /** 给用户看的一句话；时间用本地时间，便于和终端/系统日志对照。 */

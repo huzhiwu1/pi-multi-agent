@@ -7,6 +7,7 @@ import { STRUCTURED } from "../../core/config.js";
 import type { Board, RunResult, SpawnArgs, TaskSpec } from "../../core/types.js";
 import { cancellationReason } from "../../bridge/termination.js";
 import { writeRunEvent } from "../../bridge/event-log.js";
+import { noteRunEnded, noteRunResumeId, noteRunStarted } from "../../core/active-runs.js";
 import { loadCodexSdk, runCodexSdk } from "../../bridge/sdk-codex.js";
 import { loadQoderSdk, runQoderSdk } from "../../bridge/sdk-qoder.js";
 import { AppServerExitError, runAppServerTurn, startAppServer, steerTurn } from "../../bridge/app-server.js";
@@ -99,16 +100,26 @@ export async function runSelectedAttempt(
 		}));
 	const loadQoder = () => (qoder ??= (options.loadQoder ?? loadQoderSdk)());
 	// Reuse the launch that passed the probe because the mounted home selects the account.
-	const appServer = spawn.agent === "codex" && (!transport || transport === "app-server") ? (options.appServer ?? appServerLaunch(spawn, env)) : undefined;
+	const appServer =
+		spawn.agent === "codex" && (!transport || transport === "app-server")
+			? (options.appServer ?? appServerLaunch(spawn, env))
+			: undefined;
 	const selected = await selectTransport({
-		...options, agent: spawn.agent, env: { ...env, ...spawn.envExtra }, transport, loadCodex, loadQoder, appServer,
-		extraWriteRoots: spawn.extraWriteRoots, sharedLeases: spawn.lease ? true : options.sharedLeases,
+		...options,
+		agent: spawn.agent,
+		env: { ...env, ...spawn.envExtra },
+		transport,
+		loadCodex,
+		loadQoder,
+		appServer,
+		extraWriteRoots: spawn.extraWriteRoots,
+		sharedLeases: spawn.lease ? true : options.sharedLeases,
 	});
 	if (selected.name === "exec") return exec(selected.reason);
 	// The exec runner owns BLOCKED registration, so automatic selection preserves /codex-answer.
 	if (!transport && spawn.questionTask) return exec("互动问答需要 exec");
-	const sandbox = spawn.planOnly || spawn.sandboxLabel === "read-only" ? "read"
-		: spawn.sandboxLabel === "danger-full-access" ? "full" : "workspace";
+	const sandbox =
+		spawn.planOnly || spawn.sandboxLabel === "read-only" ? "read" : spawn.sandboxLabel === "danger-full-access" ? "full" : "workspace";
 	const reason = fallbackReason(spawn, context, env, selected.name);
 	if (reason) return exec(reason);
 	const { skills, mcp, requiredFlags } = context.spec;
@@ -165,6 +176,14 @@ export async function runSdkAttempt(
 		lastMessage: "",
 	};
 	const log = { a: { runDir }, result, eventBytes: 0, eventSegments: 0 };
+	// 登记"此刻在跑"：Pi 退出时要据此把它标成 interrupted（用户选的是"退出即作废"而不是重连）
+	noteRunStarted({
+		runDir,
+		agent: agent as "codex" | "qoder",
+		resume: options.resume,
+		profileName: options.profileName,
+		startedAt: Date.now(),
+	} as never);
 	const stop = new AbortController();
 	const abort = () => stop.abort(signal?.reason);
 	let timer: ReturnType<typeof setTimeout> | undefined;
@@ -330,6 +349,8 @@ export async function runSdkAttempt(
 					mayHaveRun = true;
 					result.threadId = event.id;
 					updateMeta(runDir, { threadId: event.id });
+					// 有了 threadId 就更新登记：Pi 退出时才能写出"续跑用哪个 id"
+					noteRunResumeId(runDir, event.id);
 					break;
 				case "message.delta":
 					delta += event.text;
@@ -372,7 +393,13 @@ export async function runSdkAttempt(
 	// A protocol attempt gets its own row so exec fallback cannot inherit its capability label.
 	const boardId = `protocol:${result.id}`;
 	try {
-		options.board?.boardAdd(boardId, agent, label, formatAgentTarget(agent, { ...options.modelSpec, profile: options.profileName, configDir: options.configDir }), transport);
+		options.board?.boardAdd(
+			boardId,
+			agent,
+			label,
+			formatAgentTarget(agent, { ...options.modelSpec, profile: options.profileName, configDir: options.configDir }),
+			transport,
+		);
 		mkdirSync(runDir, { recursive: true });
 		writeRunningMeta({ ...options, argv: [transport === "app-server" ? "app-server" : `sdk:${transport}`] }, result.id, false);
 		log.eventBytes = statSync(join(runDir, "events.jsonl"), { throwIfNoEntry: false })?.size ?? 0;
@@ -445,5 +472,6 @@ export async function runSdkAttempt(
 	}
 	// 单独记录目录回退，因为请求的模型名可能未被服务端接受。
 	if (appServerConnection) result.modelCatalog = appServerConnection.sawFallbackMetadata() ? "fallback" : "ok";
+	noteRunEnded(runDir);
 	return { result, transport, mayHaveRun, ...(initializationFailed ? { initializationFailed } : {}) };
 }

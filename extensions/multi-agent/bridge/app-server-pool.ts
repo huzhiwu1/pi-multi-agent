@@ -204,6 +204,18 @@ export function createAppServerPool(idleMs = readIdleMs()) {
 		},
 		releaseAfterTurn,
 		closeAll,
+		/** 退出路径：活动连接也立刻关（closeAll 只标 retired，退出时不该留） */
+		closeAllNow() {
+			for (const [key, entry] of entries) {
+				entry.retired = true;
+				evict(key, entry);
+				try {
+					entry.initialized?.connection.close();
+				} catch {
+					/* 关闭失败不阻止退出 */
+				}
+			}
+		},
 		reapStale,
 		stats() {
 			const idle = [...entries.values()].filter((entry) => entry.idle).length;
