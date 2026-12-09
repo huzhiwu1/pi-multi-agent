@@ -108,7 +108,11 @@ async function resolveTransport(options: TransportOptions) {
 		return { selection: { name: "exec", reason: "Codex app-server --help failed" } as const };
 	}
 	// 显式选择永远优先；`PI_MULTI_AGENT_SDK=0` 是"强制 exec"的运维开关。
-	if (flag === "0" || transport === "exec") return { selection: { name: "exec" } as const };
+	if (transport === "exec") return { selection: { name: "exec" } as const };
+	if (flag === "0") {
+		// An explicit SDK request overridden by the operator should leave a fallback reason.
+		return { selection: { name: "exec", ...(transport ? { reason: "SDK disabled by PI_MULTI_AGENT_SDK=0" } : {}) } as const };
+	}
 	// 没显式指定时按"登录优先"自动选择：能登录就走协议（app-server / SDK），
 	// 只有拿不到凭据或 CLI 不支持时才退回 exec —— exec 是兜底，不是默认。
 	// `PI_MULTI_AGENT_SDK=1` 是"强制走 SDK"的运维开关，优先级高于自动选路。

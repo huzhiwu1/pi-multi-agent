@@ -142,7 +142,7 @@ test("SDK stream exception falls back to exec and finalization records its reaso
 	assert.match(receipt?.transportFallback ?? "", /fixture stream broke/);
 });
 
-test("SDK is disabled by default and dispatch returns the original exec result", async (testContext) => {
+test("SDK is disabled by default and the original exec result produces a transport receipt", async (testContext) => {
 	const spawn = fixture(testContext);
 	// 未登录时不加载 SDK（app-server/SDK 都要 auth），直接 exec
 	const env = { CODEX_HOME: "/nonexistent-codex-home" };
@@ -163,6 +163,9 @@ test("SDK is disabled by default and dispatch returns the original exec result",
 	);
 	assert.equal(calls, 1);
 	assert.equal(result, expected);
+	const receipt = buildReceipt(result.id, result);
+	assert.equal(receipt?.transport, "exec");
+	assert.equal(receipt?.transportFallback, undefined);
 });
 
 test("SDK abort interrupts an active attempt without falling back", async (testContext) => {

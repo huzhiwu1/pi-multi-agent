@@ -30,10 +30,7 @@ export async function finalizeSpawnPhase(
 	if (services.memory) await appendLedger(prepared.cwd, result, services.memory);
 	// 调用契约（SPEC-001）：终态必写回执——失败/阻塞/取消也是回执，不是抛错。
 	// 先写回执再返回，保证上层拿到 result 时磁盘上已经有可裁决的结论。
-	const receipt = buildReceipt(prepared.runId, result, spec, {
-		transport: result.transport,
-		transportFallback: result.transportFallback,
-	});
+	const receipt = buildReceipt(prepared.runId, result, spec);
 	if (receipt) writeReceipt(prepared.runDir, receipt);
 	return result;
 }

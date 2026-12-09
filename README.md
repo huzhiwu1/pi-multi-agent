@@ -350,6 +350,8 @@ node scripts/diagnose-codex-model.mjs --model gpt-6.2-sol
 
 默认使用 `exec`。在 Codex profile 设置 `"transport": "app-server"` 即可启用，也可以在单次 `delegate` 请求中传入 `transport: "app-server"`。CLI 探测或握手失败时会回退到 `exec`，并在回执的 `transportFallback` 写明原因。Pi 的 steering 命令仍在轮次边界交付。实现细节见 [SPEC-012](docs/specs/SPEC-012-transport-exec-vs-app-server.md)。
 
+已选择传输并执行的派发在 `receipt.json` 的 `transport` 中记录实际传输（`exec`、`sdk-codex`、`sdk-qoder` 或 `app-server`）。借到池化 app-server 连接后，`warm` 标记是否复用，`handshakeMs` 始终记录该连接首次建立的耗时（毫秒）。复用时可以用 `warm: true` 判断本次无需重新握手。
+
 Codex app-server 派发按 CLI 路径、CODEX_HOME 和启动目录复用连接。空闲默认保留 10 分钟，可用 `PI_MULTI_AGENT_APPSERVER_IDLE_MS` 按毫秒调整。切换或结束 Pi 会话时关闭空闲连接，正在运行的 turn 完成后关闭。共享租约模式下，每次派发结束后等待其子进程退出。
 
 ## 安全模型

@@ -32,6 +32,7 @@ test("transport selection opts in, honors forced exec, and explains import failu
 	assert.match(loggedOut.reason ?? "", /未登录|不可用/);
 	assert.deepEqual(await selectTransport({ agent: "codex", transport: "sdk-codex", env: { PI_MULTI_AGENT_SDK: "0" }, loadCodex }), {
 		name: "exec",
+		reason: "SDK disabled by PI_MULTI_AGENT_SDK=0",
 	});
 	// 显式要求 SDK 时，加载失败要带真实原因回退（而不是笼统的"不可用"）
 	const boom = await selectTransport({

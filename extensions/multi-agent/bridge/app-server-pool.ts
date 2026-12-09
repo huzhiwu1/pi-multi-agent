@@ -28,8 +28,10 @@ type RegistryEntry = {
 const REGISTRY_PATH = join(AGENT_DIR, "app-server-pool.json");
 const ownIdentity = (): ProcessIdentity => ({ pid: process.pid, processStart: processStart(process.pid) ?? "" });
 
+type InitializedConnection = { connection: AppServerConnection; handshakeMs: number };
+
 type Entry = {
-	connection?: AppServerConnection;
+	initialized?: InitializedConnection;
 	borrow: ReturnType<typeof createBorrow>;
 	idle?: ReturnType<typeof setTimeout>;
 	retired?: boolean;
@@ -70,7 +72,7 @@ export function createAppServerPool(idleMs = readIdleMs()) {
 		// An old process can report its exit after the key has been reused.
 		if (entries.get(key) !== entry) return;
 		entries.delete(key);
-		forgetEntry(entry.connection?.pid, key);
+		forgetEntry(entry.initialized?.connection.pid, key);
 		clearTimeout(entry.idle);
 		entry.borrow.finish();
 	};
@@ -78,31 +80,26 @@ export function createAppServerPool(idleMs = readIdleMs()) {
 	// 复用命中/新建连接计数：只有在"回执能引用数字"的前提下，暖启动才可以被验收
 	let reuseHits = 0;
 	let spawnCount = 0;
-	const markReuse = (connection: AppServerConnection) => {
-		reuseHits += 1;
-		(connection as { reused?: boolean }).reused = true;
-	};
-
-	async function getConnection(
+	async function acquireConnection(
 		key: string,
 		launch: () => Promise<AppServerConnection>,
 		signal?: AbortSignal,
-	): Promise<AppServerConnection> {
+	): Promise<InitializedConnection & { warm: boolean }> {
 		while (true) {
 			signal?.throwIfAborted();
 			const current = entries.get(key);
 			if (!current) break;
-			if (current.connection?.isClosed) {
+			if (current.initialized?.connection.isClosed) {
 				evict(key, current);
 				break;
 			}
-			if (current.idle && current.connection) {
+			if (current.idle && current.initialized) {
 				clearTimeout(current.idle);
 				current.idle = undefined;
 				current.borrow = createBorrow();
-				// 复用命中：回执要能证明"第二次没重新握手"，否则"首次可慢、第二次不许慢"无法验收
-				markReuse(current.connection);
-				return current.connection;
+				// Warm belongs to this borrow. The original handshake cost belongs to the connection.
+				reuseHits += 1;
+				return { ...current.initialized, warm: true };
 			}
 			// The scheduler owns admission. A connection still needs exclusive access
 			// because a second borrower would replace the active turn's subscription.
@@ -112,12 +109,12 @@ export function createAppServerPool(idleMs = readIdleMs()) {
 		const entry: Entry = { borrow: createBorrow() };
 		entries.set(key, entry);
 		try {
-			const startedAt = Date.now();
+			// Start after the borrow wait so contention never inflates the handshake measurement.
+			const startedAt = performance.now();
 			const connection = await launch();
 			spawnCount += 1;
-			// 握手耗时只记在连接上（第一次命中即为冷启动成本），后续复用读这个值证明"没重付"
-			(connection as { handshakeMs?: number }).handshakeMs = Date.now() - startedAt;
-			entry.connection = connection;
+			const initialized = { connection, handshakeMs: performance.now() - startedAt };
+			entry.initialized = initialized;
 			if (connection.pid !== undefined)
 				recordEntry({
 					key,
@@ -127,7 +124,7 @@ export function createAppServerPool(idleMs = readIdleMs()) {
 					at: Date.now(),
 				});
 			void connection.closed.then(() => evict(key, entry));
-			return connection;
+			return { ...initialized, warm: false };
 		} catch (error) {
 			evict(key, entry);
 			throw error;
@@ -136,7 +133,7 @@ export function createAppServerPool(idleMs = readIdleMs()) {
 
 	function releaseAfterTurn(key: string, connection: AppServerConnection, { keepForResume }: { keepForResume: boolean }) {
 		const entry = entries.get(key);
-		if (entry?.connection !== connection) return;
+		if (entry?.initialized?.connection !== connection) return;
 		if (!keepForResume || entry.retired || connection.isClosed) {
 			evict(key, entry);
 			connection.close();
@@ -164,7 +161,7 @@ export function createAppServerPool(idleMs = readIdleMs()) {
 		const kept: RegistryEntry[] = [];
 		let reaped = 0;
 		for (const row of readRegistry()) {
-			const owned = entries.get(row.key)?.connection?.pid === row.pid;
+			const owned = entries.get(row.key)?.initialized?.connection.pid === row.pid;
 			if (owned) {
 				kept.push(row);
 				continue;
@@ -196,12 +193,15 @@ export function createAppServerPool(idleMs = readIdleMs()) {
 			entry.retired = true;
 			if (!entry.idle) continue;
 			evict(key, entry);
-			entry.connection?.close();
+			entry.initialized?.connection.close();
 		}
 	}
 
 	return {
-		getConnection,
+		acquireConnection,
+		async getConnection(...args: Parameters<typeof acquireConnection>) {
+			return (await acquireConnection(...args)).connection;
+		},
 		releaseAfterTurn,
 		closeAll,
 		reapStale,

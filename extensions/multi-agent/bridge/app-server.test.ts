@@ -8,6 +8,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { createAppServerPool } from "./app-server-pool.js";
 import { runAppServerTurn, startAppServer, steerTurn, interruptTurn } from "./app-server.js";
 import { consumeAgentEvents } from "./state-machine.js";
 import { selectTransport } from "./transport.js";
@@ -16,6 +17,8 @@ import type { TaskSpec } from "../core/types.js";
 import { createExtensionState } from "../app/state.js";
 import { createOrchestrator } from "../run/orchestrator.js";
 import { runSelectedAttempt } from "../run/orchestrator/sdk-attempt.js";
+import { finalizeSpawnPhase } from "../run/orchestrator/finalize.js";
+import { readReceipt } from "../store/receipt.js";
 import { skipResult } from "../run/report.js";
 
 function fixture(context: TestContext, mode = "normal") {
@@ -137,6 +140,52 @@ test("app-server abort rejects an in-flight request and closes the connection", 
 	const pending = events.next();
 	setTimeout(() => abort.abort(), 50);
 	await assert.rejects(pending, /aborted/);
+});
+
+test("pooled app-server receipts distinguish a cold connection from a reused connection", async (context) => {
+	const { bin, cwd } = fixture(context);
+	const pool = createAppServerPool();
+	context.after(() => pool.closeAll());
+	const spec = { task: "Reply OK", transport: "app-server" } as const;
+	const dispatch = async (runId: string) => {
+		const runDir = join(cwd, runId);
+		const result = await runSelectedAttempt(
+			{
+				agent: "codex",
+				binPath: bin,
+				cwd,
+				runDir,
+				label: runId,
+				argv: ["exec", "-"],
+				prompt: spec.task,
+				promptViaStdin: true,
+				timeoutMs: 5_000,
+				sandboxLabel: "read-only",
+			},
+			{ spec, appServerPool: pool },
+			async () => skipResult(runId, "unexpected exec dispatch"),
+		);
+		assert.equal(result.transport, "app-server", result.transportFallback);
+		assert.equal(result.status, "completed", result.error);
+		await finalizeSpawnPhase(
+			spec,
+			{ cwd, runId, runDir, name: runId, sandboxKey: "read-only", planOnly: false },
+			result,
+			undefined,
+			{},
+		);
+		return readReceipt(runDir);
+	};
+
+	const cold = await dispatch("cold-run");
+	const warm = await dispatch("warm-run");
+	assert.equal(cold?.transport, "app-server");
+	assert.equal(cold?.warm, false);
+	assert.ok(typeof cold.handshakeMs === "number" && Number.isFinite(cold.handshakeMs) && cold.handshakeMs > 0);
+	assert.equal(warm?.transport, "app-server");
+	assert.equal(warm?.warm, true);
+	assert.equal(warm.handshakeMs, cold.handshakeMs);
+	assert.deepEqual(pool.reuseStats(), { hits: 1, spawns: 1 });
 });
 
 test("app-server falls back to exec when the availability probe or handshake fails", async (context) => {

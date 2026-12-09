@@ -28,7 +28,7 @@ export interface ReceiptCommand {
 	signal?: string | null;
 }
 
-export interface Receipt extends RunAudit {
+export interface Receipt extends RunAudit, Pick<RunResult, "warm" | "handshakeMs"> {
 	schemaVersion: 1 | 2;
 	reportRepairs?: RunResult["reportRepairs"];
 	injected?: RunResult["injected"];
@@ -128,6 +128,10 @@ export function buildReceipt(
 ): Receipt | undefined {
 	const status = receiptStatusOf(result.status);
 	if (!status) return undefined;
+	// Rebuilt receipts need the same attempt metadata as finalization. Preflight
+	// rejections and legacy results can lack a transport observation altogether.
+	const transport = extra?.transport ?? result.transport;
+	const transportFallback = extra?.transportFallback ?? result.transportFallback;
 	const baseDir = result.runDir;
 	const artifacts: ReceiptArtifact[] = [];
 	if (result.patchPath) artifacts.push(describeArtifact(result.patchPath, "patch", baseDir));
@@ -167,7 +171,7 @@ export function buildReceipt(
 		durationMs: result.durationMs,
 		agent: result.agent,
 		resumedFrom: spec?.resume,
-		...(extra?.transport === undefined ? {} : { transport: extra.transport }),
+		...(transport === undefined ? {} : { transport }),
 		...(result.loginSkipped === true ? { loginSkipped: true } : {}),
 		// Older runs carry no audit metadata and retain their existing receipt shape.
 		...(result.validation?.permissionExceptions && { permissionExceptions: result.validation.permissionExceptions }),
@@ -182,7 +186,7 @@ export function buildReceipt(
 		...(result.warm !== undefined && { warm: result.warm }),
 		...(result.handshakeMs !== undefined && { handshakeMs: result.handshakeMs }),
 		...(result.nativeInventory && { nativeInventory: result.nativeInventory }),
-		...(extra?.transportFallback === undefined ? {} : { transportFallback: extra.transportFallback }),
+		...(transportFallback === undefined ? {} : { transportFallback }),
 		sandbox: spec?.sandbox,
 		model: spec?.model,
 		effort: spec?.effort,
