@@ -98,3 +98,12 @@
 - **现象**：同 I-001。app-server 的 `thread/start` 报 `model_not_in_accessible_catalog`，exec 用同一模型正常。
 - **当前状态**：`mitigated` —— `bridge/app-server.ts` 在收到该错误码时**去掉 model 重试一次**（用服务端默认模型），避免整轮派发失败；
   根因（app-server 侧模型目录刷新超时）仍待官方文档/实现确认。协议里存在 `model/list` RPC（二进制内可见），下一步应改用它取服务端认可的模型 id。
+
+## I-012 gpt-6.2-sol「exec 能用」是假象：旧 CLI 静默回退
+
+- **决定性证据（2026-12-09 15:2x）**：
+  - `codex app-server` 0.175 的 `model/list` **列出** `gpt-6.2-sol`（含 low…ultra 档位），但 `turn/start` 仍 400 `model_not_in_accessible_catalog`；
+  - 0.164 跑 `-m gpt-6.2-sol` 时打印 `Model metadata for gpt-6.2-sol not found. Defaulting to fallback metadata`，随后"成功"——是**回退到别的模型**跑出来的结果，不是 sol。
+- **结论**：该 ChatGPT 账号当前不可用 sol；此前"exec 能跑通"的结论作废。
+- **处置**：`agents.json` 的 codex profile 固定为 `gpt-6-luna`（实测可用），`transport` 回到默认（app-server）。`resolveBin` 改为"多份安装取版本最新"，避免旧 CLI 的静默回退再次掩盖问题。
+- **状态**：`mitigated`（账号侧限制，我们只能如实反映）

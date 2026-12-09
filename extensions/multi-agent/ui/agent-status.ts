@@ -87,20 +87,28 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 		// 是运行期真正会变、也真的会影响你下一步动作的信息——空闲时不显示（配置类信息不占位）。
 		// footer 空间有限：模型名只留尾段（gpt-6.2-sol → sol、Qwen3.8-Flash → Flash），
 		// 最多列 2 个，其余折成 +N——细节去 /agent-status 或回执里看。
-		const compactLabel = (label: string) => {
+		// 展示口径：`账户/模型尾段·强度`，例如 `qoder-be/Flash·max`、`codex/sol·low`。
+		// 模型全名太长（DeepSeek-V4-Pro），footer 只留辨识用的尾段；全名在回执里。
+		const compactLabel = (label: string, effort?: string) => {
 			const [agent, named, model] = label.split(" · ");
 			const shortModel = model ? (model.split("-").pop() ?? model) : "";
-			return [named && named !== agent ? named : agent, shortModel].filter(Boolean).join("/");
+			const head = [named && named !== agent ? named : agent, shortModel].filter(Boolean).join("/");
+			return effort ? `${head}·${effort}` : head;
 		};
-		const items = [...activeTools.values()].map(({ label, startedAt, task, beatAt }) => {
+		// 传输说人话：exec 是"一次性进程"，app-server / sdk 是"常驻进程"
+		const transportWord = (value: string | undefined) => (value === undefined ? "" : value === "exec" ? "一次性" : "常驻");
+		const items = [...activeTools.values()].map(({ label, startedAt, task, effort, beatAt }) => {
 			const secs = Math.max(0, Math.round((Date.now() - startedAt) / 1000));
 			const idle = Math.max(0, Math.round((Date.now() - beatAt) / 1000));
 			// 静默超过 45s 说明可能卡住（模型在想 / 上游挂了），这是运行期唯一值得打断视线的信号
-			const stalled = idle >= 45 ? ` ⚠${idle}s静默` : "";
-			return { text: `${compactLabel(label)} ${secs}s${task ? ` · ${task}` : ""}${stalled}` };
+			const stalled = idle >= 45 ? ` ⚠${idle}s没输出` : "";
+			return { text: `${compactLabel(label, effort)} ${secs}s${task ? ` · ${task}` : ""}${stalled}` };
 		});
-		const labels = items.slice(0, 2).map((item) => `▶ ${item.text}${lastActualTransport ? ` · ${lastActualTransport}` : ""}`);
-		if (items.length > 2) labels.push(`+${items.length - 2}`);
+		const mode = transportWord(lastActualTransport);
+		const labels =
+			items.length <= 2
+				? items.map((item) => `▶ ${item.text}${mode ? ` · ${mode}` : ""}`)
+				: [`▶ ${items.length} 个在跑`, ...items.slice(0, 2).map((item) => item.text), `+${items.length - 2}`];
 		// 后台任务数量交给统一状态栏（status-bar），这里只保留「谁在跑」的简短标签，
 		// 避免 footer 出现两处意思相同的话。
 		if (runningJobs.length) {
@@ -114,7 +122,7 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 			? (() => {
 					const newest = [...runningJobs].sort((a, b) => b.startedAt - a.startedAt)[0];
 					const secs = Math.max(0, Math.round((Date.now() - newest.startedAt) / 1000));
-					return `▶ 后台${runningJobs.length} · ${newest.label} ${secs}s`;
+					return `▶ 后台任务 ${runningJobs.length} 个在跑 · 最新「${newest.label}」${secs}s（/codex-jobs 看列表）`;
 				})()
 			: "";
 		const line = [labels.join(" · "), background].filter(Boolean).join(" · ");

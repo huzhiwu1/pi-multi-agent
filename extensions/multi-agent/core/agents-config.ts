@@ -167,6 +167,62 @@ export function discoverBins(agent: AgentName): string[] {
 	return [...new Set(found)];
 }
 
+/**
+ * 新版 codex 以 self-update 包形式落在 `~/.codex/packages/…/releases/<版本>/bin/codex`，
+ * 而 PATH 里的入口可能更旧。模型元数据（新模型能不能用）跟着版本走，
+ * 所以这一层必须参与择优，否则会出现"终端里能用、我们派发报 model metadata not found"。
+ */
+function newestCodexRelease(): string | undefined {
+	const root = join(homedir(), ".codex/packages/app-server-daemon/releases");
+	try {
+		const versions = (readdirSync(root) as string[])
+			.filter((entry) => /^\d+\.\d+\.\d+/.test(entry))
+			.sort((a, b) => {
+				const left = a.split(".").map(Number);
+				const right = b.split(".").map(Number);
+				for (let i = 0; i < 3; i += 1) if (left[i] !== right[i]) return left[i] - right[i];
+				return 0;
+			})
+			.reverse();
+		for (const version of versions) {
+			const candidate = join(root, version, "bin", "codex");
+			if (execOk(candidate)) return candidate;
+		}
+	} catch {
+		/* 没有 self-update 包布局 */
+	}
+	return undefined;
+}
+
+/**
+ * 多份安装并存时选**版本最新**的那个：本机 PATH 里的 codex 是 0.164（不认识 gpt-6.2-sol 的模型元数据），
+ * 而 ~/.codex/packages/app-server-daemon/releases/ 下有 0.174/0.175。只按 PATH 命中的话，
+ * 用户在新终端里能用的模型，被我们派发时会报 `Model metadata not found` / `model_not_in_accessible_catalog`。
+ */
+function newestByVersion(candidates: string[]): string | undefined {
+	const unique = [...new Set(candidates.filter(Boolean))];
+	if (unique.length <= 1) return unique[0];
+	const versionOf = (bin: string): number[] => {
+		const out = spawnSync(bin, ["--version"], { encoding: "utf8", timeout: 5000 });
+		const match = `${out.stdout ?? ""}${out.stderr ?? ""}`.match(/(\d+)\.(\d+)\.(\d+)/);
+		return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : [0, 0, 0];
+	};
+	let best = unique[0];
+	let bestVersion = versionOf(best);
+	for (const candidate of unique.slice(1)) {
+		const version = versionOf(candidate);
+		const newer = version.some((part, index) => {
+			const incumbent = bestVersion[index] ?? 0;
+			return index === version.findIndex((value, i) => value !== (bestVersion[i] ?? 0)) && part > incumbent;
+		});
+		if (newer) {
+			best = candidate;
+			bestVersion = version;
+		}
+	}
+	return best;
+}
+
 export function resolveBin(agent: AgentName, override?: string): string | undefined {
 	if (override && execOk(override)) return override;
 	const env = agent === "qoder" ? process.env.PI_QODER_BIN : process.env.PI_CODEX_BIN;
@@ -175,13 +231,20 @@ export function resolveBin(agent: AgentName, override?: string): string | undefi
 	if (saved && (execOk(saved) || whichBin(saved))) return execOk(saved) ? saved : (whichBin(saved) as string);
 	if (binCache.has(agent)) return binCache.get(agent);
 	const names = agent === "qoder" ? ["qoderclicn", "qoder"] : ["codex"];
-	let hit: string | undefined;
-	for (const n of names) hit ??= whichBin(n);
-	for (const h of hintDirs(agent)) {
-		if (hit) break;
-		if (!h.dir) hit = execOk(h.file) ? h.file : undefined;
-		else hit = newestInDir(h.dir, basename(h.file));
+	const candidates: string[] = [];
+	for (const n of names) {
+		const found = whichBin(n);
+		if (found) candidates.push(found);
 	}
+	for (const h of hintDirs(agent)) {
+		const found = !h.dir ? (execOk(h.file) ? h.file : undefined) : newestInDir(h.dir, basename(h.file));
+		if (found) candidates.push(found);
+	}
+	if (agent === "codex") {
+		const release = newestCodexRelease();
+		if (release) candidates.push(release);
+	}
+	let hit = newestByVersion(candidates);
 	// 最后兜底：系统 PATH 里叫这个名字（交给 spawn 自己解）
 	hit ??= names[0];
 	binCache.set(agent, hit);
