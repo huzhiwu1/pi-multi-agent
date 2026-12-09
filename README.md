@@ -346,6 +346,9 @@ node scripts/diagnose-codex-model.mjs --model gpt-6.2-sol
 
 ## 命令速查
 
+> 两种写法等价：`/codex-jobs` ⇔ `/codex jobs`、`/agent-setup` ⇔ `/agent setup`，共用同一个 handler。
+> 扁平名在 Pi 的 `/` 命令菜单里输入 `codex` 就能过滤出全部；子命令形式需要再按一次空格才出补全。
+
 | 命令 | 作用 |
 |---|---|
 | `/agent` | 列出配置和管理子命令 |

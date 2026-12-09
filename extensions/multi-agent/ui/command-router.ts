@@ -111,6 +111,10 @@ export function createCommandRouter() {
 				handler: route("agent"),
 				getArgumentCompletions: argumentCompletions(commands.agent),
 			});
+			// 扁平别名：/codex-jobs、/agent-setup 这类名字靠 Pi 的 `/` 补全直接可发现，
+			// 而 `/codex jobs` 需要背子命令。两种写法共用同一个 handler，不再二选一。
+			for (const [name, command] of commands.codex) pi.registerCommand(`codex-${name}`, command);
+			for (const [name, command] of commands.agent) pi.registerCommand(`agent-${name}`, command);
 		},
 	};
 }

@@ -35,7 +35,10 @@ test("command namespaces route help, subcommands and free-form tasks", async () 
 		},
 	);
 
-	assert.deepEqual([...registrations.keys()].sort(), ["agent", "codex", "qoder"]);
+	// 命名空间入口 + 扁平别名共存：用户输入 `/codex-` 能直接看到具体命令，
+	// `/codex jobs` 也能用；两边共用 handler。
+	assert.ok(["agent", "codex", "qoder"].every((name) => registrations.has(name)));
+	assert.ok(registrations.has("agent-setup") && registrations.has("codex-steer"));
 	assert.ok([...registrations.values()].every(({ description }) => description));
 	await registrations.get("agent")!.handler("", ctx);
 	await registrations.get("agent")!.handler("unknown", ctx);

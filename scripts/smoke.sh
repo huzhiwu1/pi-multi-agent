@@ -63,6 +63,13 @@ assert.equal(loaded.extensions.length, 1);
 const ext = loaded.extensions[0];
 assert.ok(ext.tools.has("delegate"), "缺少 delegate 工具");
 assert.ok(ext.tools.has("codex_job"), "缺少 codex_job 工具");
-assert.deepEqual([...ext.commands.keys()].sort(), ["agent", "codex", "qoder"]);
+const names = [...ext.commands.keys()].sort();
+// 3 个命名空间入口 + 19 个扁平别名（/codex-jobs 这类名字靠 `/` 补全直接可发现）。
+const expected = [
+	"agent", "agent-bin", "agent-cleanup", "agent-mem", "agent-model", "agent-mount", "agent-parallel", "agent-profile", "agent-setup", "agent-transport",
+	"codex", "codex-budget", "codex-cost", "codex-jobs", "codex-log", "codex-merge", "codex-open", "codex-resume", "codex-runs", "codex-steer",
+	"qoder",
+].sort();
+assert.deepEqual(names, expected, "命令集合应包含 3 个命名空间入口与 19 个扁平别名");
 console.log(`ok: 2 tools + ${ext.commands.size} commands`);
 JS
