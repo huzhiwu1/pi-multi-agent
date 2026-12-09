@@ -70,6 +70,8 @@ export async function startAppServer(options: AppServerOptions) {
 	let nextId = 0;
 	let failure: Error | undefined;
 	let stderr = "";
+	// 本轮（turn）内的 stderr，turn 开始时清空；只用于"这次拿到目录了吗"的判定
+	let turnStderr = "";
 	// 诊断日志：app-server 的 stderr 里藏着"模型目录拉不到"这类关键线索，
 	// 只留在内存里（退出时拼进错误）没法事后排查，所以给一个可选的落盘路径。
 	const stderrLog = options.stderrLog;
@@ -130,6 +132,9 @@ export async function startAppServer(options: AppServerOptions) {
 	child.stderr.on("data", (chunk) => {
 		const text = String(chunk);
 		stderr = (stderr + text).slice(-2048);
+		// 单独留一份"本轮 stderr"：连接是池化复用的，把整条连接的历史告警算进本轮，
+		// 会让复用后的第二次派发误报 modelCatalog=fallback（明明这一次目录是好的）。
+		turnStderr = (turnStderr + text).slice(-2048);
 		if (!stderrLog) return;
 		try {
 			appendFileSync(stderrLog, text);
@@ -143,7 +148,10 @@ export async function startAppServer(options: AppServerOptions) {
 	);
 
 	/** stderr 里出现过 fallback 元数据告警：说明客户端没拉到模型目录（网络/代理/版本）。 */
-	const sawFallbackMetadata = () => /fallback metadata|Model metadata for/i.test(stderr);
+	const sawFallbackMetadata = () => /fallback metadata|Model metadata for/i.test(turnStderr);
+	const resetTurnStderr = () => {
+		turnStderr = "";
+	};
 
 	function send(message: object) {
 		child.stdin.write(JSON.stringify(message) + "\n");
@@ -220,6 +228,7 @@ export async function startAppServer(options: AppServerOptions) {
 		request,
 		close,
 		sawFallbackMetadata,
+		resetTurnStderr,
 		pid: child.pid,
 		closed,
 		get isClosed() {
@@ -299,7 +308,7 @@ function mapNotification({ method, params }: Notification): AgentEvent | undefin
 }
 
 export async function* runAppServerTurn(
-	connection: Pick<AppServerConnection, "request" | "subscribe" | "trackTurn">,
+	connection: Pick<AppServerConnection, "request" | "subscribe" | "trackTurn" | "resetTurnStderr">,
 	spec: SdkRunSpec & {
 		resume?: string;
 		forkFrom?: string;
@@ -352,6 +361,7 @@ export async function* runAppServerTurn(
 		 * 合成后可以整体重试一次"不带 model"的会话。
 		 */
 		const openTurn = async (withModel: boolean): Promise<{ threadId: string; turnId: string }> => {
+			connection.resetTurnStderr();
 			const thread = record(await startThread(withModel));
 			const startedId = string(record(thread.thread).id);
 			if (!startedId) throw new Error(`Codex app-server ${method} returned no thread ID`);

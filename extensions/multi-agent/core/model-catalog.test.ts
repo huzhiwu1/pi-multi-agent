@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -21,6 +21,11 @@ writeFileSync(calls, "");
  * 每次被调用都记一行，用来断言"缓存命中不再起子进程"。
  */
 const fakeCli = join(directory, "qoderclicn");
+/** 模拟"换了一份二进制"：cliVersion 的缓存键含 mtimeNs，只改版本文件不会让缓存失效 */
+const touch = (path: string) => {
+	const future = new Date(Date.now() + 2000);
+	utimesSync(path, future, future);
+};
 writeFileSync(
 	fakeCli,
 	`#!${process.execPath}
@@ -72,8 +77,11 @@ test("能力快照按版本缓存：命中后不再探测，版本变了自动�
 	assert.deepEqual(catalogFor(key, fakeCli, resolve, process.env), { models: ["GLM-5.4"], efforts: ["max"] });
 	assert.equal(probes, 1, "第二次命中缓存，不应再调用探测器");
 
-	// 升级 CLI（版本号变）→ 缓存失效，重新探测
+	// 升级 CLI（版本号变）→ 缓存失效，重新探测。
+	// 真实世界里版本号变意味着二进制被替换；这里显式改写 mtime，等价于"换了一份二进制"，
+	// 因为 cliVersion 的缓存键就是 (路径, mtimeNs, size)——不碰二进制就断言重探，测的是不存在的行为。
 	writeFileSync(versionFile, "2.0.0");
+	touch(fakeCli);
 	assert.deepEqual(catalogFor(key, fakeCli, resolve, process.env), { models: ["GLM-5.4"], efforts: ["max"] });
 	assert.equal(probes, 2);
 
@@ -114,4 +122,23 @@ test("checkEffort：探测不到时必须放行，交给 CLI 自己校验", () =
 	assert.deepEqual(checkEffort(["max", "ultracode"], "ultracode"), { ok: true, known: true });
 	assert.deepEqual(checkEffort(["max"], "ultracode"), { ok: false, known: true });
 	assert.deepEqual(checkEffort([], "任意厂商值"), { ok: true, known: false });
+});
+
+test("cliVersion 按 (路径,mtime,size) 缓存：能力探测第二次不再 spawn", async () => {
+	const { mkdtempSync, writeFileSync, chmodSync } = await import("node:fs");
+	const { tmpdir } = await import("node:os");
+	const { join } = await import("node:path");
+	const catalog = await import("./model-catalog.js");
+	catalog.resetCliVersionCache();
+	const dir = mkdtempSync(join(tmpdir(), "cli-version-"));
+	const counter = join(dir, "count");
+	const bin = join(dir, "fake-codex");
+	writeFileSync(bin, `#!/bin/sh\necho x >> ${counter}\necho "codex-cli 9.9.9"\n`);
+	chmodSync(bin, 0o755);
+	// discoverModels 对未知结构返回空即可；这里只关心 --version 被起了几次
+	catalog.cliVersion(bin, process.env);
+	catalog.cliVersion(bin, process.env);
+	const { readFileSync } = await import("node:fs");
+	const calls = readFileSync(counter, "utf8").trim().split("\n").length;
+	assert.ok(calls <= 1, `第二次探测不该再 spawn（实际 ${calls} 次）`);
 });

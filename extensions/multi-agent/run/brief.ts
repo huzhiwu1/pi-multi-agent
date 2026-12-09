@@ -209,7 +209,7 @@ export function buildBriefing(spec: TaskSpec, cwd: string, resumeThread?: string
  */
 const FINAL_CONTRACT = [
 	"## 最后一条消息（硬要求，重报三次的根因就是这里）",
-	"- 只输出一个 JSON 对象，字段齐全：`status` / `summary` / `report` / `changedFiles` / `tests`（可选：`blocker` / `nextStep`）",
+	"- 只输出一个 JSON 对象，字段齐全：`status` / `summary` / `report` / `changedFiles` / `tests` / `blocker` / `nextStep`",
 	'- 骨架：`{"status":"completed","summary":"一句话","report":"按第 7 节四段","changedFiles":[],"tests":"命令+输出"}`',
 	"- 不要代码块、不要前后解释文字、不要用 Markdown 标题替代 JSON",
 ].join("\n");

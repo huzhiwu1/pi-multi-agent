@@ -58,3 +58,15 @@ test("output schema preflight rejects malformed nested nullable arrays and objec
 	const range = prepareOutputSchema(output, invalidRange);
 	assert.ok("error" in range && /changedFiles.items.properties.lines: minItems/.test(range.error));
 });
+
+test("缺 blocker/nextStep 不算违约（本地补空串），但缺证据字段仍然算", () => {
+	// 之前 brief 说这两个字段可选、schema 又说必填 → 每个纯回复任务都白跑一轮修复
+	const { blocker: _b, nextStep: _n, ...withoutOptional } = report;
+	assert.deepEqual(reportContractViolations(JSON.stringify(withoutOptional)), []);
+	// 但"有证据含量"的字段不许省：changedFiles / tests 缺了必须照旧报错
+	const { changedFiles: _c, ...withoutFiles } = withoutOptional;
+	assert.ok(reportContractViolations(JSON.stringify(withoutFiles)).some((v) => /changedFiles/.test(v)));
+	// status=blocked 却没有 blocker 仍是违约（这是语义要求，不是缺省字段）
+	const blocked = { ...withoutOptional, status: "blocked" as const };
+	assert.ok(reportContractViolations(JSON.stringify(blocked)).some((v) => /blocker/.test(v)));
+});

@@ -12,7 +12,7 @@
  * 风险：强度是从 CLI 的错误文案里解析的，属未承诺接口——解析不到就返回空，
  * 调用方回落到兜底展示表，不会崩；CLI 升级会让版本号变，缓存自然失效。
  */
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { AGENT_DIR } from "./config.js";
@@ -50,9 +50,34 @@ function writeCache(cache: CacheFile): void {
 	}
 }
 
-function cliVersion(bin: string, env?: NodeJS.ProcessEnv): string {
+/**
+ * 版本号缓存：catalogFor 每条路径都会调它，而 spawnSync 是一次真实进程启动（~10-40ms）。
+ * 能力探测本身就是"第二次该便宜"的环节，这里却每次重新起进程——用 (路径,mtime,大小) 做键：
+ * 既不依赖 mtime 精度，也能在二进制被升级/替换时立刻失效（同一次会话内不再重复 spawn）。
+ */
+const VERSION_CACHE = new Map<string, string>();
+
+export function cliVersion(bin: string, env?: NodeJS.ProcessEnv): string {
+	let stamp = bin;
+	try {
+		// 用纳秒 mtime：同一秒内被替换（升级/测试重写）也要能失效，秒级精度会漏
+		const stat = statSync(bin, { bigint: true });
+		stamp = `${bin}:${stat.mtimeNs}:${stat.size}`;
+	} catch {
+		/* 拿不到 stat（非文件路径/权限）就用路径当键，宁可少复用 */
+	}
+	const cached = VERSION_CACHE.get(stamp);
+	if (cached !== undefined) return cached;
 	const result = spawnSync(bin, ["--version"], { encoding: "utf8", timeout: 10_000, env });
-	return (`${result.stdout ?? ""}${result.stderr ?? ""}`.trim().split(/\r?\n/)[0] ?? "").trim();
+	const version = (`${result.stdout ?? ""}${result.stderr ?? ""}`.trim().split(/\r?\n/)[0] ?? "").trim();
+	// 探测失败（空串）不写缓存：否则一次临时失败会锁死整个会话
+	if (version) VERSION_CACHE.set(stamp, version);
+	return version;
+}
+
+/** 测试用：清空版本缓存，避免用例之间互相影响。 */
+export function resetCliVersionCache(): void {
+	VERSION_CACHE.clear();
 }
 
 /**

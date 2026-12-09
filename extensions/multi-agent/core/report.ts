@@ -119,15 +119,32 @@ function schemaIssue(value: unknown, schema: ReportSchema, path: string): string
 	return types.includes(typeof value) && (!schema.enum || schema.enum.includes(value as string)) ? undefined : path;
 }
 
+/**
+ * 只补"没有证据含量的可选字段"，然后交给 schema 校验：
+ * blocker / nextStep / firstError 缺省即"没有"，与写成空串语义完全等价。
+ *
+ * 为什么要做：brief 一直说这两个字段可选，而 schema v2 把它们列进 required，
+ * 于是"任务已完成、只是没写 blocker"也会被判违约并白跑一轮修复（实测两个 qoder 任务各多花一轮）。
+ * 这里只补默认值，**不**修类型、**不**吞真错误：changedFiles / tests / evidence 缺了照样失败。
+ */
+export function normalizeReportDefaults(value: unknown): unknown {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+	const report = { ...(value as Record<string, unknown>) };
+	for (const key of ["blocker", "nextStep", "firstError"]) if (!Object.hasOwn(report, key)) report[key] = "";
+	return report;
+}
+
 export function validateReportSchema(value: unknown): string | undefined {
-	return schemaIssue(value, localReportSchema, "report");
+	return schemaIssue(normalizeReportDefaults(value), localReportSchema, "report");
 }
 
 export function reportContractViolations(text: string): string[] {
 	try {
 		const report = JSON.parse(text);
 		const issue = validateReportSchema(report);
-		return issue ? [`字段不符合 schema v2：${issue}`] : validateReportRules(report);
+		return issue
+			? [`字段不符合 schema v2：${issue}`]
+			: validateReportRules(normalizeReportDefaults(report) as AgentReport);
 	} catch (error) {
 		// 只有 JSON.parse 失败才算"不是 JSON"；schema/规则自己抛错说明是我们的 bug，必须原样暴露。
 		if (error instanceof SyntaxError) return ["最终答复须为一个合法 JSON 对象"];
