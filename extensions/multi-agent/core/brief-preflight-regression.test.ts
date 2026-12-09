@@ -12,17 +12,23 @@ function workspace(context: TestContext): string {
 	return cwd;
 }
 
-test("brief excerpt counts emoji bytes and accepts an exact budget", context => {
+test("brief excerpt counts emoji bytes and accepts an exact budget", (context) => {
 	const cwd = workspace(context);
 	writeFileSync(join(cwd, "emoji.txt"), "😀");
 	const spec = { task: "Review file", files: ["emoji.txt"], context: "😀" };
 	assert.equal(lintDelegationBrief(spec, cwd, { filesBytes: 4, contextBytes: 4, briefBytes: 8, maxFiles: 1 }).ok, true);
-	assert.deepEqual(lintDelegationBrief(spec, cwd, {
-		filesBytes: 3, contextBytes: 4, briefBytes: 7, maxFiles: 1,
-	}).errors.map(error => error.field), ["files", "context/files"]);
+	assert.deepEqual(
+		lintDelegationBrief(spec, cwd, {
+			filesBytes: 3,
+			contextBytes: 4,
+			briefBytes: 7,
+			maxFiles: 1,
+		}).errors.map((error) => error.field),
+		["files", "context/files"],
+	);
 });
 
-test("brief excerpt omits large file bodies and caps default lines and excerpt count", context => {
+test("brief excerpt omits large file bodies and caps default lines and excerpt count", (context) => {
 	const cwd = workspace(context);
 	const files = Array.from({ length: 9 }, (_, index) => `source-${index}.txt`);
 	writeFileSync(join(cwd, files[0]), "large".repeat(60_000));
@@ -36,7 +42,7 @@ test("brief excerpt omits large file bodies and caps default lines and excerpt c
 	assert.match(lintDelegationBrief(spec, cwd, { ...limits, filesBytes: 238 }).errors[0]?.message, /实际 239 字节/);
 });
 
-test("output schema preflight rejects invalid validation rules and a blocked write path", context => {
+test("output schema preflight rejects invalid validation rules and a blocked write path", (context) => {
 	const cwd = workspace(context);
 	const destination = join(cwd, "result.schema.json");
 	const invalid = prepareOutputSchema(destination, { ...RESULT_SCHEMA, required: [] });

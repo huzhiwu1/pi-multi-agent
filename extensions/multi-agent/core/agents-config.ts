@@ -31,7 +31,7 @@ export function checkAgentsConfig() {
 		else return { config: {} as CheckedAgentsConfig, errors: [`agents.json: ${String(error)}`], warnings: [] as string[] };
 	}
 	const diagnostics = validateConfig(config);
-	return { config: diagnostics.errors.length ? {} : config as CheckedAgentsConfig, ...diagnostics };
+	return { config: diagnostics.errors.length ? {} : (config as CheckedAgentsConfig), ...diagnostics };
 }
 
 export function loadAgentsConfig(): CheckedAgentsConfig {

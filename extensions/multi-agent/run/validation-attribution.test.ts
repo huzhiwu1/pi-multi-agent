@@ -12,7 +12,10 @@ function repo(t: TestContext) {
 	const cwd = mkdtempSync(join(tmpdir(), "val-attr-"));
 	t.after(() => rmSync(cwd, { recursive: true, force: true }));
 	// captureWorkspace 依赖 git 才能算 diff；纯目录会报 diff-unavailable
-	for (const args of [["init", "-q"], ["-c", "user.name=T", "-c", "user.email=t@e.invalid", "commit", "--allow-empty", "-qm", "base"]])
+	for (const args of [
+		["init", "-q"],
+		["-c", "user.name=T", "-c", "user.email=t@e.invalid", "commit", "--allow-empty", "-qm", "base"],
+	])
 		assert.equal(spawnSync("git", args, { cwd }).status, 0);
 	return { cwd };
 }

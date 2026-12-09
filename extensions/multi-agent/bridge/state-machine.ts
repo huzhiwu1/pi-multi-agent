@@ -27,8 +27,11 @@ export function eventToolCommand(event: Extract<AgentEvent, { kind: "tool.result
 
 export async function consumeAgentEvents(events: AsyncIterable<AgentEvent>, transport: TransportName): Promise<AgentEventOutcome> {
 	const outcome: AgentEventOutcome = {
-		status: "stalled", usage: { input: 0, cached: 0, output: 0, reasoning: 0 },
-		commands: [], anomalies: [], unknownCount: 0,
+		status: "stalled",
+		usage: { input: 0, cached: 0, output: 0, reasoning: 0 },
+		commands: [],
+		anomalies: [],
+		unknownCount: 0,
 	};
 	let started = false;
 	let finished = false;

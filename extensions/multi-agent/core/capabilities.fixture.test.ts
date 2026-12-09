@@ -41,7 +41,7 @@ test("real Codex help accepts plan-only fork argv and reports resume flags in th
 	const help = readFileSync("test/fixtures/help/codex.txt", "utf8");
 	const scopes = help.split(/(?=^Usage: codex\b)/m);
 	const scope = (usage: string) => {
-		const section = scopes.find(candidate => candidate.startsWith(`Usage: ${usage} [OPTIONS]`));
+		const section = scopes.find((candidate) => candidate.startsWith(`Usage: ${usage} [OPTIONS]`));
 		assert.ok(section, usage);
 		return parseHelp(section);
 	};
@@ -58,12 +58,25 @@ test("real Codex help accepts plan-only fork argv and reports resume flags in th
 		for (const flag of ["-m", "-c", "--json", "--output-schema", "-o"]) assert.ok(Object.hasOwn(subcommand.flags, flag), flag);
 	}
 	const capabilities: AgentCapabilities = {
-		supported: true, resolvedBin: "/codex", version: "fixture", root, exec, subcommands: { resume, fork },
+		supported: true,
+		resolvedBin: "/codex",
+		version: "fixture",
+		root,
+		exec,
+		subcommands: { resume, fork },
 	};
 	const { argv } = buildArgv("codex", {
-		cwd: "/repo", sandboxKey: "read", sandboxMode: "read-only", planOnly: true,
-		resumeThread: "thread-id", runDir: "/run", prompt: "Produce a plan", worktree: false,
-		model: "codex-model", effort: "high", outputSchema: "/run/schema.json",
+		cwd: "/repo",
+		sandboxKey: "read",
+		sandboxMode: "read-only",
+		planOnly: true,
+		resumeThread: "thread-id",
+		runDir: "/run",
+		prompt: "Produce a plan",
+		worktree: false,
+		model: "codex-model",
+		effort: "high",
+		outputSchema: "/run/schema.json",
 	});
 	assert.ok(argv.includes("fork"));
 	assert.deepEqual(validateArgv(argv, capabilities, "codex"), { ok: true });

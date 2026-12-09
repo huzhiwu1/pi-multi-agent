@@ -50,7 +50,7 @@ const SPEC: TaskSpec = {
 	task: "把 a.txt 里的 hello 改成 world",
 	files: ["a.txt"],
 	creates: ["b.txt"],
-	verify: "node -e \"process.exit(0)\"",
+	verify: 'node -e "process.exit(0)"',
 	sandbox: "workspace",
 };
 

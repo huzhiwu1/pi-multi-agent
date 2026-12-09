@@ -31,24 +31,37 @@ export interface Handoff extends HandoffInput {
 const HANDOFF_TOKEN_LIMIT = 2000;
 const isText = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
 const isTextList = (value: unknown): value is string[] => Array.isArray(value) && value.every(isText);
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-	typeof value === "object" && value !== null && !Array.isArray(value);
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 function isEvidence(value: unknown): value is HandoffEvidence {
-	return isRecord(value) && Object.keys(value).every((key) => ["path", "summary", "sha256", "lines"].includes(key)) &&
-		isText(value.path) && isText(value.summary) && value.summary.split(/\r\n|\r|\n/).length <= 3 &&
+	return (
+		isRecord(value) &&
+		Object.keys(value).every((key) => ["path", "summary", "sha256", "lines"].includes(key)) &&
+		isText(value.path) &&
+		isText(value.summary) &&
+		value.summary.split(/\r\n|\r|\n/).length <= 3 &&
 		(value.sha256 === undefined || (typeof value.sha256 === "string" && /^[a-f0-9]{64}$/i.test(value.sha256))) &&
-		(value.lines === undefined || (Array.isArray(value.lines) && value.lines.length === 2 &&
-			value.lines.every((line) => Number.isSafeInteger(line) && line > 0) && value.lines[0] <= value.lines[1]));
+		(value.lines === undefined ||
+			(Array.isArray(value.lines) &&
+				value.lines.length === 2 &&
+				value.lines.every((line) => Number.isSafeInteger(line) && line > 0) &&
+				value.lines[0] <= value.lines[1]))
+	);
 }
 
 export function validateHandoff(value: unknown): { ok: true; handoff: HandoffInput } | { ok: false; error: string } {
 	if (!isRecord(value)) return { ok: false, error: "handoff 必须是对象。" };
 	const { from, kind, claim, impact, evidence, repro, ask, doNot, confidence } = value;
 	if (!isText(claim)) return { ok: false, error: "handoff.claim 必须写一句非空结论。" };
-	if (!isText(from) || (kind !== "bug" && kind !== "contract" && kind !== "decision" && kind !== "repro") ||
-		(confidence !== "verified" && confidence !== "suspected"))
-		return { ok: false, error: "请填写 handoff.from、kind（bug / contract / decision / repro）和 confidence（verified / suspected）。" };
+	if (
+		!isText(from) ||
+		(kind !== "bug" && kind !== "contract" && kind !== "decision" && kind !== "repro") ||
+		(confidence !== "verified" && confidence !== "suspected")
+	)
+		return {
+			ok: false,
+			error: "请填写 handoff.from、kind（bug / contract / decision / repro）和 confidence（verified / suspected）。",
+		};
 	if (!Array.isArray(evidence) || !evidence.every(isEvidence))
 		return { ok: false, error: "handoff.evidence 每项须含 path 和最多三行的 summary，可选正序行区间 lines 和 sha256。" };
 	if (!isTextList(impact) || !isTextList(ask) || !isTextList(doNot) || (repro !== undefined && !isTextList(repro)))
@@ -58,13 +71,23 @@ export function validateHandoff(value: unknown): { ok: true; handoff: HandoffInp
 	// A suspected repro can be used to ask a peer to establish the first evidence.
 	if (kind !== "repro" && !evidence.length && !repro?.length && !ask.length)
 		return { ok: false, error: "请至少添加 handoff.evidence、repro 或 ask 中的一项。" };
-	const handoff: HandoffInput = { from, kind, claim, impact, evidence, ...(repro === undefined ? {} : { repro }), ask, doNot, confidence };
+	const handoff: HandoffInput = {
+		from,
+		kind,
+		claim,
+		impact,
+		evidence,
+		...(repro === undefined ? {} : { repro }),
+		ask,
+		doNot,
+		confidence,
+	};
 	const section = renderHandoff(handoff);
 	// Mixed-language briefs need a heavier estimate for non-ASCII than English prose.
-	const ascii = section.replace(/[^\x00-\x7f]/gu, "");
+	const isAscii = (ch: string) => ch.charCodeAt(0) < 128;
+	const ascii = [...section].filter(isAscii).join("");
 	const estimatedTokens = Math.ceil(ascii.length / 4) + Buffer.byteLength(section) - ascii.length;
-	if (estimatedTokens > HANDOFF_TOKEN_LIMIT)
-		return { ok: false, error: "handoff 正文超过 2000 token（估算），请把大段原文改成指针。" };
+	if (estimatedTokens > HANDOFF_TOKEN_LIMIT) return { ok: false, error: "handoff 正文超过 2000 token（估算），请把大段原文改成指针。" };
 	return { ok: true, handoff };
 }
 

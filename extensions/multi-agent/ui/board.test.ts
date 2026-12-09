@@ -140,7 +140,10 @@ test("formatAgentTarget：显式档位优先，否则回落到 CLI 自己配置"
 	try {
 		writeFileSync(join(dir, "config.toml"), 'model = "gpt-6.1-sol"\nmodel_reasoning_effort = "high"\n');
 		process.env.CODEX_HOME = dir;
-		assert.equal(formatAgentTarget("codex", { profile: "codex", model: "gpt-6-luna", effort: "medium" }), "codex · gpt-6-luna · effort medium");
+		assert.equal(
+			formatAgentTarget("codex", { profile: "codex", model: "gpt-6-luna", effort: "medium" }),
+			"codex · gpt-6-luna · effort medium",
+		);
 		assert.equal(formatAgentTarget("codex", { profile: "codex" }), "codex · gpt-6.1-sol · effort high");
 	} finally {
 		if (saved === undefined) delete process.env.CODEX_HOME;

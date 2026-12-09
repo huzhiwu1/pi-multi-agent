@@ -16,7 +16,15 @@ import { createRunner } from "../bridge/runner.js";
 import { runError, runStatus } from "../bridge/termination.js";
 import { beat, readHeartbeat, refreshRunHeartbeat } from "../store/heartbeat.js";
 import { recordToolCheckpoint, updateCheckpoint } from "../store/checkpoint.js";
-import { leaseMeta, loadThreads, readReportArtifact, saveThreads, updateMeta, writeReportArtifact, writeRunningMeta } from "../store/runs.js";
+import {
+	leaseMeta,
+	loadThreads,
+	readReportArtifact,
+	saveThreads,
+	updateMeta,
+	writeReportArtifact,
+	writeRunningMeta,
+} from "../store/runs.js";
 import { failureFeedback } from "./scheduler.js";
 import { readFinalMessage } from "./validation.js";
 
@@ -53,7 +61,13 @@ function updateThreadIndex(context: RunnerLifecycle): void {
 	const { a, result } = context;
 	if (!result.threadId) return;
 	const registry = loadThreads();
-	registry[result.name] = { threadId: result.threadId, cwd: a.cwd, sandbox: a.sandboxLabel, lastActiveAt: Date.now(), runs: (registry[result.name]?.threadId === result.threadId ? registry[result.name].runs : 0) + 1 };
+	registry[result.name] = {
+		threadId: result.threadId,
+		cwd: a.cwd,
+		sandbox: a.sandboxLabel,
+		lastActiveAt: Date.now(),
+		runs: (registry[result.name]?.threadId === result.threadId ? registry[result.name].runs : 0) + 1,
+	};
 	saveThreads(registry);
 }
 
@@ -231,6 +245,11 @@ export function createRunnerSettlement(): RunnerHooks {
 
 // Standalone orchestrator users have no composition root, but still need
 // the same recovery artifacts and report validation as app callers.
-export function createSettledRunner(board: Board, events: BridgeEvents | undefined, questions: Questions | undefined, hooks = createRunnerSettlement()) {
+export function createSettledRunner(
+	board: Board,
+	events: BridgeEvents | undefined,
+	questions: Questions | undefined,
+	hooks = createRunnerSettlement(),
+) {
 	return createRunner(board, events, questions, hooks);
 }

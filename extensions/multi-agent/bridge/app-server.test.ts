@@ -22,7 +22,9 @@ function fixture(context: TestContext, mode = "normal") {
 	const cwd = mkdtempSync(join(tmpdir(), "pma-app-server-"));
 	context.after(() => rmSync(cwd, { force: true, recursive: true }));
 	const bin = join(cwd, "codex");
-	writeFileSync(bin, `#!${process.execPath}
+	writeFileSync(
+		bin,
+		`#!${process.execPath}
 if (process.argv.includes("--help")) process.exit(${mode === "no-help" ? 1 : 0});
 if (process.argv[2] === "exec") {
 	// Exec writes the prompt to the pipe before consuming its JSONL response.
@@ -74,7 +76,9 @@ readline.createInterface({ input: process.stdin }).on("line", line => {
 	}
 });
 }
-`, { mode: 0o700 });
+`,
+		{ mode: 0o700 },
+	);
 	return { bin, cwd };
 }
 
@@ -120,20 +124,31 @@ test("app-server falls back to exec when the availability probe or handshake fai
 		const selected = await selectTransport({ agent: "codex", transport: "app-server", appServer });
 		assert.equal(selected.name, mode === "no-help" ? "exec" : "app-server");
 		let execCalls = 0;
-		const result = await runSelectedAttempt({
-			agent: "codex", binPath: bin, cwd, runDir: cwd, label: mode, argv: ["exec", "-"],
-			prompt: "Reply OK", promptViaStdin: true, timeoutMs: 5_000, sandboxLabel: "read-only",
-		}, { spec: { task: "Reply OK", transport: "app-server" } }, async () => {
-			execCalls++;
-			return { ...skipResult(mode, ""), status: "completed" };
-		});
+		const result = await runSelectedAttempt(
+			{
+				agent: "codex",
+				binPath: bin,
+				cwd,
+				runDir: cwd,
+				label: mode,
+				argv: ["exec", "-"],
+				prompt: "Reply OK",
+				promptViaStdin: true,
+				timeoutMs: 5_000,
+				sandboxLabel: "read-only",
+			},
+			{ spec: { task: "Reply OK", transport: "app-server" } },
+			async () => {
+				execCalls++;
+				return { ...skipResult(mode, ""), status: "completed" };
+			},
+		);
 		assert.equal(execCalls, 1);
 		assert.equal(result.status, "completed");
 		assert.equal(result.transport, "exec");
 		assert.match(result.transportFallback ?? "", mode === "no-help" ? /--help failed/ : /fixture handshake rejected/);
 	}
 });
-
 
 test("delegation preflights the exec argv after an explicit app-server request falls back", async (context) => {
 	// The fixture uses a plain reply and no Git repository. Report and diff validation have their own tests.
@@ -146,7 +161,12 @@ test("delegation preflights the exec argv after an explicit app-server request f
 	const { bin, cwd } = fixture(context, "no-help");
 	const state = createExtensionState();
 	const task: TaskSpec & DelegationPreflightOptions = {
-		agent: "codex", binPath: bin, sandbox: "read", structured: false, task: "Reply OK", transport: "app-server",
+		agent: "codex",
+		binPath: bin,
+		sandbox: "read",
+		structured: false,
+		task: "Reply OK",
+		transport: "app-server",
 	};
 	const [result] = await createOrchestrator(state.board).runBatch({ tasks: [task], baseCwd: cwd });
 	assert.equal(result.status, "completed", result.error);

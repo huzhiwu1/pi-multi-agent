@@ -6,18 +6,31 @@ import { parseAgentReport, reportContractViolations, skipResult } from "../ui/re
 
 const invalid = { ...skipResult("report", ""), status: "completed" as const, threadId: "original-thread", lastMessage: "not JSON" };
 const fixed = JSON.stringify({
-	status: "completed", summary: "done", report: "details", changedFiles: [],
-	tests: "", blocker: "", nextStep: "", firstError: null, evidence: [], commands: [],
+	status: "completed",
+	summary: "done",
+	report: "details",
+	changedFiles: [],
+	tests: "",
+	blocker: "",
+	nextStep: "",
+	firstError: null,
+	evidence: [],
+	commands: [],
 });
 
 test("invalid JSON triggers same-thread re-report and preserves the initial attempt evidence", async () => {
 	const original = { ...invalid, commands: [{ command: "verify", exitCode: 0 }] };
-	const result = await repairReport(original, (candidate) => reportContractViolations(candidate.lastMessage), async (thread, prompt, attempt) => {
-		assert.equal(thread, original.threadId);
-		assert.equal(attempt, 1);
-		assert.match(prompt, /禁止调用工具、修改文件、重新执行任务/);
-		return { ...invalid, lastMessage: fixed };
-	}, parseAgentReport);
+	const result = await repairReport(
+		original,
+		(candidate) => reportContractViolations(candidate.lastMessage),
+		async (thread, prompt, attempt) => {
+			assert.equal(thread, original.threadId);
+			assert.equal(attempt, 1);
+			assert.match(prompt, /禁止调用工具、修改文件、重新执行任务/);
+			return { ...invalid, lastMessage: fixed };
+		},
+		parseAgentReport,
+	);
 	assert.deepEqual(result.commands, original.commands);
 	assert.equal(result.structured?.summary, "done");
 	assert.equal(result.reportRepairs?.attempts, 1);
@@ -26,11 +39,16 @@ test("invalid JSON triggers same-thread re-report and preserves the initial atte
 
 test("failed repairs update the prompt and cap same-thread dispatches at three", async () => {
 	const prompts: string[] = [];
-	const result = await repairReport(invalid, (candidate) => [candidate.lastMessage], async (thread, prompt, attempt) => {
-		assert.equal(thread, invalid.threadId);
-		prompts.push(prompt);
-		return { ...invalid, lastMessage: `{"summary":"attempt ${attempt}"}` };
-	}, parseAgentReport);
+	const result = await repairReport(
+		invalid,
+		(candidate) => [candidate.lastMessage],
+		async (thread, prompt, attempt) => {
+			assert.equal(thread, invalid.threadId);
+			prompts.push(prompt);
+			return { ...invalid, lastMessage: `{"summary":"attempt ${attempt}"}` };
+		},
+		parseAgentReport,
+	);
 	assert.equal(prompts.length, 3);
 	assert.match(prompts[2], /attempt 2/);
 	assert.equal(result.structured?.summary, "attempt 3");
@@ -40,7 +58,12 @@ test("failed repairs update the prompt and cap same-thread dispatches at three",
 test("report repair skips valid reports, cancelled signals, timeouts, missing threads and transport failures", () => {
 	assert.equal(shouldRepair(invalid, []), false);
 	assert.equal(shouldRepair(invalid, ["invalid"], AbortSignal.abort()), false);
-	const failures: Partial<RunResult>[] = [{ status: "timeout" }, { threadId: undefined }, { bridgeError: "disconnect" }, { status: "aborted" }];
+	const failures: Partial<RunResult>[] = [
+		{ status: "timeout" },
+		{ threadId: undefined },
+		{ bridgeError: "disconnect" },
+		{ status: "aborted" },
+	];
 	for (const failure of failures) assert.equal(shouldRepair({ ...invalid, ...failure }, ["invalid"]), false);
 });
 
@@ -64,11 +87,14 @@ test("orchestrator events show one task turn, read-only resume, and one host ver
 	for (const args of [
 		["init", "-q"],
 		["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "base"],
-	]) assert.equal(spawnSync("git", args, { cwd }).status, 0);
+	])
+		assert.equal(spawnSync("git", args, { cwd }).status, 0);
 	const fake = join(root, "fake-codex");
 	const calls = join(root, "calls.jsonl");
 	const verifies = join(root, "verifies");
-	writeFileSync(fake, `#!${process.execPath}
+	writeFileSync(
+		fake,
+		`#!${process.execPath}
 const {appendFileSync,writeFileSync}=require("node:fs");
 const args=process.argv.slice(2);
 const resumed=args.includes("resume");
@@ -77,16 +103,23 @@ appendFileSync(${JSON.stringify(calls)},JSON.stringify(args)+"\\n");
 writeFileSync(args[args.indexOf("-o")+1],resumed?${JSON.stringify(fixed)}:"invalid JSON");
 console.log(JSON.stringify({type:"thread.started",thread_id:thread}));
 console.log(JSON.stringify({type:"turn.completed"}));
-`, { mode: 0o755 });
+`,
+		{ mode: 0o755 },
+	);
 	const { runBatch } = createOrchestrator(createExtensionState().board);
 	const [result] = await runBatch({
 		task: { task: "Inspect report", binPath: fake, sandbox: "workspace", verify: `echo verify >> "${verifies}"` },
 		baseCwd: cwd,
 	});
-	context.after(() => { if (result.runDir) rmSync(result.runDir, { recursive: true, force: true }); });
+	context.after(() => {
+		if (result.runDir) rmSync(result.runDir, { recursive: true, force: true });
+	});
 	assert.equal(result.status, "completed", result.error);
 	assert.equal(result.reportRepairs?.attempts, 1);
-	const invocations = readFileSync(calls, "utf8").trim().split("\n").map((line) => JSON.parse(line) as string[]);
+	const invocations = readFileSync(calls, "utf8")
+		.trim()
+		.split("\n")
+		.map((line) => JSON.parse(line) as string[]);
 	assert.equal(invocations.length, 2);
 	assert.equal(invocations[0].includes("resume"), false);
 	for (const argv of invocations) {

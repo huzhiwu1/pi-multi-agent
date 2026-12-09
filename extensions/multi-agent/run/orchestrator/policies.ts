@@ -26,12 +26,7 @@ export const shouldRetryTransport = (result: RunResult, signal: AbortSignal | un
 		(!policy.schedulerEnabled || (result.feedback?.transport && !result.feedback.quotaExhausted))
 	);
 
-export const shouldRepairReport = (
-	result: RunResult,
-	agent: string,
-	signal: AbortSignal | undefined,
-	policy: PolicyContext,
-): boolean =>
+export const shouldRepairReport = (result: RunResult, agent: string, signal: AbortSignal | undefined, policy: PolicyContext): boolean =>
 	policy.validationEnabled &&
 	result.status === "completed" &&
 	result.validation?.repairable === true &&

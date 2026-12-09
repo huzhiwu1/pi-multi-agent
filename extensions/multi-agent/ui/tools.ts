@@ -24,7 +24,7 @@ import {
 } from "../core/config.js";
 import { planWriteSerialization, preflightHandoffs } from "./brief.js";
 import { resolve } from "node:path";
-import { slug, weightOf } from "../core/shell.js";
+import { weightOf } from "../core/shell.js";
 import { loadAgentsConfig } from "../core/agents-config.js";
 import { summarize } from "./report.js";
 import { renderDelegateReceipts, type ReceiptDetail } from "./receipt-view.js";
@@ -63,29 +63,49 @@ function profileHint(): string {
 }
 // Shared options let a batch set a default handoff and individual tasks override it.
 const preflightParameters = {
-	steer: Type.Optional(Type.Array(Type.String(), { maxItems: MAX_STEERING_MESSAGES, description: "Text delivered after the initial turn settles" })),
-	handoff: Type.Optional(Type.Object({
-		from: Type.String(),
-		kind: Type.Union([Type.Literal("bug"), Type.Literal("contract"), Type.Literal("decision"), Type.Literal("repro")]),
-		claim: Type.String(),
-		impact: Type.Array(Type.String()),
-		evidence: Type.Array(Type.Object({
-			path: Type.String(), summary: Type.String(),
-			sha256: Type.Optional(Type.String()),
-			lines: Type.Optional(Type.Tuple([Type.Integer(), Type.Integer()])),
-		})),
-		repro: Type.Optional(Type.Array(Type.String())),
-		ask: Type.Array(Type.String()),
-		doNot: Type.Array(Type.String()),
-		confidence: Type.Union([Type.Literal("verified"), Type.Literal("suspected")]),
-	}, { description: "Upstream claim and evidence pointers, replacing context. The destination run assigns id and to." })),
-	inject: Type.Optional(Type.Union([
-		Type.Literal("auto"), Type.Literal("minimal"), Type.Literal("review"), Type.Literal("code"),
-		Type.Object({
-			prompt: Type.Optional(Type.Union([Type.Literal("full"), Type.Literal("task"), Type.Literal("review")])),
-			system: Type.Optional(Type.Boolean()), skills: Type.Optional(Type.Boolean()), mcp: Type.Optional(Type.Boolean()),
-		}, { additionalProperties: false }),
-	])),
+	steer: Type.Optional(
+		Type.Array(Type.String(), { maxItems: MAX_STEERING_MESSAGES, description: "Text delivered after the initial turn settles" }),
+	),
+	handoff: Type.Optional(
+		Type.Object(
+			{
+				from: Type.String(),
+				kind: Type.Union([Type.Literal("bug"), Type.Literal("contract"), Type.Literal("decision"), Type.Literal("repro")]),
+				claim: Type.String(),
+				impact: Type.Array(Type.String()),
+				evidence: Type.Array(
+					Type.Object({
+						path: Type.String(),
+						summary: Type.String(),
+						sha256: Type.Optional(Type.String()),
+						lines: Type.Optional(Type.Tuple([Type.Integer(), Type.Integer()])),
+					}),
+				),
+				repro: Type.Optional(Type.Array(Type.String())),
+				ask: Type.Array(Type.String()),
+				doNot: Type.Array(Type.String()),
+				confidence: Type.Union([Type.Literal("verified"), Type.Literal("suspected")]),
+			},
+			{ description: "Upstream claim and evidence pointers, replacing context. The destination run assigns id and to." },
+		),
+	),
+	inject: Type.Optional(
+		Type.Union([
+			Type.Literal("auto"),
+			Type.Literal("minimal"),
+			Type.Literal("review"),
+			Type.Literal("code"),
+			Type.Object(
+				{
+					prompt: Type.Optional(Type.Union([Type.Literal("full"), Type.Literal("task"), Type.Literal("review")])),
+					system: Type.Optional(Type.Boolean()),
+					skills: Type.Optional(Type.Boolean()),
+					mcp: Type.Optional(Type.Boolean()),
+				},
+				{ additionalProperties: false },
+			),
+		]),
+	),
 	allowNonGit: Type.Optional(Type.Boolean()),
 	transport: Type.Optional(Type.Union([Type.Literal("exec"), Type.Literal("app-server")])),
 	skills: Type.Optional(Type.Array(Type.String())),
@@ -94,10 +114,12 @@ const preflightParameters = {
 };
 type DelegateDispatchOptions = DelegationPreflightOptions & Pick<TaskSpec, "inject" | "handoff" | "steer">;
 function preflightOptions(params: DelegateDispatchOptions): DelegateDispatchOptions {
-	return Object.fromEntries(Object.keys(preflightParameters).flatMap((key) => {
-		const value = params[key as keyof DelegateDispatchOptions];
-		return value === undefined ? [] : [[key, value]];
-	}));
+	return Object.fromEntries(
+		Object.keys(preflightParameters).flatMap((key) => {
+			const value = params[key as keyof DelegateDispatchOptions];
+			return value === undefined ? [] : [[key, value]];
+		}),
+	);
 }
 function delegateDefinition() {
 	const profiles = profileHint();
@@ -124,9 +146,13 @@ function delegateDefinition() {
 		parameters: Type.Object({
 			...preflightParameters,
 			role: Type.Optional(Type.String({ description: "Named delegation role" })),
-			detail: Type.Optional(Type.Union([Type.Literal("brief"), Type.Literal("full")], { description: "Receipt detail (default brief)" })),
+			detail: Type.Optional(
+				Type.Union([Type.Literal("brief"), Type.Literal("full")], { description: "Receipt detail (default brief)" }),
+			),
 			task: Type.Optional(Type.String({ description: "Single task to delegate (the goal, not the method)" })),
-			acceptance: Type.Optional(Type.Array(Type.String(), { description: "How the result will be verified (commands / expected diff)" })),
+			acceptance: Type.Optional(
+				Type.Array(Type.String(), { description: "How the result will be verified (commands / expected diff)" }),
+			),
 			constraints: Type.Optional(Type.Array(Type.String(), { description: "Extra rules for codex (e.g. do not touch migrations)" })),
 			context: Type.Optional(Type.String({ description: "What you already discovered (saves codex an exploration pass)" })),
 			files: Type.Optional(
@@ -148,7 +174,12 @@ function delegateDefinition() {
 						sandbox: Type.Optional(Type.String()),
 						planOnly: Type.Optional(Type.Boolean()),
 						files: Type.Optional(Type.Array(Type.String())),
-						roots: Type.Optional(Type.Array(Type.String(), { description: "额外的合法写入根（绝对路径）。多端/多包开发时，agent 自己的仓库或 worktree 与主 agent 不同，需在此声明；不声明则仓库根之外一律判逃逸" })),
+						roots: Type.Optional(
+							Type.Array(Type.String(), {
+								description:
+									"额外的合法写入根（绝对路径）。多端/多包开发时，agent 自己的仓库或 worktree 与主 agent 不同，需在此声明；不声明则仓库根之外一律判逃逸",
+							}),
+						),
 						creates: Type.Optional(Type.Array(Type.String())),
 						verify: Type.Optional(Type.String()),
 					}),
@@ -186,9 +217,7 @@ function delegateDefinition() {
 			binPath: Type.Optional(
 				Type.String({ description: "显式指定 CLI 路径（不确定在哪时先 bash 探测，再传进来；也可用 /agent-bin 存成默认）" }),
 			),
-			profile: Type.Optional(
-				Type.String({ description: `用哪个已注册的实例/账户；不填用该 agent 的默认 profile。${profiles}` }),
-			),
+			profile: Type.Optional(Type.String({ description: `用哪个已注册的实例/账户；不填用该 agent 的默认 profile。${profiles}` })),
 			sandbox: Type.Optional(Type.String({ description: "read | workspace (default) | full (needs force)" })),
 			verify: Type.Optional(
 				Type.String({ description: '合并前必须通过的验证命令（如 "npm test"）；/codex-merge 会先在 worktree 里跑它，绿灯才合并' }),
@@ -224,7 +253,11 @@ function delegateDefinition() {
 			inlineBriefing: Type.Optional(
 				Type.Boolean({ description: "Send the brief inline instead of a file path (default: inline when tiny)" }),
 			),
-			maxOutputChars: Type.Optional(Type.Number({ description: `Full report budget in characters (default ${OUTPUT_CHARS}); implies full when detail is omitted` })),
+			maxOutputChars: Type.Optional(
+				Type.Number({
+					description: `Full report budget in characters (default ${OUTPUT_CHARS}); implies full when detail is omitted`,
+				}),
+			),
 		}),
 	};
 }
@@ -253,10 +286,23 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 		if (!topIntent.ok) return { ...refuse(topIntent.error), isError: true };
 		const base = delegateTaskDefaults({ ...p, sandbox: topIntent.intent.sandbox, plan: topIntent.intent.planOnly });
 		const taskSpec = hasTask
-			? { ...base, task: p.task, name: p.name, resume: p.resume, sandbox: topIntent.intent.sandbox, planOnly: topIntent.intent.planOnly }
+			? {
+					...base,
+					task: p.task,
+					name: p.name,
+					resume: p.resume,
+					sandbox: topIntent.intent.sandbox,
+					planOnly: topIntent.intent.planOnly,
+				}
 			: undefined;
 		const tasks = hasTasks
-			? (p.tasks as TaskSpec[]).map((task) => resolveTaskDispatch({ ...preflightOptions(p), ...task, ...(p.role === undefined ? {} : { role: p.role }) }, p.sandbox, Boolean(p.plan)))
+			? (p.tasks as TaskSpec[]).map((task) =>
+					resolveTaskDispatch(
+						{ ...preflightOptions(p), ...task, ...(p.role === undefined ? {} : { role: p.role }) },
+						p.sandbox,
+						Boolean(p.plan),
+					),
+				)
 			: undefined;
 		// Reject an invalid dispatch intent before collecting filesystem diagnostics.
 		const invalidTask = tasks?.find((result) => !result.ok);
@@ -264,7 +310,11 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 		const normalizedTasks = tasks?.map((result: any) => result.spec);
 		const chain = hasChain
 			? withPlanFirst(p.chain, { name: p.name, planFirst: Boolean(p.planFirst) }).map((step: TaskSpec & { plan?: boolean }) =>
-					resolveTaskDispatch({ ...preflightOptions(p), ...step, ...(p.role === undefined ? {} : { role: p.role }) }, p.sandbox, Boolean(p.plan)),
+					resolveTaskDispatch(
+						{ ...preflightOptions(p), ...step, ...(p.role === undefined ? {} : { role: p.role }) },
+						p.sandbox,
+						Boolean(p.plan),
+					),
 				)
 			: undefined;
 		const invalidChainStep = chain?.find((result) => !result.ok);
@@ -278,16 +328,25 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 		if (graph.error) return { ...refuse(graph.error), isError: true };
 		// Chain defaults determine the effective cwd for relative evidence pointers.
 		// Validate the entire batch now so one invalid handoff cannot start partial work.
-		const handoffError = preflightHandoffs(taskSpec ? [taskSpec] : normalizedTasks ?? normalizedChain ?? [], baseCwd, normalizedChain?.[0]?.cwd);
+		const handoffError = preflightHandoffs(
+			taskSpec ? [taskSpec] : (normalizedTasks ?? normalizedChain ?? []),
+			baseCwd,
+			normalizedChain?.[0]?.cwd,
+		);
 		if (handoffError) return { ...refuse(handoffError), isError: true };
 		// Give a malformed handoff its field diagnostic before applying session budget guards.
 		const refusal = checkDelegationGuards(p, state, hasTask);
 		if (refusal) return refusal;
-		const { errors, warnings } = lintDelegateTasks(taskSpec ? [taskSpec] : normalizedTasks ?? normalizedChain ?? [], baseCwd, normalizedChain?.[0]?.cwd);
+		const { errors, warnings } = lintDelegateTasks(
+			taskSpec ? [taskSpec] : (normalizedTasks ?? normalizedChain ?? []),
+			baseCwd,
+			normalizedChain?.[0]?.cwd,
+		);
 		if (errors.length) return { ...refuse(errors.join("\n")), isError: true };
-		const withWarnings = <Result extends { content: readonly { type: string }[] }>(result: Result) => warnings.length
-			? { ...result, content: [...result.content, { type: "text" as const, text: warnings.join("\n") }] as Result["content"] }
-			: result;
+		const withWarnings = <Result extends { content: readonly { type: string }[] }>(result: Result) =>
+			warnings.length
+				? { ...result, content: [...result.content, { type: "text" as const, text: warnings.join("\n") }] as Result["content"] }
+				: result;
 		const { serialize, guardNote } = planWriteSerialization(p, hasTasks);
 		// With a scheduler, queueing alone has not yet spent a delegation.
 		if (!state.scheduler) state.delegations++;
@@ -317,22 +376,24 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 		};
 		// A detached job keeps the same normalized specs and preflight warnings as a foreground run.
 		if (p.detach) {
-			return withWarnings(await startDetachedJob({
-				pi,
-				state,
-				opts: p,
-				agent: (p.agent === "qoder" ? "qoder" : "codex") as AgentName,
-				startedAt,
-				hasTask,
-				hasTasks,
-				runBatch,
-				runOptions: opts,
-				summarize,
-				questionJobStatus,
-			}));
+			return withWarnings(
+				await startDetachedJob({
+					pi,
+					state,
+					opts: p,
+					agent: (p.agent === "qoder" ? "qoder" : "codex") as AgentName,
+					startedAt,
+					hasTask,
+					hasTasks,
+					runBatch,
+					runOptions: opts,
+					summarize,
+					questionJobStatus,
+				}),
+			);
 		}
 		const detail = p.detail ?? (p.maxOutputChars === undefined ? "brief" : "full");
-		const results = (await runBatch(opts)).map((result) => detail === "full" ? result : recordSkippedReceipt(result, RUNS_DIR));
+		const results = (await runBatch(opts)).map((result) => (detail === "full" ? result : recordSkippedReceipt(result, RUNS_DIR)));
 		pruneRuns(pruneWorktrees);
 		return withWarnings(delegateResult(results, state, { detail, maxOutputChars: p.maxOutputChars }, guardNote, serialize));
 	};
@@ -351,7 +412,8 @@ function checkDelegationGuards(p: any, state: ExtensionState, hasTask: boolean) 
 		weightOf(taskText.trim()) < MIN_TASK_CHARS &&
 		!heavy &&
 		!p.files?.length &&
-		!p.context && !p.handoff &&
+		!p.context &&
+		!p.handoff &&
 		!p.acceptance?.length &&
 		!p.resume;
 	if (tiny && !p.force) {
@@ -400,7 +462,13 @@ function delegateTaskDefaults(p: any) {
 		role: p.role,
 	};
 }
-function delegateResult(results: RunResult[], state: ExtensionState, p: { detail?: ReceiptDetail; maxOutputChars?: number }, guardNote: string, serialize: boolean) {
+function delegateResult(
+	results: RunResult[],
+	state: ExtensionState,
+	p: { detail?: ReceiptDetail; maxOutputChars?: number },
+	guardNote: string,
+	serialize: boolean,
+) {
 	const rendered = renderDelegateReceipts(results, {
 		detail: p.detail,
 		maxOutputChars: p.maxOutputChars,

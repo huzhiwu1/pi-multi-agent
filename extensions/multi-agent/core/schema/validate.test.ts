@@ -4,12 +4,19 @@ import { resolveBriefLimits } from "../agents-config.js";
 import { validateConfig } from "./validate.js";
 
 test("validates agents configuration and preserves omitted limits", () => {
-	assert.deepEqual(validateConfig({
-		profiles: { codex: { agent: "codex", models: { luna: { model: "luna", maxParallel: 2 } } } },
-		limits: { contextBytes: 1024 },
-	}), { errors: [], warnings: [] });
-	assert.deepEqual(resolveBriefLimits({ limits: { contextBytes: 1024 } }),
-		{ briefBytes: 262144, contextBytes: 1024, filesBytes: 131072, maxFiles: 20 });
+	assert.deepEqual(
+		validateConfig({
+			profiles: { codex: { agent: "codex", models: { luna: { model: "luna", maxParallel: 2 } } } },
+			limits: { contextBytes: 1024 },
+		}),
+		{ errors: [], warnings: [] },
+	);
+	assert.deepEqual(resolveBriefLimits({ limits: { contextBytes: 1024 } }), {
+		briefBytes: 262144,
+		contextBytes: 1024,
+		filesBytes: 131072,
+		maxFiles: 20,
+	});
 	assert.deepEqual(validateConfig({ codex: { bin: "/bin/codex" } }), { errors: [], warnings: [] });
 });
 
@@ -26,6 +33,5 @@ test("configuration diagnostics name the path, expectation and actual value", ()
 	]);
 	assert.deepEqual(result.warnings, ["futureKey: 期望已知配置键，实际 true"]);
 	assert.equal(validateConfig({ futureKey: true }).errors.length, 0);
-	assert.deepEqual(validateConfig([1, "bad"], { type: "array", items: { type: "integer" } }).errors,
-		['[1]: 期望 integer，实际 "bad"']);
+	assert.deepEqual(validateConfig([1, "bad"], { type: "array", items: { type: "integer" } }).errors, ['[1]: 期望 integer，实际 "bad"']);
 });

@@ -41,7 +41,8 @@ for (const file of files) {
 	const comments = lines.filter((l) => /^\s*(\/\/|\*|\/\*)/.test(l)).length;
 	const ratio = code === 0 ? 1 : comments / code;
 	if (isNew && !header) problems.push(`${file}: 新增文件缺少模块头注释（/** ... */，说明为什么存在、边界、契约）`);
-	if (ratio < MIN_RATIO) problems.push(`${file}: 注释占比 ${(ratio * 100).toFixed(1)}%（${comments}/${code} 行），低于 ${MIN_RATIO * 100}%`);
+	if (ratio < MIN_RATIO)
+		problems.push(`${file}: 注释占比 ${(ratio * 100).toFixed(1)}%（${comments}/${code} 行），低于 ${MIN_RATIO * 100}%`);
 	if (lines.length > 200 && comments < 5) problems.push(`${file}: ${lines.length} 行只有 ${comments} 行注释，说明性严重不足`);
 }
 

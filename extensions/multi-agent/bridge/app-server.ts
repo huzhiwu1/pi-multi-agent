@@ -21,10 +21,9 @@ type TurnTarget = { threadId: string; turnId: string };
 const requestTimeoutMs = 15_000;
 const sandboxModes = { read: "read-only", workspace: "workspace-write", full: "danger-full-access" } as const;
 const textInput = (text: string) => [{ type: "text", text, text_elements: [] }];
-const record = (value: unknown): Record<string, unknown> =>
-	value && typeof value === "object" ? value as Record<string, unknown> : {};
-const string = (value: unknown) => typeof value === "string" ? value : undefined;
-const number = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : undefined;
+const record = (value: unknown): Record<string, unknown> => (value && typeof value === "object" ? (value as Record<string, unknown>) : {});
+const string = (value: unknown) => (typeof value === "string" ? value : undefined);
+const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
 
 export class AppServerExitError extends Error {}
 
@@ -58,8 +57,12 @@ export async function startAppServer(options: AppServerOptions) {
 	child.on("error", close);
 	child.stdin.on("error", close);
 	child.stdout.on("error", close);
-	child.stderr.on("data", (chunk) => { stderr = (stderr + String(chunk)).slice(-2048); });
-	child.on("close", (code, signal) => close(new AppServerExitError(`Codex app-server exited (${code ?? signal})${stderr.trim() ? `: ${stderr.trim()}` : ""}`)));
+	child.stderr.on("data", (chunk) => {
+		stderr = (stderr + String(chunk)).slice(-2048);
+	});
+	child.on("close", (code, signal) =>
+		close(new AppServerExitError(`Codex app-server exited (${code ?? signal})${stderr.trim() ? `: ${stderr.trim()}` : ""}`)),
+	);
 
 	function send(message: object) {
 		child.stdin.write(JSON.stringify(message) + "\n");
@@ -98,13 +101,25 @@ export async function startAppServer(options: AppServerOptions) {
 		const id = ++nextId;
 		return new Promise((resolve, reject) => {
 			const timer = setTimeout(() => close(new Error(`Codex app-server RPC timed out: ${method}`)), requestTimeoutMs);
-			const settle = () => { clearTimeout(timer); pending.delete(id); };
+			const settle = () => {
+				clearTimeout(timer);
+				pending.delete(id);
+			};
 			pending.set(id, {
-				resolve: (value) => { settle(); resolve(value); },
-				reject: (error) => { settle(); reject(error); },
+				resolve: (value) => {
+					settle();
+					resolve(value);
+				},
+				reject: (error) => {
+					settle();
+					reject(error);
+				},
 			});
-			try { send({ id, method, params }); }
-			catch (error) { pending.get(id)?.reject(error instanceof Error ? error : new Error(String(error))); }
+			try {
+				send({ id, method, params });
+			} catch (error) {
+				pending.get(id)?.reject(error instanceof Error ? error : new Error(String(error)));
+			}
 		});
 	}
 
@@ -118,7 +133,8 @@ export async function startAppServer(options: AppServerOptions) {
 	}
 
 	return {
-		request, close,
+		request,
+		close,
 		subscribe(notification: (message: Notification) => void, closed: (error: Error) => void) {
 			listen = notification;
 			onClose = closed;
@@ -158,13 +174,21 @@ function mapNotification({ method, params }: Notification): AgentEvent | undefin
 		case "thread/tokenUsage/updated": {
 			// The total is cumulative across resumed turns. Receipts charge this turn only.
 			const usage = record(record(params.tokenUsage).last);
-			return { kind: "usage", input: number(usage.inputTokens), cached: number(usage.cachedInputTokens),
-				output: number(usage.outputTokens), reasoning: number(usage.reasoningOutputTokens) };
+			return {
+				kind: "usage",
+				input: number(usage.inputTokens),
+				cached: number(usage.cachedInputTokens),
+				output: number(usage.outputTokens),
+				reasoning: number(usage.reasoningOutputTokens),
+			};
 		}
 		case "turn/completed": {
 			const turn = record(params.turn);
-			return { kind: "turn.finished", status: turn.status === "completed" ? "done" : "failed",
-				reason: string(record(turn.error).message) ?? `Codex turn ${String(turn.status)}` };
+			return {
+				kind: "turn.finished",
+				status: turn.status === "completed" ? "done" : "failed",
+				reason: string(record(turn.error).message) ?? `Codex turn ${String(turn.status)}`,
+			};
 		}
 	}
 }
@@ -176,24 +200,40 @@ export async function* runAppServerTurn(
 	const queue: Notification[] = [];
 	let wake: (() => void) | undefined;
 	let failure: Error | undefined;
-	connection.subscribe((notification) => {
-		if (notification.params.turnId || notification.method === "turn/completed") queue.push(notification);
-		wake?.();
-	}, (error) => { failure = error; wake?.(); });
+	connection.subscribe(
+		(notification) => {
+			if (notification.params.turnId || notification.method === "turn/completed") queue.push(notification);
+			wake?.();
+		},
+		(error) => {
+			failure = error;
+			wake?.();
+		},
+	);
 
 	try {
 		const source = spec.forkFrom ?? spec.resume;
 		const method = spec.forkFrom ? "thread/fork" : spec.resume ? "thread/resume" : "thread/start";
-		const thread = record(await connection.request(method, {
-			cwd: spec.cwd, sandbox: sandboxModes[spec.sandbox], model: spec.model, approvalPolicy: "never",
-			...(source ? { threadId: source, excludeTurns: true } : {}),
-		}));
+		const thread = record(
+			await connection.request(method, {
+				cwd: spec.cwd,
+				sandbox: sandboxModes[spec.sandbox],
+				model: spec.model,
+				approvalPolicy: "never",
+				...(source ? { threadId: source, excludeTurns: true } : {}),
+			}),
+		);
 		const threadId = string(record(thread.thread).id);
 		if (!threadId) throw new Error(`Codex app-server ${method} returned no thread ID`);
 		yield { kind: "session.started", id: threadId };
-		const response = record(await connection.request("turn/start", {
-			threadId, input: textInput(spec.prompt), effort: spec.effort, outputSchema: spec.outputSchema,
-		}));
+		const response = record(
+			await connection.request("turn/start", {
+				threadId,
+				input: textInput(spec.prompt),
+				effort: spec.effort,
+				outputSchema: spec.outputSchema,
+			}),
+		);
 		const turnId = string(record(response.turn).id);
 		if (!turnId) throw new Error("Codex app-server turn/start returned no turn ID");
 		yield { kind: "turn.started", turn: 1 };
@@ -203,7 +243,9 @@ export async function* runAppServerTurn(
 		while (true) {
 			if (queue.length === 0) {
 				if (failure) throw failure;
-				await new Promise<void>((resolve) => { wake = resolve; });
+				await new Promise<void>((resolve) => {
+					wake = resolve;
+				});
 				wake = undefined;
 			}
 			for (const notification of queue.splice(0)) {

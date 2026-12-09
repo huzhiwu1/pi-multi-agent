@@ -106,7 +106,12 @@ export function subscribeBoard(board: Board, events: BridgeEvents): () => void {
 	return events.subscribe((event) => {
 		const p = event.payload;
 		if (event.type === "started")
-			board.boardAdd(event.runId, p.agent ?? "codex", p.label ?? event.runId, describeStartedTarget(p.agent, p.profile, p.model, p.effort));
+			board.boardAdd(
+				event.runId,
+				p.agent ?? "codex",
+				p.label ?? event.runId,
+				describeStartedTarget(p.agent, p.profile, p.model, p.effort),
+			);
 		else if (event.type === "progress") board.boardAction(event.runId, p.text ?? "", p.tools);
 		else board.boardDone(event.runId, p.status ?? "failed", p.durationMs ?? 0);
 	});

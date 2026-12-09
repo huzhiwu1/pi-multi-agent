@@ -36,7 +36,9 @@ function existingParent(path: string): string {
 }
 
 export function lintDelegationBrief(
-	spec: TaskSpec & DelegationPreflightOptions, baseCwd: string, limits: BriefLimits = DEFAULT_BRIEF_LIMITS,
+	spec: TaskSpec & DelegationPreflightOptions,
+	baseCwd: string,
+	limits: BriefLimits = DEFAULT_BRIEF_LIMITS,
 ): { ok: boolean; errors: BriefDiagnostic[]; warnings: BriefDiagnostic[] } {
 	const errors: BriefDiagnostic[] = [];
 	const warnings: BriefDiagnostic[] = [];
@@ -49,7 +51,8 @@ export function lintDelegationBrief(
 	}
 	if (!isGitRepo(cwd)) {
 		(spec.allowNonGit === false ? errors : warnings).push({
-			field: "cwd", message: `${cwd} 不在 Git 仓库中，请改用仓库目录或设置 allowNonGit:true`,
+			field: "cwd",
+			message: `${cwd} 不在 Git 仓库中，请改用仓库目录或设置 allowNonGit:true`,
 		});
 	}
 
@@ -67,7 +70,12 @@ export function lintDelegationBrief(
 			if (index < Math.min(MAX_EXCERPT_FILES, limits.maxFiles) && stat.size <= 256 * 1024) {
 				const start = Math.max(Number(range?.[2] ?? 1), 1);
 				const end = range?.[3] ? Number(range[3]) : start + MAX_EXCERPT_LINES - 1;
-				filesBytes += Buffer.byteLength(readFileSync(path, "utf8").split("\n").slice(start - 1, end).join("\n"));
+				filesBytes += Buffer.byteLength(
+					readFileSync(path, "utf8")
+						.split("\n")
+						.slice(start - 1, end)
+						.join("\n"),
+				);
 			}
 		} catch {
 			errors.push({ field: `files[${index}]`, message: `${entry} 不存在或不可读，请修正路径或移除此项` });
@@ -84,7 +92,9 @@ export function lintDelegationBrief(
 			}
 			const parent = existingParent(dirname(path));
 			const destination = join(realpathSync(parent), path.slice(parent.length));
-			if ([...files].some(file => destination === file || destination.startsWith(file + sep) || file.startsWith(destination + sep))) {
+			if (
+				[...files].some((file) => destination === file || destination.startsWith(file + sep) || file.startsWith(destination + sep))
+			) {
 				errors.push({ field, message: `${entry} 与 files 重叠，请更换 creates 路径` });
 				continue;
 			}
@@ -101,7 +111,10 @@ export function lintDelegationBrief(
 		const command = spec.verify.trim().match(/^([\w./-]+)(?=\s|$)/)?.[1];
 		if (parse.status !== 0) {
 			errors.push({ field: "verify", message: `命令无法解析，请检查引号和 Shell 语法（${spec.verify}）` });
-		} else if (command && spawnSync("bash", ["--noprofile", "--norc", "-c", 'command -v -- "$1"', "verify", command], shellOptions).status !== 0) {
+		} else if (
+			command &&
+			spawnSync("bash", ["--noprofile", "--norc", "-c", 'command -v -- "$1"', "verify", command], shellOptions).status !== 0
+		) {
 			errors.push({ field: "verify", message: `找不到命令 ${command}，请修正命令或配置 PATH` });
 		}
 	}
@@ -120,7 +133,6 @@ export function lintDelegationBrief(
 	return { ok: !errors.length, errors, warnings };
 }
 
-
 export function lintDelegateTasks(specs: readonly (TaskSpec & DelegationPreflightOptions)[], baseCwd: string, chainCwd?: string) {
 	const { config, errors, warnings } = checkAgentsConfig();
 	if (errors.length) return { errors, warnings };
@@ -134,10 +146,11 @@ export function lintDelegateTasks(specs: readonly (TaskSpec & DelegationPrefligh
 	return { errors, warnings };
 }
 
-
 // Codex 严格模式会逐层检查对象。旧版预检只接受扁平字段，会误拒包含索引对象的合法 schema。
 function validateOutputNode(value: unknown, field: string, root = false): void {
-	const reject = (reason: string): never => { throw new Error(`${field}: ${reason}`); };
+	const reject = (reason: string): never => {
+		throw new Error(`${field}: ${reason}`);
+	};
 	if (!value || typeof value !== "object" || Array.isArray(value)) return reject("需要 schema 对象");
 	const node = value as Record<string, unknown>;
 	const types = Array.isArray(node.type) ? node.type : [node.type];
@@ -148,9 +161,14 @@ function validateOutputNode(value: unknown, field: string, root = false): void {
 		allowed.splice(0, 1, "anyOf");
 		node.anyOf.forEach((branch, index) => validateOutputNode(branch, `${field}.anyOf[${index}]`));
 	} else {
-		if ((root && node.type !== "object") || types.length < 1 || types.length > 2 ||
+		if (
+			(root && node.type !== "object") ||
+			types.length < 1 ||
+			types.length > 2 ||
 			(types.length === 2 && (!types.includes("null") || primary === "null")) ||
-			typeof primary !== "string" || !["object", "array", "string", "integer", "null"].includes(primary))
+			typeof primary !== "string" ||
+			!["object", "array", "string", "integer", "null"].includes(primary)
+		)
 			return reject("type 不在输出 schema 支持范围内");
 		if (primary === "object") {
 			allowed.push("additionalProperties", "required", "properties");
@@ -158,8 +176,13 @@ function validateOutputNode(value: unknown, field: string, root = false): void {
 			if (node.additionalProperties !== false || !properties || typeof properties !== "object" || Array.isArray(properties))
 				return reject("对象需要 properties 和 additionalProperties: false");
 			const keys = Object.keys(properties);
-			if (!Array.isArray(required) || !keys.length || required.length !== keys.length ||
-				new Set(required).size !== keys.length || keys.some((key) => !required.includes(key)))
+			if (
+				!Array.isArray(required) ||
+				!keys.length ||
+				required.length !== keys.length ||
+				new Set(required).size !== keys.length ||
+				keys.some((key) => !required.includes(key))
+			)
 				return reject("required 必须恰好列出所有 properties 字段");
 			for (const [key, child] of Object.entries(properties)) validateOutputNode(child, `${field}.properties.${key}`);
 		}
@@ -175,8 +198,13 @@ function validateOutputNode(value: unknown, field: string, root = false): void {
 		}
 		if (primary === "string") {
 			allowed.push("enum");
-			if (node.enum !== undefined && (!Array.isArray(node.enum) || !node.enum.length ||
-				node.enum.some((entry) => typeof entry !== "string") || new Set(node.enum).size !== node.enum.length))
+			if (
+				node.enum !== undefined &&
+				(!Array.isArray(node.enum) ||
+					!node.enum.length ||
+					node.enum.some((entry) => typeof entry !== "string") ||
+					new Set(node.enum).size !== node.enum.length)
+			)
 				return reject("enum 需要互异的字符串");
 		}
 	}
@@ -194,6 +222,8 @@ export function prepareOutputSchema(path: string, schema: unknown): { outputSche
 		return { outputSchema: path };
 	} catch (error) {
 		// 跳过坏 schema 会把调用方承诺的强约束悄悄降级成自由文本，因此必须在派发前拒绝。
-		return { error: `outputSchema: 无法准备 ${path}（${error instanceof Error ? error.message : String(error)}）。请检查报告 schema 和运行目录写权限。` };
+		return {
+			error: `outputSchema: 无法准备 ${path}（${error instanceof Error ? error.message : String(error)}）。请检查报告 schema 和运行目录写权限。`,
+		};
 	}
 }

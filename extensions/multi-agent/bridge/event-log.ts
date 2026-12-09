@@ -71,4 +71,3 @@ function rotateEvents(context: EventLogContext, runDir: string): void {
 		context.result.truncated = true;
 	}
 }
-

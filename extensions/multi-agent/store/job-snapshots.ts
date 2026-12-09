@@ -93,4 +93,3 @@ export function loadJobSnapshots(root: string): JobSnapshotLoad {
 	}
 	return { jobs, skipped };
 }
-

@@ -29,7 +29,13 @@ async function invoke(args: string): Promise<string> {
 			command = options;
 		},
 	} as Pick<ExtensionAPI, "registerCommand"> as ExtensionAPI);
-	await command!.handler(args, { ui: { notify(message: string) { output = message; } } } as never);
+	await command!.handler(args, {
+		ui: {
+			notify(message: string) {
+				output = message;
+			},
+		},
+	} as never);
 	return output;
 }
 
@@ -47,10 +53,25 @@ test("agent-setup --exec-fallback saves loginSkipped and exec and carries the ma
 	assert.equal(profiles.codex.transport, "exec");
 	assert.match(await invoke("--check"), /能力受限：未登录/);
 	const result = await runSelectedAttempt(
-		{ agent: "codex", argv: ["exec"], cwd: directory, runDir: directory, label: "fixture", prompt: "", timeoutMs: 1000, sandboxLabel: "read-only", promptViaStdin: true },
+		{
+			agent: "codex",
+			argv: ["exec"],
+			cwd: directory,
+			runDir: directory,
+			label: "fixture",
+			prompt: "",
+			timeoutMs: 1000,
+			sandboxLabel: "read-only",
+			promptViaStdin: true,
+		},
 		{ spec: { task: "fixture" } },
 		async () => skipResult("fixture", "fake exec"),
-		{ transport: profiles.codex.transport, loginSkipped: profiles.codex.loginSkipped, env: {}, loadCodex: async () => assert.fail("SDK loaded") },
+		{
+			transport: profiles.codex.transport,
+			loginSkipped: profiles.codex.loginSkipped,
+			env: {},
+			loadCodex: async () => assert.fail("SDK loaded"),
+		},
 	);
 	assert.equal(result.loginSkipped, true);
 	assert.equal(result.transport, "exec");

@@ -34,11 +34,11 @@ export function describeRunTarget(
 	if (picked.error) return `${agent} · ${picked.error}`;
 	const resolved = resolveModelSpec(agent, task, picked.profile, envFor(agent), cfg);
 	// 桥上没配档位时，显示 CLI 自己配置里**实际生效**的模型（绝不写「未知」糊过去）
-	const cli = resolved.model ? { model: resolved.model, effort: resolved.effort, source: resolved.source } : readCliDefaultModel(agent, picked.profile.configDir);
+	const cli = resolved.model
+		? { model: resolved.model, effort: resolved.effort, source: resolved.source }
+		: readCliDefaultModel(agent, picked.profile.configDir);
 	const named = picked.name && picked.name !== agent ? picked.name : "";
-	return [agent, named, cli.model ?? "档位未配置", cli.effort ? `effort ${cli.effort}` : ""]
-		.filter(Boolean)
-		.join(" · ");
+	return [agent, named, cli.model ?? "档位未配置", cli.effort ? `effort ${cli.effort}` : ""].filter(Boolean).join(" · ");
 }
 
 /**
@@ -51,11 +51,7 @@ export function describeRunTarget(
  *   3. 额度冷却中（这时候派发只会排队，得知道为什么）
  * 三条都没有 → 清空。宁可空着，也不要摆一排永远不变的字。
  */
-export function attentionFooter(
-	state: ExtensionState,
-	env: NodeJS.ProcessEnv = process.env,
-	cfg?: AgentsConfig,
-): string | undefined {
+export function attentionFooter(state: ExtensionState, _env: NodeJS.ProcessEnv = process.env, cfg?: AgentsConfig): string | undefined {
 	const pending = state.questions?.open?.().length ?? 0;
 	const picked = pickProfile("codex", cfg);
 	const skipped = (picked.profile as { loginSkipped?: boolean } | undefined)?.loginSkipped === true;
@@ -74,9 +70,7 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 
 	const render = (ctx: any) => {
 		// 只数「状态是 running 且进程还活着」的：状态是文件里写死的，Pi 被 kill -9 后会永远停在 running
-		const runningJobs = [...state.jobs.values()].filter(
-			(job) => job.status === "running" && processAlive(job.ownerPid) !== false,
-		);
+		const runningJobs = [...state.jobs.values()].filter((job) => job.status === "running" && processAlive(job.ownerPid) !== false);
 		// 运行中：`▶ codex · sol · 12s`——只显示"谁在跑、跑多久"，模型档位只在真的分叉时才值得占位。
 		const labels = [...activeTools.values()].map(({ label, startedAt }) => {
 			const secs = Math.max(0, Math.round((Date.now() - startedAt) / 1000));

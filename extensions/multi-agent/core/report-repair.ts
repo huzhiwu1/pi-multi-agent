@@ -10,8 +10,14 @@ export const MAX_REPORT_REPAIRS = 3;
 
 export function shouldRepair(result: RunResult, violations: readonly string[], signal?: AbortSignal): boolean {
 	// 取消和超时后不再派发，无线程则无法要求模型只重报原事实。传输失败留给传输策略。
-	return !signal?.aborted && result.status === "completed" && !result.bridgeError && !result.feedback?.transport && !result.feedback?.quotaExhausted &&
-		Boolean(result.threadId && violations.length);
+	return (
+		!signal?.aborted &&
+		result.status === "completed" &&
+		!result.bridgeError &&
+		!result.feedback?.transport &&
+		!result.feedback?.quotaExhausted &&
+		Boolean(result.threadId && violations.length)
+	);
 }
 
 export const REPORT_INDEX_INSTRUCTIONS = [
@@ -32,7 +38,10 @@ export function repairPrompt(lastError: string): string {
 }
 
 /** Keep isolated repair output while settling bridge events and costs under the original run ID. */
-export function reportRepairBridgeEvents(events: BridgeEvents | undefined, parent: { runId: string; runDir: string }): BridgeEvents | undefined {
+export function reportRepairBridgeEvents(
+	events: BridgeEvents | undefined,
+	parent: { runId: string; runDir: string },
+): BridgeEvents | undefined {
 	return events && { ...events, start: (attempt) => events.start({ ...attempt, runId: parent.runId, runDir: parent.runDir }) };
 }
 
@@ -70,22 +79,23 @@ export async function repairReport(
 		}
 		current = { ...repaired, threadId: initial.threadId };
 		violations = check(current);
-		if (originalStatus && parse(current.lastMessage)?.status !== originalStatus)
-			violations.push(`保留原始 status ${originalStatus}`);
+		if (originalStatus && parse(current.lastMessage)?.status !== originalStatus) violations.push(`保留原始 status ${originalStatus}`);
 	}
 	if (!attempts) return initial;
 	const structured = parse(current.lastMessage);
 	const canUseRepair = current !== initial && (!originalStatus || originalStatus === structured?.status);
 	return {
 		...initial,
-		...(canUseRepair ? {
-			attemptId: current.attemptId,
-			lastMessage: current.lastMessage,
-			structured,
-			validation: current.validation,
-			reportRef: current.reportRef,
-			integrity: current.integrity,
-		} : {}),
+		...(canUseRepair
+			? {
+					attemptId: current.attemptId,
+					lastMessage: current.lastMessage,
+					structured,
+					validation: current.validation,
+					reportRef: current.reportRef,
+					integrity: current.integrity,
+				}
+			: {}),
 		...(workspaceRejection ? { validation: workspaceRejection } : {}),
 		...(violations.length ? { status: interrupted ?? "failed", error: `report-not-completed: ${violations.join("; ")}` } : {}),
 		reportRepairs: { attempts, lastError: violations.length ? violations.join("\n") : lastError },

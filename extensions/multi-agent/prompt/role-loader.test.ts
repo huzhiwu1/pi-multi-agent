@@ -64,7 +64,10 @@ test("role loader reports missing frontmatter, unknown names, and ambiguous name
 	const roleDir = join(cwd, "roles");
 	assert.throws(() => parseRoleFile("Instructions only.", "broken.md"), /broken\.md: missing role frontmatter/);
 	writeFileSync(join(roleDir, "first.md"), reviewerRole);
-	assert.throws(() => resolveDelegationRole(cwd, "missing", "read"), /Unknown explicit role: missing\. Available roles: .*fixture-reviewer/);
+	assert.throws(
+		() => resolveDelegationRole(cwd, "missing", "read"),
+		/Unknown explicit role: missing\. Available roles: .*fixture-reviewer/,
+	);
 	writeFileSync(join(roleDir, "second.md"), reviewerRole);
 	assert.throws(() => resolveDelegationRole(cwd, "fixture-reviewer", "read"), /Ambiguous role: fixture-reviewer/);
 });

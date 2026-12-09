@@ -11,7 +11,10 @@ export type RoleRoutingRequest = {
 	profileAllowedPaths?: string[];
 };
 
-export type ResolvedRole<Definition extends RoleDefinition = RoleDefinition> = { role: Definition; matchedBy: "explicit" | "routing" | "default" };
+export type ResolvedRole<Definition extends RoleDefinition = RoleDefinition> = {
+	role: Definition;
+	matchedBy: "explicit" | "routing" | "default";
+};
 
 const SANDBOX_LEVEL: Record<RoleDefinition["defaultSandbox"], number> = { read: 0, workspace: 1, full: 2 };
 
@@ -39,7 +42,10 @@ function routingScore(role: RoleDefinition, request: RoleRoutingRequest): number
 	return routing.tags.length * 10 + (routing.languages?.length ? 1 : 0);
 }
 
-export function resolveRoleForTask<Definition extends RoleDefinition>(roles: Definition[], request: RoleRoutingRequest): ResolvedRole<Definition> {
+export function resolveRoleForTask<Definition extends RoleDefinition>(
+	roles: Definition[],
+	request: RoleRoutingRequest,
+): ResolvedRole<Definition> {
 	const roleByName = (name: string) => {
 		const matches = roles.filter((candidate) => candidate.name === name);
 		if (matches.length > 1) throw new Error(`Ambiguous role: ${name} (${matches.length} definitions)`);
@@ -49,7 +55,10 @@ export function resolveRoleForTask<Definition extends RoleDefinition>(roles: Def
 	let matchedBy: ResolvedRole["matchedBy"];
 	if (request.role !== undefined) {
 		role = roleByName(request.role);
-		if (!role) throw new Error(`Unknown explicit role: ${request.role}. Available roles: ${[...new Set(roles.map((candidate) => candidate.name))].sort().join(", ") || "(none)"}`);
+		if (!role)
+			throw new Error(
+				`Unknown explicit role: ${request.role}. Available roles: ${[...new Set(roles.map((candidate) => candidate.name))].sort().join(", ") || "(none)"}`,
+			);
 		matchedBy = "explicit";
 	} else {
 		const matches = roles
@@ -58,7 +67,13 @@ export function resolveRoleForTask<Definition extends RoleDefinition>(roles: Def
 		if (matches.length) {
 			const highestScore = Math.max(...matches.map((match) => match.score));
 			const bestMatches = matches.filter((match) => match.score === highestScore);
-			if (bestMatches.length > 1) throw new Error(`Ambiguous role routing: ${bestMatches.map((match) => match.role.name).sort().join(", ")}`);
+			if (bestMatches.length > 1)
+				throw new Error(
+					`Ambiguous role routing: ${bestMatches
+						.map((match) => match.role.name)
+						.sort()
+						.join(", ")}`,
+				);
 			role = bestMatches[0]!.role;
 			matchedBy = "routing";
 		} else {

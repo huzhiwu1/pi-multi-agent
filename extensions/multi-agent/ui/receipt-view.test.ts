@@ -40,7 +40,6 @@ test("full delegate receipt retains the entire report within the existing long r
 	assert.ok(text.includes(report));
 });
 
-
 test("mandatory receipt fields survive an oversized path and failure reason in order", () => {
 	const runDir = join("/example", ...Array.from({ length: 30 }, (_, index) => `nested-run-${index}-${"long".repeat(12)}`));
 	const reason = "Sandbox rejection.\n  " + "原因".repeat(800);

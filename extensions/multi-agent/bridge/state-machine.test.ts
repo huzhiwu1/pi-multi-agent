@@ -15,8 +15,16 @@ async function* stream(...events: AgentEvent[]) {
 }
 
 test("state machine collects a normal turn", async () => {
-	const result = await consumeAgentEvents(stream({ kind: "session.started", id: "thread" }, started,
-		{ kind: "usage", input: 7 }, { kind: "tool.result", id: "command", ok: true }, finished), "sdk-codex");
+	const result = await consumeAgentEvents(
+		stream(
+			{ kind: "session.started", id: "thread" },
+			started,
+			{ kind: "usage", input: 7 },
+			{ kind: "tool.result", id: "command", ok: true },
+			finished,
+		),
+		"sdk-codex",
+	);
 	assert.equal(result.status, "done");
 	assert.equal(result.threadId, "thread");
 	assert.deepEqual(result.usage, { input: 7, cached: 0, output: 0, reasoning: 0 });
@@ -32,16 +40,17 @@ test("state machine flags a finish before a start and stalls without a valid fin
 
 test("state machine settles a repeated finish only once", async () => {
 	// An adapter replay may carry its own usage snapshot before the duplicate finish.
-	const result = await consumeAgentEvents(stream(started, { kind: "usage", output: 3 }, finished,
-		{ kind: "usage", output: 30 }, { kind: "turn.finished", status: "failed" }), "sdk-codex");
+	const result = await consumeAgentEvents(
+		stream(started, { kind: "usage", output: 3 }, finished, { kind: "usage", output: 30 }, { kind: "turn.finished", status: "failed" }),
+		"sdk-codex",
+	);
 	assert.equal(result.status, "done");
 	assert.equal(result.usage.output, 3);
 	assert.deepEqual(result.anomalies, ["duplicate turn.finished"]);
 });
 
 test("state machine records missing required fields and tolerates sparse usage", async () => {
-	const result = await consumeAgentEvents(stream(started, { kind: "usage" },
-		{ kind: "turn.finished" } as AgentEvent), "sdk-codex");
+	const result = await consumeAgentEvents(stream(started, { kind: "usage" }, { kind: "turn.finished" } as AgentEvent), "sdk-codex");
 	assert.equal(result.status, "stalled");
 	assert.equal(result.usage.input, 0);
 	assert.deepEqual(result.anomalies, ["turn.finished missing or invalid status"]);
@@ -60,8 +69,10 @@ test("state machine preserves an iterator failure as a bridge error", async () =
 test("state machine counts unknown events and keeps only the first sample", async () => {
 	const first = { kind: "unknown", rawType: "vendor.first", sample: "first" } as const;
 	// Unknown events remain observable after settlement, when payload accounting is frozen.
-	const result = await consumeAgentEvents(stream(started, first, finished,
-		{ kind: "unknown", rawType: "vendor.second", sample: "second" }), "sdk-qoder");
+	const result = await consumeAgentEvents(
+		stream(started, first, finished, { kind: "unknown", rawType: "vendor.second", sample: "second" }),
+		"sdk-qoder",
+	);
 	assert.equal(result.status, "done");
 	assert.equal(result.unknownCount, 2);
 	assert.deepEqual(result.firstUnknown, first);

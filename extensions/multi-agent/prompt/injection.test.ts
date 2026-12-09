@@ -28,15 +28,23 @@ test("delegation persists meta.injected and explicitly rejects unsupported skill
 	const root = mkdtempSync(join(tmpdir(), "delegation-injection-"));
 	context.after(() => rmSync(root, { recursive: true, force: true }));
 	const bin = join(root, "fake-codex");
-	writeFileSync(bin, `#!${process.execPath}
+	writeFileSync(
+		bin,
+		`#!${process.execPath}
 console.log(JSON.stringify({type:"turn.completed"}));
-`, { mode: 0o755 });
+`,
+		{ mode: 0o755 },
+	);
 	const { runBatch } = createOrchestrator(createExtensionState().board);
 	const base = { task: "Inspect report", structured: false, binPath: bin, sandbox: "read" };
 	const [run] = await runBatch({ task: { ...base, inject: "minimal" }, baseCwd: process.cwd() });
-	context.after(() => { if (run.runDir) rmSync(run.runDir, { recursive: true, force: true }); });
+	context.after(() => {
+		if (run.runDir) rmSync(run.runDir, { recursive: true, force: true });
+	});
 	assert.deepEqual(JSON.parse(readFileSync(join(run.runDir, "meta.json"), "utf8")).injected, resolveInjection("minimal"));
 	const [blocked] = await runBatch({ task: { ...base, inject: { skills: true, mcp: true } }, baseCwd: process.cwd() });
-	context.after(() => { if (blocked.runDir) rmSync(blocked.runDir, { recursive: true, force: true }); });
+	context.after(() => {
+		if (blocked.runDir) rmSync(blocked.runDir, { recursive: true, force: true });
+	});
 	assert.match(blocked.error ?? "", /该 agent 不支持 skills\/MCP 透传/);
 });

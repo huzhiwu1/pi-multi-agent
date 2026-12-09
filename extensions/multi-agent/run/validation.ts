@@ -89,8 +89,10 @@ function normalized(path: string, cwd: string): string | undefined {
 	return rel;
 }
 function validateReportFields(parsed: Record<string, any>, error: (code: string, message: string) => void) {
-	if (["firstError", "evidence", "commands"].some((field) => Object.hasOwn(parsed, field)) ||
-		(Array.isArray(parsed.changedFiles) && parsed.changedFiles.some((file: unknown) => typeof file === "object"))) {
+	if (
+		["firstError", "evidence", "commands"].some((field) => Object.hasOwn(parsed, field)) ||
+		(Array.isArray(parsed.changedFiles) && parsed.changedFiles.some((file: unknown) => typeof file === "object"))
+	) {
 		const issue = validateReportSchema(parsed);
 		if (issue) error("invalid-field", issue);
 		else for (const violation of validateReportRules(parsed)) error("report-rule", violation);
@@ -170,8 +172,7 @@ function validateChangedFiles(
 	for (const path of validation.actualFiles.filter((p) => declaredSet.has(p))) {
 		if (!normalized(path, context.cwd) || !permitted(path)) error("outside-whitelist", path);
 	}
-	if ((context.spec.sandbox ?? "workspace") === "read" && declaredSet.size)
-		error("read-only-changed", [...declaredSet].join(", "));
+	if ((context.spec.sandbox ?? "workspace") === "read" && declaredSet.size) error("read-only-changed", [...declaredSet].join(", "));
 	// 写 run 必须报全（own = 全部实际改动）；只读 run 只和自己的自报比（外来改动已豁免）
 	const own = readOnlyRun ? validation.actualFiles.filter((p) => declaredSet.has(p)) : validation.actualFiles;
 	if (new Set(safe).size !== safe.length || JSON.stringify([...safe].sort()) !== JSON.stringify(own))
@@ -216,7 +217,9 @@ export function validateReport(
 	validation.repairable =
 		!validation.ok &&
 		blocking.every((e) =>
-			["invalid-json", "missing-field", "invalid-field", "unexpected-field", "report-rule", "changed-files-mismatch"].includes(e.code),
+			["invalid-json", "missing-field", "invalid-field", "unexpected-field", "report-rule", "changed-files-mismatch"].includes(
+				e.code,
+			),
 		);
 	return { report, validation };
 }

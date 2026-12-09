@@ -9,16 +9,22 @@ import { join, resolve } from "node:path";
 import { pickProfile } from "../core/agents-config.js";
 import { AGENT_DIR } from "../core/config.js";
 import {
-	applyMcpBlocks, applySkillMounts, planMcpBlocks, planSkillMounts, qoderMountPath,
-	type MountAction, type MountTarget,
+	applyMcpBlocks,
+	applySkillMounts,
+	planMcpBlocks,
+	planSkillMounts,
+	qoderMountPath,
+	type MountAction,
+	type MountTarget,
 } from "../core/mount.js";
 
 const labels = { add: "新增", update: "更新", conflict: "冲突", delete: "删除" };
 
 export function formatMountPlan(actions: readonly MountAction[], apply: boolean): string {
 	const rows = Object.entries(labels).flatMap(([action, label]) =>
-		actions.filter((entry) => entry.action === action).map((entry) => `${label} ${entry.path}（${entry.reason}）`));
-	return [apply ? "挂载执行结果" : "挂载计划（dry-run）", ...rows.length ? rows : ["没有变更"]].join("\n");
+		actions.filter((entry) => entry.action === action).map((entry) => `${label} ${entry.path}（${entry.reason}）`),
+	);
+	return [apply ? "挂载执行结果" : "挂载计划（dry-run）", ...(rows.length ? rows : ["没有变更"])].join("\n");
 }
 
 function resolveMountTarget(profileName: string): MountTarget {
@@ -34,7 +40,8 @@ function resolveMountTarget(profileName: string): MountTarget {
 	}
 	return {
 		agent,
-		configDir: configured || resolve(selected.profile.env?.QODERCN_CONFIG_DIR || process.env.QODERCN_CONFIG_DIR || join(home, ".qoder-cn")),
+		configDir:
+			configured || resolve(selected.profile.env?.QODERCN_CONFIG_DIR || process.env.QODERCN_CONFIG_DIR || join(home, ".qoder-cn")),
 		qoderMcpPath: qoderMountPath(AGENT_DIR, selected.name),
 	};
 }
@@ -45,9 +52,13 @@ function parseMountArgs(raw: string) {
 	const profile = index < 0 ? "codex" : tokens.splice(index, 2)[1];
 	const flags = new Set(tokens);
 	const supported = ["--apply", "--dry-run", "--check", "--prune", "--unmount", "--include-unreviewed"];
-	if (!profile || profile.startsWith("--") || tokens.some((token) => !supported.includes(token)) ||
+	if (
+		!profile ||
+		profile.startsWith("--") ||
+		tokens.some((token) => !supported.includes(token)) ||
 		(flags.has("--prune") && flags.has("--unmount")) ||
-		(flags.has("--apply") && (flags.has("--dry-run") || flags.has("--check")))) {
+		(flags.has("--apply") && (flags.has("--dry-run") || flags.has("--check")))
+	) {
 		throw new Error("用法：/agent-mount [--profile <名称>] [--dry-run|--check|--apply] [--prune|--unmount] [--include-unreviewed]");
 	}
 	const mode = flags.has("--unmount") ? "unmount" : flags.has("--prune") ? "prune" : "sync";
@@ -69,7 +80,10 @@ export function registerMountCommand(pi: ExtensionAPI, targetFor = resolveMountT
 					applySkillMounts(skills);
 				}
 				const actions = [...skills, ...mcp];
-				ctx.ui.notify(formatMountPlan(actions, options.apply), actions.some((entry) => entry.action === "conflict") ? "warning" : "info");
+				ctx.ui.notify(
+					formatMountPlan(actions, options.apply),
+					actions.some((entry) => entry.action === "conflict") ? "warning" : "info",
+				);
 			} catch (error) {
 				ctx.ui.notify(error instanceof Error ? error.message : String(error), "error");
 			}

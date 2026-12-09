@@ -1,12 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import {
-	mkdirSync,
-	readFileSync,
-	readdirSync,
-	renameSync,
-	rmdirSync,
-	unlinkSync,
-} from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, unlinkSync } from "node:fs";
 import { hostname } from "node:os";
 import { join, resolve } from "node:path";
 import { AGENT_DIR } from "../core/config.js";

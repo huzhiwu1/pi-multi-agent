@@ -68,7 +68,13 @@ test("changedFiles must match new tracked/untracked changes and the whitelist; e
 	const context = { cwd, baseline: captureWorkspace(cwd), spec: { task: "write", files: ["source.ts:1-2"], creates: ["new.ts"] } };
 	writeFileSync(join(cwd, "source.ts"), "changed");
 	writeFileSync(join(cwd, "new.ts"), "new");
-	const text = JSON.stringify({ ...report, changedFiles: [{ path: "source.ts", summary: "" }, { path: "new.ts", summary: "" }] });
+	const text = JSON.stringify({
+		...report,
+		changedFiles: [
+			{ path: "source.ts", summary: "" },
+			{ path: "new.ts", summary: "" },
+		],
+	});
 	assert.equal(validateReport(text, context).validation.ok, true);
 	assert.deepEqual(validateReport(text, context).validation.actualFiles, ["new.ts", "source.ts"]);
 	assert.equal(validateReport(JSON.stringify(report), context).validation.ok, false);
@@ -85,7 +91,17 @@ test("staged rename accounts for source and destination; same-directory tests ar
 	const context = { cwd, baseline: captureWorkspace(cwd), spec: { task: "rename", files: ["source.ts"], creates: ["renamed.ts"] } };
 	git("mv", "source.ts", "renamed.ts");
 	writeFileSync(join(cwd, "source.test.ts"), "test");
-	const checked = validateReport(JSON.stringify({ ...report, changedFiles: [{ path: "source.ts", summary: "" }, { path: "renamed.ts", summary: "" }, { path: "source.test.ts", summary: "" }] }), context);
+	const checked = validateReport(
+		JSON.stringify({
+			...report,
+			changedFiles: [
+				{ path: "source.ts", summary: "" },
+				{ path: "renamed.ts", summary: "" },
+				{ path: "source.test.ts", summary: "" },
+			],
+		}),
+		context,
+	);
 	assert.equal(checked.validation.ok, true, JSON.stringify(checked));
 });
 

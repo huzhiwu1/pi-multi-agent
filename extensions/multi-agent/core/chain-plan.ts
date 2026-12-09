@@ -34,9 +34,7 @@ export function withPlanFirst(steps: ChainStep[], options: { name?: string; plan
 	};
 	const implementationStep: ChainStep = {
 		...first,
-		task: /\{previous\}/.test(first.task)
-			? first.task
-			: `${first.task.trim()}\n\n## 已确认的计划（照着实现，别重新规划）\n{previous}`,
+		task: /\{previous\}/.test(first.task) ? first.task : `${first.task.trim()}\n\n## 已确认的计划（照着实现，别重新规划）\n{previous}`,
 	};
 	return [planStep, implementationStep, ...rest];
 }

@@ -187,15 +187,12 @@ export function renderReports(results: RunResult[], options: ReportRenderOptions
 			envelope = envelopes[index];
 		reserved -= reservations[index];
 		const available = remaining - (canGuarantee ? reserved : 0);
-		const artifactMode = ((results.length === 1 && source.body.length > OUTPUT_CHARS) || weights[index] > available) && !!source.reference;
+		const artifactMode =
+			((results.length === 1 && source.body.length > OUTPUT_CHARS) || weights[index] > available) && !!source.reference;
 		let body = source.body || "(报告缺失或无最终答复)";
 		if (artifactMode) {
 			envelope.truncatedFields.push("presentation.report");
-			body = [
-				reportSectionIndex(source.body),
-				`完整正文：${source.reference}`,
-				"需要细节就 read 这一段，别整篇贴回来。",
-			].join("\n");
+			body = [reportSectionIndex(source.body), `完整正文：${source.reference}`, "需要细节就 read 这一段，别整篇贴回来。"].join("\n");
 		} else {
 			remaining -= weights[index];
 		}

@@ -37,7 +37,8 @@ export async function runSessionTurns(options: {
 		if (candidate.status !== "skipped" && candidate.status !== "aborted") queue.markDelivered(batch, turns);
 		if (candidate.status === "aborted" || signal?.aborted) break;
 		if (candidate.status !== "completed" || !result.threadId) {
-			dropReason = candidate.status === "completed" ? "no thread available for continuation" : `session ended with status ${candidate.status}`;
+			dropReason =
+				candidate.status === "completed" ? "no thread available for continuation" : `session ended with status ${candidate.status}`;
 			break;
 		}
 		if (!needsAnotherTurn({ pending: queue.pending(), maxTurns: MAX_SESSION_TURNS, turn: turns })) break;

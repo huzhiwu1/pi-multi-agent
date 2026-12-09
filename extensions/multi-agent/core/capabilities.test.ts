@@ -12,7 +12,7 @@ function fixture(context: TestContext) {
 	return { directory, bin: join(directory, "agent"), cachePath: join(directory, "cache.json"), agent: "qoder" as const, timeoutMs: 5000 };
 }
 
-test("missing executable and timeout leave capabilities unknown", async context => {
+test("missing executable and timeout leave capabilities unknown", async (context) => {
 	const options = fixture(context);
 	const missing = await probeAgentCapabilities(options);
 	assert.equal(missing.supported, false);
@@ -28,19 +28,23 @@ function countedProbeFixture(context: TestContext) {
 	const versionPath = join(options.directory, "version");
 	const callLog = join(options.directory, "probe-calls");
 	writeFileSync(versionPath, "agent 1.2.3\n");
-	writeFileSync(options.bin, `#!/bin/sh
+	writeFileSync(
+		options.bin,
+		`#!/bin/sh
 printf '%s\\n' "$1" >> "${callLog}"
 if [ "$1" = "--version" ]; then
 	cat "${versionPath}"
 else
 	printf 'Usage: qoder [options] <prompt>\\nOptions:\\n  -m, --model <name>  Choose model\\n'
 fi
-`, { mode: 0o700 });
+`,
+		{ mode: 0o700 },
+	);
 	utimesSync(options.bin, 1000, 1000);
 	return { options, versionPath, calls: () => readFileSync(callLog, "utf8").trim().split("\n") };
 }
 
-test("capability cache hit spawns zero processes even when external version output changes", async context => {
+test("capability cache hit spawns zero processes even when external version output changes", async (context) => {
 	const { options, versionPath, calls } = countedProbeFixture(context);
 	const first = await probeAgentCapabilities(options);
 	assert.equal(first.supported && first.root.flags["--model"], 1);
@@ -49,7 +53,7 @@ test("capability cache hit spawns zero processes even when external version outp
 	assert.deepEqual(calls(), ["--version", "--help"]);
 });
 
-test("executable mtime or size change reruns version and help probes", async context => {
+test("executable mtime or size change reruns version and help probes", async (context) => {
 	const { options, versionPath, calls } = countedProbeFixture(context);
 	assert.equal((await probeAgentCapabilities(options)).supported, true);
 	writeFileSync(versionPath, "agent 1.2.4\n");
@@ -64,16 +68,20 @@ test("executable mtime or size change reruns version and help probes", async con
 	assert.deepEqual(calls(), ["--version", "--help", "--version", "--help", "--version", "--help"]);
 });
 
-test("probes Codex subcommand help with independent option scopes", async context => {
+test("probes Codex subcommand help with independent option scopes", async (context) => {
 	const options = fixture(context);
-	writeFileSync(options.bin, `#!/bin/sh
+	writeFileSync(
+		options.bin,
+		`#!/bin/sh
 case "$*" in
   --version) echo "codex 1.2.3" ;;
   --help) printf 'Usage: codex [COMMAND]\\nCommands:\\n  exec  Execute\\n  app-server  Server\\n' ;;
   "exec --help") printf 'Usage: codex exec [COMMAND]\\nCommands:\\n  resume  Resume\\nOptions:\\n  -s, --sandbox <MODE>  Sandbox\\n' ;;
   "exec resume --help") printf 'Usage: codex exec resume [ID] [PROMPT]\\nOptions:\\n  -m, --model <MODEL>  Model\\n' ;;
 esac
-`, { mode: 0o700 });
+`,
+		{ mode: 0o700 },
+	);
 	const capabilities = await probeAgentCapabilities({ ...options, agent: "codex" });
 	assert.equal(capabilities.supported, true);
 	if (!capabilities.supported) return;
@@ -83,7 +91,7 @@ esac
 	assert.equal(capabilities.subcommands.resume.flags["-s"], undefined);
 });
 
-test("failed re-probe after cache invalidation skips non-dependent argv validation", async context => {
+test("failed re-probe after cache invalidation skips non-dependent argv validation", async (context) => {
 	const { options, versionPath } = countedProbeFixture(context);
 	assert.equal((await probeAgentCapabilities(options)).supported, true);
 	writeFileSync(versionPath, "unparseable\n");
@@ -91,7 +99,9 @@ test("failed re-probe after cache invalidation skips non-dependent argv validati
 	const unknown = await probeAgentCapabilities(options);
 	assert.equal(unknown.supported, false);
 	assert.deepEqual(validateArgv(["prompt"], unknown, "qoder"), {
-		ok: true, skipped: true, reason: "Error: 无法解析 --version 输出",
+		ok: true,
+		skipped: true,
+		reason: "Error: 无法解析 --version 输出",
 	});
 	assert.equal(validateArgv(["prompt"], unknown, "qoder", ["--required"]).ok, false);
 });

@@ -236,7 +236,10 @@ export function createQuestions(root = RUNS_DIR) {
 		});
 	}
 	function claimNotifications(results: RunResult[]): string {
-		return results.map((result) => renderNotification(result, (notice) => notice)).filter(Boolean).join("\n");
+		return results
+			.map((result) => renderNotification(result, (notice) => notice))
+			.filter(Boolean)
+			.join("\n");
 	}
 	return { finish, consume, open, listing, claimNotifications, renderNotification, recover: () => recoverQuestions(root), settleDag };
 }
@@ -258,8 +261,11 @@ export function registerAnswerCommand(
 				questions.recover();
 				const match = (args ?? "").trim().match(/^(\S+)\s+([\s\S]+)$/);
 				if (!match) return ctx.ui.notify(questions.listing(), "info");
-				const spec = questions.consume(match[1], match[2], undefined, (candidate) =>
-					lintDelegateTasks([candidate], ctx.cwd ?? process.cwd()).errors,
+				const spec = questions.consume(
+					match[1],
+					match[2],
+					undefined,
+					(candidate) => lintDelegateTasks([candidate], ctx.cwd ?? process.cwd()).errors,
 				);
 				ctx.ui.notify(`答复已消费，${spec.answer!.runId} 重新排队`, "info");
 				const result = await launch(spec, ctx.cwd ?? process.cwd());

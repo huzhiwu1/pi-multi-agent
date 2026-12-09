@@ -5,8 +5,16 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import {
-	lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync,
-	statSync, symlinkSync, unlinkSync, writeFileSync,
+	lstatSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	readlinkSync,
+	renameSync,
+	statSync,
+	symlinkSync,
+	unlinkSync,
+	writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
@@ -16,10 +24,10 @@ export interface MountTarget {
 	configDir: string;
 	qoderMcpPath: string;
 }
-type FileState = { kind: "missing" | "other" } | { kind: "file"; content: string } |
-	{ kind: "link"; target: string; identity: string };
-type Change = { kind: "file"; before: FileState; after?: string } |
-	{ kind: "skill"; marker: string; before: FileState; markerBefore: FileState; source?: string };
+type FileState = { kind: "missing" | "other" } | { kind: "file"; content: string } | { kind: "link"; target: string; identity: string };
+type Change =
+	| { kind: "file"; before: FileState; after?: string }
+	| { kind: "skill"; marker: string; before: FileState; markerBefore: FileState; source?: string };
 export interface MountAction {
 	action: "add" | "update" | "conflict" | "delete";
 	path: string;
@@ -54,8 +62,8 @@ function plainParents(path: string): boolean {
 	for (const parent of parents) {
 		const metadata = missing(() => lstatSync(parent));
 		// macOS exposes its temporary roots through these system aliases.
-		if (metadata?.isSymbolicLink() && ["/tmp", "/var"].includes(parent) &&
-			resolve("/", readlinkSync(parent)) === `/private${parent}`) continue;
+		if (metadata?.isSymbolicLink() && ["/tmp", "/var"].includes(parent) && resolve("/", readlinkSync(parent)) === `/private${parent}`)
+			continue;
 		if (metadata && !metadata.isDirectory()) return false;
 	}
 	return true;
@@ -67,7 +75,8 @@ function readState(path: string): FileState {
 	if (!metadata) return { kind: "missing" };
 	if (metadata.isSymbolicLink()) {
 		return {
-			kind: "link", target: readlinkSync(path),
+			kind: "link",
+			target: readlinkSync(path),
 			identity: `${metadata.dev}:${metadata.ino}:${metadata.birthtimeNs}`,
 		};
 	}
@@ -88,7 +97,10 @@ function planSkill(path: string, marker: string, source: string, wanted: boolean
 	const before = readState(path);
 	const markerBefore = readState(marker);
 	// Link identity distinguishes a user-replaced link even if it points at the same Pi skill.
-	const owned = before.kind === "link" && before.target === source && markerBefore.kind === "file" &&
+	const owned =
+		before.kind === "link" &&
+		before.target === source &&
+		markerBefore.kind === "file" &&
 		markerBefore.content === json({ target: source, identity: before.identity });
 	if (wanted && owned) return [];
 	if (!wanted && !prune) return [];
@@ -96,22 +108,30 @@ function planSkill(path: string, marker: string, source: string, wanted: boolean
 	if (!owned && (before.kind !== "missing" || markerBefore.kind !== "missing")) {
 		return [conflict(path, "软链或标记属于现有配置")];
 	}
-	return [{
-		action: wanted ? "add" : "delete", path,
-		reason: wanted ? "连接 Pi skill 真源" : "移除已标记的 skill",
-		change: { kind: "skill", marker, before, markerBefore, source: wanted ? source : undefined },
-	}];
+	return [
+		{
+			action: wanted ? "add" : "delete",
+			path,
+			reason: wanted ? "连接 Pi skill 真源" : "移除已标记的 skill",
+			change: { kind: "skill", marker, before, markerBefore, source: wanted ? source : undefined },
+		},
+	];
 }
 
 export function planSkillMounts(agentDir: string, target: MountTarget, mode: MountMode = "sync"): MountAction[] {
 	const sourceDir = resolve(agentDir, "skills");
 	const skillDir = target.agent === "codex" ? join(target.configDir, "plugins/pi-bundle/skills") : join(target.configDir, "skills");
 	const markerDir = join(target.configDir, ".pi-multi-agent/skill-links");
-	const sources = mode === "unmount" ? [] : skillNames(sourceDir).filter((name) =>
-		missing(() => statSync(join(sourceDir, name, "SKILL.md")))?.isFile());
+	const sources =
+		mode === "unmount"
+			? []
+			: skillNames(sourceDir).filter((name) => missing(() => statSync(join(sourceDir, name, "SKILL.md")))?.isFile());
 	const names = new Set([...sources, ...(mode === "sync" ? [] : skillNames(markerDir))]);
-	return [...names].map((name) => planSkill(join(skillDir, name), join(markerDir, name),
-		join(sourceDir, name), sources.includes(name), mode !== "sync")).flat();
+	return [...names]
+		.map((name) =>
+			planSkill(join(skillDir, name), join(markerDir, name), join(sourceDir, name), sources.includes(name), mode !== "sync"),
+		)
+		.flat();
 }
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -128,48 +148,80 @@ function parseConfig(text: string, path: string): unknown {
 }
 
 function readStdioServer(value: unknown): StdioServer {
-	if (!object(value) || (value.type !== undefined && value.type !== "stdio") ||
+	if (
+		!object(value) ||
+		(value.type !== undefined && value.type !== "stdio") ||
 		Object.keys(value).some((key) => !["type", "command", "args", "env", "trust"].includes(key)) ||
-		typeof value.command !== "string" || !/^[A-Za-z0-9_./@+-]+$/.test(value.command)) {
+		typeof value.command !== "string" ||
+		!/^[A-Za-z0-9_./@+-]+$/.test(value.command)
+	) {
 		throw new Error("仅支持已审核的 stdio MCP server，且 command 必须是可执行文件名或路径");
 	}
 	const { args, env, command } = value;
-	if (args !== undefined && (!Array.isArray(args) || args.some((arg) => typeof arg !== "string" ||
-		/(?:token|secret|password|api[-_]?key|authorization|credential|bearer)/i.test(arg) ||
-		/[\r\n;&|$`]/.test(arg) || /:\/\/[^/\s]*@|[?&][^=]+=/u.test(arg)))) {
+	if (
+		args !== undefined &&
+		(!Array.isArray(args) ||
+			args.some(
+				(arg) =>
+					typeof arg !== "string" ||
+					/(?:token|secret|password|api[-_]?key|authorization|credential|bearer)/i.test(arg) ||
+					/[\r\n;&|$`]/.test(arg) ||
+					/:\/\/[^/\s]*@|[?&][^=]+=/u.test(arg),
+			))
+	) {
 		throw new Error("MCP 参数含潜在秘密或内联命令，请通过 env 使用 ${ENV} 引用");
 	}
-	if (env !== undefined && (!object(env) || Object.entries(env).some(([name, reference]) =>
-		!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || typeof reference !== "string" || !envReference.test(reference)))) {
+	if (
+		env !== undefined &&
+		(!object(env) ||
+			Object.entries(env).some(
+				([name, reference]) =>
+					!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || typeof reference !== "string" || !envReference.test(reference),
+			))
+	) {
 		throw new Error("MCP env 必须为 ${ENV} 引用，拒绝明文值");
 	}
-	return { command, ...(args === undefined ? {} : { args: args as string[] }),
-		...(env === undefined ? {} : { env: env as Record<string, string> }) };
+	return {
+		command,
+		...(args === undefined ? {} : { args: args as string[] }),
+		...(env === undefined ? {} : { env: env as Record<string, string> }),
+	};
 }
 
 function readServers(value: unknown, includeUnreviewed: boolean): MountedMcpServers {
 	if (!object(value) || !object(value.mcpServers)) throw new Error("MCP 配置必须包含 mcpServers 对象");
-	return Object.fromEntries(Object.entries(value.mcpServers).sort(([left], [right]) => left.localeCompare(right))
-		.filter(([, server]) => includeUnreviewed || !object(server) || server.trust !== "unreviewed")
-		.map(([name, server]) => {
-			if (!safeName.test(name)) throw new Error("MCP server 名称只允许字母、数字、下划线和连字符");
-			return [name, readStdioServer(server)];
-		}));
+	return Object.fromEntries(
+		Object.entries(value.mcpServers)
+			.sort(([left], [right]) => left.localeCompare(right))
+			.filter(([, server]) => includeUnreviewed || !object(server) || server.trust !== "unreviewed")
+			.map(([name, server]) => {
+				if (!safeName.test(name)) throw new Error("MCP server 名称只允许字母、数字、下划线和连字符");
+				return [name, readStdioServer(server)];
+			}),
+	);
 }
 
 function fileChange(path: string, before: FileState, after: string | undefined, reason: string): MountAction[] {
 	if ((before.kind === "file" && before.content === after) || (before.kind === "missing" && after === undefined)) return [];
-	return [{
-		action: after === undefined ? "delete" : before.kind === "missing" ? "add" : "update",
-		path, reason, change: { kind: "file", before, after },
-	}];
+	return [
+		{
+			action: after === undefined ? "delete" : before.kind === "missing" ? "add" : "update",
+			path,
+			reason,
+			change: { kind: "file", before, after },
+		},
+	];
 }
 
 function planMarkedJson(path: string, desired: object | undefined, reason: string): MountAction[] {
 	const before = readState(path);
 	let existing;
 	if (before.kind === "file") {
-		try { existing = JSON.parse(before.content); } catch { /* Unrecognized files belong to their owner. */ }
+		try {
+			existing = JSON.parse(before.content);
+		} catch {
+			/* Unrecognized files belong to their owner. */
+		}
 	}
 	if (before.kind !== "missing" && (!object(existing) || existing._piManaged !== true)) {
 		return [conflict(path, "现有文件缺少 Pi 所有权标记")];
@@ -183,8 +235,15 @@ function outsideBlock(content: string): string | undefined {
 	if (!starts.length && !ends.length) return content;
 	const start = starts[0]?.index;
 	const finish = ends[0]?.index;
-	if (starts.length !== 1 || ends.length !== 1 || start === undefined || finish === undefined || finish <= start ||
-		(start > 0 && content[start - 1] !== "\n")) return undefined;
+	if (
+		starts.length !== 1 ||
+		ends.length !== 1 ||
+		start === undefined ||
+		finish === undefined ||
+		finish <= start ||
+		(start > 0 && content[start - 1] !== "\n")
+	)
+		return undefined;
 	// The separator belongs to the block so removing it restores the original final byte.
 	const after = finish + ends[0][0].length;
 	return content.slice(0, Math.max(0, start - 1)) + content.slice(content[after] === "\n" ? after + 1 : after);
@@ -197,8 +256,10 @@ function codexConflicts(outside: string, servers: MountedMcpServers): boolean {
 	return outside.split("\n").some((line) => {
 		const table = line.match(/^\s*\[\s*mcp_servers\.([\w-]+)(?:\.[\w-]+)*\s*\]\s*(?:#.*)?$/);
 		if (table) return names.includes(table[1]);
-		return /^\s*(?:\[\[?\s*)?["']?(?:mcp_servers|marketplaces|plugins)\b/.test(line) &&
-			(!/^\s*\[/.test(line) || /mcp_servers|pi-local|pi-bundle/.test(line));
+		return (
+			/^\s*(?:\[\[?\s*)?["']?(?:mcp_servers|marketplaces|plugins)\b/.test(line) &&
+			(!/^\s*\[/.test(line) || /mcp_servers|pi-local|pi-bundle/.test(line))
+		);
 	});
 }
 
@@ -230,8 +291,12 @@ function codexServerToml(name: string, server: StdioServer): string {
 	const env = Object.entries(server.env ?? {});
 	const alias = env.some(([key, reference]) => reference.slice(2, -1) !== key);
 	const { command, args = [] } = alias ? withEnvAdapter(server) : server;
-	return [`[mcp_servers.${name}]`, `command = ${JSON.stringify(command)}`, `args = ${JSON.stringify(args)}`,
-		`env_vars = ${JSON.stringify(env.map(([, reference]) => reference.slice(2, -1)))}`].join("\n");
+	return [
+		`[mcp_servers.${name}]`,
+		`command = ${JSON.stringify(command)}`,
+		`args = ${JSON.stringify(args)}`,
+		`env_vars = ${JSON.stringify(env.map(([, reference]) => reference.slice(2, -1)))}`,
+	].join("\n");
 }
 
 function planCodexConfig(target: MountTarget, servers: MountedMcpServers, source: string, hash: string, unmount: boolean): MountAction[] {
@@ -242,10 +307,17 @@ function planCodexConfig(target: MountTarget, servers: MountedMcpServers, source
 	const outside = outsideBlock(content);
 	if (outside === undefined) return [conflict(path, "托管块标记不完整或重复")];
 	if (!unmount && codexConflicts(outside, servers)) return [conflict(path, "存在同名或无法安全识别的 TOML 配置")];
-	const block = [begin, `# source: ${JSON.stringify(source)} @ sha256:${hash}`,
-		'[marketplaces.pi-local]', 'source_type = "local"', `source = ${JSON.stringify(target.configDir)}`,
-		'[plugins."pi-bundle@pi-local"]', 'enabled = true',
-		...Object.entries(servers).map(([name, server]) => codexServerToml(name, server)), end].join("\n");
+	const block = [
+		begin,
+		`# source: ${JSON.stringify(source)} @ sha256:${hash}`,
+		"[marketplaces.pi-local]",
+		'source_type = "local"',
+		`source = ${JSON.stringify(target.configDir)}`,
+		'[plugins."pi-bundle@pi-local"]',
+		"enabled = true",
+		...Object.entries(servers).map(([name, server]) => codexServerToml(name, server)),
+		end,
+	].join("\n");
 	const desired = unmount ? outside || (content === outside && before.kind === "file" ? "" : undefined) : `${outside}\n${block}\n`;
 	return fileChange(path, before, desired, unmount ? "移除托管 TOML 块" : "同步 marketplace 启用项与 MCP 托管块");
 }
@@ -256,19 +328,48 @@ export function planMcpBlocks(agentDir: string, target: MountTarget, mode: Mount
 	const servers = raw === undefined ? {} : readServers(parseConfig(raw, source), includeUnreviewed);
 	const unmount = mode === "unmount";
 	if (target.agent === "qoder") {
-		return planMarkedJson(target.qoderMcpPath, unmount || !Object.keys(servers).length ? undefined : { mcpServers: servers }, "同步 Qoder 运行时 MCP 来源");
+		return planMarkedJson(
+			target.qoderMcpPath,
+			unmount || !Object.keys(servers).length ? undefined : { mcpServers: servers },
+			"同步 Qoder 运行时 MCP 来源",
+		);
 	}
-	const marketplace = planMarkedJson(join(target.configDir, ".agents/plugins/marketplace.json"), unmount ? undefined : {
-		name: "pi-local", plugins: [{ name: "pi-bundle", source: { source: "local", path: "./plugins/pi-bundle" } }],
-	}, "同步本地 marketplace 清单");
-	const manifest = planMarkedJson(join(target.configDir, "plugins/pi-bundle/.codex-plugin/plugin.json"), unmount ? undefined : {
-		name: "pi-bundle", version: "1.0.0", description: "Pi skills", skills: "./skills",
-	}, "同步 Pi 插件清单");
-	const config = planCodexConfig(target, servers, source, createHash("sha256").update(raw ?? "").digest("hex"), unmount);
+	const marketplace = planMarkedJson(
+		join(target.configDir, ".agents/plugins/marketplace.json"),
+		unmount
+			? undefined
+			: {
+					name: "pi-local",
+					plugins: [{ name: "pi-bundle", source: { source: "local", path: "./plugins/pi-bundle" } }],
+				},
+		"同步本地 marketplace 清单",
+	);
+	const manifest = planMarkedJson(
+		join(target.configDir, "plugins/pi-bundle/.codex-plugin/plugin.json"),
+		unmount
+			? undefined
+			: {
+					name: "pi-bundle",
+					version: "1.0.0",
+					description: "Pi skills",
+					skills: "./skills",
+				},
+		"同步 Pi 插件清单",
+	);
+	const config = planCodexConfig(
+		target,
+		servers,
+		source,
+		createHash("sha256")
+			.update(raw ?? "")
+			.digest("hex"),
+		unmount,
+	);
 	const actions = [...marketplace, ...manifest, ...config];
 	// Enabling half of a marketplace can activate someone else's plugin.
-	return !unmount && actions.some((entry) => entry.action === "conflict") ?
-		actions.filter((entry) => entry.action === "conflict") : actions;
+	return !unmount && actions.some((entry) => entry.action === "conflict")
+		? actions.filter((entry) => entry.action === "conflict")
+		: actions;
 }
 
 function ensureSame(path: string, expected: FileState): void {
@@ -338,7 +439,11 @@ export function resolveMountedCodexHome(configDir: string | undefined): string |
 	const manifest = readState(join(configDir, ".agents/plugins/marketplace.json"));
 	if (manifest.kind !== "file") return undefined;
 	let parsed: unknown;
-	try { parsed = JSON.parse(manifest.content); } catch { return undefined; }
+	try {
+		parsed = JSON.parse(manifest.content);
+	} catch {
+		return undefined;
+	}
 	if (!object(parsed) || parsed._piManaged !== true || parsed.name !== "pi-local") return undefined;
 	const config = readState(join(configDir, "config.toml"));
 	return config.kind === "file" && config.content.includes(begin) ? configDir : undefined;

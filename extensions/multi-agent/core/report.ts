@@ -20,7 +20,10 @@ const textField = { type: "string" };
 const integerOrNull = { type: ["integer", "null"] };
 const lineRange = { type: ["array", "null"], items: { type: "integer" }, minItems: 2, maxItems: 2 };
 const indexObject = (properties: Record<string, object>) => ({
-	type: "object", additionalProperties: false, required: Object.keys(properties), properties,
+	type: "object",
+	additionalProperties: false,
+	required: Object.keys(properties),
+	properties,
 });
 
 export const RESULT_SCHEMA = {
@@ -103,7 +106,7 @@ function schemaIssue(value: unknown, schema: ReportSchema, path: string): string
 	}
 	if (typeof value === "object" && types.includes("object")) {
 		const fields = value as Record<string, unknown>;
-		for (const key of new Set([...schema.required ?? [], ...Object.keys(fields)])) {
+		for (const key of new Set([...(schema.required ?? []), ...Object.keys(fields)])) {
 			// 必须用自有属性判断：`schema.properties["constructor"]` 会拿到 Object 构造函数，
 			// 于是一个叫 constructor/toString 的字段就能绕过 additionalProperties:false。
 			const field = schema.properties && Object.hasOwn(schema.properties, key) ? schema.properties[key] : undefined;
@@ -141,8 +144,11 @@ export function validateReportRules(report: AgentReport): string[] {
 	if (failedCommand && report.firstError == null) violations.push("有失败命令时必须填写 firstError");
 	// 文本启发式只在"没有明确结论"时兜底：completed 且有结构化状态时，正文里出现 FAIL/exit 1
 	// 往往是在描述已修好的问题，用文本判失败会把它拉回来重报（实测误伤）。
-	const textSuggestsFailure = report.status !== "completed" &&
-		/^(?:\s*(?:[\w.]*Error:|FAIL(?:ED)?\b)|.*\bexit(?: code)?\s*[:=]?\s*-?[1-9]\d*\b)/mi.test(`${report.tests ?? ""}\n${report.report ?? ""}`);
+	const textSuggestsFailure =
+		report.status !== "completed" &&
+		/^(?:\s*(?:[\w.]*Error:|FAIL(?:ED)?\b)|.*\bexit(?: code)?\s*[:=]?\s*-?[1-9]\d*\b)/im.test(
+			`${report.tests ?? ""}\n${report.report ?? ""}`,
+		);
 	const failed = report.status !== "completed" || report.firstError != null || failedCommand || textSuggestsFailure;
 	if (failed && !report.evidence?.length) violations.push("失败报告必须提供 evidence");
 	const lines = (report.report ?? "").split(/\r?\n/);

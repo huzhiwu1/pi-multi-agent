@@ -133,7 +133,8 @@ export function buildReceipt(
 	if (result.patchPath) artifacts.push(describeArtifact(result.patchPath, "patch", baseDir));
 	if (result.reportRef) artifacts.push(describeArtifact(result.reportRef, "report", baseDir));
 	// L1 索引：改动的实际文件（最多 20 个），让模型自己判断要不要读某个文件
-	for (const f of (result.validation?.actualFiles ?? []).slice(0, MAX_CHANGED_FILES)) artifacts.push(describeArtifact(f, "file", baseDir));
+	for (const f of (result.validation?.actualFiles ?? []).slice(0, MAX_CHANGED_FILES))
+		artifacts.push(describeArtifact(f, "file", baseDir));
 	const emptyReason =
 		artifacts.length === 0
 			? status === "done"
@@ -149,7 +150,12 @@ export function buildReceipt(
 		reportRepairs: result.reportRepairs,
 		injected: result.injected,
 		reportIndex: result.structured && {
-			changedFiles: result.structured.changedFiles?.map((file) => ({ path: file.path, summary: file.summary, ...(file.lines ? { lines: file.lines } : {}) })) ?? [],
+			changedFiles:
+				result.structured.changedFiles?.map((file) => ({
+					path: file.path,
+					summary: file.summary,
+					...(file.lines ? { lines: file.lines } : {}),
+				})) ?? [],
 			firstError: result.structured.firstError ?? null,
 			evidence: result.structured.evidence ?? [],
 			commands: result.structured.commands ?? [],
@@ -171,7 +177,13 @@ export function buildReceipt(
 		artifactsEmptyReason: emptyReason,
 		noArtifactByDesign: status === "done" && artifacts.length === 0,
 		checks: result.validation?.verify
-			? [{ name: "verify", command: result.validation.verify.command ?? "verify", exitCode: result.validation.verify.exitCode ?? null }]
+			? [
+					{
+						name: "verify",
+						command: result.validation.verify.command ?? "verify",
+						exitCode: result.validation.verify.exitCode ?? null,
+					},
+				]
 			: [],
 		commands: (result.commands ?? []).map((c) => ({ command: c.command, exitCode: c.exitCode })),
 		reason: result.error || result.bridgeError || REASON_BY_STATUS[status],
@@ -218,7 +230,10 @@ export function recordSkippedReceipt(result: RunResult, runsDirectory: string, s
 	const persisted = { ...result, id: runId, runDir };
 	try {
 		mkdirSync(runDir, { recursive: true });
-		writeFileSync(join(runDir, "meta.json"), JSON.stringify({ id: runId, name: result.name, status: result.status, error: result.error }));
+		writeFileSync(
+			join(runDir, "meta.json"),
+			JSON.stringify({ id: runId, name: result.name, status: result.status, error: result.error }),
+		);
 		writeReceipt(runDir, buildReceipt(runId, persisted, spec)!);
 		return persisted;
 	} catch {
@@ -230,9 +245,17 @@ export function recordSkippedReceipt(result: RunResult, runsDirectory: string, s
 export function ensureSessionMetadata(result: RunResult): void {
 	try {
 		mkdirSync(result.runDir, { recursive: true });
-		writeFileSync(join(result.runDir, "meta.json"), JSON.stringify({
-			id: result.id, name: result.name, status: result.status, error: result.error, turns: result.turns,
-		}), { flag: "wx" });
+		writeFileSync(
+			join(result.runDir, "meta.json"),
+			JSON.stringify({
+				id: result.id,
+				name: result.name,
+				status: result.status,
+				error: result.error,
+				turns: result.turns,
+			}),
+			{ flag: "wx" },
+		);
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
 	}

@@ -20,11 +20,14 @@ export function compactSteeringReceipt(entries: SteeringReceiptEntry[]): Steerin
 	const retained = entries.slice(0, MAX_STEERING_RECEIPT_ENTRIES - 1);
 	const overflow = entries.slice(retained.length);
 	const { applied, dropped, reasons } = summarizeSteeringReceipt(overflow);
-	return [...retained, {
-		turn: overflow[overflow.length - 1].turn,
-		status: dropped ? "dropped" : "applied",
-		reason: `汇总：${applied} 次生效 / ${dropped} 次丢弃${reasons.length ? `（${reasons.join("；")}）` : ""}`,
-	}];
+	return [
+		...retained,
+		{
+			turn: overflow[overflow.length - 1].turn,
+			status: dropped ? "dropped" : "applied",
+			reason: `汇总：${applied} 次生效 / ${dropped} 次丢弃${reasons.length ? `（${reasons.join("；")}）` : ""}`,
+		},
+	];
 }
 
 export function summarizeSteeringReceipt(entries: SteeringReceiptEntry[]) {
@@ -47,4 +50,3 @@ export function summarizeSteeringReceipt(entries: SteeringReceiptEntry[]) {
 	}
 	return { applied, dropped, reasons: [...reasons] };
 }
-

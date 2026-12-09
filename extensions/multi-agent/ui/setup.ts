@@ -18,8 +18,10 @@ export function registerSetupCommand(pi: ExtensionAPI): void {
 			const words = args.trim().split(/\s+/).filter(Boolean);
 			const provider = PROVIDERS.find((entry) => entry.id === words[0]);
 			const flag = provider ? words[1] : words[0];
-			if (words.length > (provider ? 2 : 1) ||
-				(flag !== undefined && flag !== "--check" && !(provider && flag === "--exec-fallback"))) {
+			if (
+				words.length > (provider ? 2 : 1) ||
+				(flag !== undefined && flag !== "--check" && !(provider && flag === "--exec-fallback"))
+			) {
 				return ctx.ui.notify(usage, "warning");
 			}
 			const { config, errors } = checkAgentsConfig();
@@ -55,10 +57,10 @@ export function registerSetupCommand(pi: ExtensionAPI): void {
 			const fallback = flag === "--exec-fallback";
 			const { options, healthy, loggedIn } = probe(provider);
 			if (!fallback && !loggedIn) {
-				return ctx.ui.notify([
-					...provider.loginHint,
-					`如需跳过登录：/agent-setup ${provider.id} --exec-fallback`,
-				].join("\n"), "warning");
+				return ctx.ui.notify(
+					[...provider.loginHint, `如需跳过登录：/agent-setup ${provider.id} --exec-fallback`].join("\n"),
+					"warning",
+				);
 			}
 			if (!fallback && !healthy) {
 				return ctx.ui.notify(`请安装或修复 ${options.bin}，确认 --version 成功后重试。`, "warning");
@@ -68,10 +70,12 @@ export function registerSetupCommand(pi: ExtensionAPI): void {
 				agent: provider.agent,
 				...previous,
 				bin: previous?.bin ?? options.bin,
-				...(models.length ? {
-					models: { ...Object.fromEntries(models.map((model) => [model, { model }])), ...previous?.models },
-					model: previous?.model ?? models[0],
-				} : {}),
+				...(models.length
+					? {
+							models: { ...Object.fromEntries(models.map((model) => [model, { model }])), ...previous?.models },
+							model: previous?.model ?? models[0],
+						}
+					: {}),
 			};
 			// Re-registration clears only the exec preference imposed by the explicit fallback.
 			if (fallback) {
@@ -90,10 +94,12 @@ export function registerSetupCommand(pi: ExtensionAPI): void {
 			} catch {
 				return ctx.ui.notify("写入 agents.json 失败，请检查 Pi 配置目录权限。", "error");
 			}
-			ctx.ui.notify(fallback
-				? `${provider.id} 已保存 exec。能力受限：未登录（/agent-setup 可修复）`
-				: `${provider.id} 已保存，默认模型：${profile.model ?? "CLI 默认"}。下一步运行 /agent-transport 或直接派发。`,
-			fallback ? "warning" : "info");
+			ctx.ui.notify(
+				fallback
+					? `${provider.id} 已保存 exec。能力受限：未登录（/agent-setup 可修复）`
+					: `${provider.id} 已保存，默认模型：${profile.model ?? "CLI 默认"}。下一步运行 /agent-transport 或直接派发。`,
+				fallback ? "warning" : "info",
+			);
 		},
 	});
 }

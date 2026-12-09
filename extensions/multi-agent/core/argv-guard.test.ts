@@ -15,20 +15,22 @@ const codexCapabilities: AgentCapabilities = {
 test("rejects an unknown flag and missing positional argument", () => {
 	const result = validateArgv(["exec", "resume", "thread-id", "--unknown"], codexCapabilities, "codex");
 	assert.equal(result.ok, false);
-	if (!result.ok) assert.deepEqual(result.errors, [
-		"--unknown 未出现在 resume 的 --help 中",
-		"resume 需要会话 ID 和 prompt（stdin 用 -）",
-	]);
+	if (!result.ok)
+		assert.deepEqual(result.errors, ["--unknown 未出现在 resume 的 --help 中", "resume 需要会话 ID 和 prompt（stdin 用 -）"]);
 });
 
 test("sandbox must precede resume, while model and config can follow it", () => {
 	const invalid = validateArgv(["exec", "resume", "thread-id", "-s", "read-only", "-"], codexCapabilities, "codex");
 	assert.equal(invalid.ok, false);
 	if (!invalid.ok) assert.ok(invalid.errors.includes("-s 必须放在 resume 之前"));
-	assert.deepEqual(validateArgv(
-		["exec", "-s", "read-only", "resume", "thread-id", "-m", "model", "-c", "key=value", "--json", "--skip-git-repo-check", "-"],
-		codexCapabilities, "codex",
-	), { ok: true });
+	assert.deepEqual(
+		validateArgv(
+			["exec", "-s", "read-only", "resume", "thread-id", "-m", "model", "-c", "key=value", "--json", "--skip-git-repo-check", "-"],
+			codexCapabilities,
+			"codex",
+		),
+		{ ok: true },
+	);
 });
 
 test("skips unknown capabilities only when the task can proceed without them", async () => {

@@ -41,7 +41,7 @@ export interface CodexLike {
 
 export async function loadCodexSdk(options: CodexOptions = {}): Promise<CodexLike> {
 	const packageName = "@openai/codex-sdk";
-	const sdk = await import(packageName) as { Codex?: new () => CodexLike };
+	const sdk = (await import(packageName)) as { Codex?: new () => CodexLike };
 	if (typeof sdk.Codex !== "function") throw new Error("incompatible SDK: missing Codex");
 	const codex = new (sdk.Codex as new (o?: CodexOptions) => CodexLike)(options);
 	if (typeof codex.startThread !== "function" || typeof codex.resumeThread !== "function") {

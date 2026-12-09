@@ -116,9 +116,7 @@ export function buildQoderQueryOptions(
 		queryOptions.disallowedTools = [...WRITE_TOOLS];
 		queryOptions.canUseTool = async (tool) => {
 			const name = tool?.name ?? "";
-			return WRITE_TOOLS.includes(name)
-				? { behavior: "deny", message: `${name} 在只读派发中不可用` }
-				: { behavior: "allow" };
+			return WRITE_TOOLS.includes(name) ? { behavior: "deny", message: `${name} 在只读派发中不可用` } : { behavior: "allow" };
 		};
 	}
 	return queryOptions;
@@ -126,7 +124,7 @@ export function buildQoderQueryOptions(
 
 export async function loadQoderSdk(): Promise<QoderSdkLike> {
 	const packageName = "@qoder-ai/qoder-agent-sdk";
-	const sdk = await import(packageName) as Partial<QoderSdkLike>;
+	const sdk = (await import(packageName)) as Partial<QoderSdkLike>;
 	for (const method of ["accessTokenFromEnv", "startDaemon", "shutdownDaemon", "query"] as const) {
 		if (typeof sdk[method] !== "function") throw new Error(`incompatible SDK: missing ${method}`);
 	}
@@ -140,10 +138,12 @@ async function getDaemon(sdk: QoderSdkLike, options: QoderRunOptions): Promise<o
 	if (pendingShutdown) await pendingShutdown;
 	const cached = daemons.get(options.profile);
 	if (cached) return cached.daemon;
-	const daemon = Promise.resolve().then(() => sdk.startDaemon({
-		auth: options.auth ?? sdk.accessTokenFromEnv("QODERCN_PERSONAL_ACCESS_TOKEN"),
-		pathToQoderCLIExecutable: options.pathToQoderCLIExecutable,
-	}));
+	const daemon = Promise.resolve().then(() =>
+		sdk.startDaemon({
+			auth: options.auth ?? sdk.accessTokenFromEnv("QODERCN_PERSONAL_ACCESS_TOKEN"),
+			pathToQoderCLIExecutable: options.pathToQoderCLIExecutable,
+		}),
+	);
 	const entry = { sdk, daemon };
 	daemons.set(options.profile, entry);
 	try {
@@ -162,9 +162,11 @@ export function shutdownAll(): Promise<void> {
 		await Promise.allSettled(entries.map(({ daemon }) => daemon));
 		const sdks = new Set(entries.map(({ sdk }) => sdk.shutdownDaemon));
 		const outcomes = await Promise.allSettled([...sdks].map((shutdown) => Promise.resolve().then(() => shutdown())));
-		const errors = outcomes.flatMap((outcome) => outcome.status === "rejected" ? [outcome.reason] : []);
+		const errors = outcomes.flatMap((outcome) => (outcome.status === "rejected" ? [outcome.reason] : []));
 		if (errors.length) throw new AggregateError(errors, "Qoder daemon shutdown failed");
-	})().finally(() => { pendingShutdown = undefined; });
+	})().finally(() => {
+		pendingShutdown = undefined;
+	});
 	return pendingShutdown;
 }
 
@@ -188,7 +190,9 @@ function createPrompt(initial: string) {
 				if (content !== undefined) {
 					yield { type: "user", message: { role: "user", content }, parent_tool_use_id: null };
 				} else {
-					await new Promise<void>((resolve) => { wake = resolve; });
+					await new Promise<void>((resolve) => {
+						wake = resolve;
+					});
 					wake = undefined;
 				}
 			}

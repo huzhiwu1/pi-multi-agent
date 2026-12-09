@@ -30,7 +30,7 @@ export function normalizePromptText(text: string): string {
 		.replace(/(?:\/private)?\/(?:tmp|var\/folders)\/[^\s"'`]+/g, "<TEMP_PATH>");
 	const lines = normalized.split("\n");
 	const output: string[] = [];
-	for (let index = 0; index < lines.length; ) {
+	for (let index = 0; index < lines.length;) {
 		if (/^\s*[-*+]\s+/.test(lines[index]!)) {
 			let end = index + 1;
 			while (end < lines.length && /^\s*[-*+]\s+/.test(lines[end]!)) end++;
@@ -41,7 +41,10 @@ export function normalizePromptText(text: string): string {
 			index++;
 		}
 	}
-	return output.join("\n").trim().replace(/\n{3,}/g, "\n\n");
+	return output
+		.join("\n")
+		.trim()
+		.replace(/\n{3,}/g, "\n\n");
 }
 
 function hash(text: string): string {

@@ -26,7 +26,10 @@ function scalar(value: string): string {
 /** Read the scalar and string-list fields used by the role frontmatter. */
 // 逐行解析 frontmatter：只认 `key: value`，未知键直接报错（静默忽略会让人以为自己配上了）。
 export function parseRoleFile(content: string, source: string): LoadedRole {
-	const match = content.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").match(/^---[ \t]*\n([\s\S]*?)^---[ \t]*(?:\n|$)/m);
+	const match = content
+		.replace(/^\uFEFF/, "")
+		.replace(/\r\n?/g, "\n")
+		.match(/^---[ \t]*\n([\s\S]*?)^---[ \t]*(?:\n|$)/m);
 	if (!match || match.index !== 0) throw new Error(`${source}: missing role frontmatter`);
 	const fields = new Map<string, string[]>();
 	let currentField: string | undefined;
@@ -37,9 +40,16 @@ export function parseRoleFile(content: string, source: string): LoadedRole {
 		if (entry && !fields.has(entry[1])) {
 			currentField = entry[1];
 			const value = entry[2].trim();
-			fields.set(currentField, value.startsWith("[") && value.endsWith("]")
-				? (value.slice(1, -1).trim() ? value.slice(1, -1).split(",").map(scalar) : [])
-				: value ? [scalar(value)] : []);
+			fields.set(
+				currentField,
+				value.startsWith("[") && value.endsWith("]")
+					? value.slice(1, -1).trim()
+						? value.slice(1, -1).split(",").map(scalar)
+						: []
+					: value
+						? [scalar(value)]
+						: [],
+			);
 		} else if (item && currentField) {
 			fields.get(currentField)!.push(scalar(item[1]));
 		} else {
@@ -62,7 +72,12 @@ export function parseRoleFile(content: string, source: string): LoadedRole {
 		throw new Error(`${source}: conflicting sandbox and defaultSandbox`);
 	}
 	return {
-		name, description, defaultSandbox, stance, version, source,
+		name,
+		description,
+		defaultSandbox,
+		stance,
+		version,
+		source,
 		profile: fields.get("profile")?.[0],
 		allowedSkills: fields.get("skills") ?? fields.get("allowedSkills") ?? [],
 		responsibilities: fields.get("responsibilities") ?? [],

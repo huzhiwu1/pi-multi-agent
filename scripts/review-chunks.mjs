@@ -21,10 +21,7 @@ const LEDGER = "docs/review-ledger.json";
 const BUDGET_LINES = 1200;
 const BUDGET_FILES = 8;
 
-const load = () =>
-	existsSync(LEDGER)
-		? JSON.parse(readFileSync(LEDGER, "utf8"))
-		: { version: 1, entries: {} };
+const load = () => (existsSync(LEDGER) ? JSON.parse(readFileSync(LEDGER, "utf8")) : { version: 1, entries: {} });
 
 const listFiles = () => {
 	const out = execFileSync("git", ["ls-files", "extensions/multi-agent"], { encoding: "utf8" });
@@ -58,7 +55,9 @@ if (current.files.length) chunks.push(current);
 
 const cmd = process.argv[2] ?? "plan";
 if (cmd === "plan") {
-	console.log(`待评审文件 ${pending.length} / ${files.length}，共 ${chunks.length} 块（预算 ≤${BUDGET_LINES} 行 / ≤${BUDGET_FILES} 文件）`);
+	console.log(
+		`待评审文件 ${pending.length} / ${files.length}，共 ${chunks.length} 块（预算 ≤${BUDGET_LINES} 行 / ≤${BUDGET_FILES} 文件）`,
+	);
 	chunks.forEach((c, i) => {
 		const names = c.files.map((f) => f.file.replace("extensions/multi-agent/", ""));
 		console.log(`\n[块 ${i + 1}] ${c.files.length} 文件 / ${c.lines} 行`);

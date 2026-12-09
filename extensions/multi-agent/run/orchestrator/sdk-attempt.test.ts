@@ -16,9 +16,15 @@ function fixture(testContext: TestContext): SpawnArgs {
 	const cwd = mkdtempSync(join(tmpdir(), "sdk-attempt-"));
 	testContext.after(() => rmSync(cwd, { force: true, recursive: true }));
 	return {
-		agent: "codex", argv: ["exec"], cwd, runDir: join(cwd, "run-id"),
-		label: "sdk-test", sandboxLabel: "workspace-write",
-		prompt: spec.task, promptViaStdin: true, timeoutMs: 5000,
+		agent: "codex",
+		argv: ["exec"],
+		cwd,
+		runDir: join(cwd, "run-id"),
+		label: "sdk-test",
+		sandboxLabel: "workspace-write",
+		prompt: spec.task,
+		promptViaStdin: true,
+		timeoutMs: 5000,
 	};
 }
 
@@ -29,22 +35,36 @@ const fakeCodex = (runStreamed: ThreadLike["runStreamed"]) => async (): Promise<
 
 function execResult(spawn: SpawnArgs): RunResult {
 	return {
-		id: "run-id", name: spawn.label, status: "completed", exitCode: 0, durationMs: 5,
-		usage: { input: 0, cached: 0, output: 0, reasoning: 0 }, commands: [],
-		messages: [], lastMessage: "", runDir: spawn.runDir, truncated: false,
+		id: "run-id",
+		name: spawn.label,
+		status: "completed",
+		exitCode: 0,
+		durationMs: 5,
+		usage: { input: 0, cached: 0, output: 0, reasoning: 0 },
+		commands: [],
+		messages: [],
+		lastMessage: "",
+		runDir: spawn.runDir,
+		truncated: false,
 	};
 }
 
 test("SDK attempt maps Codex events and persists metadata and JSONL", async (testContext) => {
 	const spawn = fixture(testContext);
 	const { result, transport } = await runSdkAttempt({
-		...spawn, spec, sandbox: "workspace", transport: "sdk-codex",
+		...spawn,
+		spec,
+		sandbox: "workspace",
+		transport: "sdk-codex",
 		loadCodex: fakeCodex(async () => ({
 			events: (async function* () {
 				yield { type: "thread.started", thread_id: "fixture-thread" };
 				yield { type: "item.completed", item: { id: "command", type: "command_execution", exit_code: 2 } };
 				yield { type: "item.completed", item: { id: "report", type: "agent_message", text: "Finished" } };
-				yield { type: "turn.completed", usage: { input_tokens: 7, cached_input_tokens: 4, output_tokens: 3, reasoning_output_tokens: 1 } };
+				yield {
+					type: "turn.completed",
+					usage: { input_tokens: 7, cached_input_tokens: 4, output_tokens: 3, reasoning_output_tokens: 1 },
+				};
 			})(),
 		})),
 	});
@@ -62,8 +82,10 @@ test("SDK attempt maps Codex events and persists metadata and JSONL", async (tes
 	assert.equal(meta.status, "completed");
 	assert.deepEqual(meta.argv, ["sdk:sdk-codex"]);
 	const events = readFileSync(join(spawn.runDir, "events.jsonl"), "utf8").trimEnd().split("\n");
-	assert.deepEqual(events.map((line) => JSON.parse(line).kind),
-		["session.started", "tool.result", "message.completed", "usage", "turn.finished"]);
+	assert.deepEqual(
+		events.map((line) => JSON.parse(line).kind),
+		["session.started", "tool.result", "message.completed", "usage", "turn.finished"],
+	);
 });
 
 test("SDK failed turn stays failed without invoking exec", async (testContext) => {
@@ -84,20 +106,37 @@ test("SDK failed turn stays failed without invoking exec", async (testContext) =
 test("SDK stream exception falls back to exec and finalization records its reason", async (testContext) => {
 	const spawn = fixture(testContext);
 	const execCalls: SpawnArgs[] = [];
-	const result = await runSelectedAttempt(spawn, { spec }, async (args) => {
-		execCalls.push(args);
-		return execResult(args);
-	}, {
-		env: { PI_MULTI_AGENT_SDK: "1" },
-		loadCodex: fakeCodex(async () => { throw new Error("fixture stream broke"); }),
-	});
+	const result = await runSelectedAttempt(
+		spawn,
+		{ spec },
+		async (args) => {
+			execCalls.push(args);
+			return execResult(args);
+		},
+		{
+			env: { PI_MULTI_AGENT_SDK: "1" },
+			loadCodex: fakeCodex(async () => {
+				throw new Error("fixture stream broke");
+			}),
+		},
+	);
 	assert.deepEqual(execCalls, [spawn]);
 	const meta = JSON.parse(readFileSync(join(spawn.runDir, "meta.json"), "utf8"));
 	assert.equal(meta.status, "failed");
-	await finalizeSpawnPhase(spec, {
-		cwd: spawn.cwd, sandboxKey: "workspace", planOnly: false, runId: result.id,
-		runDir: spawn.runDir, name: spawn.label,
-	}, result, undefined, {});
+	await finalizeSpawnPhase(
+		spec,
+		{
+			cwd: spawn.cwd,
+			sandboxKey: "workspace",
+			planOnly: false,
+			runId: result.id,
+			runDir: spawn.runDir,
+			name: spawn.label,
+		},
+		result,
+		undefined,
+		{},
+	);
 	const receipt = readReceipt(spawn.runDir);
 	assert.equal(receipt?.transport, "exec");
 	assert.match(receipt?.transportFallback ?? "", /fixture stream broke/);
@@ -110,11 +149,16 @@ test("SDK is disabled by default and dispatch returns the original exec result",
 	assert.deepEqual(await selectTransport({ agent: spawn.agent, env, loadCodex }), { name: "exec" });
 	const expected = execResult(spawn);
 	let calls = 0;
-	const result = await runSelectedAttempt(spawn, { spec }, async (args) => {
-		assert.equal(args, spawn);
-		calls++;
-		return expected;
-	}, { env, loadCodex });
+	const result = await runSelectedAttempt(
+		spawn,
+		{ spec },
+		async (args) => {
+			assert.equal(args, spawn);
+			calls++;
+			return expected;
+		},
+		{ env, loadCodex },
+	);
 	assert.equal(calls, 1);
 	assert.equal(result, expected);
 });

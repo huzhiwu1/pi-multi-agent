@@ -1,16 +1,16 @@
 {
-  "_comment": "这些是 codex 桥里已知不稳定的用例（真实 spawn 进程 + 定时器）。判定标准是「失败用例名在这个集合里」，不是失败数量——同一份代码连跑两次会出现 7 或 8 个失败。",
-  "knownFlaky": [
-    "transport retry retains first attempt cost in final result and durable receipt",
-    "feature switches default off and state factories never share accounting",
-    "two orchestrators share admission for detached batches, command-like task and chain",
-    "没设过档位时回落到 CLI 自己配置里的真实模型（不是编一个名字）",
-    "本机有 config.toml / settings.json 时显示其中真实模型与强度",
-    "state instances isolate jobs and contexts; reset only clears delegation count",
-    "flag disabled preserves blocked posterior report, creates no file and does not register codex-answer",
-    "detached question notification uses existing wakeOn=fail, idle=true path",
-    "shared flag alone installs scheduler, records metadata and reloads /codex-jobs; disabled output stays legacy",
-    "delegate preserves a Chinese evidence report through tiny inner and outer soft budgets",
-    "并发写不同目录时各自开 worktree，产物互不覆盖"
-  ]
+	"_comment": "这些是 codex 桥里已知不稳定的用例（真实 spawn 进程 + 定时器）。判定标准是「失败用例名在这个集合里」，不是失败数量——同一份代码连跑两次会出现 7 或 8 个失败。",
+	"knownFlaky": [
+		"transport retry retains first attempt cost in final result and durable receipt",
+		"feature switches default off and state factories never share accounting",
+		"two orchestrators share admission for detached batches, command-like task and chain",
+		"没设过档位时回落到 CLI 自己配置里的真实模型（不是编一个名字）",
+		"本机有 config.toml / settings.json 时显示其中真实模型与强度",
+		"state instances isolate jobs and contexts; reset only clears delegation count",
+		"flag disabled preserves blocked posterior report, creates no file and does not register codex-answer",
+		"detached question notification uses existing wakeOn=fail, idle=true path",
+		"shared flag alone installs scheduler, records metadata and reloads /codex-jobs; disabled output stays legacy",
+		"delegate preserves a Chinese evidence report through tiny inner and outer soft budgets",
+		"并发写不同目录时各自开 worktree，产物互不覆盖"
+	]
 }

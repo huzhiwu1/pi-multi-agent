@@ -3,7 +3,6 @@ import type { AgentExit } from "./agent-spawn.js";
 import { IDLE_STALL_SEC } from "../core/config.js";
 import type { RunHeartbeat } from "../store/heartbeat.js";
 import type { Writable } from "node:stream";
-import { join } from "node:path";
 
 export type AttemptKind = "initial" | "transport" | "repair";
 export function shouldStallRun(now: number, lastActivityAt: number, heartbeat: RunHeartbeat | undefined): boolean {
@@ -63,7 +62,8 @@ export async function waitForTransportRetry(attempt: number, detail: string, sig
 export function applyTransportRetryNotice(result: RunResult, retries: number): RunResult {
 	const success = ["completed", "awaiting"].includes(result.status);
 	const notice = `已自动重试 ${retries} 次后${success ? "成功" : "放弃"}`;
-	if (success) result.structured = { ...(result.structured ?? {}), summary: [result.structured?.summary, notice].filter(Boolean).join("；") };
+	if (success)
+		result.structured = { ...(result.structured ?? {}), summary: [result.structured?.summary, notice].filter(Boolean).join("；") };
 	else result.error = notice;
 	return result;
 }

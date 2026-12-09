@@ -55,9 +55,17 @@ export interface TransportOptions {
 
 async function appServerAvailable(launch: AppServerLaunch): Promise<boolean> {
 	return new Promise((resolve) => {
-		execFile(launch.bin, ["app-server", "--help"], {
-			cwd: launch.cwd, env: launch.env, timeout: 5_000, killSignal: "SIGKILL",
-		}, (error) => resolve(!error));
+		execFile(
+			launch.bin,
+			["app-server", "--help"],
+			{
+				cwd: launch.cwd,
+				env: launch.env,
+				timeout: 5_000,
+				killSignal: "SIGKILL",
+			},
+			(error) => resolve(!error),
+		);
 	});
 }
 
@@ -98,7 +106,8 @@ async function resolveTransport(options: TransportOptions) {
 
 export function appServerLaunch(spawn: SpawnArgs, env: NodeJS.ProcessEnv): AppServerLaunch {
 	return {
-		bin: resolveBin(spawn.agent, spawn.binPath) ?? "codex", cwd: spawn.cwd,
+		bin: resolveBin(spawn.agent, spawn.binPath) ?? "codex",
+		cwd: spawn.cwd,
 		// The mounted home must win over profile env to keep credentials and config isolated.
 		env: { ...env, ...spawn.envExtra, ...(spawn.configDir ? { CODEX_HOME: spawn.configDir } : {}) },
 	};
@@ -115,17 +124,25 @@ export async function runTransport(
 	spawn: SpawnArgs,
 	spec: SdkRunSpec & { resume?: string; qoder?: QoderRunOptions },
 ) {
-	const resolved = await resolveTransport({ ...options, agent: spawn.agent,
-		appServer: options.appServer ?? (options.transport === "app-server" && spawn.agent === "codex"
-			? appServerLaunch(spawn, options.env ?? process.env) : undefined),
+	const resolved = await resolveTransport({
+		...options,
+		agent: spawn.agent,
+		appServer:
+			options.appServer ??
+			(options.transport === "app-server" && spawn.agent === "codex"
+				? appServerLaunch(spawn, options.env ?? process.env)
+				: undefined),
 	});
 	if (resolved.appServer) {
 		const outputSchema: unknown = spawn.outputSchema ? JSON.parse(readFileSync(spawn.outputSchema, "utf8")) : undefined;
 		const deadline = spawn.timeoutMs > 0 ? AbortSignal.timeout(spawn.timeoutMs) : undefined;
-		const signal = deadline && spec.signal ? AbortSignal.any([deadline, spec.signal]) : deadline ?? spec.signal;
+		const signal = deadline && spec.signal ? AbortSignal.any([deadline, spec.signal]) : (deadline ?? spec.signal);
 		try {
 			const connection = await startAppServer({ ...resolved.appServer, signal });
-			return { selection: resolved.selection, events: runAppServerTurn(connection, { ...spec, outputSchema, forkFrom: spawn.planOnly ? spec.resume : undefined }) };
+			return {
+				selection: resolved.selection,
+				events: runAppServerTurn(connection, { ...spec, outputSchema, forkFrom: spawn.planOnly ? spec.resume : undefined }),
+			};
 		} catch (error) {
 			signal?.throwIfAborted();
 			return runExec(runner, spawn, `app-server initialization failed: ${String(error)}`);

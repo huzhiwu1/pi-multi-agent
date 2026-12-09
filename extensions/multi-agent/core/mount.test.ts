@@ -9,8 +9,15 @@ import { buildArgv } from "./argv.js";
 import { buildQoderQueryOptions } from "../bridge/sdk-qoder.js";
 import { registerMountCommand } from "../ui/mount-command.js";
 import {
-	applyMcpBlocks, applySkillMounts, planMcpBlocks, planSkillMounts, prepareQoderMcp,
-	qoderMountPath, readMountedQoderMcp, resolveMountedCodexHome, type MountTarget,
+	applyMcpBlocks,
+	applySkillMounts,
+	planMcpBlocks,
+	planSkillMounts,
+	prepareQoderMcp,
+	qoderMountPath,
+	readMountedQoderMcp,
+	resolveMountedCodexHome,
+	type MountTarget,
 } from "./mount.js";
 
 function write(path: string, data: string): void {
@@ -60,8 +67,14 @@ test("unmarked skills and configuration report conflicts without replacement", (
 	write(setup.target.qoderMcpPath, '{"mcpServers":{}}');
 	const skills = planSkillMounts(setup.agentDir, setup.target);
 	const mcp = planMcpBlocks(setup.agentDir, setup.target);
-	assert.deepEqual(skills.map(({ action }) => action), ["conflict", "conflict"]);
-	assert.deepEqual(mcp.map(({ action }) => action), ["conflict"]);
+	assert.deepEqual(
+		skills.map(({ action }) => action),
+		["conflict", "conflict"],
+	);
+	assert.deepEqual(
+		mcp.map(({ action }) => action),
+		["conflict"],
+	);
 	applySkillMounts(skills);
 	applyMcpBlocks(mcp);
 	assert.equal(readFileSync(manual, "utf8"), "user skill");
@@ -95,7 +108,10 @@ test("prune removes a dangling owned skill and leaves the remaining links", (con
 	assert.equal(readlinkSync(join(setup.skills, "obsolete")), setup.source("obsolete"));
 	assert.deepEqual(planSkillMounts(setup.agentDir, setup.target), []);
 	const prune = planSkillMounts(setup.agentDir, setup.target, "prune");
-	assert.deepEqual(prune.map(({ action }) => action), ["delete"]);
+	assert.deepEqual(
+		prune.map(({ action }) => action),
+		["delete"],
+	);
 	applySkillMounts(prune);
 	assert.throws(() => readlinkSync(join(setup.skills, "obsolete")), { code: "ENOENT" });
 	assert.equal(readlinkSync(join(setup.skills, "needed")), setup.source("needed"));
@@ -104,7 +120,7 @@ test("prune removes a dangling owned skill and leaves the remaining links", (con
 test("unmount restores outside TOML bytes and preserves a user's skills and links", (context) => {
 	const setup = fixture(context);
 	const config = join(setup.configDir, "config.toml");
-	const userConfig = "# User settings\r\nmodel = \"custom\"";
+	const userConfig = '# User settings\r\nmodel = "custom"';
 	write(config, userConfig);
 	setup.addSkill("mounted");
 	setup.addSkill("user-link");
@@ -128,8 +144,10 @@ test("mount refuses plaintext MCP env secrets without exposing the value or crea
 		const setup = fixture(context, agent);
 		const token = "fixture-plaintext-secret";
 		setup.setMcp({ files: { command: "node", env: { API_TOKEN: token } } });
-		assert.throws(() => setup.mount(), (error: Error) =>
-			error.message.includes("${ENV}") && !error.message.includes(token));
+		assert.throws(
+			() => setup.mount(),
+			(error: Error) => error.message.includes("${ENV}") && !error.message.includes(token),
+		);
 		assert.equal(existsSync(agent === "codex" ? setup.configDir : setup.target.qoderMcpPath), false);
 	}
 });
@@ -145,21 +163,33 @@ test("Qoder exec and SDK consume the same marked per-attempt MCP snapshot", (con
 	const snapshot = prepareQoderMcp(setup.agentDir, "review", runDir);
 	assert.ok(snapshot);
 	const { argv } = buildArgv("qoder", {
-		cwd: setup.root, runDir, prompt: "test", sandboxKey: "workspace", sandboxMode: "workspace-write",
-		worktree: false, mountedMcpConfig: snapshot.path,
+		cwd: setup.root,
+		runDir,
+		prompt: "test",
+		sandboxKey: "workspace",
+		sandboxMode: "workspace-write",
+		worktree: false,
+		mountedMcpConfig: snapshot.path,
 	});
 	const index = argv.indexOf("--mcp-config");
 	assert.deepEqual(argv.slice(index, index + 3), ["--mcp-config", snapshot.path, "--strict-mcp-config"]);
-	const options = buildQoderQueryOptions({ cwd: setup.root, prompt: "test", sandbox: "workspace" }, {
-		profile: "review", pathToQoderCLIExecutable: "/test/qoderclicn", mcpServers: snapshot.servers,
-	}, {});
+	const options = buildQoderQueryOptions(
+		{ cwd: setup.root, prompt: "test", sandbox: "workspace" },
+		{
+			profile: "review",
+			pathToQoderCLIExecutable: "/test/qoderclicn",
+			mcpServers: snapshot.servers,
+		},
+		{},
+	);
 	const snapshotJson = JSON.parse(readFileSync(snapshot.path, "utf8"));
 	assert.deepEqual(options.mcpServers, snapshotJson.mcpServers);
 	assert.deepEqual(Object.keys(snapshot.servers), ["files"]);
 	assert.ok(snapshot.servers.files.args?.includes(JSON.stringify(files.env)));
 	assert.doesNotMatch(readFileSync(snapshot.path, "utf8"), /fixture-credential/);
 	const probe = spawnSync(snapshot.servers.files.command, snapshot.servers.files.args, {
-		env: { ACCESS_TOKEN: "fixture-credential" }, encoding: "utf8",
+		env: { ACCESS_TOKEN: "fixture-credential" },
+		encoding: "utf8",
 	});
 	assert.equal(probe.status, 0);
 	assert.equal(probe.stdout, "fixture-credential");
@@ -180,11 +210,21 @@ test("/agent-mount --dry-run shows all four action classes without writing", asy
 	write(join(setup.skills, "user", "SKILL.md"), "user skill");
 	setup.setMcp({ files: { command: "node", args: ["server.js"] } });
 	let mountCommand: Parameters<ExtensionAPI["registerCommand"]>[1] | undefined;
-	const cli = { registerCommand: (_name: string, command: typeof mountCommand) => { mountCommand = command; } };
+	const cli = {
+		registerCommand: (_name: string, command: typeof mountCommand) => {
+			mountCommand = command;
+		},
+	};
 	registerMountCommand(cli as ExtensionAPI, () => setup.target, setup.agentDir);
 	let output = "";
 	assert.ok(mountCommand);
-	const commandContext = { ui: { notify: (message: string) => { output = message; } } };
+	const commandContext = {
+		ui: {
+			notify: (message: string) => {
+				output = message;
+			},
+		},
+	};
 	await mountCommand.handler("--dry-run --prune", commandContext as Parameters<typeof mountCommand.handler>[1]);
 	assert.match(output, /^挂载计划（dry-run）/);
 	for (const action of ["新增", "更新", "冲突", "删除"]) assert.match(output, new RegExp(`^${action} `, "m"));

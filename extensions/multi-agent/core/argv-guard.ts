@@ -15,10 +15,13 @@ const execOnlyFlags = new Set(["-C", "--cd", "-s", "--sandbox", "--add-dir"]);
 export type ArgvValidation = { ok: true; skipped?: true; reason?: string } | { ok: false; errors: string[] };
 
 export function validateArgv(
-	argv: readonly unknown[], capabilities: AgentCapabilities, dialect: AgentName, requiredCapabilities: readonly string[] = [],
+	argv: readonly unknown[],
+	capabilities: AgentCapabilities,
+	dialect: AgentName,
+	requiredCapabilities: readonly string[] = [],
 ): ArgvValidation {
 	// 动态参数可能带 null，先报索引才能让派发前拒绝，而不是在字符串操作中抛异常。
-	const invalidIndex = argv.findIndex(token => typeof token !== "string");
+	const invalidIndex = argv.findIndex((token) => typeof token !== "string");
 	if (invalidIndex !== -1) return { ok: false, errors: [`argv 含非字符串元素：index=${invalidIndex}`] };
 	const tokens = argv as readonly string[];
 	// 帮助不可用时保留普通旧派发。显式要求的能力需要证据，否则跳过会静默违背调用方要求。
@@ -28,8 +31,11 @@ export function validateArgv(
 			: { ok: true, skipped: true, reason: capabilities.reason };
 	}
 	const errors: string[] = [];
-	const knownFlags = new Set([capabilities.root, capabilities.exec, ...Object.values(capabilities.subcommands)]
-		.flatMap(scope => Object.keys(scope?.flags ?? {})));
+	const knownFlags = new Set(
+		[capabilities.root, capabilities.exec, ...Object.values(capabilities.subcommands)].flatMap((scope) =>
+			Object.keys(scope?.flags ?? {}),
+		),
+	);
 	for (const requirement of requiredCapabilities) {
 		if (!(knownFlags.has(requirement) || capabilities.root.commands.includes(requirement))) {
 			errors.push(`未探测到必需能力 ${requirement}，请检查 CLI 版本与 --help`);
@@ -70,9 +76,12 @@ export function validateArgv(
 	return errors.length ? { ok: false, errors } : { ok: true };
 }
 
-
 export async function validateSpawnArgv(
-	argv: readonly string[], agent: AgentName, binPath: string | undefined, spec: DelegationPreflightOptions, profileTransport?: string,
+	argv: readonly string[],
+	agent: AgentName,
+	binPath: string | undefined,
+	spec: DelegationPreflightOptions,
+	profileTransport?: string,
 ): Promise<ArgvValidation> {
 	const transport = spec.transport ?? profileTransport;
 	const unsupported = [
@@ -85,9 +94,14 @@ export async function validateSpawnArgv(
 	const probeMode = process.env.PI_MULTI_AGENT_PROBE;
 	// 自定义启动器可能把 --version 当普通任务，未经显式启用就探测会产生额外派发。
 	const namedCli = bin && ["codex", "qodercli", "qoderclicn"].includes(basename(bin));
-	const reason = probeMode === "0" ? "PI_MULTI_AGENT_PROBE=0" : !bin ? `找不到 ${agent} CLI` :
-		!namedCli && probeMode !== "1" ? "自定义 CLI 启动器未自动探测，可设置 PI_MULTI_AGENT_PROBE=1" : undefined;
+	const reason =
+		probeMode === "0"
+			? "PI_MULTI_AGENT_PROBE=0"
+			: !bin
+				? `找不到 ${agent} CLI`
+				: !namedCli && probeMode !== "1"
+					? "自定义 CLI 启动器未自动探测，可设置 PI_MULTI_AGENT_PROBE=1"
+					: undefined;
 	const capabilities = reason ? { supported: false as const, reason } : await probeAgentCapabilities({ agent, bin: bin! });
 	return validateArgv(argv, capabilities, agent, spec.requiredFlags);
 }
-

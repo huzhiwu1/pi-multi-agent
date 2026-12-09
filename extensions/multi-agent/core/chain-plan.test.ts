@@ -21,10 +21,7 @@ test("已手写 {previous} 时不重复追加", () => {
 });
 
 test("多步 chain 保留后续步骤原样", () => {
-	const steps = withPlanFirst(
-		[{ task: "实现 A" }, { name: "second", task: "实现 B" }],
-		{ name: "job", planFirst: true },
-	);
+	const steps = withPlanFirst([{ task: "实现 A" }, { name: "second", task: "实现 B" }], { name: "job", planFirst: true });
 	assert.equal(steps.length, 3);
 	assert.equal(steps[0].name, "job-plan");
 	assert.deepEqual(steps[2], { name: "second", task: "实现 B" });

@@ -21,11 +21,18 @@ function briefReceipt(result: RunResult, notice: string): string {
 	const path = result.runDir ? resolve(result.runDir, "receipt.json") : "receipt.json（未生成）";
 	const persisted = result.runDir ? readReceipt(result.runDir) : undefined;
 	const receipt = persisted ?? buildReceipt(result.id, result);
-	const reason = result.status === "completed" ? "" :
-		result.error || result.bridgeError || (result.status === "awaiting" ? "" : result.structured?.blocker) || receipt?.reason || "";
-	const next = result.status === "awaiting" && result.questionId
-		? `/codex-answer ${result.questionId} <answer>`
-		: result.structured?.nextStep || receipt?.next || "无需后续操作";
+	const reason =
+		result.status === "completed"
+			? ""
+			: result.error ||
+				result.bridgeError ||
+				(result.status === "awaiting" ? "" : result.structured?.blocker) ||
+				receipt?.reason ||
+				"";
+	const next =
+		result.status === "awaiting" && result.questionId
+			? `/codex-answer ${result.questionId} <answer>`
+			: result.structured?.nextStep || receipt?.next || "无需后续操作";
 	const log = result.runDir ? `/codex-log ${basename(result.runDir)}` : "/codex-log";
 	const repairs = result.reportRepairs ?? receipt?.reportRepairs;
 	const injection = result.injected ?? receipt?.injected;
@@ -35,11 +42,18 @@ function briefReceipt(result: RunResult, notice: string): string {
 		`回执：${path}${result.status === "awaiting" ? "（待终态写入）" : ""}`,
 		notice,
 		(result.loginSkipped === true || receipt?.loginSkipped === true) && "⚠ 未登录，能力受限（/agent-setup 可修复）",
-		steering && shorten(`插话：${steering.applied} 次生效 / ${steering.dropped} 次丢弃${steering.reasons.length ? `（${steering.reasons.join("；")}）` : ""}`, 160),
+		steering &&
+			shorten(
+				`插话：${steering.applied} 次生效 / ${steering.dropped} 次丢弃${steering.reasons.length ? `（${steering.reasons.join("；")}）` : ""}`,
+				160,
+			),
 		reason && `原因：${reason}`,
 		repairs?.attempts && shorten(`重报：${repairs.attempts} 次${repairs.lastError ? `（${repairs.lastError}）` : ""}`, 160),
-		injection && `注入：prompt=${injection.prompt} system=${injection.system ? "on" : "off"} skills=${Number(injection.skills)} mcp=${Number(injection.mcp)}`,
-	].filter(Boolean).join("\n");
+		injection &&
+			`注入：prompt=${injection.prompt} system=${injection.system ? "on" : "off"} skills=${Number(injection.skills)} mcp=${Number(injection.mcp)}`,
+	]
+		.filter(Boolean)
+		.join("\n");
 	const logLine = `日志全文：${log}`;
 	// The character budget applies only to the next step and conclusion.
 	const available = BRIEF_RECEIPT_CHARACTERS - required.length - logLine.length - 2;
@@ -54,7 +68,8 @@ function withReportPointers(text: string, budget: number, results: RunResult[]):
 	if (weightOf(text) <= budget) return text;
 	const references = results.flatMap((result) => {
 		if (readReportArtifact(result) === undefined) return [];
-		const reference = result.integrity?.artifacts.find((artifact) => artifact.kind === "report")?.path ??
+		const reference =
+			result.integrity?.artifacts.find((artifact) => artifact.kind === "report")?.path ??
 			resolve(result.runDir, result.reportRef || "last.md");
 		return text.includes(reference) ? [] : [reference];
 	});
@@ -64,17 +79,29 @@ function withReportPointers(text: string, budget: number, results: RunResult[]):
 /** Brief mode budgets each result independently so a batch can retain every receipt path. */
 export function renderDelegateReceipts(
 	results: RunResult[],
-	options: { detail?: ReceiptDetail; maxOutputChars?: number; guardNote?: string; questions?: Pick<Questions, "claimNotifications" | "renderNotification">; footer?: string } = {},
+	options: {
+		detail?: ReceiptDetail;
+		maxOutputChars?: number;
+		guardNote?: string;
+		questions?: Pick<Questions, "claimNotifications" | "renderNotification">;
+		footer?: string;
+	} = {},
 ): ReturnType<typeof renderReports> {
 	if (options.detail === "full") {
 		const budget = options.maxOutputChars ?? OUTPUT_CHARS;
 		const rendered = renderReports(results, { maxOutputChars: budget });
-		const text = [options.guardNote, options.questions?.claimNotifications(results), rendered.text, options.footer].filter(Boolean).join("\n");
+		const text = [options.guardNote, options.questions?.claimNotifications(results), rendered.text, options.footer]
+			.filter(Boolean)
+			.join("\n");
 		return { ...rendered, text: withReportPointers(text, Math.max(budget, 500) * (results.length + 1), results) };
 	}
-		const envelopes = results.map(createReportEnvelope);
-	const text = results.map((result) => options.questions
-		? options.questions.renderNotification(result, (notice) => briefReceipt(result, notice))
-		: briefReceipt(result, "")).join("\n\n");
+	const envelopes = results.map(createReportEnvelope);
+	const text = results
+		.map((result) =>
+			options.questions
+				? options.questions.renderNotification(result, (notice) => briefReceipt(result, notice))
+				: briefReceipt(result, ""),
+		)
+		.join("\n\n");
 	return { text, envelopes };
 }

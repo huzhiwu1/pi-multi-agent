@@ -346,7 +346,10 @@ export function registerTransportCommand(pi: ExtensionAPI): void {
 				return ctx.ui.notify(profiles.map(([name, p]) => render(name, (p as { transport?: string }).transport)).join("\n"), "info");
 			}
 			if (!MODES.includes(action)) {
-				return ctx.ui.notify(`用法：/agent-transport [profile] sdk|app-server|exec|auto [--dry-run]\n已知 profile：${profiles.map(([n]) => n).join(", ")}`, "warning");
+				return ctx.ui.notify(
+					`用法：/agent-transport [profile] sdk|app-server|exec|auto [--dry-run]\n已知 profile：${profiles.map(([n]) => n).join(", ")}`,
+					"warning",
+				);
 			}
 			const name = target ?? String(profiles[0][0]);
 			const current = (config.profiles as Record<string, { transport?: string }>)[name];

@@ -13,7 +13,15 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
  * 业界同类实现：Codex sandbox 的 workspace-write、Claude Code 的仓库内自由 + 危险操作请求批准、
  * MCP 在传输边界按 scope 校验——都不是"逐文件白名单"。
  */
-const PROTECTED = [/^\.git(\/|$)/, /^node_modules(\/|$)/, /(^|\/)\.env(\.|$)/, /(^|\/)id_(rsa|ed25519)(\.|$)/, /(^|\/)\.ssh(\/|$)/, /(^|\/)\.aws(\/|$)/, /(^|\/)credentials(\.json)?$/i];
+const PROTECTED = [
+	/^\.git(\/|$)/,
+	/^node_modules(\/|$)/,
+	/(^|\/)\.env(\.|$)/,
+	/(^|\/)id_(rsa|ed25519)(\.|$)/,
+	/(^|\/)\.ssh(\/|$)/,
+	/(^|\/)\.aws(\/|$)/,
+	/(^|\/)credentials(\.json)?$/i,
+];
 
 export interface WriteScopeResult {
 	/** 必须判失败：逃出仓库根 */
@@ -29,12 +37,7 @@ export interface WriteScopeOptions {
 	roots?: string[];
 }
 
-export function checkWriteScope(
-	cwd: string,
-	changed: string[],
-	allowed: string[] = [],
-	options: WriteScopeOptions = {},
-): WriteScopeResult {
+export function checkWriteScope(cwd: string, changed: string[], allowed: string[] = [], options: WriteScopeOptions = {}): WriteScopeResult {
 	const roots = [resolve(cwd), ...(options.roots ?? []).map((r) => resolve(r))];
 	const root = roots[0];
 	const allow = new Set(

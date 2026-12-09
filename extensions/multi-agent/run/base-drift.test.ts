@@ -30,5 +30,8 @@ test("只读任务不因 HEAD 漂移被判 failed（实测假警报：并行提�
 
 test("写任务仍然校验 HEAD 漂移，防止在漂移基线上合并", () => {
 	const { validation } = validateReport(report, ctx("workspace"), drifted);
-	assert.equal(validation.errors.some((e) => e.code === "base-drift"), true);
+	assert.equal(
+		validation.errors.some((e) => e.code === "base-drift"),
+		true,
+	);
 });

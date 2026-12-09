@@ -70,10 +70,11 @@ export function createSteeringQueue(now: () => string = () => new Date().toISOSt
 		pending: () => items.filter((m) => !m.outcome).length,
 		all: () => items.slice(),
 		// Pending messages have no truthful outcome until the caller closes the turn.
-		receiptEntries: () => items.flatMap((message) => {
-			const entry = dispositions.get(message);
-			return entry ? [{ ...entry }] : [];
-		}),
+		receiptEntries: () =>
+			items.flatMap((message) => {
+				const entry = dispositions.get(message);
+				return entry ? [{ ...entry }] : [];
+			}),
 	};
 }
 

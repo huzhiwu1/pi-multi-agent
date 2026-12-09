@@ -3,7 +3,18 @@
  * Readers validate containment before trusting persisted references from a runner.
  * Writers publish via same-directory staging so readers cannot observe a partial report.
  */
-import { closeSync, constants, lstatSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+	closeSync,
+	constants,
+	lstatSync,
+	openSync,
+	readFileSync,
+	realpathSync,
+	renameSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ReportArtifact, RunResult } from "../core/types.js";

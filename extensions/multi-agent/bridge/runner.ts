@@ -13,7 +13,6 @@ import { logPrivateTransportDetail, shouldStallRun } from "./termination.js";
 import type { RunnerHooks, RunnerLifecycle } from "./runner-hooks.js";
 export { isTransportFailure } from "./termination.js";
 
-
 interface RunnerDependencies {
 	board: Board;
 	bridgeEvents?: BridgeEvents;
@@ -229,9 +228,17 @@ function runCodex(a: SpawnArgs, dependencies: RunnerDependencies): Promise<RunRe
 			timeoutMs: a.timeoutMs,
 			signal: a.signal,
 			onLine: (line) => onLine(context, line, () => child.kill()),
-			onFinish: (exit) => done(context.hooks.finish(context, exit, (text) => logLine(context, text), () => {
-				if (context.watch) clearInterval(context.watch);
-			})),
+			onFinish: (exit) =>
+				done(
+					context.hooks.finish(
+						context,
+						exit,
+						(text) => logLine(context, text),
+						() => {
+							if (context.watch) clearInterval(context.watch);
+						},
+					),
+				),
 			// Lease transitions remain next to process ownership so a failed PID
 			// registration can terminate the child before it escapes supervision.
 			onLaunching: () => a.lease?.launching(),

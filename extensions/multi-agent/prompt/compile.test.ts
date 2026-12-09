@@ -49,26 +49,32 @@ test("resolveRoleForTask rejects a role that widens the profile sandbox", () => 
 
 test("compileDelegationPrompt reports conflicting fields within a layer", () => {
 	assert.throws(
-		() => compileDelegationPrompt([
-			{ name: "profile", stable: true, source: "profile one", text: "first", fields: { model: "model-a" } },
-			{ name: "profile", stable: true, source: "profile two", text: "second", fields: { model: "model-b" } },
-		]),
+		() =>
+			compileDelegationPrompt([
+				{ name: "profile", stable: true, source: "profile one", text: "first", fields: { model: "model-a" } },
+				{ name: "profile", stable: true, source: "profile two", text: "second", fields: { model: "model-b" } },
+			]),
 		/profile\.model/,
 	);
 });
 
 test("compileDelegationPrompt trims optional content while retaining safety and acceptance sections", () => {
-	const result = compileDelegationPrompt([{
-		name: "task",
-		stable: false,
-		source: "task contract",
-		text: "",
-		sections: [
-			{ text: "Safety: do not expose secrets.", protected: true, label: "safety" },
-			{ text: "Acceptance: typecheck must pass.", protected: true, label: "acceptance" },
-			{ text: "A low value historical reference that can be removed.", priority: 1, label: "historical reference" },
+	const result = compileDelegationPrompt(
+		[
+			{
+				name: "task",
+				stable: false,
+				source: "task contract",
+				text: "",
+				sections: [
+					{ text: "Safety: do not expose secrets.", protected: true, label: "safety" },
+					{ text: "Acceptance: typecheck must pass.", protected: true, label: "acceptance" },
+					{ text: "A low value historical reference that can be removed.", priority: 1, label: "historical reference" },
+				],
+			},
 		],
-	}], { budgets: { task: 55 } });
+		{ budgets: { task: 55 } },
+	);
 	assert.ok(result.text.includes("Safety: do not expose secrets."));
 	assert.ok(result.text.includes("Acceptance: typecheck must pass."));
 	assert.ok(!result.text.includes("historical reference that can be removed"));
@@ -77,22 +83,27 @@ test("compileDelegationPrompt trims optional content while retaining safety and 
 
 test("resolveRoleForTask reports ambiguity for equally ranked routing matches", () => {
 	assert.throws(
-		() => resolveRoleForTask([makeRole("worker-a"), makeRole("worker-b")], {
-			tags: ["typescript"],
-			intent: "write",
-			defaultRole: "worker-a",
-			profileSandbox: "full",
-		}),
+		() =>
+			resolveRoleForTask([makeRole("worker-a"), makeRole("worker-b")], {
+				tags: ["typescript"],
+				intent: "write",
+				defaultRole: "worker-a",
+				profileSandbox: "full",
+			}),
 		/Ambiguous role routing: worker-a, worker-b/,
 	);
 });
-
 
 test("role routing rejects missing and invalid runtime profile sandbox values", () => {
 	const role = makeRole("worker", "full");
 	for (const value of [undefined, "invalid", "toString", null, ["full"]]) {
 		assert.throws(
-			() => resolveRoleForTask([role], { role: role.name, defaultRole: role.name, profileSandbox: value as unknown as RoleDefinition["defaultSandbox"] }),
+			() =>
+				resolveRoleForTask([role], {
+					role: role.name,
+					defaultRole: role.name,
+					profileSandbox: value as unknown as RoleDefinition["defaultSandbox"],
+				}),
 			{ message: `Invalid profileSandbox for role worker: received ${JSON.stringify(value)}` },
 		);
 	}

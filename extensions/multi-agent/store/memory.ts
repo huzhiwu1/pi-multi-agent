@@ -70,14 +70,16 @@ function fingerprint(root: string, path: string): string {
 	if (!path || isAbsolute(path) || path.includes("\\") || path.split("/").includes("..")) throw new Error("Unsafe memory path");
 	const abs = resolve(root, path);
 	let parent = dirname(abs);
-	/* Deleted paths still need an ancestry check against their nearest existing directory. */ while (!existsSync(parent)) parent = dirname(parent);
+	/* Deleted paths still need an ancestry check against their nearest existing directory. */ while (!existsSync(parent))
+		parent = dirname(parent);
 	const rel = relative(root, realpathSync(parent));
 	if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw new Error("Memory path escapes repository");
 	try {
 		/* The target string fingerprints the link itself without reading its destination. */ const stat = lstatSync(abs);
 		return hash(`${stat.mode}:` + (stat.isSymbolicLink() ? readlinkSync(abs) : hash(readFileSync(abs))));
 	} catch (error) {
-		/* Absence is evidence, so recreating a file invalidates recall. */ if ((error as NodeJS.ErrnoException).code === "ENOENT") return "missing";
+		/* Absence is evidence, so recreating a file invalidates recall. */ if ((error as NodeJS.ErrnoException).code === "ENOENT")
+			return "missing";
 		throw error;
 	}
 }
@@ -118,7 +120,10 @@ function snapshot(path: string, repoId: string): Snapshot {
 	return data;
 }
 
-export function createMemory(readRepositoryFacts: (cwd: string) => { key: string; root: string; head: string }, opts: { root?: string; runsRoot?: string; now?: () => number; lockTimeoutMs?: number } = {}) {
+export function createMemory(
+	readRepositoryFacts: (cwd: string) => { key: string; root: string; head: string },
+	opts: { root?: string; runsRoot?: string; now?: () => number; lockTimeoutMs?: number } = {},
+) {
 	const repo = (cwd: string) => {
 		const { key, root, head } = readRepositoryFacts(cwd);
 		return { id: hash(key), root, head };
@@ -164,7 +169,10 @@ export function createMemory(readRepositoryFacts: (cwd: string) => { key: string
 					const names = readdirSync(target);
 					if (names.length === 1 && /^[\w-]+\.json$/.test(names[0])) {
 						const previous = JSON.parse(readFileSync(join(target, names[0]), "utf8"));
-						/* Local process identity establishes staleness only for owners on this host. */ if (previous.hostname === owner.hostname && identityAlive(previous) === false)
+						/* Local process identity establishes staleness only for owners on this host. */ if (
+							previous.hostname === owner.hostname &&
+							identityAlive(previous) === false
+						)
 							removeLock(target, names[0].slice(0, -5));
 					}
 				} catch (error) {
@@ -178,7 +186,12 @@ export function createMemory(readRepositoryFacts: (cwd: string) => { key: string
 		}
 	}
 	function source(id: string, repoId: string): Source {
-		/* Archived receipts let recall survive cleanup of the original run directory. */ const value = memoryReceipt(directory(repoId), sourceDir(id), id, "memory.json") as Source;
+		/* Archived receipts let recall survive cleanup of the original run directory. */ const value = memoryReceipt(
+			directory(repoId),
+			sourceDir(id),
+			id,
+			"memory.json",
+		) as Source;
 		if (value?.schemaVersion !== 1 || value.repoId !== repoId || value.sourceRunId !== id || digest(value.payload) !== value.sourceHash)
 			throw new Error("Memory source changed or missing");
 		return value;
@@ -192,13 +205,12 @@ export function createMemory(readRepositoryFacts: (cwd: string) => { key: string
 			const workInfo = repo(work);
 			/* Worktree evidence must belong to the repository receiving the memory. */ if (workInfo.id !== info.id) return false;
 			// 两个来源类型不同（validation 给路径字符串，报告给 {path,...} 对象），先归一成路径再算指纹。
-			const files = [
-				...(result.validation?.actualFiles ?? []),
-				...(result.structured.changedFiles ?? []).map((file) => file.path),
-			];
+			const files = [...(result.validation?.actualFiles ?? []), ...(result.structured.changedFiles ?? []).map((file) => file.path)];
 			const paths: Record<string, string> = {};
 			for (const file of files.slice(0, 64)) {
-				const path = relative(workInfo.root, resolve(realpathSync(work), file)).split(sep).join("/");
+				const path = relative(workInfo.root, resolve(realpathSync(work), file))
+					.split(sep)
+					.join("/");
 				paths[path] = fingerprint(workInfo.root, path);
 			}
 			const payload: Payload = {
@@ -227,7 +239,9 @@ export function createMemory(readRepositoryFacts: (cwd: string) => { key: string
 			const release = await lock(dir);
 			try {
 				const data = snapshot(path, info.id);
-				/* Replaying identical evidence, including file fingerprints, is idempotent within the repository and run. */ if (data.records.some((r) => r.sourceRunId === result.id && r.sourceHash === sourceHash && r.status !== "superseded"))
+				/* Replaying identical evidence, including file fingerprints, is idempotent within the repository and run. */ if (
+					data.records.some((r) => r.sourceRunId === result.id && r.sourceHash === sourceHash && r.status !== "superseded")
+				)
 					return true;
 				data.version++;
 				const receipt: Source = {
@@ -265,7 +279,11 @@ export function createMemory(readRepositoryFacts: (cwd: string) => { key: string
 				}
 				data.records.push(...entries);
 				for (const r of entries.filter((r) => r.entity)) (data.entities[r.entity!] ??= []).push(r.id);
-				/* Make evidence available before readers see the index entries that depend on it. */ writeMemoryReceipt(result.runDir, "memory.json", receipt);
+				/* Make evidence available before readers see the index entries that depend on it. */ writeMemoryReceipt(
+					result.runDir,
+					"memory.json",
+					receipt,
+				);
 				archiveMemoryReceipt(directory(info.id), result.id, "memory.json", receipt);
 				// 只保留仍被非 superseded 记录引用的回执，避免归档无限增长
 				const live = new Set(data.records.filter((r) => r.status !== "superseded").map((r) => r.sourceRunId));
@@ -304,7 +322,8 @@ export function createMemory(readRepositoryFacts: (cwd: string) => { key: string
 		verifyExitCode: number | null,
 	): Promise<boolean> {
 		try {
-			/* Merge evidence needs a reproducible command and its successful exit. */ if (!verifyCommand.trim() || verifyExitCode !== 0) return false;
+			/* Merge evidence needs a reproducible command and its successful exit. */ if (!verifyCommand.trim() || verifyExitCode !== 0)
+				return false;
 			const info = repo(cwd),
 				receipt = source(runId, info.id),
 				payload = receipt.payload;
@@ -388,7 +407,10 @@ export function createMemory(readRepositoryFacts: (cwd: string) => { key: string
 					if (
 						!original ||
 						original.sourceHash !== r.sourceHash ||
-						/* Without fingerprints, the source commit is the only anchor for detecting stale context. */ (!Object.keys(original.payload.paths).length && original.payload.baseCommit !== info.head)
+						/* Without fingerprints, the source commit is the only anchor for detecting stale context. */ (!Object.keys(
+							original.payload.paths,
+						).length &&
+							original.payload.baseCommit !== info.head)
 					)
 						return false;
 					if (Object.entries(original.payload.paths).some(([p, value]) => fingerprint(info.root, p) !== value)) return false;

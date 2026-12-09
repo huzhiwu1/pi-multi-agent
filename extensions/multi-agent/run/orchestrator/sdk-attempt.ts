@@ -21,11 +21,13 @@ type EventTransport = "sdk-codex" | "sdk-qoder" | "app-server";
 type SdkLoaders = Pick<TransportOptions, "loadCodex" | "loadQoder">;
 type AttemptContext = { spec: TaskSpec & DelegationPreflightOptions; resume?: string; forkFrom?: string };
 type MountedAttempt = SpawnArgs & { mountedMcp?: PreparedQoderMcp };
-type SdkAttemptOptions = MountedAttempt & AttemptContext & SdkLoaders & {
-	transport: EventTransport;
-	sandbox: Sandbox;
-	appServer?: TransportOptions["appServer"];
-};
+type SdkAttemptOptions = MountedAttempt &
+	AttemptContext &
+	SdkLoaders & {
+		transport: EventTransport;
+		sandbox: Sandbox;
+		appServer?: TransportOptions["appServer"];
+	};
 
 const turnStatuses = { done: "completed", failed: "failed", blocked: "skipped" } as const;
 
@@ -67,7 +69,8 @@ export async function runSelectedAttempt(
 		// The bypass belongs on exec results even when there is no transport failure to report.
 		if (reason === undefined && options.loginSkipped !== true) return result;
 		return {
-			...result, transport: "exec",
+			...result,
+			transport: "exec",
 			...(options.loginSkipped === true ? { loginSkipped: true } : {}),
 			...(reason === undefined ? {} : { transportFallback: reason }),
 		};
@@ -76,50 +79,77 @@ export async function runSelectedAttempt(
 
 	let codex: ReturnType<typeof loadCodexSdk> | undefined;
 	let qoder: ReturnType<typeof loadQoderSdk> | undefined;
-	const loadCodex = () => codex ??= (options.loadCodex ?? loadCodexSdk)({
-		...(spawn.configDir || spawn.envExtra ? {
-			env: {
-				...Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
-				...spawn.envExtra,
-				...(spawn.configDir ? { CODEX_HOME: spawn.configDir } : {}),
-			},
-		} : {}),
-	});
-	const loadQoder = () => qoder ??= (options.loadQoder ?? loadQoderSdk)();
-	const appServer = transport === "app-server" && spawn.agent === "codex"
-		? appServerLaunch(spawn, env) : undefined;
+	const loadCodex = () =>
+		(codex ??= (options.loadCodex ?? loadCodexSdk)({
+			...(spawn.configDir || spawn.envExtra
+				? {
+						env: {
+							...Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
+							...spawn.envExtra,
+							...(spawn.configDir ? { CODEX_HOME: spawn.configDir } : {}),
+						},
+					}
+				: {}),
+		}));
+	const loadQoder = () => (qoder ??= (options.loadQoder ?? loadQoderSdk)());
+	const appServer = transport === "app-server" && spawn.agent === "codex" ? appServerLaunch(spawn, env) : undefined;
 	const selected = await selectTransport({ agent: spawn.agent, env, transport, loadCodex, loadQoder, appServer });
 	if (selected.name === "exec") return exec(selected.reason);
-	const sandbox = spawn.reportOnly || spawn.planOnly || spawn.sandboxLabel === "read-only"
-		? "read" : spawn.sandboxLabel === "danger-full-access" ? "full" : "workspace";
+	const sandbox =
+		spawn.reportOnly || spawn.planOnly || spawn.sandboxLabel === "read-only"
+			? "read"
+			: spawn.sandboxLabel === "danger-full-access"
+				? "full"
+				: "workspace";
 	const reason = fallbackReason(spawn, context, env, selected.name);
 	if (reason) return exec(reason);
 	const { skills, mcp, requiredFlags } = context.spec;
-	const unsupported = [
-		...(skills?.length ? ["skills 注入"] : []),
-		...(mcp?.length ? ["MCP 注入"] : []),
-		...(requiredFlags ?? []),
-	];
+	const unsupported = [...(skills?.length ? ["skills 注入"] : []), ...(mcp?.length ? ["MCP 注入"] : []), ...(requiredFlags ?? [])];
 	if (unsupported.length) {
 		return skipResult(spawn.label, `${selected.name} 不支持派发要求 ${unsupported.join("、")}，请调整要求或显式选择 exec。`);
 	}
 
-	const { result, initializationFailed } = await runSdkAttempt({ ...spawn, ...context, sandbox, transport: selected.name, loadCodex, loadQoder, appServer });
+	const { result, initializationFailed } = await runSdkAttempt({
+		...spawn,
+		...context,
+		sandbox,
+		transport: selected.name,
+		loadCodex,
+		loadQoder,
+		appServer,
+	});
 	// Limit retry to bridge failures so task failures and cancellations keep their outcome.
-	if (result.status === "failed" && result.bridgeError && !spawn.reportOnly && !spawn.signal?.aborted
-		&& (selected.name !== "app-server" || initializationFailed)) return exec(result.bridgeError);
+	if (
+		result.status === "failed" &&
+		result.bridgeError &&
+		!spawn.reportOnly &&
+		!spawn.signal?.aborted &&
+		(selected.name !== "app-server" || initializationFailed)
+	)
+		return exec(result.bridgeError);
 	return result;
 }
 
-export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ result: RunResult; transport: EventTransport; initializationFailed?: boolean }> {
+export async function runSdkAttempt(
+	options: SdkAttemptOptions,
+): Promise<{ result: RunResult; transport: EventTransport; initializationFailed?: boolean }> {
 	const { agent, cwd, runDir, label, signal, transport } = options;
 	const started = Date.now();
 	const transportLabel = transport === "app-server" ? transport : "SDK";
 	const result: RunResult = {
-		id: basename(runDir), name: label, agent, transport, runDir,
-		status: "failed", exitCode: null, durationMs: 0, truncated: false,
+		id: basename(runDir),
+		name: label,
+		agent,
+		transport,
+		runDir,
+		status: "failed",
+		exitCode: null,
+		durationMs: 0,
+		truncated: false,
 		usage: { input: 0, cached: 0, output: 0, reasoning: 0 },
-		commands: [], messages: [], lastMessage: "",
+		commands: [],
+		messages: [],
+		lastMessage: "",
 	};
 	const log = { a: { runDir }, result, eventBytes: 0, eventSegments: 0 };
 	const stop = new AbortController();
@@ -132,7 +162,10 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 	let initializationFailed = false;
 	const cancelSession = () => {
 		// Open and abort can race. Both paths share the interrupt so the query sees it once.
-		if (cancel && !cancellation) cancellation = cancel().catch(() => { close?.(); });
+		if (cancel && !cancellation)
+			cancellation = cancel().catch(() => {
+				close?.();
+			});
 		return cancellation;
 	};
 	stop.signal.addEventListener("abort", cancelSession, { once: true });
@@ -154,8 +187,13 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 			if (result.threadId) {
 				const registry = loadThreads();
 				const previous = registry[label];
-				registry[label] = { threadId: result.threadId, cwd, sandbox: options.sandboxLabel, lastActiveAt: Date.now(),
-					runs: (previous?.threadId === result.threadId ? previous.runs : 0) + 1 };
+				registry[label] = {
+					threadId: result.threadId,
+					cwd,
+					sandbox: options.sandboxLabel,
+					lastActiveAt: Date.now(),
+					runs: (previous?.threadId === result.threadId ? previous.runs : 0) + 1,
+				};
 				saveThreads(registry);
 			}
 		} catch (error) {
@@ -166,8 +204,12 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 
 	const consume = async () => {
 		const sdkSpec: SdkRunSpec = {
-			prompt: options.prompt, cwd, sandbox: options.sandbox, signal: stop.signal,
-			model: options.modelSpec?.model, effort: options.modelSpec?.effort,
+			prompt: options.prompt,
+			cwd,
+			sandbox: options.sandbox,
+			signal: stop.signal,
+			model: options.modelSpec?.model,
+			effort: options.modelSpec?.effort,
 		};
 		const openEvents = async () => {
 			if (transport === "app-server") {
@@ -179,8 +221,12 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 					throw error;
 				});
 				close = connection.close;
-				return runAppServerTurn(connection, { ...sdkSpec, resume: options.resume,
-					forkFrom: options.forkFrom ?? (options.planOnly ? options.resume : undefined), outputSchema });
+				return runAppServerTurn(connection, {
+					...sdkSpec,
+					resume: options.resume,
+					forkFrom: options.forkFrom ?? (options.planOnly ? options.resume : undefined),
+					outputSchema,
+				});
 			}
 			if (transport === "sdk-codex") {
 				const sdk = await (options.loadCodex ?? loadCodexSdk)();
@@ -249,7 +295,7 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 						result.lastMessage = delta;
 					}
 					result.status = turnStatuses[event.status];
-					result.error = event.status === "done" ? undefined : event.reason ?? `${transportLabel} turn ${event.status}`;
+					result.error = event.status === "done" ? undefined : (event.reason ?? `${transportLabel} turn ${event.status}`);
 					return;
 			}
 		}
@@ -272,12 +318,22 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 				reject(stop.signal.reason);
 			}, options.timeoutMs);
 		});
-		await Promise.race([deadline, consume().finally(async () => { await cancellation; })]);
+		await Promise.race([
+			deadline,
+			consume().finally(async () => {
+				await cancellation;
+			}),
+		]);
 		stop.signal.throwIfAborted();
 		persistOutcome();
 	} catch (error) {
-		result.status = timedOut ? "timeout" : stop.signal.aborted ? "aborted"
-			: !initializationFailed && error instanceof AppServerExitError ? "stalled" : "failed";
+		result.status = timedOut
+			? "timeout"
+			: stop.signal.aborted
+				? "aborted"
+				: !initializationFailed && error instanceof AppServerExitError
+					? "stalled"
+					: "failed";
 		const reasonForCancellation = cancellationReason(result.status, signal);
 		if (reasonForCancellation !== undefined) result.cancelReason = reasonForCancellation;
 		const failure = stop.signal.aborted ? stop.signal.reason : error;
@@ -290,10 +346,17 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 		close?.();
 		result.durationMs = Date.now() - started;
 		updateMeta(runDir, {
-			status: result.status, threadId: result.threadId, exitCode: result.exitCode, durationMs: result.durationMs,
-			usage: result.usage, credits: result.credits, commands: result.commands, error: result.error,
+			status: result.status,
+			threadId: result.threadId,
+			exitCode: result.exitCode,
+			durationMs: result.durationMs,
+			usage: result.usage,
+			credits: result.credits,
+			commands: result.commands,
+			error: result.error,
 			...(result.cancelReason === undefined ? {} : { cancelReason: result.cancelReason }),
-			finishedAt: new Date().toISOString(), truncated: result.truncated,
+			finishedAt: new Date().toISOString(),
+			truncated: result.truncated,
 		});
 	}
 	return { result, transport, ...(initializationFailed ? { initializationFailed } : {}) };

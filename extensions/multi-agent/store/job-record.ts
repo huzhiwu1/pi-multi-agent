@@ -24,7 +24,8 @@ export function recoveredJob(input: {
 	const recordedStart = typeof record?.startedAt === "number" ? record.startedAt : undefined;
 	const startedAt = recordedStart ?? Math.min(...runs.map(({ meta }) => meta.startedAt ?? Date.now()));
 	const recordedResults = Array.isArray(record?.results) ? (record.results as RunResult[]) : undefined;
-	const results = recordedResults && !["running", "awaiting"].includes(String(record?.status)) ? recordedResults : runs.map(({ result }) => result);
+	const results =
+		recordedResults && !["running", "awaiting"].includes(String(record?.status)) ? recordedResults : runs.map(({ result }) => result);
 	return {
 		id,
 		label: record?.label ?? runs[0]?.result.name ?? id,

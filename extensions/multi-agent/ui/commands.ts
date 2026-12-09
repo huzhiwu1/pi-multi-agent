@@ -19,15 +19,7 @@ import { pruneWorktrees, readMergePatchFacts } from "../bridge/git.js";
 import { latestRunDir, loadThreads, pruneRuns, prepareMergeReceipt, writeMergeReceipt } from "../store/runs.js";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { mergeRefusal } from "../core/merge-gate.js";
-import {
-	AGENT_DIR,
-	getMaxDelegations,
-	KEEP_DAYS,
-	KEEP_RUNS,
-	resetMaxDelegations,
-	RUNS_DIR,
-	setMaxDelegations,
-} from "../core/config.js";
+import { AGENT_DIR, getMaxDelegations, KEEP_DAYS, KEEP_RUNS, resetMaxDelegations, RUNS_DIR, setMaxDelegations } from "../core/config.js";
 import { spawnSync } from "node:child_process";
 import { registerAgentCommands, registerTransportCommand } from "./agent-commands.js";
 import { registerCostCommand } from "./cost-command.js";
@@ -448,7 +440,9 @@ async function applyMergePatch(
 	let receipt: MergeReceipt | undefined;
 	if (state.metrics && verifyCmd && memoryVerifyExit === 0) {
 		try {
-			receipt = prepareMergeReceipt(dir, meta.patch, verifyCmd, memoryVerifyExit, () => readMergePatchFacts(meta.worktree, meta.patch));
+			receipt = prepareMergeReceipt(dir, meta.patch, verifyCmd, memoryVerifyExit, () =>
+				readMergePatchFacts(meta.worktree, meta.patch),
+			);
 		} catch {
 			ctx.ui.notify("无法采集合并凭据；本次即使应用成功也不计入 merged", "warning");
 		}

@@ -100,14 +100,14 @@ export function createBridgeEvents(costs: CostLedger, onFailure: () => void = ()
 			return event;
 		};
 		const startEvent = healthy
-		? emit("started", {
-				agent: args.agent,
-				label: args.label,
-				model: args.modelSpec?.model,
+			? emit("started", {
+					agent: args.agent,
+					label: args.label,
+					model: args.modelSpec?.model,
 					effort: args.modelSpec?.effort,
 					profile: args.profileName,
 				})
-		: undefined;
+			: undefined;
 		if (startEvent) notify(startEvent);
 		return {
 			attemptId,

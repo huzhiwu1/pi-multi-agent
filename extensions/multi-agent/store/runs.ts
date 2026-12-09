@@ -10,8 +10,14 @@ import { recoveredJob } from "./job-record.js";
 // Existing disk readers keep their import paths while each persisted format has one owner.
 export { readReportArtifact, readVerifiedArtifact, writeReportArtifact } from "./report-artifact.js";
 export {
-	archiveMemoryReceipt, memoryReceipt, prepareMergeReceipt, readArchivedMemoryReceipt,
-	readMemoryReceipt, readMergeReceipt, writeMemoryReceipt, writeMergeReceipt,
+	archiveMemoryReceipt,
+	memoryReceipt,
+	prepareMergeReceipt,
+	readArchivedMemoryReceipt,
+	readMemoryReceipt,
+	readMergeReceipt,
+	writeMemoryReceipt,
+	writeMergeReceipt,
 } from "./merge-receipt.js";
 export type { MemoryReceiptFile } from "./merge-receipt.js";
 export { leaseMeta, updateMeta, writeRunningMeta } from "./run-meta.js";
@@ -164,7 +170,10 @@ export function latestRunDir(): string | undefined {
 	}
 }
 
-export function pruneRuns(pruneWorktrees: (cwd: string, worktree: string) => void, log?: (msg: string) => void): { removed: number; bytes: number } {
+export function pruneRuns(
+	pruneWorktrees: (cwd: string, worktree: string) => void,
+	log?: (msg: string) => void,
+): { removed: number; bytes: number } {
 	if (!existsSync(RUNS_DIR)) return { removed: 0, bytes: 0 };
 	let dirs: { path: string; mtime: number; size: number }[] = [];
 	try {

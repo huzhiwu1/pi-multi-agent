@@ -13,8 +13,9 @@ import { execFileSync } from "node:child_process";
 
 const tracked = execFileSync("git", ["ls-files", "extensions/multi-agent"], { encoding: "utf8" });
 const untracked = execFileSync("git", ["ls-files", "--others", "--exclude-standard", "extensions/multi-agent"], { encoding: "utf8" });
-const files = [...new Set([...tracked.split("\n"), ...untracked.split("\n")])]
-	.filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts") && existsSync(f));
+const files = [...new Set([...tracked.split("\n"), ...untracked.split("\n")])].filter(
+	(f) => f.endsWith(".ts") && !f.endsWith(".test.ts") && existsSync(f),
+);
 
 const layerOf = (file) => {
 	const rel = file.replace("extensions/multi-agent/", "");
@@ -82,9 +83,7 @@ for (const [file, deps] of imports) {
 	for (const dep of deps) fanIn.set(dep, (fanIn.get(dep) ?? 0) + 1);
 }
 
-const sizes = files
-	.map((f) => ({ file: f, lines: readFileSync(f, "utf8").split("\n").length }))
-	.sort((a, b) => b.lines - a.lines);
+const sizes = files.map((f) => ({ file: f, lines: readFileSync(f, "utf8").split("\n").length })).sort((a, b) => b.lines - a.lines);
 
 const hubs = [...fanIn.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10);
 
@@ -137,7 +136,10 @@ ${cycles.length ? [...new Set(cycles)].map((c) => `- ${c}`).join("\n") : "- 无"
 
 | 文件 | 行数 |
 |---|---|
-${sizes.slice(0, 10).map((s) => `| \`${s.file.replace("extensions/multi-agent/", "")}\` | ${s.lines} |`).join("\n")}
+${sizes
+	.slice(0, 10)
+	.map((s) => `| \`${s.file.replace("extensions/multi-agent/", "")}\` | ${s.lines} |`)
+	.join("\n")}
 
 ## 枢纽（被依赖最多，改动影响面最大）
 

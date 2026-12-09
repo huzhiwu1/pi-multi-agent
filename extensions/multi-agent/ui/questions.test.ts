@@ -385,12 +385,23 @@ test("codex-jobs and codex-answer rebuild pending list from disk without in-memo
 	assert.ok(notices.every((text) => text.includes(f.result.questionId!)));
 });
 
-
 test("question notification remains pending when rendering is empty, incomplete, or throws", (context) => {
 	const { questions, result } = fixture(context);
-	assert.equal(questions.renderNotification(result, () => ""), "");
-	assert.equal(questions.renderNotification(result, () => "Missing question"), "Missing question");
-	assert.throws(() => questions.renderNotification(result, () => { throw new Error("render failed"); }), /render failed/);
+	assert.equal(
+		questions.renderNotification(result, () => ""),
+		"",
+	);
+	assert.equal(
+		questions.renderNotification(result, () => "Missing question"),
+		"Missing question",
+	);
+	assert.throws(
+		() =>
+			questions.renderNotification(result, () => {
+				throw new Error("render failed");
+			}),
+		/render failed/,
+	);
 	assert.equal(questions.open()[0].notifiedAt, undefined);
 	assert.match(questions.claimNotifications([result]), /Which option\?/);
 	assert.equal(questions.claimNotifications([result]), "");

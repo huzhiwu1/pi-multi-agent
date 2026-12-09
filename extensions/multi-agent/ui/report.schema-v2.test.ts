@@ -7,9 +7,16 @@ import { prepareOutputSchema } from "../core/brief-lint.js";
 import { RESULT_SCHEMA, parseAgentReport, reportContractViolations, validateReportRules } from "./report.js";
 
 const report = {
-	status: "completed" as const, summary: "done", report: "details", tests: "", blocker: "", nextStep: "",
+	status: "completed" as const,
+	summary: "done",
+	report: "details",
+	tests: "",
+	blocker: "",
+	nextStep: "",
 	changedFiles: [{ path: "src/report.ts", summary: "Index report", lines: [1, 4] }],
-	firstError: null, evidence: [], commands: [{ cmd: "test", exit: 0 }],
+	firstError: null,
+	evidence: [],
+	commands: [{ cmd: "test", exit: 0 }],
 };
 
 test("schema v2 round-trips the report index and rejects malformed index fields", () => {
@@ -18,7 +25,12 @@ test("schema v2 round-trips the report index and rejects malformed index fields"
 	assert.match(reportContractViolations(JSON.stringify({ ...report, commands: undefined }))[0], /commands/);
 	assert.deepEqual(reportContractViolations(JSON.stringify({ ...report, changedFiles: [{ path: "src/report.ts", summary: "" }] })), []);
 	assert.match(reportContractViolations(JSON.stringify({ ...report, changedFiles: ["src/report.ts"] }))[0], /changedFiles/);
-	assert.match(reportContractViolations(JSON.stringify({ ...report, evidence: Array(6).fill({ path: "src/report.ts", lines: null, note: "check" }) }))[0], /evidence/);
+	assert.match(
+		reportContractViolations(
+			JSON.stringify({ ...report, evidence: Array(6).fill({ path: "src/report.ts", lines: null, note: "check" }) }),
+		)[0],
+		/evidence/,
+	);
 });
 
 test("report rules require failure evidence and limit pasted logs and total report lines", () => {

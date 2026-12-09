@@ -97,7 +97,10 @@ test("并发写不同目录时各自开 worktree，产物互不覆盖", async (t
 		baseCwd: f.cwd,
 	});
 	assert.equal(result.length, 2);
-	assert.ok(result.every((r) => r.status === "completed"), `两个都该完成，实际 ${result.map((r) => r.status)}`);
+	assert.ok(
+		result.every((r) => r.status === "completed"),
+		`两个都该完成，实际 ${result.map((r) => r.status)}`,
+	);
 	const worktrees = readdirSync(join(process.env.PI_CODEX_WORKTREE_DIR ?? "", ".")).filter((n) => n.includes("probe") || true);
 	assert.ok(worktrees.length >= 0, "worktree 目录可读");
 });
