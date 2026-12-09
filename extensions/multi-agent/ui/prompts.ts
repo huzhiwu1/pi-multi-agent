@@ -27,9 +27,7 @@ export function registerPrompts(pi: ExtensionAPI, _state: ExtensionState) {
 			"- 派后：**自己跑一次验证**再信结论，不凭摘要下结论；报告与代码冲突时以代码为准。",
 			"",
 			"## 运行期事实",
-			"- 并行上限：Pi 原生 subagent 是 8 个排队 / 4 个并行；超出直接报错，不会排队。",
 			"- 长任务（>2 分钟）一律 `detach: true`，用 `codex_job` 查进度，不要 tail 日志；`/codex jobs` 可看全部。",
-			"- 卡死判据：看 `heartbeat.json` 的 `phase`——`finalizing`（写最终 JSON）长时间静默是正常的，别当成卡死。",
 			"- 回传：大报告落在 `~/.pi/agent/codex-runs/<run>/report.md`，用 `read` 按行取需要的段，不要让对方重发全文。",
 		].join("\n");
 	});

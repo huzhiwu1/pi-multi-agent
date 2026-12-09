@@ -100,20 +100,17 @@ export function delegateDefinition() {
 		label: "Delegate to an external agent CLI",
 		description: [
 			"Delegate a substantial task to a local agent CLI — `codex` (ChatGPT quota) or `qoder` (Qoder subscription credits) — then return a compressed report.",
-			"Use it when the work would cost MORE than ~3 Pi requests (multi-file change + test loop), needs parallel independent investigations, needs a long autonomous loop, needs an isolated context window, or needs a second reviewer.",
-			"Do NOT use it for one-file tweaks, single greps, or questions you can answer from context: it costs 1 Pi request plus a ~17k-token codex prefix and minutes of latency.",
+			// 判据不写在这里：它只存在于 <codex-delegation> section（每轮注入、可随时改文案），
+			// 同一句话写两处会随版本漂移成两套说法。description 只回答「是什么、多贵、有几种模式」。
+			"Cost: 1 Pi request plus a ~17k-token codex prefix, plus minutes of latency (hours for detach).",
 			"Modes: `task` (single), `tasks` (parallel, write tasks auto-serialized), `chain` (sequential, same codex thread, `{previous}` placeholder), `resume` (continue a named thread), `detach` (background job, wakes Pi when done).",
-			"Use `detach: true` for anything长于 ~2 分钟或 `chain` 多步：Pi 立刻返回，用户还能继续对话/打听/查日志/取消（/codex log、/codex jobs cancel），完成后再唤醒 Pi。",
 		].join(" "),
 		promptSnippet: "Delegate heavy/parallel/long work to codex and get a compressed report back",
 		promptGuidelines: [
 			// Pi 把 promptGuidelines 平铺进 <rules>，不分组；每条必须点名工具，
 			// 否则模型分不清 “Delegate when…” 指的是哪个工具。
-			"Use delegate when the task would otherwise need more than ~3 Pi requests, or when it can run in parallel / needs an isolated context / needs independent review.",
+			// 这里只留参数用法；何时派、验证、resume 全在 <codex-delegation>，不重复。
 			"When calling delegate, pass the files and what you already found in `files`/`context` so codex does not re-explore the repo (its prefix is expensive).",
-			"Use delegate with `resume: <name>` for follow-ups instead of starting a new codex session; one session keeps codex's prompt cache warm.",
-			"After a delegate report, verify it yourself with one batched call (`survey` + `bash` for tests) rather than delegating verification back.",
-			"Use delegate at most a few times per session. If a task is small, do it yourself — the tool will refuse tiny tasks anyway.",
 			"delegate 的 `creates` 必须列出任务里要求新建的每一个文件：brief §3 的「允许新建」直接取自它，漏了会导致 §1 目标与 §3 白名单冲突，外部 agent 会按规矩停工（已发生过两次）。",
 		],
 		parameters: Type.Object({

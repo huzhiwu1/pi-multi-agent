@@ -102,6 +102,18 @@ sequenceDiagram
    这个开关在唯一入口生效，绕不过去。
 
 
+## 2.6.5 子 agent 的硬限制与卡死判据
+
+这些数值模型不会主动查，但排查时必须知道；它们**不进系统提示词**——每轮常驻只是占位置。
+
+| 事实 | 数值 | 出处 |
+|---|---|---|
+| Pi 原生 subagent 并发 | 排队 8 / 并行 4，超出直接报错不排队 | subagent 扩展常量 |
+| 外部 agent 并发 | `/agent parallel N`，默认 4，范围 1-16 | `ui/parallel-command.ts` |
+| qoder 长任务 | ~800s 被上游 SIGTERM（`exitCode 143`） | 实测；长任务一律 `detach` |
+| 事件流 | >512KB 后半段不记录 | 事件落盘路径 |
+| 卡死判据 | `heartbeat.json` 的 `phase`；`finalizing`（写最终 JSON）长时间静默是正常的 | `store/runs.ts` |
+
 ## 2.7 并发上限 vs 跨进程锁：两件不同的事
 
 | 问题 | 机制 | 默认 |
