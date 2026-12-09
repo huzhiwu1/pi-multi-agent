@@ -23,7 +23,11 @@ export interface ModelCatalog {
 	efforts: string[];
 }
 
-type CacheEntry = ModelCatalog & { version: string };
+type CacheEntry = ModelCatalog & {
+	version: string;
+	/** 被服务器明确拒过的模型：key 是模型名，value 是拒绝原因（本地实测，缓存里只增不减，除非换账号/套餐） */
+	unavailable?: Record<string, string>;
+};
 type CacheFile = Record<string, CacheEntry>;
 
 const CACHE_FILE = join(AGENT_DIR, "model-catalog.json");
@@ -110,6 +114,23 @@ export function expandHome(path: string): string {
  */
 export function checkEffort(allowed: string[], effort: string): { ok: boolean; known: boolean } {
 	return { ok: allowed.length === 0 || allowed.includes(effort), known: allowed.length > 0 };
+}
+
+/**
+ * 记下"服务器明确拒绝这个模型"：`model_not_in_accessible_catalog` 是**账号套餐级**的，
+ * CLI 的 model 列表里照样有它，所以只能靠真实失败来学。下次选择框不再把它摆在前面当可用项。
+ */
+export function markModelUnavailable(agent: string, configDir: string | undefined, model: string, reason: string): void {
+	const key = catalogKey(agent, configDir);
+	const cache = readCache();
+	const entry = cache[key] ?? { models: [], efforts: [], version: cliVersion(agent, process.env) };
+	cache[key] = { ...entry, unavailable: { ...(entry.unavailable ?? {}), [model]: reason.slice(0, 160) } };
+	writeCache(cache);
+}
+
+/** 读本地学到的"不可用模型"表，用于选择框过滤与提示 */
+export function unavailableModels(agent: string, configDir?: string): Record<string, string> {
+	return readCache()[catalogKey(agent, configDir)]?.unavailable ?? {};
 }
 
 /** 换套餐 / 改配置后想强制重探时用它 */

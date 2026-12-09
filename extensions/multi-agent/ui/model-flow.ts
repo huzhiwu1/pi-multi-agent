@@ -9,6 +9,7 @@
  * 强度步可以退回模型步——选错目标账户不该只能整条重来。
  */
 import { type CheckedAgentsConfig, pickProfile, resolveBin, saveAgentModel, saveAgentsConfig } from "../core/agents-config.js";
+import { unavailableModels } from "../core/model-catalog.js";
 import { declaredContextWindow } from "../core/qoder-settings.js";
 import { type ProviderProbeOptions, PROVIDERS } from "../core/providers.js";
 import { inputStep, selectStep } from "./step-nav.js";
@@ -123,7 +124,9 @@ export async function runModelFlow(ctx: FlowCtx, cfg: CheckedAgentsConfig, targe
 		const name = picked.target!;
 		if (step === 1) {
 			const { provider, options } = targetContext(cfg, name);
-			const models = provider.discoverModels(options);
+			// 服务器明确拒过的模型不再摆进候选：它们在 CLI 列表里照样有，但选了必然 400
+			const rejected = unavailableModels(provider.agent, cfg.profiles?.[name]?.configDir);
+			const models = provider.discoverModels(options).filter((model) => !(model in rejected));
 			const result = await selectStep(ctx, `${name}：选模型（候选来自 CLI，共 ${models.length} 个）`, [UNSET, ...models, MANUAL]);
 			if (result.kind === "back") {
 				step = 0;

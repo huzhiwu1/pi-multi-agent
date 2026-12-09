@@ -139,7 +139,11 @@ export const PROVIDERS: readonly ProviderDescriptor[] = [
 		agent: "codex",
 		bin: "codex",
 		loginKind: "oauth",
-		loginHint: ["在终端运行 codex login，并在浏览器完成登录。", "完成后回到 Pi 重跑 /agent-setup codex。"],
+		loginHint: [
+			"在终端运行 codex login，并在浏览器完成登录（`codex login status` 可查：本机已登录 ChatGPT）。",
+			"登录只解决身份；**模型能不能用由账号套餐决定**：报 model_not_in_accessible_catalog 就说明该套餐不含这个模型，重新登录不会改变。",
+			"遇到这种情况：换一个模型（/agent-model）或升级账号套餐；本机会把被拒的模型记下来，选择框里不再推荐。",
+		],
 		detectAuth: detectCodexAuth,
 		discoverModels(options = {}) {
 			const home = codexHome(options);

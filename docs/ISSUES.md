@@ -107,3 +107,17 @@
 - **结论**：该 ChatGPT 账号当前不可用 sol；此前"exec 能跑通"的结论作废。
 - **处置**：`agents.json` 的 codex profile 固定为 `gpt-6-luna`（实测可用），`transport` 回到默认（app-server）。`resolveBin` 改为"多份安装取版本最新"，避免旧 CLI 的静默回退再次掩盖问题。
 - **状态**：`mitigated`（账号侧限制，我们只能如实反映）
+
+## I-013 账号套餐级模型拒绝：引导里必须讲清"登录 ≠ 有权用模型"
+
+- **事实**：
+  - `codex login status` → `Logged in using ChatGPT`（本机已登录，凭据正常）；
+  - `model/list` 会**列出** `gpt-6.2-sol`，但 `turn/start` 返回 400 `model_not_in_accessible_catalog`；
+  - 该 subreason 只出现在 CLI 的遥测字段表里，官方文档没有对应说明章节。
+- **结论**：这是**账号套餐权限**问题，不是登录态问题；重新 `codex login` 不会改变权限。旧版 CLI 之所以"能跑"，是因为它 `Defaulting to fallback metadata` 静默回退到了别的模型。
+- **改动**：
+  - `/agent-setup codex` 的提示新增两点：`codex login status` 怎么查、以及"模型被拒 = 套餐不含，换模型或升级套餐，重登无效"。
+  - `core/model-catalog.ts` 新增 `markModelUnavailable` / `unavailableModels`：把运行时被服务器拒过的模型记进能力缓存；
+    `ui/tools.ts` 在失败结果里识别 `model_not_in_accessible_catalog` / `Model metadata … not found` 并落记；
+    `/agent-model` 的模型候选会把这个模型剔除（CLI 列表里它仍然在，但选了必然 400）。
+- **状态**：`mitigated`（权限在厂商侧；我们能做的是如实反映、不再把它当可选项）
