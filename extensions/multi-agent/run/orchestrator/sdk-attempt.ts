@@ -123,7 +123,10 @@ export async function runSelectedAttempt(
 	// 之前这里一律降级 exec（当时认为 SDK 无法把答复插回原会话）。exec 是一次性进程，
 	// 丢掉常驻的热启动与插话能力；qoder SDK 的 options.resume 与 codex app-server 同理，
 	// 允许它保留常驻，只有真正不支持 resume 的传输才降级。
-	if (!transport && spawn.questionTask && selected.name !== "sdk-qoder") return exec("互动问答需要 exec");
+	// 只有真正不支持 resume 的传输才降级：app-server 与 sdk-qoder 都能把答复插回原会话
+	// （编排行也补了 questions.finish，blocked 不会直接变 failed）。
+	if (!transport && spawn.questionTask && selected.name !== "sdk-qoder" && selected.name !== "app-server")
+		return exec("互动问答需要 exec");
 	const sandbox =
 		spawn.planOnly || spawn.sandboxLabel === "read-only" ? "read" : spawn.sandboxLabel === "danger-full-access" ? "full" : "workspace";
 	const reason = fallbackReason(spawn, context, env, selected.name);

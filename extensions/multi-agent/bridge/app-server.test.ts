@@ -262,7 +262,7 @@ test("automatic Codex uses the mounted launch for app-server and audits both una
 	}
 });
 
-test("automatic Codex preserves the exec-only interactive question flow", async (context) => {
+test("automatic Codex keeps interactive questions on app-server (它自己会 thread/resume)", async (context) => {
 	const { bin, cwd } = fixture(context);
 	writeFileSync(join(cwd, "auth.json"), "{}");
 	const result = await runSelectedAttempt(
@@ -284,8 +284,10 @@ test("automatic Codex preserves the exec-only interactive question flow", async 
 		async () => ({ ...skipResult("questions", ""), status: "completed" }),
 	);
 	assert.equal(result.status, "completed");
-	assert.equal(result.transport, "exec");
-	assert.equal(result.transportFallback, "互动问答需要 exec");
+	// 交互问答不再降级 exec：app-server 会先 thread/unsubscribe 释放 writer 再 resume，
+	// 而 exec 去 resume 反而会撞常驻 daemon 持有的 ad-store writer（实测）。
+	assert.equal(result.transport, "app-server");
+	assert.equal(result.transportFallback, undefined);
 });
 
 test("delegation preflights the exec argv after an explicit app-server request falls back", async (context) => {
