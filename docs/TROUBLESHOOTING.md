@@ -15,8 +15,8 @@
 | 派发**立刻**以 `queue-timeout` 结束（0s） | ①额度耗尽后调度器把组**永久封锁**；②冷却到期没人重新唤醒队列 | ①封锁改成冷却期（`until`）；②唤醒时间包含 blocked 组的 `until` | ✅ 已修 |
 | 回执 `failed`，但**任务其实干了一半**，重派后又干一遍 | 事件流断流 → 判成 bridgeError → 回退 exec **整单重跑** | 记录 `mayHaveRun`（拿到 session 即真）；只有"确定没跑到"才回退 | ✅ 已修 |
 | `-a` 被能力预检判为"参数不存在" | codex 把 `-a/--ask-for-approval` 声明在**顶层 usage**，预检只查子命令作用域 | 预检找不到时回退查顶层（全局参数） | ✅ 已修 |
-| Pi 崩了之后 `queue-timeout`，但 codex 进程还在跑 | app-server/SDK 子进程没写进租约记录，判不出"旧进程是否还活着" | 复用 exec 的 launching→running 契约，登记 PID + 启动标识，按**进程终止事件**释放 | 🔨 修中 |
-| 同一 thread 之后一直进不去 | `launching` 状态卡死：owner 已死也不回收 | 给 launching 加可核验记录 + 超时回收 | 🔨 修中 |
+| Pi 崩了之后 `queue-timeout`，但 codex 进程还在跑 | app-server/SDK 子进程没写进租约记录，判不出"旧进程是否还活着" | 复用 exec 的 launching→running 契约，登记 PID + 启动标识；共享租约模式下**等子进程退出**才交还控制权 | ✅ 已修 |
+| 同一 thread 之后一直进不去 | `launching` 状态卡死：owner 已死也不回收 | `launchingAt` + TTL：确认 owner 身份失效且无子进程记录才回收，并留诊断 | ✅ 已修 |
 | 共享租约下偶发 100ms 卡顿 | 准入轮询里同步 `ps`/`git`（`spawnSync` 阻塞事件循环） | 每请求只解析一次仓库作用域，探测移出高频路径 | ⏳ 未修（只在开共享租约时走这条） |
 
 ### 为什么"人可以用，桥不行"
