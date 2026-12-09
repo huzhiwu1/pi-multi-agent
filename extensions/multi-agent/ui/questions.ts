@@ -1,8 +1,9 @@
 import type { CommandRegistrar } from "./command-router.js";
+import { Type } from "typebox";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { AgentName, ExtensionState, RunResult, SpawnArgs, TaskSpec } from "../core/types.js";
 import { KEEP_DAYS, RUNS_DIR } from "../core/config.js";
 import { lintDelegateTasks } from "../core/brief-lint.js";
@@ -253,6 +254,76 @@ export function createQuestions(root = RUNS_DIR) {
 }
 export type Questions = ReturnType<typeof createQuestions>;
 
+/**
+ * 回答一个 awaiting 问题并续跑同一会话。
+ *
+ * 命令与工具共用这一段：消费粒度（consume 先于 enqueue）和 job 状态回写必须同一处，
+ * 否则 /codex answer 与 codex_answer 会出现两套不同的丢失/重放行为。
+ * 与 agent 无关：codex / qoder 的结果都经过同一 `launch`，qoder 的 SDK 也支持 resume。
+ */
+export async function answerQuestion(
+	questions: Questions,
+	state: ExtensionState,
+	ref: string,
+	answer: string,
+	cwd: string,
+	launch: (spec: TaskSpec, cwd: string) => Promise<RunResult>,
+): Promise<RunResult> {
+	questions.recover();
+	const spec = questions.consume(ref, answer, undefined, (candidate) => lintDelegateTasks([candidate], cwd).errors);
+	const result = await launch(spec, cwd);
+	const job = spec.jobId ? state.jobs.get(spec.jobId) : undefined;
+	if (job) {
+		job.results = job.results.map((r) => (r.id === result.id ? result : r));
+		job.status = questionJobStatus(job.results);
+		job.finishedAt = Date.now();
+	}
+	return result;
+}
+
+/**
+ * codex_answer 工具：给主 agent 一条自己能走的回答通道。
+ *
+ * 为什么要有它：awaiting 原本只暴露为 `/codex answer` 斜杠命令，而那只有人能敲。
+ * 主 agent 看到 blocker 也只能建议用户去答——与「先自己答，答不了再问用户」相反。
+ */
+export function registerAnswerTool(
+	pi: ExtensionAPI,
+	state: ExtensionState,
+	launch: (spec: TaskSpec, cwd: string) => Promise<RunResult>,
+) {
+	const questions = state.questions;
+	if (!questions) return;
+	pi.registerTool({
+		name: "codex_answer",
+		label: "Answer a waiting external agent",
+		description:
+			"Answer a question from an external agent that stopped in `awaiting`, then resume its session with your answer (works for codex and qoder). Get the question id from codex_job or a receipt. Answer it yourself when the repo or the user's instructions already determine it; ask the user only for decisions that are theirs.",
+		promptSnippet: "Answer an awaiting external agent and resume its session",
+		promptGuidelines: [
+			"Use codex_answer for questions you can settle from the repo or the current request; ask the user when the decision is a product tradeoff, destructive change, or external constraint.",
+			"Use codex_answer with the question id from codex_job; the answer is delivered verbatim to the waiting agent, so state the decision, not the reasoning.",
+		],
+		parameters: Type.Object({
+			question_id: Type.String({ description: "Question id or run id (from codex_job / receipt)" }),
+			answer: Type.String({ description: "The decision, delivered verbatim to the waiting agent" }),
+		}),
+		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+			const result = await answerQuestion(questions, state, params.question_id, params.answer, ctx.cwd ?? process.cwd(), launch);
+			const notice = questions.claimNotifications([result]);
+			return {
+				content: [
+					{
+						type: "text" as const,
+						text: notice || `${result.id}: ${result.status}\n${result.error ?? result.structured?.summary ?? ""}`,
+					},
+				],
+				details: { status: result.status },
+			};
+		},
+	});
+}
+
 export function registerAnswerCommand(
 	router: CommandRegistrar,
 	state: ExtensionState,
@@ -266,23 +337,12 @@ export function registerAnswerCommand(
 			state.lastCtx = ctx;
 			state.uiCtx = ctx;
 			try {
-				questions.recover();
 				const match = (args ?? "").trim().match(/^(\S+)\s+([\s\S]+)$/);
-				if (!match) return ctx.ui.notify(questions.listing(), "info");
-				const spec = questions.consume(
-					match[1],
-					match[2],
-					undefined,
-					(candidate) => lintDelegateTasks([candidate], ctx.cwd ?? process.cwd()).errors,
-				);
-				ctx.ui.notify(`答复已消费，${spec.answer!.runId} 重新排队`, "info");
-				const result = await launch(spec, ctx.cwd ?? process.cwd());
-				const job = spec.jobId ? state.jobs.get(spec.jobId) : undefined;
-				if (job) {
-					job.results = job.results.map((r) => (r.id === result.id ? result : r));
-					job.status = questionJobStatus(job.results);
-					job.finishedAt = Date.now();
+				if (!match) {
+					questions.recover();
+					return ctx.ui.notify(questions.listing(), "info");
 				}
+				const result = await answerQuestion(questions, state, match[1], match[2], ctx.cwd ?? process.cwd(), launch);
 				const notice = questions.claimNotifications([result]);
 				ctx.ui.notify(
 					notice || `${result.id}: ${result.status}\n${result.error ?? result.structured?.summary ?? ""}`,

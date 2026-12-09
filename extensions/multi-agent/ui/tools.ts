@@ -31,13 +31,16 @@ import { recentRuns } from "../store/recent-runs.js";
 import { duplicateRunWarning } from "../core/dispatch-guard.js";
 import { resolveDispatchIntent, resolveTaskDispatch, sandboxFor } from "../core/sandbox.js";
 import { withPlanFirst } from "../core/chain-plan.js";
+import { registerAnswerTool } from "./questions.js";
 export function registerTools(pi: ExtensionAPI, state: ExtensionState) {
-	const { runBatch } = createOrchestrator(state.board, state);
+	const { runBatch, spawnOne } = createOrchestrator(state.board, state);
 	pi.registerTool({
 		...delegateDefinition(),
 		execute: createDelegateExecutor(pi, state, runBatch),
 	});
 	registerJobTool(pi, state);
+	// awaiting 的回答通道：主 agent 能自己答，不必只能建议用户敲 /codex answer。
+	registerAnswerTool(pi, state, (spec, cwd) => spawnOne(spec, cwd, undefined, undefined, () => state.delegations++));
 }
 const refuse = (text: string) => ({
 	content: [{ type: "text" as const, text }],

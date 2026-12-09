@@ -44,9 +44,9 @@ function briefReceipt(result: RunResult, notice: string, pending: number | undef
 	const required = [
 		`状态：${result.status}`,
 		`回执：${path}${result.status === "awaiting" ? "（待终态写入）" : ""}`,
-		// 子 agent 的问题是**给人的**：主 agent 只能代答"自己有据可依"的部分，
-		// 拿不准就必须原样转达，否则等于替用户做了决定。
-		result.status === "awaiting" && "需要你回答：主 agent 不得代答不确定的问题，按下面的 /codex answer 原样回答即可",
+		// 子 agent 的问题是分层处理的：**主 agent 先自己查**代码/文档，能定就答；
+		// 拿不准再原样转达给用户——不自己拍板，也不把本可自查的问题推给人。
+		result.status === "awaiting" && "待回答：先自己查代码/文档能定的就直接 /codex answer；确实定不了的，把问题与卡点原样转达给用户",
 		notice,
 		(result.loginSkipped === true || receipt?.loginSkipped === true) && "⚠ 未登录，能力受限（/agent setup 可修复）",
 		steering &&
