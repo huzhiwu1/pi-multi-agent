@@ -324,6 +324,7 @@ node scripts/diagnose-codex-model.mjs --model gpt-6.2-sol
 | `/agent-setup [provider] [--check\|--exec-fallback]` | 注册/登录引导、能力状态 |
 | `/agent-transport [profile] [sdk\|app-server\|exec\|auto] [--dry-run]` | 查看/切换传输 |
 | `/agent-parallel [n]` | **本会话**最多同时调用几个外部 agent（默认 4，范围 1-16）；实际并行数还会被内存闸门压到更小 |
+| `/codex-resume <run-id\|latest>` | 续跑上次被中止的派发（**不从头开始**）；主 agent 也可用 `delegate({resumeRun:"latest"})` |
 | `/agent-cleanup [--yes]` | 回收孤儿 qoder daemon（Pi 被强杀后留下的，默认只报告） |
 | `/agent-mount [--apply\|--check\|--prune\|--unmount]` | skills/MCP 单真源挂载（**默认 dry-run**） |
 | `/agent-bin [codex\|qoder] [--detect\|<path>]` | 外部 CLI 路径 |

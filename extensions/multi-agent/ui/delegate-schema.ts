@@ -77,6 +77,9 @@ export const preflightParameters = {
 	),
 	allowNonGit: Type.Optional(Type.Boolean()),
 	transport: Type.Optional(Type.Union([Type.Literal("exec"), Type.Literal("app-server")])),
+	// 续跑：用上次那个 run 的会话标识重新派发（不要从 0 开始）。
+	// 与 task/tasks/chain 互斥，由 ui/tools.ts 统一校验。
+	resumeRun: Type.Optional(Type.String()),
 	skills: Type.Optional(Type.Array(Type.String())),
 	mcp: Type.Optional(Type.Array(Type.String())),
 	requiredFlags: Type.Optional(Type.Array(Type.String())),

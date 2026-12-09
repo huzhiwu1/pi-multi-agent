@@ -22,6 +22,7 @@ import { delegateDefinition, preflightOptions } from "./delegate-schema.js";
 import { resolve } from "node:path";
 import { weightOf } from "../core/shell.js";
 import { summarize } from "./report.js";
+import { continuationPrompt, findResumableRun } from "../core/resume-run.js";
 import { renderDelegateReceipts, type ReceiptDetail } from "./receipt-view.js";
 import { recordSkippedReceipt } from "../store/receipt.js";
 import { pruneWorktrees } from "../bridge/git.js";
@@ -52,9 +53,23 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 		const hasTask = !!p.task?.trim();
 		const hasTasks = Array.isArray(p.tasks) && p.tasks.length > 0;
 		const hasChain = Array.isArray(p.chain) && p.chain.length > 0;
-		if ([hasTask, hasTasks, hasChain].filter(Boolean).length !== 1) {
+		// 续跑：用户说"继续上面的任务、别从 0 开始"时，用上次 run 的会话标识 + 续跑提示词重新派发。
+		// 它和 task/tasks/chain 互斥：能续就跑一个，混着来语义不清。
+		if (p.resumeRun?.trim()) {
+			const found = findResumableRun(String(p.resumeRun));
+			if (found.error || !found.run) {
+				return { content: [{ type: "text", text: `续跑失败：${found.error ?? "找不到可续的 run"}` }], details: {}, isError: true };
+			}
+			const resumed = found.run;
+			p.task = continuationPrompt(resumed);
+			p.agent = resumed.agent;
+			p.resume = resumed.resume;
+			if (resumed.profile && !p.profile) p.profile = resumed.profile;
+		}
+		const hasResume = !!p.resumeRun?.trim();
+		if ([hasTask, hasTasks, hasChain, hasResume].filter(Boolean).length !== 1) {
 			return {
-				content: [{ type: "text", text: "参数错误：task / tasks / chain 必须且只能给一个。" }],
+				content: [{ type: "text", text: "参数错误：task / tasks / chain / resumeRun 必须且只能给一个。" }],
 				details: {},
 				isError: true,
 			};
