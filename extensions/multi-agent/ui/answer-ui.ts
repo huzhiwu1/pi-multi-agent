@@ -67,6 +67,8 @@ export async function answerInteractive(
 	);
 	if (!typed?.trim()) return ctx.ui.notify("已取消，问题仍保留", "info");
 	const answered = await answerQuestion(questions, state, target.questionId, typed.trim(), ctx.cwd ?? process.cwd(), launch);
+	// 答完立刻重绘：待答数、board 行的「等回答」标记都要跟着变。
+	state.refreshAgentStatus?.(ctx);
 	ctx.ui.notify(
 		answered.status === "awaiting"
 			? `已答复，${answered.id} 再次提问：${answered.structured?.blocker ?? ""}`

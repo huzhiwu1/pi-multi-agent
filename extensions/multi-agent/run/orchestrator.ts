@@ -62,11 +62,22 @@ import { findThreadCheckpoint, prepareCheckpointPrompts } from "../store/checkpo
 import { MAX_STEERING_MESSAGES, resolveSessionResume, runTaskSession } from "./session-loop.js";
 export function createOrchestrator(
 	board: Board,
-	services?: Pick<ExtensionState, "scheduler" | "bridgeEvents" | "costs" | "questions" | "memory" | "liveSessions" | "appServerPool"> & {
+	services?: Pick<
+		ExtensionState,
+		| "scheduler"
+		| "bridgeEvents"
+		| "costs"
+		| "questions"
+		| "memory"
+		| "liveSessions"
+		| "appServerPool"
+		| "refreshAgentStatus"
+		| "lastCtx"
+	> & {
 		runnerHooks?: import("../bridge/runner-hooks.js").RunnerHooks;
 	},
 ) {
-	const { scheduler, bridgeEvents, costs, questions, memory, liveSessions } = services ?? {};
+	const { scheduler, bridgeEvents, costs, questions, memory, liveSessions, refreshAgentStatus, lastCtx } = services ?? {};
 	const validationEnabled = process.env.PI_CODEX_VALIDATE === "1";
 	const POLICY = { validationEnabled, retryTransport: RETRY_TRANSPORT, schedulerEnabled: !!scheduler };
 	const dagEnabled = process.env.PI_CODEX_DAG === "1";
@@ -462,7 +473,11 @@ export function createOrchestrator(
 				);
 				// app-server / sdk 路径不经过 exec 的 runner settle：awaiting 判定要在这里补，
 				// 否则「agent 停下提问」只有 exec 传输能生效（实测 app-server 里 blocked 直接变 failed）。
-				if (!repairing) questions?.finish(result, attemptArgs);
+				if (!repairing) {
+					questions?.finish(result, attemptArgs);
+					// 新问题落地后立刻重绘：footer 的「?N 待答」只在渲染时算，不重绘就一直是旧值。
+					if (result.status === "awaiting") refreshAgentStatus?.(lastCtx);
+				}
 				// A mounted config alone cannot establish which inventory the child loaded.
 				result.controlLevel = resolveControlLevel({ agent, configDir: launchConfigDir });
 				// 模型被服务端拒绝时把"下一步该敲什么"写进回执（不做自动换模型）
