@@ -45,10 +45,12 @@ export interface MemoryBudget {
 
 /**
  * 每个外部 agent 的粗估占用：qoder CLI 本体 0.3~1GB，**再加**它拉起的 MCP 子进程
- * 每任务按 600MB 估是**实测值上取整**（qoder 跑单 +230MB、它那份 MCP +130MB，合计 ≈350~500MB）。
- * 估大了只是慢一点，估小了就是把整台机器带下去。
+ * 每任务按 400MB 估：实测单个 `qoderclicn -p` 跑单峰值增量 **232MB**（我们这侧没有额外挂 MCP——
+ * 本机 `~/.pi/agent/mounts/` 是空的，那份 +130MB 的 chrome-devtools 是 qoder 读自己 settings.json 拉起来的）。
+ * 也就是说"我们的派发"和用户手动开一个 qoder 的内存占用**同一量级**；真正把机器压死的是历史遗留 daemon 与 WSL 不回收。
+ * 留 400MB 是给 codex（app-server ≈300MB）与上下文增长留余量。
  */
-const PER_TASK_MB = Number(process.env.PI_AGENT_PER_TASK_MB ?? 600);
+const PER_TASK_MB = Number(process.env.PI_AGENT_PER_TASK_MB ?? 400);
 /** 留给系统/编辑器/其它 Pi 实例的余量（本机常年跑 IDE + 多个 Pi） */
 const RESERVE_MB = Number(process.env.PI_AGENT_RESERVE_MB ?? 2000);
 

@@ -48,7 +48,12 @@
 
 - **现象**：早期把每 agent 成本估成 1.2GB 并据此判断"4 个并行会吃 4~8GB"，与实测不符。
 - **证据**：60s 采样：单次派发增量 ≈350~500MB（跑单 +230MB、它那份 chrome-devtools MCP +130MB）；`MemAvailable` 只降 ≈0.5GB。
-- **当前状态**：`fixed`（`core/memory-guard.ts` 按 600MB/任务 + 2000MB 余量；文档已更正）。
+- **再复核（2026-12-09 晚，用户质疑"为什么一个 agent 吃这么多"）**：
+  - 对照实验：纯 `qoderclicn -p` 单次跑单的 **qoder 进程总 RSS 增量 = 232MB**（183MB → 415MB 峰值）。
+  - 我们的派发在同一量级：`~/.pi/agent/mounts/` 为空 → 我们**没有**往 agent 里注入 MCP；
+    之前看到的 chrome-devtools MCP（≈130MB）是 qoder 读它自己 `settings.json` 拉起的，与主 agent 手动开一个 qoder 完全一致。
+  - 结论：**不是我们的派发额外吃内存**。真正的黑洞是历史累积的裸 daemon（3.7GB）+ qoder-cn-server(1.6GB) + 多个 Pi 实例 + WSL 2.0.5 不回收内存。
+- **当前状态**：`fixed`（`core/memory-guard.ts` 按 400MB/任务（实测 232MB + 余量）+ 2000MB 系统余量；swap ≥30% 时只串行 1 个）。
 
 ## I-007 报告修复（format repair）会改动工作区
 

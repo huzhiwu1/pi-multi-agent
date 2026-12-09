@@ -279,3 +279,20 @@ cat ~/.pi/agent/codex-runs/<run-id>/heartbeat.json | jq .   # phase 停在哪一
 
 未显式传 `detach` 时，多任务 / 多步链 / planFirst / timeoutSec>180 会自动转后台作业（立即返回，可用 `/codex-jobs` 查看）；
 要前台等待就显式传 `detach:false`。
+
+## "一个外部 agent 怎么会吃这么多内存？"
+
+对照实验（2026-12-09）：
+
+| 场景 | 峰值增量 |
+|---|---|
+| 纯 `qoderclicn -p` 单次跑单 | qoder 进程总 RSS **+232MB** |
+| 我们的派发（同样一次） | 同量级；`~/.pi/agent/mounts/` 为空 → 我们**不注入** MCP |
+| 界面上看到的 chrome-devtools MCP ≈130MB | 是 qoder 读自己 `settings.json` 拉起的，和你手动开一个 qoder 一样 |
+
+所以别把锅算在派发逻辑上；真正吃内存的是：
+
+1. 历史遗留的裸 `qoderclicn` daemon（本次实测 15 个 ≈3.7GB；已加 `session_shutdown` 回收 + `/agent-mem` 只读盘点）
+2. qoder 自带服务 `qoder-cn-server` ≈1.6GB
+3. 多个 Pi 实例 + webpack 等常驻进程
+4. **WSL 2.0.5 不主动回收内存**：`.wslconfig` 的 `memory=20GB swap=16GB` 一旦被吃满，宿主机会重启整个实例（`uptime` 归零）
