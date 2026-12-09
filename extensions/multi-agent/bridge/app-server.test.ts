@@ -103,6 +103,8 @@ test("app-server settles the matching turn even when notifications precede the r
 	assert.equal(outcome.threadId, "thread");
 	assert.equal(outcome.usage.input, 3);
 	assert.deepEqual(messages, ["OK"]);
+	assert.equal(connection.isClosed, false);
+	connection.close();
 	await assert.rejects(connection.request("thread/start", {}), /closed/);
 });
 

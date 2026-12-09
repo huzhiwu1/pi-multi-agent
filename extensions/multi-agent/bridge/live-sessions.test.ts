@@ -24,6 +24,7 @@ test("live app-server steering waits for acknowledgement and records the active 
 	const connection = {
 		subscribe(notification) {
 			route = notification;
+			return () => { route = undefined; };
 		},
 		async request(method, params) {
 			switch (method) {
@@ -45,8 +46,7 @@ test("live app-server steering waits for acknowledgement and records the active 
 			}
 		},
 		trackTurn() {},
-		close() {},
-	} satisfies Omit<Parameters<typeof runAppServerTurn>[0], "terminated">;
+	} satisfies Parameters<typeof runAppServerTurn>[0];
 	const attached = checkpoint();
 	const outcome = runTaskSession(undefined, {
 		run,
@@ -54,7 +54,7 @@ test("live app-server steering waits for acknowledgement and records the active 
 		attempt: async ({ liveSession }) => {
 			assert.ok(liveSession);
 			const events = runAppServerTurn(
-				{ ...connection, terminated: Promise.resolve() },
+				connection,
 				{
 					prompt: "initial brief",
 					cwd: "/",
@@ -62,7 +62,7 @@ test("live app-server steering waits for acknowledgement and records the active 
 					attachSteering: (target) => {
 						const detach = liveSession.attach({
 							turnId: target.turnId,
-							send: (text) => steerTurn({ ...connection, terminated: Promise.resolve() }, target, target.turnId, text),
+							send: (text) => steerTurn(connection, target, target.turnId, text),
 						});
 						attached.reach();
 						return detach;

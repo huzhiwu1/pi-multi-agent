@@ -10,6 +10,7 @@ import { writeRunEvent } from "../../bridge/event-log.js";
 import { loadCodexSdk, runCodexSdk } from "../../bridge/sdk-codex.js";
 import { loadQoderSdk, runQoderSdk } from "../../bridge/sdk-qoder.js";
 import { AppServerExitError, runAppServerTurn, startAppServer, steerTurn } from "../../bridge/app-server.js";
+import { appServerConnectionKey, type AppServerPool } from "../../bridge/app-server-pool.js";
 import { eventToolCommand } from "../../bridge/state-machine.js";
 import { appServerLaunch, selectTransport, type Sandbox, type SdkRunSpec, type TransportOptions } from "../../bridge/transport.js";
 import { loadThreads, saveThreads, updateMeta, writeReportArtifact, writeRunningMeta } from "../../store/runs.js";
@@ -26,6 +27,7 @@ type AttemptContext = {
 	resume?: string;
 	forkFrom?: string;
 	liveSession?: LiveSession;
+	appServerPool?: AppServerPool;
 	onPromptAccepted?: () => void;
 };
 type MountedAttempt = SpawnArgs & { mountedMcp?: PreparedQoderMcp };
@@ -221,6 +223,9 @@ export async function runSdkAttempt(
 		}
 	};
 
+	// Shared leases retain the child PID until exit, so leased attempts still own their process.
+	const pool = options.lease ? undefined : options.appServerPool;
+	let poolKey: string | undefined;
 	let appServerStartup: ReturnType<typeof startAppServer> | undefined;
 	const consume = async () => {
 		const sdkSpec: SdkRunSpec = {
@@ -235,13 +240,17 @@ export async function runSdkAttempt(
 			if (transport === "app-server") {
 				const outputSchema: unknown = options.outputSchema ? JSON.parse(readFileSync(options.outputSchema, "utf8")) : undefined;
 				const launch = options.appServer ?? appServerLaunch(options, process.env);
-				appServerStartup = startAppServer({ ...launch, signal: stop.signal, lease: options.lease });
+				const start = () => startAppServer({ ...launch, signal: stop.signal, lease: options.lease });
+				poolKey = appServerConnectionKey(launch);
+				appServerStartup = pool ? pool.getConnection(poolKey, start, stop.signal) : start();
 				const connection = await appServerStartup.catch((error) => {
 					// Once a turn may have started, exec fallback could repeat its side effects.
 					initializationFailed = true;
 					throw error;
 				});
-				close = connection.close;
+				connection.setSignal(stop.signal);
+				if (!pool) close = connection.close;
+				stop.signal.throwIfAborted();
 				return runAppServerTurn(connection, {
 					...sdkSpec,
 					resume: options.resume,
@@ -392,10 +401,15 @@ export async function runSdkAttempt(
 		close?.();
 		// The attempt deadline can settle during initialization. Keep scheduler
 		// release and exec fallback behind child termination even in that race.
-		if (options.lease && appServerStartup) {
+		if (appServerStartup) {
 			const connection = await appServerStartup.catch(() => undefined);
-			connection?.close();
-			await connection?.terminated;
+			if (connection && pool && poolKey !== undefined) {
+				connection.setSignal(undefined);
+				pool.releaseAfterTurn(poolKey, connection, { keepForResume: !result.bridgeError && !stop.signal.aborted });
+			} else {
+				connection?.close();
+				await connection?.terminated;
+			}
 		}
 		result.durationMs = Date.now() - started;
 		updateMeta(runDir, {

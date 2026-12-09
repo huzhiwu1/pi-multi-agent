@@ -3,6 +3,7 @@
  * 依赖 UI、run、bridge 和 store 是此处的职责，业务层无需导入装配根。
  * 初始化顺序保留恢复任务先于看板订阅，首次展示即可读取恢复后的状态。
  */
+import { createAppServerPool } from "../bridge/app-server-pool.js";
 import { createLiveSessions } from "../bridge/live-sessions.js";
 import { createQuestions } from "../ui/questions.js";
 import type { Board, ExtensionState } from "../core/types.js";
@@ -24,6 +25,7 @@ export function createExtensionState(leaseService?: SharedLeases): ExtensionStat
 	const state: ExtensionState & { runnerHooks: RunnerHooks } = {
 		runnerHooks: createRunnerSettlement(),
 		liveSessions: createLiveSessions(),
+		appServerPool: createAppServerPool(),
 		...(process.env.PI_CODEX_COST === "1" ? { metrics: createCostMetrics() } : {}),
 		...(process.env.PI_CODEX_MEMORY_V2 === "1" ? { memory: createMemory(readRepositoryFacts) } : {}),
 		...(leases ? { leases, runRecovery: createRunRecovery(undefined, undefined, leases, process.cwd()) } : {}),

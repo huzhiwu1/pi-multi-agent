@@ -50,7 +50,7 @@ import { findThreadCheckpoint, prepareCheckpointPrompts } from "../store/checkpo
 import { MAX_STEERING_MESSAGES, resolveSessionResume, runTaskSession } from "./session-loop.js";
 export function createOrchestrator(
 	board: Board,
-	services?: Pick<ExtensionState, "scheduler" | "bridgeEvents" | "costs" | "questions" | "memory" | "liveSessions"> & {
+	services?: Pick<ExtensionState, "scheduler" | "bridgeEvents" | "costs" | "questions" | "memory" | "liveSessions" | "appServerPool"> & {
 		runnerHooks?: import("../bridge/runner-hooks.js").RunnerHooks;
 	},
 ) {
@@ -407,7 +407,7 @@ export function createOrchestrator(
 						signal,
 						onProgress,
 					},
-					{ spec: repairing ? { ...spec, answer: undefined } : spec, resume: resumeThread, forkFrom, ...steering },
+					{ spec: repairing ? { ...spec, answer: undefined } : spec, resume: resumeThread, forkFrom, appServerPool: services?.appServerPool, ...steering },
 					async (spawn) => {
 						/* This callback only launches exec, including after a transport fallback. */ const preflightSpec: TaskSpec &
 							DelegationPreflightOptions = { ...spec, transport: "exec" };

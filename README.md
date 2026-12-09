@@ -234,6 +234,8 @@ PAT 走环境变量（不落盘、不进仓库）：`QODERCN_PERSONAL_ACCESS_TOK
 
 默认使用 `exec`。在 Codex profile 设置 `"transport": "app-server"` 即可启用，也可以在单次 `delegate` 请求中传入 `transport: "app-server"`。CLI 探测或握手失败时会回退到 `exec`，并在回执的 `transportFallback` 写明原因。Pi 的 steering 命令仍在轮次边界交付。实现细节见 [SPEC-012](docs/specs/SPEC-012-transport-exec-vs-app-server.md)。
 
+Codex app-server 派发按 CLI 路径、CODEX_HOME 和启动目录复用连接。空闲默认保留 10 分钟，可用 `PI_MULTI_AGENT_APPSERVER_IDLE_MS` 按毫秒调整。切换或结束 Pi 会话时关闭空闲连接，正在运行的 turn 完成后关闭。共享租约模式下，每次派发结束后等待其子进程退出。
+
 ## 安全模型
 
 - **权限默认给满但在边界硬拦**：逃出 `roots`、命中 `protected`（`.git`、`.env`、密钥）直接拒绝；write guard 在运行期校验

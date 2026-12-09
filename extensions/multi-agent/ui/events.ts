@@ -9,9 +9,13 @@ export function registerEvents(pi: ExtensionAPI, state: ExtensionState) {
 	pi.on("session_start", async (_e, ctx) => {
 		state.lastCtx = ctx;
 		state.uiCtx = ctx;
+		state.appServerPool?.closeAll();
 		state.reset();
 		// Retention needs Git cleanup before the run directory is discarded.
 		pruneRuns(pruneWorktrees);
+	});
+	pi.on("session_shutdown", async () => {
+		state.appServerPool?.closeAll();
 	});
 	pi.on("session_before_switch", async () => {
 		state.reset();

@@ -203,7 +203,14 @@ export async function runTransport(
 			const connection = await startAppServer({ ...resolved.appServer, signal });
 			return {
 				selection: resolved.selection,
-				events: runAppServerTurn(connection, { ...spec, outputSchema, forkFrom: spawn.planOnly ? spec.resume : undefined }),
+				// This standalone adapter owns its process because it has no Pi session pool.
+				events: (async function* () {
+					try {
+						yield* runAppServerTurn(connection, { ...spec, outputSchema, forkFrom: spawn.planOnly ? spec.resume : undefined });
+					} finally {
+						connection.close();
+					}
+				})(),
 			};
 		} catch (error) {
 			signal?.throwIfAborted();

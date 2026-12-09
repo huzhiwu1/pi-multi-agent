@@ -1,5 +1,5 @@
 /**
- * Owns the Codex JSONL connection and its lifetime for a single delegated turn.
+ * Owns the Codex JSONL connection and subscriptions for successive delegated turns.
  * The adapter exposes the same AgentEvent stream as the SDKs so settlement can
  * remain in orchestration. RPC replies and notifications share stdout, while
  * stderr is diagnostic only and is never interpreted as protocol traffic.
@@ -61,6 +61,10 @@ export async function startAppServer(options: AppServerOptions) {
 	let nextId = 0;
 	let failure: Error | undefined;
 	let stderr = "";
+	let signal: AbortSignal | undefined;
+	let interruptTimer: ReturnType<typeof setTimeout> | undefined;
+	let markClosed!: () => void;
+	const closed = new Promise<void>((resolve) => { markClosed = resolve; });
 	let listen: ((notification: Notification) => void) | undefined;
 	// 当前活动 turn：取消时先按协议 interrupt（ACP 的 cancel 语义），只对它生效。
 	let activeTurn: TurnTarget | undefined;
@@ -69,7 +73,8 @@ export async function startAppServer(options: AppServerOptions) {
 	function close(error = new Error("Codex app-server closed")) {
 		if (failure) return;
 		failure = error;
-		options.signal?.removeEventListener("abort", abort);
+		setSignal(undefined);
+		markClosed();
 		lines.close();
 		child.stdin.destroy();
 		// The connection cannot be reused after a deadline. Kill immediately so
@@ -81,7 +86,7 @@ export async function startAppServer(options: AppServerOptions) {
 	}
 
 	const abort = () => {
-		const error = new Error("Codex app-server aborted", { cause: options.signal?.reason });
+		const error = new Error("Codex app-server aborted", { cause: signal?.reason });
 		// 先礼后兵：给模型一个收尾机会，超时才强杀。直接 SIGKILL 会丢掉已经写了一半的产物，
 		// 也让"取消"和"崩溃"在上游看起来一样（ACP 区分 cancelled 与 error）。
 		const target = activeTurn;
@@ -91,18 +96,29 @@ export async function startAppServer(options: AppServerOptions) {
 		} catch {
 			return close(error);
 		}
-		const timer = setTimeout(() => close(error), INTERRUPT_GRACE_MS);
-		timer.unref?.();
+		interruptTimer = setTimeout(() => close(error), INTERRUPT_GRACE_MS);
+		interruptTimer.unref();
 	};
-	options.signal?.addEventListener("abort", abort, { once: true });
+	// A reused connection must respond only to the current attempt's cancellation.
+	function setSignal(next: AbortSignal | undefined) {
+		if (signal === next) return;
+		signal?.removeEventListener("abort", abort);
+		clearTimeout(interruptTimer);
+		signal = next;
+		if (failure) return;
+		if (signal?.aborted) abort();
+		else signal?.addEventListener("abort", abort, { once: true });
+	}
+	setSignal(options.signal);
 	child.on("error", close);
 	child.stdin.on("error", close);
 	child.stdout.on("error", close);
 	child.stderr.on("data", (chunk) => {
 		stderr = (stderr + String(chunk)).slice(-2048);
 	});
-	child.on("close", (code, signal) =>
-		close(new AppServerExitError(`Codex app-server exited (${code ?? signal})${stderr.trim() ? `: ${stderr.trim()}` : ""}`)),
+	// Descendants can keep stdio open after the server has already exited.
+	child.on("exit", (code, exitSignal) =>
+		close(new AppServerExitError(`Codex app-server exited (${code ?? exitSignal})${stderr.trim() ? `: ${stderr.trim()}` : ""}`)),
 	);
 
 	function send(message: object) {
@@ -179,6 +195,9 @@ export async function startAppServer(options: AppServerOptions) {
 	return {
 		request,
 		close,
+		closed,
+		get isClosed() { return failure !== undefined; },
+		setSignal,
 		// 由 turn 生命周期设置/清除，取消时据此定向 interrupt。
 		trackTurn(target: TurnTarget | undefined) {
 			activeTurn = target;
@@ -188,18 +207,19 @@ export async function startAppServer(options: AppServerOptions) {
 			listen = notification;
 			onClose = closed;
 			if (failure) closed(failure);
+			return () => { listen = undefined; onClose = undefined; };
 		},
 	};
 }
 
-type AppServerConnection = Awaited<ReturnType<typeof startAppServer>>;
+export type AppServerConnection = Awaited<ReturnType<typeof startAppServer>>;
 
-export async function steerTurn(connection: AppServerConnection, target: TurnTarget, expectedTurnId: string, text: string): Promise<void> {
+export async function steerTurn(connection: Pick<AppServerConnection, "request">, target: TurnTarget, expectedTurnId: string, text: string): Promise<void> {
 	if (expectedTurnId !== target.turnId) throw new Error(`Cannot steer: expected turn ${expectedTurnId}, active turn ${target.turnId}`);
 	await connection.request("turn/steer", { threadId: target.threadId, expectedTurnId, input: textInput(text) });
 }
 
-export async function interruptTurn(connection: AppServerConnection, target: TurnTarget): Promise<void> {
+export async function interruptTurn(connection: Pick<AppServerConnection, "request">, target: TurnTarget): Promise<void> {
 	await connection.request("turn/interrupt", target);
 }
 
@@ -243,7 +263,7 @@ function mapNotification({ method, params }: Notification): AgentEvent | undefin
 }
 
 export async function* runAppServerTurn(
-	connection: AppServerConnection,
+	connection: Pick<AppServerConnection, "request" | "subscribe" | "trackTurn">,
 	spec: SdkRunSpec & {
 		resume?: string;
 		forkFrom?: string;
@@ -259,7 +279,7 @@ export async function* runAppServerTurn(
 	let detachSteering: (() => void) | undefined;
 	const completesTarget = ({ method, params }: Notification, target: TurnTarget) =>
 		method === "turn/completed" && params.threadId === target.threadId && (params.turnId ?? record(params.turn).id) === target.turnId;
-	connection.subscribe(
+	const unsubscribe = connection.subscribe(
 		(notification) => {
 			if (activeTarget && completesTarget(notification, activeTarget)) detachSteering?.();
 			if (notification.params.turnId || notification.method === "turn/completed") queue.push(notification);
@@ -328,7 +348,9 @@ export async function* runAppServerTurn(
 	} finally {
 		detachSteering?.();
 		// The final event can precede an accepted steer RPC reply on the same connection.
-		await spec.settleSteering?.();
-		connection.close();
+		try { await spec.settleSteering?.(); } finally {
+			connection.trackTurn(undefined);
+			unsubscribe();
+		}
 	}
 }

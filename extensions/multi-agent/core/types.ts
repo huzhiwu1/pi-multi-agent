@@ -411,6 +411,7 @@ export interface Board {
 	boardDone(id: string, status: string, ms: number): void;
 }
 export interface ExtensionState extends BoardState {
+	appServerPool?: import("../bridge/app-server-pool.js").AppServerPool;
 	liveSessions?: import("../bridge/live-sessions.js").LiveSessions;
 	metrics?: CostMetrics;
 	memory?: FileMemory;
