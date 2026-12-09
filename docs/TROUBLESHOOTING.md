@@ -237,6 +237,15 @@ cat ~/.pi/agent/codex-runs/<run-id>/heartbeat.json | jq .   # phase 停在哪一
 现在的防护：
 1. **派发前内存闸门**：`core/memory-guard.ts` 读 `MemAvailable`，按 1.8GB/agent + 2GB 余量算最大并行数，超了自动分批串行并提示。
 2. **孤儿 daemon 回收**：`/agent-cleanup`（Pi 被强杀后 SDK daemon 会以 ppid=1 留好几天）。实测这台机器回收后 `MemAvailable` 从 6.4GB → 11.7GB。
+   判据分两档，写在这里是因为它决定"哪些能自动杀、哪些必须人点头"：
+   - **registry 档**（可自动回收）：`~/.pi/agent/daemon-registry.json` 里有我们起的记录 ——
+     owner Pi 已退出（pid 不在了，或 `processStart` 变了 = pid 被复用）、daemon 自身 `processStart` 与登记一致、
+     父进程是 1 或那个已死的 owner。三条全中才动手，任何一条**读不到就按"不回收"处理**。
+   - **ppid1 档**（只报告）：本次修复之前泄漏的 daemon 没有登记，只能凭"裸 `qoderclicn` + ppid=1 + 跑够 1 小时"认。
+     这档**默认不杀**——机器上有些 `qoderclicn` 是别的 bot 常驻的，杀了是打断别人的活；
+     确认是自己的就敲 `/agent-cleanup --yes`（清单里会标 `[仅启发式]`）。
+   两档发信号前都会再核一次启动标识，先 SIGTERM、5s 没走才 SIGKILL（`core/reap-daemons.ts`）。
+   新会话启动时还会自动做一次 registry 档回收（`extensions/pi-multi-agent.ts`，不阻塞启动，结果写状态栏一行）。
 3. 降并发：`/agent-parallel 2`；或用 `detach:true` 让任务排队跑而不是一次性全起。
 
 ## 并行派发后终端消失 / Pi 进程被杀

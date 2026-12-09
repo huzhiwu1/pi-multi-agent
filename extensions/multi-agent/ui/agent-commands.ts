@@ -14,7 +14,7 @@ import { join, resolve } from "node:path";
 import { identityText, readAccountIdentity } from "../core/account.js";
 import { checkEffort } from "../core/model-catalog.js";
 import { describeMemory } from "../core/memory-scan.js";
-import { findOrphanDaemons, reapOrphanDaemons } from "../core/reap-daemons.js";
+import { findOrphanDaemons, reapOrphanDaemonsConfirming } from "../core/reap-daemons.js";
 import { PROVIDERS } from "../core/providers.js";
 import { runModelFlow } from "./model-flow.js";
 import { getMaxParallel, setMaxParallel } from "../core/config.js";
@@ -437,7 +437,8 @@ export function registerTransportCommand(pi: ExtensionAPI): void {
 
 /**
  * 回收孤儿 qoder daemon：Pi 被强杀时 SDK daemon 没人收尾，会以 ppid=1 挂几天占内存。
- * 先 dry-run 报清单，加 --yes 才真杀。
+ * 默认只报清单（含判定依据）；`--yes` 才真回收，走同一套判据。
+ * 为什么默认不杀：这台机器上有些 qoderclicn 是别的 bot 起的，只有登记过的才敢确认主人已死。
  */
 function registerCleanupCommand(pi: ExtensionAPI) {
 	pi.registerCommand("agent-cleanup", {
@@ -445,19 +446,27 @@ function registerCleanupCommand(pi: ExtensionAPI) {
 		handler: async (args, ctx) => {
 			const yes = (args ?? "").includes("--yes");
 			const orphans = findOrphanDaemons();
-			if (!orphans.length) return ctx.ui.notify("没有超过 1 小时的孤儿 qoder daemon。", "info");
-			const lines = orphans.map((o) => `  pid=${o.pid}  ${o.rssMb}MB  已运行 ${Math.round(o.elapsedSec / 3600)}h`);
+			if (!orphans.length) return ctx.ui.notify("没有超过 1 小时的孤儿 qoder daemon（登记与 ppid=1 两档都没命中）。", "info");
+			const totalMb = orphans.reduce((sum, o) => sum + o.rssMb, 0);
+			const lines = orphans.map(
+				(o) =>
+					`  pid=${o.pid}  ${o.rssMb}MB  已运行 ${Math.round(o.elapsedSec / 60)}min  [${o.autoReapable ? "登记确认" : "仅启发式"}] ${o.reason}`,
+			);
 			if (!yes) {
 				return ctx.ui.notify(
-					["这些 qoder daemon 没有父进程（Pi 被强杀后留下的），占着内存：", ...lines, "确认回收：/agent-cleanup --yes"].join(
-						"\n",
-					),
+					[
+						`孤儿 qoder daemon ${orphans.length} 个，回收可释放约 ${totalMb}MB：`,
+						...lines,
+						"确认回收：/agent-cleanup --yes",
+					].join("\n"),
 					"warning",
 				);
 			}
-			const result = reapOrphanDaemons(false);
+			const result = await reapOrphanDaemonsConfirming(false);
 			ctx.ui.notify(
-				`已回收 ${result.killed} 个孤儿 daemon，释放约 ${result.freedMb}MB${result.skipped ? `（${result.skipped} 个没杀成）` : ""}`,
+				`已回收 ${result.killed} 个孤儿 daemon，释放约 ${result.freedMb}MB` +
+					`${result.forced ? `（其中 ${result.forced} 个 SIGTERM 没走、已 SIGKILL）` : ""}` +
+					`${result.skipped ? `（${result.skipped} 个没杀成）` : ""}`,
 				"info",
 			);
 		},

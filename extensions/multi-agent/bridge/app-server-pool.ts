@@ -75,7 +75,11 @@ export function createAppServerPool(idleMs = readIdleMs()) {
 		entry.borrow.finish();
 	};
 
-	async function getConnection(key: string, launch: () => Promise<AppServerConnection>, signal?: AbortSignal): Promise<AppServerConnection> {
+	async function getConnection(
+		key: string,
+		launch: () => Promise<AppServerConnection>,
+		signal?: AbortSignal,
+	): Promise<AppServerConnection> {
 		while (true) {
 			signal?.throwIfAborted();
 			const current = entries.get(key);
@@ -196,7 +200,9 @@ export function createAppServerPool(idleMs = readIdleMs()) {
 
 function createBorrow() {
 	let finish!: () => void;
-	const finished = new Promise<void>((resolve) => { finish = resolve; });
+	const finished = new Promise<void>((resolve) => {
+		finish = resolve;
+	});
 	return { finished, finish };
 }
 

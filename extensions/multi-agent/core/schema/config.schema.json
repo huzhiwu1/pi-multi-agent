@@ -1,156 +1,139 @@
 {
-  "type": "object",
-  "properties": {
-    "permissions": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "roots": { "type": "array", "items": { "type": "non-empty string" } },
-        "protected": { "type": "array", "items": { "type": "non-empty string" } },
-        "protectedAllow": { "type": "array", "items": { "type": "non-empty string" } }
-      }
-    },
-    "profiles": {
-      "type": "object",
-      "additionalProperties": {
-        "type": "object",
-        "properties": {
-          "bin": {
-            "type": "string"
-          },
-          "configDir": {
-            "type": "string"
-          },
-          "model": {
-            "type": "string"
-          },
-          "effort": {
-            "type": "string"
-          },
-          "label": {
-            "type": "string"
-          },
-          "quotaGroup": {
-            "type": "string"
-          },
-          "agent": {
-            "enum": [
-              "codex",
-              "qoder"
-            ]
-          },
-          "models": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "object",
-              "properties": {
-                "model": {
-                  "type": "non-empty string"
-                },
-                "effort": {
-                  "type": "string"
-                },
-                "label": {
-                  "type": "string"
-                },
-                "maxParallel": {
-                  "type": "positive integer"
-                }
-              },
-              "required": [
-                "model"
-              ]
-            }
-          },
-          "strictModels": {
-            "type": "boolean"
-          },
-          "env": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "string"
-            }
-          },
-          "transport": {
-            "enum": [
-              "exec",
-              "sdk",
-              "sdk-codex",
-              "sdk-qoder",
-              "app-server"
-            ]
-          },
-          "sandbox": {
-            "enum": [
-              "read",
-              "workspace",
-              "full"
-            ]
-          }
-        },
-        "required": [
-          "agent"
-        ]
-      }
-    },
-    "defaults": {
-      "type": "object",
-      "additionalProperties": {
-        "type": "non-empty string"
-      }
-    },
-    "models": {
-      "type": "object",
-      "additionalProperties": {
-        "type": "object",
-        "properties": {
-          "model": {
-            "type": "string"
-          },
-          "effort": {
-            "type": "string"
-          }
-        }
-      }
-    },
-    "codex": {
-      "type": "object",
-      "properties": {
-        "bin": {
-          "type": "string"
-        }
-      }
-    },
-    "qoder": {
-      "type": "object",
-      "properties": {
-        "bin": {
-          "type": "string"
-        }
-      }
-    },
-    "limits": {
-      "type": "object",
-      "properties": {
-        "briefBytes": {
-          "type": "positive integer"
-        },
-        "contextBytes": {
-          "type": "positive integer"
-        },
-        "filesBytes": {
-          "type": "positive integer"
-        },
-        "maxFiles": {
-          "type": "positive integer"
-        }
-      },
-      "additionalProperties": false
-    },
-    "sharedLeases": {
-      "type": "boolean",
-      "description": "跨进程仓库锁（会让同仓库任务串行）。默认关。"
-    }
-  },
-  "additionalProperties": false
+	"type": "object",
+	"properties": {
+		"permissions": {
+			"type": "object",
+			"additionalProperties": false,
+			"properties": {
+				"roots": { "type": "array", "items": { "type": "non-empty string" } },
+				"protected": { "type": "array", "items": { "type": "non-empty string" } },
+				"protectedAllow": { "type": "array", "items": { "type": "non-empty string" } }
+			}
+		},
+		"profiles": {
+			"type": "object",
+			"additionalProperties": {
+				"type": "object",
+				"properties": {
+					"bin": {
+						"type": "string"
+					},
+					"configDir": {
+						"type": "string"
+					},
+					"model": {
+						"type": "string"
+					},
+					"effort": {
+						"type": "string"
+					},
+					"label": {
+						"type": "string"
+					},
+					"quotaGroup": {
+						"type": "string"
+					},
+					"agent": {
+						"enum": ["codex", "qoder"]
+					},
+					"models": {
+						"type": "object",
+						"additionalProperties": {
+							"type": "object",
+							"properties": {
+								"model": {
+									"type": "non-empty string"
+								},
+								"effort": {
+									"type": "string"
+								},
+								"label": {
+									"type": "string"
+								},
+								"maxParallel": {
+									"type": "positive integer"
+								}
+							},
+							"required": ["model"]
+						}
+					},
+					"strictModels": {
+						"type": "boolean"
+					},
+					"env": {
+						"type": "object",
+						"additionalProperties": {
+							"type": "string"
+						}
+					},
+					"transport": {
+						"enum": ["exec", "sdk", "sdk-codex", "sdk-qoder", "app-server"]
+					},
+					"sandbox": {
+						"enum": ["read", "workspace", "full"]
+					}
+				},
+				"required": ["agent"]
+			}
+		},
+		"defaults": {
+			"type": "object",
+			"additionalProperties": {
+				"type": "non-empty string"
+			}
+		},
+		"models": {
+			"type": "object",
+			"additionalProperties": {
+				"type": "object",
+				"properties": {
+					"model": {
+						"type": "string"
+					},
+					"effort": {
+						"type": "string"
+					}
+				}
+			}
+		},
+		"codex": {
+			"type": "object",
+			"properties": {
+				"bin": {
+					"type": "string"
+				}
+			}
+		},
+		"qoder": {
+			"type": "object",
+			"properties": {
+				"bin": {
+					"type": "string"
+				}
+			}
+		},
+		"limits": {
+			"type": "object",
+			"properties": {
+				"briefBytes": {
+					"type": "positive integer"
+				},
+				"contextBytes": {
+					"type": "positive integer"
+				},
+				"filesBytes": {
+					"type": "positive integer"
+				},
+				"maxFiles": {
+					"type": "positive integer"
+				}
+			},
+			"additionalProperties": false
+		},
+		"sharedLeases": {
+			"type": "boolean",
+			"description": "跨进程仓库锁（会让同仓库任务串行）。默认关。"
+		}
+	},
+	"additionalProperties": false
 }

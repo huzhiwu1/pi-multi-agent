@@ -22,9 +22,12 @@ test("permission exception applies to the exact protected path", () => {
 test("undeclared roots and the parent of the checkout are rejected", () => {
 	const root = resolve("repo");
 	const extra = resolve("other");
-	assert.deepEqual(checkWriteScope(root, ["..", resolve("unlisted/file"), resolve(extra, "file")], [], {
-		roots: [extra],
-	}).escaped, ["..", resolve("unlisted/file")]);
+	assert.deepEqual(
+		checkWriteScope(root, ["..", resolve("unlisted/file"), resolve(extra, "file")], [], {
+			roots: [extra],
+		}).escaped,
+		["..", resolve("unlisted/file")],
+	);
 });
 
 test("permissions config rejects relative roots and invalid exceptions", () => {

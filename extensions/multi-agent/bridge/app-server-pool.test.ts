@@ -10,7 +10,9 @@ import { AppServerExitError, runAppServerTurn, startAppServer } from "./app-serv
 function fixture(context: TestContext, idleMs?: number) {
 	const cwd = mkdtempSync(join(tmpdir(), "pma-app-server-pool-"));
 	const bin = join(cwd, "codex");
-	writeFileSync(bin, `#!${process.execPath}
+	writeFileSync(
+		bin,
+		`#!${process.execPath}
 const readline = require("node:readline");
 let turnCount = 0;
 const write = (message) => console.log(JSON.stringify(message));
@@ -31,7 +33,9 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
 		case "fixture/exit": process.exit(7);
 	}
 });
-`, { mode: 0o700 });
+`,
+		{ mode: 0o700 },
+	);
 	const pool = createAppServerPool(idleMs);
 	const launch = { bin, cwd };
 	const key = appServerConnectionKey(launch);
@@ -118,11 +122,21 @@ test("reapStale 只回收主人已退出的池进程，不碰别的 Pi", async (
 	// 两个"别人的"子进程：一个主人已死、一个主人还活着
 	const dead = spawn(process.execPath, ["-e", "setTimeout(()=>{}, 60000)"], { stdio: "ignore" });
 	const live = spawn(process.execPath, ["-e", "setTimeout(()=>{}, 60000)"], { stdio: "ignore" });
-	context.after(() => { dead.kill("SIGKILL"); live.kill("SIGKILL"); rmSync(cwd, { recursive: true, force: true }); });
+	context.after(() => {
+		dead.kill("SIGKILL");
+		live.kill("SIGKILL");
+		rmSync(cwd, { recursive: true, force: true });
+	});
 	await delay(100);
 	const rows = [
 		{ key: "k-dead", pid: dead.pid!, processStart: processStart(dead.pid!) ?? "", owner: { pid: 999999, processStart: "gone" }, at: 1 },
-		{ key: "k-live", pid: live.pid!, processStart: processStart(live.pid!) ?? "", owner: { pid: process.pid, processStart: processStart(process.pid) ?? "" }, at: 1 },
+		{
+			key: "k-live",
+			pid: live.pid!,
+			processStart: processStart(live.pid!) ?? "",
+			owner: { pid: process.pid, processStart: processStart(process.pid) ?? "" },
+			at: 1,
+		},
 	];
 	writeFileSync(registryPath, JSON.stringify(rows));
 	const reaped = pool.reapStale();
@@ -131,9 +145,17 @@ test("reapStale 只回收主人已退出的池进程，不碰别的 Pi", async (
 	assert.equal(identityAliveOf(rows[1].pid), true, "别的 Pi 的进程必须还活着");
 	assert.equal(identityAliveOf(rows[0].pid), false, "主人已退出的进程应被回收");
 	const left = JSON.parse(readFileSync(registryPath, "utf8"));
-	assert.deepEqual(left.map((row: { key: string }) => row.key), ["k-live"]);
+	assert.deepEqual(
+		left.map((row: { key: string }) => row.key),
+		["k-live"],
+	);
 });
 
 function identityAliveOf(pid: number): boolean {
-	try { process.kill(pid, 0); return true; } catch { return false; }
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch {
+		return false;
+	}
 }

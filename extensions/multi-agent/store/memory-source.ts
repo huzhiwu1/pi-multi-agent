@@ -10,7 +10,6 @@ import type { Snapshot } from "./memory-types.js";
 import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 
-
 export function fingerprint(root: string, path: string): string {
 	if (!path || isAbsolute(path) || path.includes("\\") || path.split("/").includes("..")) throw new Error("Unsafe memory path");
 	const abs = resolve(root, path);

@@ -341,3 +341,15 @@
   - `extensions/pi-multi-agent.ts`：注册 `session_shutdown` → `shutdownAll()`，正常退出/切会话时收掉 qoder SDK daemon（那 15 个孤儿的源头）。
 - **验证**：`core/sys-signal.test.ts` 两例（身份一致能清理 / 身份不一致绝不信号，进程仍存活）；`tsc` 干净、`eslint` 0 error、`verify-by-name` 与基线一致。
 - **对上一轮诊断的更正**：内存不是主因（实测每 agent 增量 350~500MB）。内存闸门保留作为兜底（底噪高时确实会抖），但"终端被关"的直接原因是不验身份的进程组信号。
+
+## daemon 泄漏根治：登记表 + 启动自愈 + /agent-cleanup
+
+- **为什么要登记**：SDK 的 `startDaemon()` 不返回 pid，而"凭 ppid==1 + 很老"猜孤儿会杀错（别的 bot 也可能这样起）。改为起 daemon 前后各扫一次 `/proc` 取差集拿到 pid，连同 `processStart` 启动标识与服务它的 Pi 身份一起落盘（`core/daemon-registry.ts`，原子写）。
+- **两档判据，宽严不同**（`core/reap-daemons.ts`）：
+  - 登记档：owner Pi 已退出 + daemon 启动标识对得上 + 父进程是那个死掉的 Pi 或 1 → **可无人确认回收**（启动自愈走这档）。
+  - 启发式档：没登记、只凭 `ppid==1` + 裸 `qoderclicn` + 年龄 → **只在 `/agent-cleanup --yes` 后动**。
+  - 发信号前再核一次启动标识（防 pid 复用，I-004 同源坑）。
+- **接入点**：`bridge/sdk-qoder.ts` 起完登记 / `shutdownAll()` 注销 / 启动失败清理；`extensions/pi-multi-agent.ts` 在首个 `session_start` 里 `setImmediate` 跑一次自愈（不 await，避免 5s 补刀拖住启动），有回收就写一行状态。
+- **命令**：`/agent-cleanup` 只读列孤儿（pid/年龄/RSS/依据 + 将释放多少）；`/agent-cleanup --yes` 才真回收。真机 dry-run 已验证："没有超过 1 小时的孤儿 …（登记与 ppid=1 两档都没命中）"。
+- **测试**：`core/daemon-registry.test.ts` 8 例（登记/注销、缺启动标识不登记、owner 已死可回收、pid 复用不回收、进程已消失不回收、owner 还活着不算孤儿、别人在管不碰、年龄门槛）。
+- **验证**：`tsc` 干净、`eslint` 0 error、`check-comments`/`check-readme` 通过、`verify-by-name` 只剩基线的 6 个环境性 SDK 超时 + 2 个 knownFlaky。

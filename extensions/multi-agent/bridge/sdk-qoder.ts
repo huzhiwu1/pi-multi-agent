@@ -1,5 +1,7 @@
 import { importSdk } from "../core/sdk-install.js";
 import type { MountedMcpServers } from "../core/mount.js";
+import { registerDaemon, unregisterDaemons } from "../core/daemon-registry.js";
+import { bareQoderPids } from "../core/reap-daemons.js";
 import type { AgentEvent, SdkRunSpec } from "./transport.js";
 
 const permissionModes = {
@@ -146,29 +148,50 @@ function daemonEnv(options: QoderRunOptions): Record<string, string> {
 	};
 }
 
-const daemons = new Map<string, { sdk: QoderSdkLike; daemon: Promise<object> }>();
+const daemons = new Map<string, { sdk: QoderSdkLike; entry: Promise<DaemonHandle> }>();
+interface DaemonHandle {
+	daemon: object;
+	pid?: number;
+}
 let pendingShutdown: Promise<void> | undefined;
+
+/**
+ * SDK 返回的 Daemon 对象里没有 pid（dist/daemon/start-daemon.d.ts 只暴露 state/session 等），
+ * 而起前/起后各扫一次 /proc 取差集是**唯一**能拿到 pid 的办法。没有 pid 就没法证明"这个 daemon
+ * 的主人死了"，自动回收就只能退回 ppid=1 启发式，那个判据杀错过东西（见 I-004 的同类坑）。
+ */
+async function startDaemonTracked(sdk: QoderSdkLike, options: QoderRunOptions): Promise<DaemonHandle> {
+	const before = bareQoderPids();
+	const env = daemonEnv(options);
+	try {
+		const daemon = await sdk.startDaemon({
+			auth: options.auth ?? sdk.accessTokenFromEnv("QODERCN_PERSONAL_ACCESS_TOKEN"),
+			pathToQoderCLIExecutable: options.pathToQoderCLIExecutable,
+			...(Object.keys(env).length ? { env } : {}),
+		});
+		const pid = [...bareQoderPids()].find((candidate) => !before.has(candidate));
+		if (pid !== undefined) registerDaemon({ pid, profile: options.profile, configDir: options.configDir });
+		return { daemon, pid };
+	} catch (error) {
+		// 半途失败也可能已经把 daemon 拉起来又自己退掉；这些新出现的 pid 我们没登记成功，
+		// 但可能撞上历史遗留记录，清掉免得下轮把"已死的 pid"当成可回收目标。
+		unregisterDaemons([...bareQoderPids()].filter((candidate) => !before.has(candidate)));
+		throw error;
+	}
+}
 
 async function getDaemon(sdk: QoderSdkLike, options: QoderRunOptions): Promise<object> {
 	if (pendingShutdown) await pendingShutdown;
 	// 键里带上 configDir：同一 profile 换了隔离目录就是另一个账户环境，不能复用旧 daemon
 	const key = `${options.profile}::${options.configDir ?? ""}`;
 	const cached = daemons.get(key);
-	if (cached) return cached.daemon;
-	const env = daemonEnv(options);
-	const daemon = Promise.resolve().then(() =>
-		sdk.startDaemon({
-			auth: options.auth ?? sdk.accessTokenFromEnv("QODERCN_PERSONAL_ACCESS_TOKEN"),
-			pathToQoderCLIExecutable: options.pathToQoderCLIExecutable,
-			...(Object.keys(env).length ? { env } : {}),
-		}),
-	);
-	const entry = { sdk, daemon };
-	daemons.set(key, entry);
+	if (cached) return (await cached.entry).daemon;
+	const entry = Promise.resolve().then(() => startDaemonTracked(sdk, options));
+	daemons.set(key, { sdk, entry });
 	try {
-		return await daemon;
+		return (await entry).daemon;
 	} catch (error) {
-		if (daemons.get(key) === entry) daemons.delete(key);
+		if (daemons.get(key)?.entry === entry) daemons.delete(key);
 		throw error;
 	}
 }
@@ -178,9 +201,11 @@ export function shutdownAll(): Promise<void> {
 	const entries = [...daemons.values()];
 	daemons.clear();
 	pendingShutdown = (async () => {
-		await Promise.allSettled(entries.map(({ daemon }) => daemon));
+		const handles = await Promise.allSettled(entries.map(({ entry }) => entry));
 		const sdks = new Set(entries.map(({ sdk }) => sdk.shutdownDaemon));
 		const outcomes = await Promise.allSettled([...sdks].map((shutdown) => Promise.resolve().then(() => shutdown())));
+		// 只有确认关掉的才注销：留着记录，下一任 Pi 会把它当"主人已死的登记 daemon"回收
+		unregisterDaemons(handles.flatMap((h) => (h.status === "fulfilled" && h.value.pid !== undefined ? [h.value.pid] : [])));
 		const errors = outcomes.flatMap((outcome) => (outcome.status === "rejected" ? [outcome.reason] : []));
 		if (errors.length) throw new AggregateError(errors, "Qoder daemon shutdown failed");
 	})().finally(() => {

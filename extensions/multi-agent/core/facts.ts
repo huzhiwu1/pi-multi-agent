@@ -72,12 +72,9 @@ export function collectFacts(cwd: string, refs: readonly FactRef[] | undefined):
 export function renderFacts(facts: readonly RenderedFact[]): string {
 	if (!facts.length) return "";
 	const blocks = facts.map((fact) =>
-		[
-			`### ${fact.ref.path}:${fact.lines[0]}-${fact.lines[1]}（sha256 ${fact.sha256.slice(0, 12)}）`,
-			"```",
-			fact.text,
-			"```",
-		].join("\n"),
+		[`### ${fact.ref.path}:${fact.lines[0]}-${fact.lines[1]}（sha256 ${fact.sha256.slice(0, 12)}）`, "```", fact.text, "```"].join(
+			"\n",
+		),
 	);
 	return ["## 5.1 事实摘录（原文，勿改写）", "以下内容由 Pi 按行号读取，**不是**它的转述；以此为唯一口径。", "", ...blocks].join("\n");
 }

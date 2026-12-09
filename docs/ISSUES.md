@@ -42,7 +42,14 @@
 
 - **现象**：机器上累积 15 个裸 `qoderclicn` daemon（无参数 = `startDaemon`），年龄 4~8 天，合计 ≈3.7GB。
 - **证据**：`ps` 快照（pid/ppid/age/rss）；`~/.pi/agent/sessions` 近 9 天 15 个会话文件，数量吻合。
-- **当前状态**：`mitigated`（`extensions/pi-multi-agent.ts` 注册 `session_shutdown` → `shutdownAll()`；被强杀仍可能残留；`/agent-mem` 提供只读盘点）。
+- **当前状态**：`mitigated`
+  - 正常退出：`extensions/pi-multi-agent.ts` 注册 `session_shutdown` → `shutdownAll()`。
+  - **强杀路径**：`core/daemon-registry.ts` 把每次 `startDaemon` 的 pid + `processStart` + owner Pi 原子写入
+    `~/.pi/agent/daemon-registry.json`（SDK 的 Daemon 对象不暴露 pid，靠起前/起后扫 `/proc` 取差集）。
+    新会话启动时自愈一次（不阻塞启动），只回收"owner 确认已退出 + daemon 标识对得上 + 父进程是 1 或那个死 owner"三条全中的；
+    任何一条读不到就不动手。人工路径仍是 `/agent-cleanup [--yes]`，两档判据见 `docs/TROUBLESHOOTING.md`。
+  - 遗留：本次修复之前泄漏的 daemon 没有登记记录，只能靠 ppid=1 启发式识别，因此**必须人工 `--yes`**；
+    多个 Pi 实例并发写登记表可能丢一条记录（丢的那条之后不会被自动回收，只会被报告）。
 
 ## I-006 内存闸门的估算与真实成本
 

@@ -17,13 +17,17 @@ function fixture(context: TestContext) {
 	const cwd = mkdtempSync(join(tmpdir(), "pma-app-server-lease-"));
 	context.after(() => rmSync(cwd, { recursive: true, force: true }));
 	const bin = join(cwd, "codex");
-	writeFileSync(bin, `#!${process.execPath}
+	writeFileSync(
+		bin,
+		`#!${process.execPath}
 require("node:readline").createInterface({input: process.stdin}).on("line", (line) => {
 	const request = JSON.parse(line);
 	if (request.id) console.log(JSON.stringify({id: request.id, result: process.pid}));
 });
 setInterval(() => {}, 1000);
-`, { mode: 0o700 });
+`,
+		{ mode: 0o700 },
+	);
 	return { cwd, bin };
 }
 

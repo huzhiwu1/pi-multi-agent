@@ -24,7 +24,9 @@ test("live app-server steering waits for acknowledgement and records the active 
 	const connection = {
 		subscribe(notification) {
 			route = notification;
-			return () => { route = undefined; };
+			return () => {
+				route = undefined;
+			};
 		},
 		async request(method, params) {
 			switch (method) {
@@ -53,23 +55,20 @@ test("live app-server steering waits for acknowledgement and records the active 
 		liveSessions,
 		attempt: async ({ liveSession }) => {
 			assert.ok(liveSession);
-			const events = runAppServerTurn(
-				connection,
-				{
-					prompt: "initial brief",
-					cwd: "/",
-					sandbox: "read",
-					attachSteering: (target) => {
-						const detach = liveSession.attach({
-							turnId: target.turnId,
-							send: (text) => steerTurn(connection, target, target.turnId, text),
-						});
-						attached.reach();
-						return detach;
-					},
-					settleSteering: liveSession.settle,
+			const events = runAppServerTurn(connection, {
+				prompt: "initial brief",
+				cwd: "/",
+				sandbox: "read",
+				attachSteering: (target) => {
+					const detach = liveSession.attach({
+						turnId: target.turnId,
+						send: (text) => steerTurn(connection, target, target.turnId, text),
+					});
+					attached.reach();
+					return detach;
 				},
-			);
+				settleSteering: liveSession.settle,
+			});
 			for await (const event of events) {
 				if (event.kind === "turn.finished") break;
 			}

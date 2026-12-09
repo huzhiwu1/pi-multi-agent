@@ -22,8 +22,7 @@ const PROTECTED = [
 ];
 
 export function isProtectedPath(path: string, config?: PermissionsConfig): boolean {
-	return PROTECTED.some((pattern) => pattern.test(path)) ||
-		(config?.protected ?? []).some((pattern) => matchesGlob(path, pattern));
+	return PROTECTED.some((pattern) => pattern.test(path)) || (config?.protected ?? []).some((pattern) => matchesGlob(path, pattern));
 }
 
 // Immutable repository metadata and credential paths remain protected even with a configured exception.
@@ -36,8 +35,15 @@ export function validatePermissions(config: PermissionsConfig): string[] {
 	}
 	for (const path of config.protectedAllow ?? []) {
 		// Compare canonical root-relative names so a spelling variation cannot broaden the grant.
-		if (isAbsolute(path) || path.startsWith("../") || path === ".." || posix.normalize(path) !== path ||
-			/[*?{}[\]\\]/.test(path) || IMMUTABLE.test(path) || !isProtectedPath(path, config)) {
+		if (
+			isAbsolute(path) ||
+			path.startsWith("../") ||
+			path === ".." ||
+			posix.normalize(path) !== path ||
+			/[*?{}[\]\\]/.test(path) ||
+			IMMUTABLE.test(path) ||
+			!isProtectedPath(path, config)
+		) {
 			errors.push(`permissions.protectedAllow: ${path} must name an exact protected path`);
 		}
 	}

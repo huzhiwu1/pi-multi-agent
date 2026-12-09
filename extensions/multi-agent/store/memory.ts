@@ -1,15 +1,7 @@
 import { fingerprint, hash, snapshot, validRunId } from "./memory-source.js";
 import type { Layer, MemoryRecord } from "./memory-types.js";
 import { randomUUID } from "node:crypto";
-import {
-	mkdirSync,
-	readFileSync,
-	readdirSync,
-	realpathSync,
-	renameSync,
-	rmdirSync,
-	unlinkSync,
-} from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, unlinkSync } from "node:fs";
 import { hostname } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { AGENT_DIR, RUNS_DIR } from "../core/config.js";

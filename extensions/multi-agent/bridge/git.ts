@@ -68,8 +68,9 @@ export function makePatch(
 		// **退出码必须参与判定**：`git diff` 失败时 stdout 也是空串，
 		// 早先直接把空 stdout 当"无改动"，于是"导出失败"和"确实没改"在回执里长得一模一样，
 		// 合并阶段会以为没有补丁可合（或以为任务成功但产物丢失）。
-		const detail = (r.error?.message ?? (r.stderr ?? "")).trim().split("\n").slice(-2).join(" ");
-		if (r.error || r.status !== 0) return { patchPath: "", stat: "", error: `git diff 失败（exit ${r.status}）${detail ? `：${detail}` : ""}` };
+		const detail = (r.error?.message ?? r.stderr ?? "").trim().split("\n").slice(-2).join(" ");
+		if (r.error || r.status !== 0)
+			return { patchPath: "", stat: "", error: `git diff 失败（exit ${r.status}）${detail ? `：${detail}` : ""}` };
 		const patch = (r.stdout || "").trim();
 		if (!patch) return { patchPath: "", stat: "（无改动）" };
 		const patchPath = join(runDir, "changes.patch");

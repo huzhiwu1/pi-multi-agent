@@ -38,7 +38,8 @@ export function createExtensionState(leaseService?: SharedLeases): ExtensionStat
 		delegations: 0,
 		questions: process.env.PI_CODEX_QUESTIONS === "1" ? createQuestions() : undefined,
 		costs: createCostLedger(),
-		scheduler: process.env.PI_CODEX_SCHEDULER === "1" || leases ? createScheduler({ maxParallel: getMaxParallel(), leases }) : undefined,
+		scheduler:
+			process.env.PI_CODEX_SCHEDULER === "1" || leases ? createScheduler({ maxParallel: getMaxParallel(), leases }) : undefined,
 		lastCtx: undefined,
 		uiCtx: undefined,
 		jobs: new Map(),
