@@ -128,7 +128,7 @@ export function startDetachedJob({
 			} catch {
 				/* ignore */
 			}
-			// 唤醒策略：默认只在失败时唤醒（成功静默留档 = 不额外烧一次 Ark 请求）
+			// 唤醒策略：默认只在失败时唤醒（成功静默留档 = 不额外烧一次外部 agent 额度）
 			if (job.status === "awaiting" && !questionNotice) return;
 			const shouldWake = ok ? wakeOn === "done" : wakeOn !== "never";
 			if (!shouldWake) {

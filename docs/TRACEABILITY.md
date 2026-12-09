@@ -74,3 +74,4 @@
 | delegate → qoder 真实链路可用 | 运行 `mxfnr4rz-…` 状态 completed / 19.1s，回执 `DELEGATE-OK`；事件流 `system/init` 回显 `model=DeepSeek-V4-Pro`。|
 
 | 并行派发不再压垮机器 | — | — | `core/memory-guard.ts`（内存闸门）、`core/reap-daemons.ts` + `/agent-cleanup`（孤儿 daemon）。证据：两组单测 + 真机回收后 MemAvailable 6.4→11.7GB。 |
+| 提示词随包装配（开箱即用） | — | — | `ui/prompts.ts`（section）、`ui/delegate-schema.ts`（guidelines 点名 delegate）、`ui/job-tool.ts`（promptSnippet）、`skills/multi-agent/SKILL.md` + `package.json` 的 `pi.skills`。证据：`check-comments`/`check-readme` 通过，`verify-by-name` 失败集合与基线同名。 |

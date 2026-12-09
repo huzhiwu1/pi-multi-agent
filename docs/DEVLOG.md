@@ -369,3 +369,16 @@
 - **验证**：TypeScript 与 ESLint 退出 0，ESLint 57 条警告。注释与 README 守门通过。隔离 worktree 缺依赖，验证临时副本复用主工作区现有依赖。原环境下 `verify-by-name.mjs` 基线 509 项、3 失败，改后 514 项、2 失败，按名称无新增。租约恢复用例通过，两个剩余失败是 `NO_COLOR` 环境下的看板颜色断言与既有关闭问答的用例。清空 `NO_COLOR` 后复跑，颜色断言通过，验收脚本以 0 退出。
 - **偏离与裁决**：仓库原有 argv 守门实际只校验 exec，本轮继续在 exec 启动路径调用它。SPEC-012/014 与 ADR-021 原有选路顺序按本轮已确定的产品决策更新。自动模式遇到需要 exec 的互动问答时记录降级原因，防止丢失 `/codex-answer` 后续流程。
 - **下一步**：Qoder daemon 的跨进程租约绑定与生命周期仍由后续任务处理。
+
+## 2026-12-10 · 提示词按标准规范化 + 扩展自带 skill
+
+- **意图**：扩展是给其他人用的，装完就要能用——判据、工具用法、运行期事实都必须随包自足，不依赖用户的 `AGENTS.md` 或外部 skill。
+- **改动**：
+  - `ui/prompts.ts`：删掉与 `delegate` 的 `promptGuidelines` 重复的英文 guideline，只保留 `<codex-delegation>` section。
+  - `ui/delegate-schema.ts`：6 条 guideline 全部点名 `delegate`（Pi 文档要求：平铺进 `<rules>` 后必须能区分工具）；删掉与 `profile` 参数描述重复的 `profileHint()`。
+  - `ui/job-tool.ts`：补模块头注释（注释守门 ≥4%）、`promptSnippet`、一条点名 `codex_job` 的 guideline——此前该工具不进 `<tools>` 段。
+  - 新增 `skills/multi-agent/SKILL.md`（并发上限、失败处置、回传提取），`package.json` 声明 `pi.skills`；同类内容从 `pi-plan-cost` 仓库移出，避免同名 skill 重复加载。
+  - `status-bar.ts` / `run/detach-job.ts`：注释去掉火山（Ark）措辞，改为外部 agent 通用说法。
+- **验证**：`tsc` 0；`check-comments` ✅（5 文件）；`check-readme` ✅（21 命令 / 2 工具 / 10 文档链接）；`verify-by-name` 失败 7 个，`git stash` 后基线同样 7 个、失败用例名完全一致（3 个环境漂移 + 4 个 knownFlaky）。
+- **偏离与裁决**：`run/orchestrator.ts` 653 行超 eslint 上限 620，HEAD 即超限，未在本次改动内拆分（需单独任务）。
+- **下一步**：命令精简为 `/codex` + `/agent` 两个命名空间，减少 21 个顶层命令。

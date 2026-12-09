@@ -1,3 +1,10 @@
+/**
+ * codex_job — 只读查询 detach 出去的后台派发：状态、进度、最终报告。
+ *
+ * 为什么单独成工具：detach 之后主会话不在 run 的调用栈里，真相分散在两处——
+ * 内存里的 state.jobs（本进程刚起的）与磁盘上的 job 快照（上次进程、其他会话起的）。
+ * 合并这两处再排序，比让模型自己 tail progress.log 既快又不会读到半行。
+ */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { ExtensionState } from "../core/types.js";
 import { Type } from "typebox";
@@ -13,6 +20,11 @@ export function registerJobTool(pi: ExtensionAPI, state: ExtensionState) {
 		label: "Codex background job",
 		description: "Check a detached codex job: status, progress, and the final reports. Omit job_id to list all jobs.",
 		parameters: Type.Object({ job_id: Type.Optional(Type.String({ description: "Job id (omit to list)" })) }),
+		// 不写 promptSnippet 就不会出现在 <tools> 摘要段：后台任务的进度查询渠道就少了一个入口。
+		promptSnippet: "Check a detached codex job: status, progress, final reports",
+		promptGuidelines: [
+			"Use codex_job to read a detached delegate run's status and reports instead of tailing its log files.",
+		],
 		async execute(_id, params) {
 			const want = (params as any).job_id as string | undefined;
 			state.runRecovery?.refresh(state.jobs);

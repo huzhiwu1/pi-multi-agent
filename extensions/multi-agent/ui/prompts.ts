@@ -3,9 +3,8 @@ import type { ExtensionState } from "../core/types.js";
 
 export function registerPrompts(pi: ExtensionAPI, _state: ExtensionState) {
 	pi.on("before_agent_start", async (event) => {
-		// Pi 会按 section 名自动加 XML 包裹，这里不要再手写一层（实测会变成双层嵌套）
 		// Pi 会按 section 名自动加 XML 包裹，这里不要再手写一层（实测会变成双层嵌套）。
-		// 判据只写这一处：全局 AGENTS.md 里的派单段落指向本段，避免两套说法互相稀释。
+		// 判据只写这一处：全局 AGENTS.md 不再重复派单规则，避免两套说法互相稀释。
 		event.systemPromptOptions.sections["codex-delegation"] = [
 			"你有一个 `delegate` 工具，把可并行的重活外包给本机 agent CLI：`agent:\"codex\"` 或 `agent:\"qoder\"`；账户用 `profile` 选（见 /agent-profile）。",
 			"",
@@ -27,10 +26,5 @@ export function registerPrompts(pi: ExtensionAPI, _state: ExtensionState) {
 			"- 派前：把已知事实、文件指针、验收命令、不要动什么写进 brief（外部 agent 零继承，前缀也不便宜）；追问用 `resume:<name>` 复用同一会话；",
 			"- 派后：**自己跑一次验证**再信结论，不凭摘要下结论；报告与代码冲突时以代码为准。",
 		].join("\n");
-		const tg = (event.systemPromptOptions.toolGuidelines ??= {}) as Record<string, string[]>;
-		const list = (tg.delegate ??= []);
-		if (!list.some((r) => r.includes("~3 Pi requests"))) {
-			list.push("Delegate only when the work would cost more than ~3 Pi requests; otherwise do it yourself.");
-		}
 	});
 }
