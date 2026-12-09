@@ -8,7 +8,7 @@
 import { Type } from "typebox";
 import { loadAgentsConfig } from "../core/agents-config.js";
 import { MAX_STEERING_MESSAGES } from "../run/session-loop.js";
-import { DEFAULT_TIMEOUT_SEC, OUTPUT_CHARS, QODER_MAX_TOOLS } from "../core/config.js";
+import { DEFAULT_TIMEOUT_SEC, MAX_CONTEXT_CHARS, MAX_TASK_CHARS, OUTPUT_CHARS, QODER_MAX_TOOLS } from "../core/config.js";
 import type { DelegationPreflightOptions } from "../core/brief-lint.js";
 import type { TaskSpec } from "../core/types.js";
 
@@ -119,15 +119,18 @@ export function delegateDefinition() {
 			detail: Type.Optional(
 				Type.Union([Type.Literal("brief"), Type.Literal("full")], { description: "Receipt detail (default brief)" }),
 			),
-			task: Type.Optional(Type.String({ description: "Single task to delegate (the goal, not the method)" })),
+			task: Type.Optional(
+				Type.String({
+					description: `Single task to delegate (the goal, not the method). Hard limit ${MAX_TASK_CHARS} chars: put background into \`files\` pointers and checks into \`acceptance\`; long prose stays in Pi's history and dilutes later turns.`,
+				}),
+			),
 			acceptance: Type.Optional(
 				Type.Array(Type.String(), { description: "How the result will be verified (commands / expected diff)" }),
 			),
 			constraints: Type.Optional(Type.Array(Type.String(), { description: "Extra rules for codex (e.g. do not touch migrations)" })),
 			context: Type.Optional(
 				Type.String({
-					description:
-						"What you already discovered: conclusions + `path:line` pointers, not pasted file contents (the brief is codex's only context; dumping raw output wastes its input and goes stale)",
+					description: `What you already discovered: conclusions + \`path:line\` pointers, not pasted file contents (hard limit ${MAX_CONTEXT_CHARS} chars). The brief is codex's only context; dumping raw output wastes its input and goes stale.`,
 				}),
 			),
 			files: Type.Optional(

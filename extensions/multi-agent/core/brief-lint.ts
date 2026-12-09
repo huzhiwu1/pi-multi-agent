@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { accessSync, constants, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { checkAgentsConfig, resolveBriefLimits, type BriefLimits } from "./agents-config.js";
-import { DEFAULT_BRIEF_LIMITS, MAX_EXCERPT_FILES, MAX_EXCERPT_LINES } from "./config.js";
+import { DEFAULT_BRIEF_LIMITS, MAX_CONTEXT_CHARS, MAX_EXCERPT_FILES, MAX_EXCERPT_LINES, MAX_TASK_CHARS } from "./config.js";
 import { isGitRepo } from "./shell.js";
 import { collectFacts } from "./facts.js";
 import type { TaskSpec } from "./types.js";
@@ -59,6 +59,19 @@ export function lintDelegationBrief(
 	}
 
 	let filesBytes = 0;
+	// 参数长度硬限：delegate 的参数会原样进 Pi 的对话历史（实测一次并行派发 70KB），
+	// 每多 1KB 都参与后续每一轮的重读与注意力分配。只靠 prompt 提醒写短管不住，
+	// 所以在这里拒绝，并把「怎么改」写进错误里（业界做法：schema 上限 + 边界拒绝）。
+	if ((spec.task?.length ?? 0) > MAX_TASK_CHARS)
+		errors.push({
+			field: "task",
+			message: `超过 ${MAX_TASK_CHARS} 字符（当前 ${spec.task?.length}）。目标写一句话，背景/约束改用 files 指针（如 src/a.ts:120-180），验收写 acceptance。`,
+		});
+	if ((spec.context?.length ?? 0) > MAX_CONTEXT_CHARS)
+		errors.push({
+			field: "context",
+			message: `超过 ${MAX_CONTEXT_CHARS} 字符（当前 ${spec.context?.length}）。只写结论 + path:line，不要贴文件原文或命令输出。`,
+		});
 	const files = new Set<string>();
 	for (const [index, entry] of (spec.files ?? []).entries()) {
 		const range = entry.match(/^([^:]+):(\d+)(?:-(\d+))?$/);

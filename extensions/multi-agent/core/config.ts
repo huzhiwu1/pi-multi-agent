@@ -166,6 +166,15 @@ export const HEAVY_HINTS = [
 ];
 export const MAX_EXCERPT_LINES = 120;
 export const MAX_EXCERPT_FILES = 8;
+/**
+ * 单次派单的自由文本上限。
+ *
+ * 为什么不靠提示词自律：delegate 的参数会原样进 Pi 的对话历史，每多 1KB 都参与后续每一轮的
+ * 重读与注意力分配（实测一轮并行派发曾有 70KB 参数）。业界做法是 schema 上限 + 边界拒绝，
+ * 所以这里硬限：目标写短，背景/约束走 files 指针（摘录落在 brief，不进 Pi 历史）。
+ */
+export const MAX_TASK_CHARS = 2_000;
+export const MAX_CONTEXT_CHARS = 1_500;
 
 export const SANDBOX: Record<string, string> = {
 	read: "read-only",
