@@ -121,3 +121,20 @@
     `ui/tools.ts` 在失败结果里识别 `model_not_in_accessible_catalog` / `Model metadata … not found` 并落记；
     `/agent-model` 的模型候选会把这个模型剔除（CLI 列表里它仍然在，但选了必然 400）。
 - **状态**：`mitigated`（权限在厂商侧；我们能做的是如实反映、不再把它当可选项）
+
+## I-014 codex 的 gpt-6.2-sol：**exec 能用，app-server 不能用**
+
+- **用户线索**：家里电脑能用上 `gpt-6.2-sol`；怀疑是 codex 装在 pnpm / volta 多份导致。
+- **本机实测（2026-12-09 15:3x，三份二进制逐个试）**：
+  | 二进制 | `-m gpt-6.2-sol` 的 **exec** 结果 |
+  |---|---|
+  | `~/.volta/bin/codex` 0.173.0 | ✅ `OK`（无 not-supported 报错） |
+  | `~/.codex/packages/…/releases/0.175.0/bin/codex` 0.175.0 | ✅ `OK` |
+  | `~/.pi/agent/bin/codex` 0.164.0 | ✅ `OK`（伴随 `Defaulting to fallback metadata` 警告） |
+  → **与安装渠道无关**：三份的 exec 都接受 sol。
+- **失败只发生在 app-server**：`mxfshqic-probe-registry` 的 `events.jsonl` 是 `thread.started / turn.started / turn.failed`（app-server 事件），`progress.log` 里先有
+  `Model metadata for gpt-6.2-sol not found. Defaulting to fallback metadata`，随后 `turn/start` 返回 400 `model_not_in_accessible_catalog`。
+  （之前我把 exec 的 OK 判成"静默回退"，那个结论错了：exec 的 rollout 里记录的就是 `gpt-6.2-sol`。）
+- **附带发现（待查）**：那轮派发前 `agents.json` 里 codex 的 `transport` 已设为 `"exec"`，但实际走的是 app-server → **profile.transport 可能没被这条 detached 路径采纳**（`run/orchestrator/sdk-attempt.ts:74` 是 `context.spec.transport ?? options.transport`，需要确认 spec 里是否残留了别的值）。
+- **当前处置**：`app-server` 的 `thread/start` 已有"去掉 model 重试"的兜底；但本次失败发生在 `turn/start`，所以兜底没触发 → 需要把兜底扩展到 turn 级，或直接 `app-server → exec` 降级重跑一次。
+- **状态**：`open`。用户将在家里电脑复核 exec / app-server 两条路；本机结论是"exec 可用、app-server 被拒"，与"家里能用"一致。
