@@ -11,6 +11,8 @@ export function registerEvents(pi: ExtensionAPI, state: ExtensionState) {
 		state.uiCtx = ctx;
 		state.appServerPool?.closeAll();
 		state.reset();
+		// 上一次 Pi 可能是被强杀的：回收"主人已退出"的池进程（owner 还活着的一律不动）。
+		state.appServerPool?.reapStale?.();
 		// Retention needs Git cleanup before the run directory is discarded.
 		pruneRuns(pruneWorktrees);
 	});

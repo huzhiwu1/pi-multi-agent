@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -108,3 +108,32 @@ test("app-server pool cancels the idle timer during a borrowed turn", async (con
 	pool.releaseAfterTurn(key, connection, { keepForResume: true });
 	await connection.closed;
 });
+
+test("reapStale 只回收主人已退出的池进程，不碰别的 Pi", async (context) => {
+	const { cwd, pool } = fixture(context);
+	const { spawn } = await import("node:child_process");
+	const { processStart } = await import("../core/sys.js");
+	const { AGENT_DIR } = await import("../core/config.js");
+	const registryPath = join(AGENT_DIR, "app-server-pool.json");
+	// 两个"别人的"子进程：一个主人已死、一个主人还活着
+	const dead = spawn(process.execPath, ["-e", "setTimeout(()=>{}, 60000)"], { stdio: "ignore" });
+	const live = spawn(process.execPath, ["-e", "setTimeout(()=>{}, 60000)"], { stdio: "ignore" });
+	context.after(() => { dead.kill("SIGKILL"); live.kill("SIGKILL"); rmSync(cwd, { recursive: true, force: true }); });
+	await delay(100);
+	const rows = [
+		{ key: "k-dead", pid: dead.pid!, processStart: processStart(dead.pid!) ?? "", owner: { pid: 999999, processStart: "gone" }, at: 1 },
+		{ key: "k-live", pid: live.pid!, processStart: processStart(live.pid!) ?? "", owner: { pid: process.pid, processStart: processStart(process.pid) ?? "" }, at: 1 },
+	];
+	writeFileSync(registryPath, JSON.stringify(rows));
+	const reaped = pool.reapStale();
+	assert.equal(reaped, 1);
+	await delay(200); // SIGKILL 是异步的：等内核回收后再判断存活
+	assert.equal(identityAliveOf(rows[1].pid), true, "别的 Pi 的进程必须还活着");
+	assert.equal(identityAliveOf(rows[0].pid), false, "主人已退出的进程应被回收");
+	const left = JSON.parse(readFileSync(registryPath, "utf8"));
+	assert.deepEqual(left.map((row: { key: string }) => row.key), ["k-live"]);
+});
+
+function identityAliveOf(pid: number): boolean {
+	try { process.kill(pid, 0); return true; } catch { return false; }
+}

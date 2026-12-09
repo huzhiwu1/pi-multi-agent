@@ -112,6 +112,17 @@ sequenceDiagram
 第二条是**用户自己的运维问题**，不是框架要解决的：本项目只保证"本会话内的并发可控 + 进程不泄漏"。
 真要两个 Pi 同时改一个仓库，用 git worktree 或各自的 checkout 更简单可靠。
 
+### 池进程的孤儿回收
+
+Pi 被 `kill -9` 时，正常关闭路径（`session_shutdown`）不会执行，池里的 `codex app-server` 会残留。
+所以池把"我起了哪些进程、主人是谁"写进 `~/.pi/agent/app-server-pool.json`，下次 `session_start` 时 `reapStale()` 保守回收：
+
+| 情况 | 处理 |
+|---|---|
+| owner 进程**确认已退出** 且 子进程身份（pid + 启动标识）匹配 | SIGKILL + 删登记 |
+| owner 还活着（哪怕是另一个 Pi） | **不动** |
+| 身份无法确认（probe 返回 undefined） | **不动** |
+
 为什么默认 4：每个 agent 都在跑自己的模型循环，并发越多单任务质量越容易漂；
 要更多请显式 `/agent-parallel 8`（上调后立刻放行排队任务）。
 

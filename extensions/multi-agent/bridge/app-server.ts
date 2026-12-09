@@ -195,6 +195,7 @@ export async function startAppServer(options: AppServerOptions) {
 	return {
 		request,
 		close,
+		pid: child.pid,
 		closed,
 		get isClosed() { return failure !== undefined; },
 		setSignal,
