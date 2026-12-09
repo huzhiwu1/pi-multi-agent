@@ -367,7 +367,14 @@ export function registerAnswerCommand(
 					if (!target) return;
 					const typed = await ctx.ui.input(`${target.question}\n\n下一步：${target.nextStep}`, "输入答复，回车提交（Esc 取消）");
 					if (!typed?.trim()) return ctx.ui.notify("已取消，问题仍保留", "info");
-					const answered = await answerQuestion(questions, state, target.questionId, typed.trim(), ctx.cwd ?? process.cwd(), launch);
+					const answered = await answerQuestion(
+						questions,
+						state,
+						target.questionId,
+						typed.trim(),
+						ctx.cwd ?? process.cwd(),
+						launch,
+					);
 					return ctx.ui.notify(
 						answered.status === "awaiting"
 							? `已答复，${answered.id} 再次提问：${answered.structured?.blocker ?? ""}`
@@ -424,9 +431,7 @@ export function registerAskUserTool(pi: ExtensionAPI, state: ExtensionState) {
 		description:
 			"Ask the user a question and wait for the answer. Use it when an external agent's question cannot be settled from the repo or the user's instructions (product tradeoffs, external constraints, credentials). Then pass the answer to codex_answer.",
 		promptSnippet: "Ask the user when a decision is theirs",
-		promptGuidelines: [
-			"Ask the user only after trying the repo, docs and prior receipts; then relay the answer with codex_answer.",
-		],
+		promptGuidelines: ["Ask the user only after trying the repo, docs and prior receipts; then relay the answer with codex_answer."],
 		parameters: Type.Object({
 			question: Type.String({ description: "What you need the user to decide, in one question" }),
 			options: Type.Optional(Type.Array(Type.String(), { description: "Optional choices; shown as a picker" })),
@@ -439,7 +444,12 @@ export function registerAskUserTool(pi: ExtensionAPI, state: ExtensionState) {
 			if (!answer) {
 				// 显式区分取消：这条回给模型的是「没拿到答案」，它不能拿它去 codex_answer。
 				return {
-					content: [{ type: "text" as const, text: "用户没有回答（取消或不作答）。不要把这个当答案转给外部 agent；保留 awaiting 并说明卡点。" }],
+					content: [
+						{
+							type: "text" as const,
+							text: "用户没有回答（取消或不作答）。不要把这个当答案转给外部 agent；保留 awaiting 并说明卡点。",
+						},
+					],
 					details: { answered: false },
 				};
 			}
