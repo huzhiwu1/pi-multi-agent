@@ -93,6 +93,33 @@
 > 反例警示：`questions.finish` 曾经只在 exec 的 settle 路径调用，app-server 下 `blocked`
 > 直接变 `failed`——没有"跨传输"用例，这个缺口活了两轮。
 
+## 回归用例：一个 bug 一个文件（对齐 Pi 上游做法）
+
+`~/workspace/pi` 有 1777 个测试文件，其中 `packages/coding-agent/test/suite/regressions/`
+单独一个目录（101 个），文件名就是 issue 号 + 一句话：
+
+```
+10285-mcp-tool-renderers.test.ts
+11692-dispose-waits-for-oauth-refresh.test.ts
+```
+
+为什么这么做：**排序即历史**。一眼看到"这个模块踩过哪些坑"，而 colocated 测试只会告诉你
+"这个文件怎么用"。我们的等价做法：
+
+```
+test/regressions/<八位日期或 issue>-<一句话>.test.ts
+```
+
+规则：
+
+1. **每个线上 bug 修完必须落一个回归用例**，断言的是**契约**而不是当时的实现细节
+   （例：`20261210-ark-tool-schema.test.ts` 锁住"schema 里不许出现数组式 items"，
+   而不是锁住某个字段的完整 JSON）。
+2. **禁止集合要有实测依据**。上一条用例第一版把 `anyOf/const` 也禁了，实测 Ark 是接受的——
+   这类"与厂商行为无关的洁癖"会让用例迟早被删掉，反而失去保护作用。
+3. 回归用例与源码单测并存：改一个文件时单测在旁边（colocated），跨模块的历史坑集中在
+   `test/regressions/`。
+
 ## 质量评审（功能完成之后必做）
 
 功能"能跑"不等于可以合并。每个功能批次之后固定两轮评审，**只改质量、不改行为**：

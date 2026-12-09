@@ -288,14 +288,28 @@ Error: 400: {"code":"InvalidParameter","message":"A parameter specified in the r
 - 所有 `Union[Literal]` → `enum`（handoff.kind/confidence、inject.prompt、transport、detail）
 - 剩余 `anyOf` 仅在 `inject`（字符串或对象二选一），用户二分显示该属性返回 200，暂不动
 
-**验证（2026-12-10，真实请求，coding-plan endpoint）**：
+**验证（2026-12-10，真实请求，coding-plan endpoint）**
+
+整体替换（第一轮）：
 
 | schema | deepseek-v4-pro | kimi-k3.1-pro |
 |---|---|---|
-| 旧（tuple + anyOf/const） | — | **400 InvalidParameter** |
+| 旧（tuple + anyOf/const） | — | **400** |
 | 新（array + enum） | **200** | **200** |
 
-同一模型、同一 endpoint、同一个 delegate 工具，唯一变量是 schema → 根因确认，已修复。
+分离变量（第二轮，逐构造单测）：
+
+| 构造 | kimi-k3.1-pro |
+|---|---|
+| 数组式 `items: [schema, schema]`（Draft-04 tuple） | **400** ❌ |
+| `anyOf + const`（纯枚举） | 200 ✅ |
+| `anyOf` 混合类型（字符串或对象） | 200 ✅ |
+| `enum` | 200 ✅ |
+
+**结论：唯一元凶是 tuple 写法**。把 `Union[Literal]` 改 enum 属于无害的顺手统一，
+不是修复的必要条件——文档不要把它写成根因（否则以后有人为了"兼容"乱改联合类型）。
+
+回归用例：`test/regressions/20261210-ark-tool-schema.test.ts`（只禁真正被拒的构造）。
 
 ## 2026-12-10 · `partial` + blocker 被判 failed，用户的答复等于白给
 

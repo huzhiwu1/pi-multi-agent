@@ -1,6 +1,9 @@
 {
 	"extends": "./tsconfig.build.json",
-	"compilerOptions": { "outDir": "/tmp/pi-multi-agent-test" },
-	"include": ["extensions/**/*.test.ts"],
+	"compilerOptions": {
+		"outDir": "/tmp/pi-multi-agent-test",
+		"rootDir": "."
+	},
+	"include": ["extensions/**/*.test.ts", "test/regressions/**/*.test.ts"],
 	"exclude": []
 }
