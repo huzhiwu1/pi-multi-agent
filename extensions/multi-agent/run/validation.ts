@@ -194,7 +194,7 @@ function validateChangedFiles(
 	// 写 run 必须报全（own = 全部实际改动）；只读 run 只和自己的自报比（外来改动已豁免）
 	const own = readOnlyRun ? validation.actualFiles.filter((p) => declaredSet.has(p)) : validation.actualFiles;
 	if (new Set(safe).size !== safe.length || JSON.stringify([...safe].sort()) !== JSON.stringify(own))
-		error("changed-files-mismatch", "changedFiles must match changes since the task baseline");
+		error("changed-files-mismatch", "报告里的 changedFiles 与基线以来的实际改动对不上：漏报或多报了文件。重派时让它按实际改动重填即可");
 }
 export function validateReport(
 	text: string,
@@ -234,7 +234,12 @@ export function validateReport(
 	const readOnly = (context.spec.sandbox ?? "workspace") === "read";
 	if (context.baseline.error || after.error) error("diff-unavailable", context.baseline.error ?? after.error!);
 	else if (!readOnly && (context.baseline.head !== after.head || context.baseline.root !== after.root))
-		error("base-drift", "Git HEAD/root changed during execution");
+		// 提示要能指导动作：实测 3 小时内 2 次 base-drift 都是用户自己在这期间提交了别的任务，
+		// 原来的 "Git HEAD/root changed during execution" 只说了现象，用户不知道该怎么办。
+		error(
+			"base-drift",
+			"执行期间 git HEAD 或仓库根变了（多半是别的任务/你自己刚提交）。本次结论作废，但产物通常仍有效：检查改动后重新派发即可，不需要改代码",
+		);
 	validateChangedFiles(report, context, validation, error);
 	if (report?.status === "partial" || report?.status === "blocked") error("report-not-completed", report.status);
 	// concurrent-change* 是「留痕不判死」的观察项（见 validateChangedFiles 的归因说明），
