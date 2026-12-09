@@ -2,7 +2,7 @@ import { createWorktree } from "../bridge/git.js";
 import { processStart, signalProcessGroupVerified } from "../core/sys.js";
 import { createAttemptBudget } from "../bridge/termination.js";
 import type { PermissionsConfig } from "../core/permissions.js";
-import { normalizeReportDefaults, parseAgentReport, validateReportRules, validateReportSchema } from "../core/report.js";
+import { parseAgentReport, validateReportRules, validateReportSchema } from "../core/report.js";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";

@@ -31,7 +31,8 @@ import { recentRuns } from "../store/recent-runs.js";
 import { duplicateRunWarning } from "../core/dispatch-guard.js";
 import { resolveDispatchIntent, resolveTaskDispatch, sandboxFor } from "../core/sandbox.js";
 import { withPlanFirst } from "../core/chain-plan.js";
-import { registerAnswerShortcut, registerAnswerTool, registerAskUserTool } from "./questions.js";
+import { registerAnswerTool, registerAskUserTool } from "./questions.js";
+import { registerAnswerShortcut } from "./answer-ui.js";
 export function registerTools(pi: ExtensionAPI, state: ExtensionState) {
 	const { runBatch, spawnOne } = createOrchestrator(state.board, state);
 	pi.registerTool({

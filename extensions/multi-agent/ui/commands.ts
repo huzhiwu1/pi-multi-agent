@@ -13,7 +13,7 @@ import { registerOpenCommand } from "./receipt-view.js";
 import { registerSteerCommand } from "./steer-command.js";
 import { registerMountCommand } from "./mount-command.js";
 import { lintDelegateTasks } from "../core/brief-lint.js";
-import { registerAnswerCommand } from "./questions.js";
+import { registerAnswerCommand } from "./answer-ui.js";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { AgentName, ExtensionState, MergeReceipt } from "../core/types.js";
 import { createOrchestrator } from "../run/orchestrator.js";
