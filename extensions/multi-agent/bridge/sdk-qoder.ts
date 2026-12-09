@@ -156,6 +156,8 @@ interface DaemonSlot {
 	ready: boolean;
 	/** 首次 startDaemon 的耗时：复用命中时沿用，用来证明"这笔只付过一次" */
 	handshakeMs?: number;
+	/** 最后一次被复用的时刻：空闲回收的依据（daemon 跨任务存活，槽位不能只增不减） */
+	lastUsedAt: number;
 }
 const daemons = new Map<string, DaemonSlot>();
 interface DaemonHandle {
@@ -210,14 +212,47 @@ interface BorrowedDaemon {
 export async function readyDaemonForTest(sdk: QoderSdkLike, options: QoderRunOptions): Promise<BorrowedDaemon> {
 	return getDaemon(sdk, options);
 }
+/**
+ * 测试用：把"现在"作为参数传入，而不是改全局 Date.now。
+ * 全局 Date.now 篡改会污染并发跑的其它文件（实测：app-server 用例集体超时）。
+ */
+export async function reapIdleForTest(now: number): Promise<void> {
+	return reapIdleDaemons(now);
+}
+export function daemonSlotCountForTest(): number {
+	return daemons.size;
+}
+
+/**
+ * 空闲 daemon 回收：换 profile / configDir / 凭据都会产生新键，旧槽位与它背后的
+ * daemon 进程就再也没人用了——不回收的话这张表只增不减（Pi 的 AGENTS.md 明确禁止
+ * 模块级强引用缓存）。用「下次借用时顺手扫」而不是定时器：不留 keep-alive，
+ * 也不会在 Pi 空闲时突然杀进程。
+ */
+const DAEMON_IDLE_MS = 30 * 60_000;
+async function reapIdleDaemons(now = Date.now()): Promise<void> {
+	for (const [key, slot] of [...daemons]) {
+		if (now - slot.lastUsedAt < DAEMON_IDLE_MS) continue;
+		daemons.delete(key);
+		try {
+			const { pid } = await slot.entry;
+			await slot.sdk.shutdownDaemon();
+			if (pid !== undefined) unregisterDaemons([pid]);
+		} catch {
+			/* daemon 已经自己退出了：槽位删掉即可，不需要再报错 */
+		}
+	}
+}
 
 async function getDaemon(sdk: QoderSdkLike, options: QoderRunOptions): Promise<BorrowedDaemon> {
 	if (pendingShutdown) await pendingShutdown;
+	await reapIdleDaemons();
 	// 键里带 configDir（换隔离目录=另一个账户环境）+ 凭据指纹（换 PAT=另一个凭证）。
 	// 不带凭据指纹时，同一 profile 改过 token 仍会复用绑着旧 token 的 daemon。
 	const key = `${options.profile}::${options.configDir ?? ""}::${credentialFingerprint(options)}`;
 	const cached = daemons.get(key);
 	if (cached) {
+		cached.lastUsedAt = Date.now();
 		const handle = await cached.entry;
 		return {
 			daemon: handle.daemon,
@@ -226,7 +261,12 @@ async function getDaemon(sdk: QoderSdkLike, options: QoderRunOptions): Promise<B
 			...(cached.handshakeMs !== undefined ? { handshakeMs: cached.handshakeMs } : {}),
 		};
 	}
-	const slot: DaemonSlot = { sdk, entry: Promise.resolve().then(() => startDaemonTracked(sdk, options)), ready: false };
+	const slot: DaemonSlot = {
+		sdk,
+		entry: Promise.resolve().then(() => startDaemonTracked(sdk, options)),
+		ready: false,
+		lastUsedAt: Date.now(),
+	};
 	const startedAt = Date.now();
 	daemons.set(key, slot);
 	try {

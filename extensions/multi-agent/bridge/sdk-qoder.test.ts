@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-test("daemon 复用带 ready 标记：第二次才是 warm，且换 PAT 会换 daemon", async () => {
+test("daemon 复用带 ready 标记：第二次才是 warm，且换 PAT 会换 daemon", async (t) => {
 	const { mkdtempSync, rmSync } = await import("node:fs");
 	const { tmpdir } = await import("node:os");
 	const { join } = await import("node:path");
 	const dir = mkdtempSync(join(tmpdir(), "qoder-daemon-"));
+	const previousAgentDir = process.env.PI_AGENT_DIR;
 	process.env.PI_AGENT_DIR = dir;
+	t.after(() => {
+		if (previousAgentDir === undefined) delete process.env.PI_AGENT_DIR;
+		else process.env.PI_AGENT_DIR = previousAgentDir;
+	});
 	const mod = await import(`./sdk-qoder.js?t=${Math.random()}`);
 	let starts = 0;
 	const sdk = {
@@ -30,6 +35,50 @@ test("daemon 复用带 ready 标记：第二次才是 warm，且换 PAT 会换 d
 	// 换 PAT：键里含凭据指纹 → 必须重新起 daemon，而不是继续用旧 token 的实例
 	await mod.readyDaemonForTest(sdk, { ...options, envExtra: { QODERCN_PERSONAL_ACCESS_TOKEN: "b" } });
 	assert.equal(starts, 2, "换 PAT 必须换 daemon");
+	await mod.shutdownAll().catch(() => undefined);
+	rmSync(dir, { recursive: true, force: true });
+});
+
+/**
+ * 空闲 daemon 必须被回收。
+ *
+ * daemon 跨任务存活，而槽位键含 profile/configDir/凭据指纹——换任何一个都会产生
+ * 新键，旧槽位与它背后的 daemon 进程就再没人用了。不回收这张表只增不减
+ * （Pi 的 AGENTS.md 禁止模块级强引用缓存，就是这个场景）。
+ *
+ * 注意：用注入的 `now` 而不是改全局 Date.now —— 后者会污染并发跑的其它文件
+ * （实测让 app-server 的几个用例集体超时）。
+ */
+test("空闲超过阈值的 daemon 槽位被回收并 shutdown", async (t) => {
+	const { mkdtempSync, rmSync } = await import("node:fs");
+	const { tmpdir } = await import("node:os");
+	const { join } = await import("node:path");
+	const dir = mkdtempSync(join(tmpdir(), "qoder-idle-"));
+	const previousAgentDir = process.env.PI_AGENT_DIR;
+	process.env.PI_AGENT_DIR = dir;
+	t.after(() => {
+		if (previousAgentDir === undefined) delete process.env.PI_AGENT_DIR;
+		else process.env.PI_AGENT_DIR = previousAgentDir;
+	});
+	const mod = await import(`./sdk-qoder.js?t=${Math.random()}`);
+	let shutdowns = 0;
+	const sdk = {
+		accessTokenFromEnv: () => "tok",
+		startDaemon: async () => ({ state: "ready", id: "d" }),
+		shutdownDaemon: async () => {
+			shutdowns += 1;
+		},
+		query: (() => ({ async *[Symbol.asyncIterator]() {}, interrupt: async () => undefined })) as never,
+	};
+	const options = { profile: "idle", pathToQoderCLIExecutable: "/bin/true", envExtra: { QODERCN_PERSONAL_ACCESS_TOKEN: "a" } };
+	await mod.readyDaemonForTest(sdk, options);
+	assert.equal(mod.daemonSlotCountForTest(), 1, "刚用过应有 1 个槽");
+	assert.equal(shutdowns, 0, "刚用过不该回收");
+
+	await mod.reapIdleForTest(Date.now() + 31 * 60_000);
+	assert.equal(mod.daemonSlotCountForTest(), 0, "空闲超过 30 分钟必须删槽");
+	assert.ok(shutdowns >= 1, "并且要真的 shutdown");
+
 	await mod.shutdownAll().catch(() => undefined);
 	rmSync(dir, { recursive: true, force: true });
 });
