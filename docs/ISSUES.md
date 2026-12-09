@@ -263,3 +263,30 @@ qoder（sdk daemon） | 12.1s · `warm:false` · `handshakeMs 410ms` | **11.0s**
 
 **正确做法**：把 runsDir 放进 `ExtensionState`，orchestrator 从 state 取根，而不是读模块常量。
 这是跨模块契约改动，单独一轮做。
+
+## 2026-12-09 · 火山 Ark coding plan + kimi-k3.1-pro：带 tools 就 400
+
+**现场**（`~/workspace/a-share-kronos-smc-trading` 会话 2026-12-09T17-33）：
+
+```
+用户：你是资深 A 股研究员……你派任务就行(coding 交给 codex)
+Error: 400: {"code":"InvalidParameter","message":"A parameter specified in the request is not valid"}
+```
+
+失败点不是 `delegate` 调用，而是**整条用户请求**——因为 Pi 把全部工具 schema 一起发给了模型。
+
+**已定位**（那个会话自己的二分结论）：`no-tools works` → 带 tools 必 400 → 问题在工具 schema。
+
+**根因**：`delegate` 的 schema 用了两种旧 JSON Schema 构造：
+1. `Type.Tuple([Integer, Integer])` → `items: [schema, schema]` + `additionalItems`（Draft-04）
+2. `Type.Union([Type.Literal(...)])` → `anyOf` + `const`
+
+`tasks` / `chain` 也 400，是因为它们的 items 复用了同一个 `handoff`（三处投影、一个根因）。
+
+**已修**：
+- `lines` → `Array(Integer) + minItems/maxItems: 2`
+- 所有 `Union[Literal]` → `enum`（handoff.kind/confidence、inject.prompt、transport、detail）
+- 剩余 `anyOf` 仅在 `inject`（字符串或对象二选一），用户二分显示该属性返回 200，暂不动
+
+**验证方法**：用 coding-plan provider 跑一次带 tools 的请求（不必真派发），
+看是否还 400；若仍失败，把 `param` 字段的内容发我，逐个属性二分。

@@ -6,6 +6,9 @@
  * 也会让那个文件超出规模上限。
  */
 import { Type } from "typebox";
+// 约定：function-calling 的参数 schema 只用 enum/array/object 这些"老"构造。
+// Union[Literal] 展开成 anyOf + const、Tuple 展开成数组式 items（Draft-04）——
+// 火山 Ark 的 kimi-k3.1-pro 实测对两者都返回 400（no-tools 成功、带 tools 必败）。
 import { loadAgentsConfig } from "../core/agents-config.js";
 import { MAX_STEERING_MESSAGES } from "../run/session-loop.js";
 import { DEFAULT_TIMEOUT_SEC, MAX_CONTEXT_CHARS, MAX_TASK_CHARS, OUTPUT_CHARS, QODER_MAX_TOOLS } from "../core/config.js";
@@ -73,7 +76,7 @@ export const preflightParameters = {
 			Type.Literal("code"),
 			Type.Object(
 				{
-					prompt: Type.Optional(Type.Union([Type.Literal("full"), Type.Literal("task"), Type.Literal("review")])),
+					prompt: Type.Optional(Type.Unsafe({ type: "string", enum: ["full", "task", "review"] })),
 					system: Type.Optional(Type.Boolean()),
 					skills: Type.Optional(Type.Boolean()),
 					mcp: Type.Optional(Type.Boolean()),
@@ -83,7 +86,7 @@ export const preflightParameters = {
 		]),
 	),
 	allowNonGit: Type.Optional(Type.Boolean()),
-	transport: Type.Optional(Type.Union([Type.Literal("exec"), Type.Literal("app-server")])),
+	transport: Type.Optional(Type.Unsafe({ type: "string", enum: ["exec", "app-server"] })),
 	// 续跑：用上次那个 run 的会话标识重新派发（不要从 0 开始）。
 	// 与 task/tasks/chain 互斥，由 ui/tools.ts 统一校验。
 	resumeRun: Type.Optional(Type.String()),
@@ -123,9 +126,7 @@ export function delegateDefinition() {
 		parameters: Type.Object({
 			...preflightParameters,
 			role: Type.Optional(Type.String({ description: "Named delegation role" })),
-			detail: Type.Optional(
-				Type.Union([Type.Literal("brief"), Type.Literal("full")], { description: "Receipt detail (default brief)" }),
-			),
+			detail: Type.Optional(Type.Unsafe({ type: "string", enum: ["brief", "full"], description: "Receipt detail (default brief)" })),
 			task: Type.Optional(
 				Type.String({
 					description: `Single task to delegate (the goal, not the method). Hard limit ${MAX_TASK_CHARS} chars: put background into \`files\` pointers and checks into \`acceptance\`; long prose stays in Pi's history and dilutes later turns.`,
