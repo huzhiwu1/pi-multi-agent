@@ -296,3 +296,47 @@ Error: 400: {"code":"InvalidParameter","message":"A parameter specified in the r
 | 新（array + enum） | **200** | **200** |
 
 同一模型、同一 endpoint、同一个 delegate 工具，唯一变量是 schema → 根因确认，已修复。
+
+## 2026-12-10 · `partial` + blocker 被判 failed，用户的答复等于白给
+
+**现场**（`~/workspace/a-share-kronos-smc-trading`，run `mxgfaqxz-research-eval-t1-t3`）：
+
+用户回答了 agent 的提问 → run resume 跑了 581 秒 → 产出：
+
+```
+status: partial
+summary: G3 复现 347 笔结算，另保留 1 条未决。ECO 复用 179 笔源模型成交。
+         两组已生成四列逐笔成本、簇置信区间和功效表，5 条 fixture 全绿。
+blocker: 需要原 batch1 冻结 v3 bundle 的可读路径，以及冻结未复权 OHLC；
+         ECO 账户重放另缺逐笔 priceLimitRate。
+nextStep: 取得冻结输入后，先核对 manifest SHA-256，再导出 H01/H08/H11…
+```
+
+结果 `receipt.status = failed`、`error` 为空。用户视角是"我回复了，怎么又取消了"。
+
+**根因**：`ui/questions.ts` 的 `finish()` 只认 `report.status === "blocked"`：
+
+```ts
+if (report?.status !== "blocked" || !report.blocker?.trim() || !report.nextStep?.trim()) return;
+```
+
+模型在「差一个输入就能继续」时习惯报 **`partial` + blocker**（deepseek/kimi 实测都这样），
+而验收层 `validation.ts:225` 把 `partial` 与 `blocked` 一视同仁地标 `report-not-completed`。
+于是 partial 的 run 既进不了 awaiting，也不会被当成"需要人介入"——直接 failed 死掉。
+
+**方案（候选）**：
+
+| 方案 | 做法 | 取舍 |
+|---|---|---|
+| A. `finish` 接受 partial | 判据改为"有没有说清卡点"而非枚举字面值 | ✅ 改动最小，语义更准（blocker+nextStep 才是提问的充分条件） |
+| B. 验收层区分 partial | 让 partial 不算 report-not-completed | ❌ 会把"只做了一半"当成通过，降低验收强度 |
+| C. 提示词强制 blocked | 在 brief 里要求"卡住必须报 blocked" | ❌ 模型不一定听话，且 partial 在语义上确实更贴切 |
+
+选 A。
+
+**影响面**：
+- `finish()` 的触发条件放宽 → partial + 完整 blocker/nextStep 会进 awaiting
+- 不影响验收判定（partial 仍然 `validation.ok = false`，只是不再"直接死"）
+- 需要保证：partial 但没有 blocker 的 run 仍然 failed（已由 `!report.blocker?.trim()` 拦住）
+
+**修复**：`finish()` 的判定改为 `blocked || partial`。

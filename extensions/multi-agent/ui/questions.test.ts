@@ -700,3 +700,23 @@ test("cwd 已不存在的问题不出现在待答列表，且被 recover 回收"
 	const stored = JSON.parse(readFileSync(join(root, "run-dead", "questions.json"), "utf8"));
 	assert.equal(stored.questions[0].state, "cancelled");
 });
+
+/**
+ * partial + blocker 也必须能提问。
+ *
+ * 现场（a-share run mxgfaqxz）：用户答复后 resume 跑了 581s，模型报
+ * `status: "partial"` + blocker（缺三个输入路径），旧的 finish() 只认 blocked，
+ * 于是 run 被判 failed、用户的答复等于白给。
+ */
+test("partial + 完整 blocker 进 awaiting；partial 无 blocker 仍失败", (t) => {
+	flags(t, { PI_CODEX_QUESTIONS: "1" });
+	const withBlocker = fixture(t, { ...blocked, status: "partial" });
+	withBlocker.result.status = "completed";
+	withBlocker.questions.finish(withBlocker.result, withBlocker.args);
+	assert.equal(withBlocker.result.status, "awaiting", "partial + blocker 应当停下来问人");
+
+	const withoutBlocker = fixture(t, { ...blocked, status: "partial", blocker: "", nextStep: "" });
+	withoutBlocker.result.status = "completed";
+	withoutBlocker.questions.finish(withoutBlocker.result, withoutBlocker.args);
+	assert.equal(withoutBlocker.result.status, "completed", "没说清卡点就不该打扰人");
+});

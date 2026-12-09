@@ -160,8 +160,13 @@ export function createQuestions(root = process.env.PI_CODEX_RUNS_DIR ?? RUNS_DIR
 		if (result.status !== "completed") return;
 		result.structured = parseAgentReport(result.lastMessage);
 		const report = result.structured;
+		// partial 也要能提问：模型做完了能做的、卡在缺一个输入时，习惯报
+		// `status: "partial"` + blocker（实测 a-share 的 research-eval 任务：
+		// 347 笔结算已完成，只缺冻结 bundle 路径，却因为报 partial 被直接判 failed，
+		// 用户的答复等于白给）。判据必须是"有没有说清卡点"，而不是状态枚举的字面值。
+		const knowsBlocker = report?.status === "blocked" || report?.status === "partial";
 		if (
-			report?.status !== "blocked" ||
+			!knowsBlocker ||
 			typeof report.blocker !== "string" ||
 			!report.blocker.trim() ||
 			typeof report.nextStep !== "string" ||
