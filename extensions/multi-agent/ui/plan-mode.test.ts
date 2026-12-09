@@ -24,6 +24,7 @@ test("实现阶段 brief 仍是改动语义（不继承计划规则）", () => {
 test("plan 自动降为只读沙箱，显式 sandbox 不再生效", () => {
 	assert.equal(sandboxFor("workspace", true), "read");
 	assert.equal(sandboxFor(undefined, true), "read");
-	assert.equal(sandboxFor(undefined, false), "workspace");
+	// 不传 sandbox 时默认给最大权限（PI_AGENT_FORBID_FULL=1 的机器会在 resolveDispatchIntent 里被拒）
+	assert.equal(sandboxFor(undefined, false), "full");
 	assert.equal(sandboxFor("full", false), "full");
 });

@@ -119,7 +119,8 @@ test("role routing honors the default, plan-only, and explicit full dispatch bou
 	const route = (role: RoleDefinition, profileSandbox: RoleDefinition["defaultSandbox"]) =>
 		resolveRoleForTask([role], { defaultRole: role.name, profileSandbox });
 	assert.equal(route(worker, defaultDispatch.intent.sandbox).role, worker);
-	assert.throws(() => route(full, defaultDispatch.intent.sandbox), /widens sandbox from workspace to full/);
+	// 默认档位已是 full（用户要求"开最大权限"），因此 full 角色不再被收紧
+	assert.equal(route(full, defaultDispatch.intent.sandbox).role, full);
 	assert.throws(() => route(worker, planDispatch.intent.sandbox), /widens sandbox from read to workspace/);
 	assert.throws(() => route(full, planDispatch.intent.sandbox), /widens sandbox from read to full/);
 	assert.equal(route(full, fullDispatch.intent.sandbox).role, full);
