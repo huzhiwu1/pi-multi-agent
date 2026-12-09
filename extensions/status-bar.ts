@@ -48,8 +48,6 @@ export function renderBar(f: BarFields): string | undefined {
 	const unit = f.unit ?? "";
 	const parts: string[] = [];
 	if (f.todo && f.todo > 0) parts.push(`待办${f.todo}`);
-	if (f.jobs && f.jobs > 0) parts.push(`后台任务${f.jobs}个`);
-	if (f.jobsOther && f.jobsOther > 0) parts.push(`其它目录后台${f.jobsOther}个`);
 	if (f.turn !== undefined && f.turn > 0) parts.push(`本轮${f.turnWarn ? "⚠" : ""}${compact(f.turn)}${unit}`);
 	if (f.session !== undefined && f.session > 0) parts.push(`会话${compact(f.session)}${unit}`);
 	return parts.length ? parts.join(" · ") : undefined;

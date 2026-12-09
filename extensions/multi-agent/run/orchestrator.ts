@@ -416,7 +416,8 @@ export function createOrchestrator(
 							(agent === "qoder"
 								? Math.min(spec.timeoutSec ?? QODER_MAX_SEC, QODER_MAX_SEC)
 								: (spec.timeoutSec ?? DEFAULT_TIMEOUT_SEC)) * 1000,
-						label: spec.profile ? `${p.name}@${prof.name}` : p.name,
+						// 只放任务名：账户/模型由 target 表达，两处都写会重复占宽
+						label: p.name,
 						sandboxLabel: repairing ? SANDBOX.read : sandboxMode,
 						planOnly: !repairing && p.planOnly,
 						signal,

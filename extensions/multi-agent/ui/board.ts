@@ -4,6 +4,17 @@ import type { AgentName, Board, BoardState } from "../core/types.js";
 import { WIDGET_ON, WIDGET_ROWS } from "../core/config.js";
 import { formatAgentTarget } from "../core/agents-config.js";
 
+/**
+ * 面板颜色：只给"状态"上色，正文保持默认色——用户扫一眼要知道"谁在跑、卡没卡、成没成"，
+ * 而不是看一屏彩色字。NO_COLOR / 非 TTY 时全退化（日志、CI、重定向里不该出现转义序列）。
+ */
+const COLOR = !process.env.NO_COLOR && process.stdout?.isTTY !== false;
+function paint(kind: "ok" | "warn" | "fail" | "run" | "dim", text: string): string {
+	if (!COLOR) return text;
+	const code = { ok: "32", warn: "33", fail: "31", run: "36", dim: "2" }[kind];
+	return `\x1b[${code}m${text}\x1b[0m`;
+}
+
 export function createBoard(getCtx: () => ExtensionContext | undefined, store: BoardState, isolateErrors = false): Board {
 	function boardDraw(): void {
 		const ui: any = (getCtx() as any)?.ui;
@@ -14,19 +25,31 @@ export function createBoard(getCtx: () => ExtensionContext | undefined, store: B
 		}
 		const now = Date.now();
 		const rows = [...store.boardRows.values()].slice(-WIDGET_ROWS);
+		// 一行一个任务，前缀只用**账户名**（qoder-be / codex），不再先写 "qoder [qoder-be · 模型 · effort]"：
+		// agent 名是冗余的（账户已经唯一决定它是哪家），模型/强度在回执里，widget 只回答"谁在干什么、多久、有没有动静"。
+		const who = (r: { target?: string; agent: string }) => r.target?.split(" · ")[0] || r.agent;
 		const lines = rows.map((r) => {
-			const tag = r.target ? ` [${r.target}]` : "";
-			if (r.done)
-				return `${r.done.status === "completed" ? "✓" : "✗"} ${r.agent}${tag} ${r.label} · ${(r.done.ms / 1000).toFixed(0)}s · ${r.done.status}`;
-			const bits = [`● ${r.agent}${tag} ${r.label} · ${((now - r.startedAt) / 1000).toFixed(0)}s`];
+			if (r.done) return `${r.done.status === "completed" ? "✓" : "✗"} ${who(r)} · ${r.label} · ${(r.done.ms / 1000).toFixed(0)}s`;
+			const bits = [`● ${who(r)} · ${r.label} · ${((now - r.startedAt) / 1000).toFixed(0)}s`];
 			if (r.tools) bits.push(`${r.tools} 次工具`);
 			const silent = Math.round((now - r.lastOutputAt) / 1000);
 			if (silent > 30) bits.push(`静默 ${silent}s`);
-			bits.push(r.lastAction.slice(0, 80));
+			bits.push(r.lastAction.slice(0, 60));
 			return bits.join(" · ");
 		});
-		const extra = store.boardRows.size > rows.length ? ` · 另有 ${store.boardRows.size - rows.length} 个` : "";
-		ui.setWidget("agents", [`agents ${store.boardRows.size} 个${extra}`, ...lines], { placement: "belowEditor" });
+		const running = [...store.boardRows.values()].filter((r) => !r.done).length;
+		const failed = [...store.boardRows.values()].filter((r) => r.done && r.done.status !== "completed").length;
+		const done = store.boardRows.size - running - failed;
+		// 头部只报"现在还有几个在跑"，完成/失败用颜色区分，不堆数字
+		const head = [
+			paint(running ? "run" : "dim", `agents ${running} 个在跑`),
+			done ? paint("ok", `${done} 完成`) : "",
+			failed ? paint("fail", `${failed} 失败`) : "",
+			store.boardRows.size > rows.length ? paint("dim", `另有 ${store.boardRows.size - rows.length} 个`) : "",
+		]
+			.filter(Boolean)
+			.join(paint("dim", " · "));
+		ui.setWidget("agents", [head, ...lines], { placement: "belowEditor" });
 	}
 
 	function boardFlush(): void {

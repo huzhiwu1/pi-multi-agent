@@ -1,7 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { pickProfile, readCliDefaultModel, resolveModelSpec } from "../core/agents-config.js";
 import { processAlive } from "../run/leases.js";
-import { patchBar } from "../../status-bar.js";
 import { CODEX_EFFORT, CODEX_MODEL, QODER_EFFORT, QODER_MODEL } from "../core/config.js";
 import type { AgentName, AgentsConfig, ExtensionState } from "../core/types.js";
 
@@ -109,22 +108,17 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 			items.length <= 2
 				? items.map((item) => `▶ ${item.text}${mode ? ` · ${mode}` : ""}`)
 				: [`▶ ${items.length} 个在跑`, ...items.slice(0, 2).map((item) => item.text), `+${items.length - 2}`];
-		// 后台任务数量交给统一状态栏（status-bar），这里只保留「谁在跑」的简短标签，
-		// 避免 footer 出现两处意思相同的话。
-		if (runningJobs.length) {
-			const local = runningJobs.filter((job) => !job.cwd || job.cwd === ctx?.cwd).length;
-			patchBar(ctx, { jobs: local, jobsOther: runningJobs.length - local });
-		} else {
-			patchBar(ctx, { jobs: 0, jobsOther: 0 });
-		}
-		// 后台任务：detach 派发在工具返回后仍继续跑，必须有常显行，否则 footer 在最该显示的时候是空的。
-		const background = runningJobs.length
-			? (() => {
-					const newest = [...runningJobs].sort((a, b) => b.startedAt - a.startedAt)[0];
-					const secs = Math.max(0, Math.round((Date.now() - newest.startedAt) / 1000));
-					return `▶ 后台任务 ${runningJobs.length} 个在跑 · 最新「${newest.label}」${secs}s（/codex-jobs 看列表）`;
-				})()
-			: "";
+		// 运行态只在这行说一次。以前还会 patchBar({jobs}) 再写一遍「后台任务1个」，
+		// 同一个事实出现在两个位置、单位还不一样（作业 vs 任务），用户当然看不懂。
+		// detach 派发在工具返回后仍继续跑：footer 要说清"谁在跑"，不能只报一个总数。
+		// 数据源用 board 的在跑行（和右侧 agents 面板同源），名字取账户名，避免 footer 与面板对不上。
+		const rows = [...state.boardRows.values()].filter((row) => !row.done);
+		const names = [...new Set(rows.map((row) => (row.target ?? row.agent).split(" · ")[0]))];
+		const background = rows.length
+			? `▶ ${rows.length} 个任务在跑 · ${names.slice(0, 3).join(" / ")}${names.length > 3 ? ` +${names.length - 3}` : ""}`
+			: runningJobs.length
+				? `▶ 别处还有 ${runningJobs.length} 个后台作业在跑（/codex-jobs 看列表）`
+				: "";
 		const line = [labels.join(" · "), background].filter(Boolean).join(" · ");
 		if (typeof ctx?.ui?.setStatus === "function") ctx.ui.setStatus(AGENT_RUN_STATUS_KEY, line || undefined);
 	};
