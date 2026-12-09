@@ -82,7 +82,6 @@ function index(root: string) {
 function flags(t: TestContext, value: string) {
 	for (const [key, current] of Object.entries({
 		PI_CODEX_MEMORY_V2: value,
-		PI_CODEX_SHARED_LEASES: "0",
 		PI_CODEX_SCHEDULER: "0",
 		PI_CODEX_VALIDATE: "0",
 		PI_CODEX_QUESTIONS: "0",
@@ -412,14 +411,14 @@ test("orchestrator records final run evidence and injects memory only when state
 	);
 	const orchestrator = createOrchestrator(state.board, state);
 	const [a] = await orchestrator.runBatch({
-		task: { task: "read", name: `memory-a-${randomUUID()}`, sandbox: "read", binPath: bin },
+		task: { task: "read", transport: "exec", name: `memory-a-${randomUUID()}`, sandbox: "read", binPath: bin },
 		baseCwd: f.repo,
 	});
 	t.after(() => rmSync(a.runDir, { recursive: true, force: true }));
 	assert.equal(a.status, "completed", a.error);
 	assert.ok(existsSync(join(a.runDir, "memory.json")));
 	const [b] = await orchestrator.runBatch({
-		task: { task: "read again", name: `memory-b-${randomUUID()}`, sandbox: "read", binPath: bin },
+		task: { task: "read again", transport: "exec", name: `memory-b-${randomUUID()}`, sandbox: "read", binPath: bin },
 		baseCwd: f.repo,
 	});
 	t.after(() => rmSync(b.runDir, { recursive: true, force: true }));

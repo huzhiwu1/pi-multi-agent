@@ -24,7 +24,6 @@ function flags(t: TestContext, cost: string) {
 		PI_CODEX_COST: cost,
 		PI_CODEX_BRIDGE_EVENTS: "0",
 		PI_CODEX_SCHEDULER: "0",
-		PI_CODEX_SHARED_LEASES: "0",
 		PI_CODEX_MEMORY_V2: "0",
 		PI_CODEX_QUESTIONS: "0",
 		PI_CODEX_VALIDATE: "0",
@@ -303,7 +302,7 @@ test("COST alone records retry usage and keeps board delivery without enabling o
 	);
 	const state = createExtensionState();
 	const [result] = await createOrchestrator(state.board, state).runBatch({
-		task: { task: "cost retry", sandbox: "read", binPath: bin, structured: false },
+		task: { task: "cost retry", transport: "exec", sandbox: "read", binPath: bin, structured: false },
 		baseCwd: root,
 	});
 	t.after(() => rmSync(result.runDir, { recursive: true, force: true }));

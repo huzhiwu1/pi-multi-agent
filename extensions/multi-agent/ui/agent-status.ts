@@ -65,10 +65,14 @@ export function attentionFooter(state: ExtensionState, _env: NodeJS.ProcessEnv =
 	return parts.length ? parts.join(" · ") : undefined;
 }
 
-/** 传输的展示口径：profile 显式 > 环境开关 > 默认 exec（与 transport.ts 同序）。 */
-export function resolveEffectiveTransport(profileTransport?: string, env: NodeJS.ProcessEnv = process.env): string {
-	if (profileTransport) return profileTransport === "sdk" ? "sdk" : profileTransport;
-	return env.PI_MULTI_AGENT_SDK === "1" ? "sdk" : "exec";
+/** 命令展示配置意图，实际运行标签只从回执取值，以免把降级显示成常驻。 */
+export function resolveEffectiveTransport(profileTransport?: string, agent: AgentName = "codex"): string {
+	return profileTransport === "sdk" ? `sdk-${agent}` : (profileTransport ?? (agent === "codex" ? "app-server" : "exec"));
+}
+
+/** Codex SDK 每次起一个子进程，只有 app-server 和 Qoder daemon 提供插话通道。 */
+export function describeTransportCapability(transport: string): string {
+	return transport === "app-server" || transport === "sdk-qoder" ? "常驻 · 可插话 · 热启动" : "一次性 · 不可插话";
 }
 
 /**
@@ -88,8 +92,6 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 	let unsubscribeSteering: (() => void) | undefined;
 	// label 展示用（agent · profile · model），task 是"在干什么"，beat 是"还活着吗"
 	const activeTools = new Map<string, { label: string; startedAt: number; task: string; effort?: string; beatAt: number }>();
-	// 上一次派发**实际**用的传输（来自结果/回执），没有就留空——宁可不显示，也不显示错的。
-	let lastActualTransport: string | undefined;
 	let ticker: ReturnType<typeof setInterval> | undefined;
 
 	const render = (ctx: any) => {
@@ -116,8 +118,6 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 			const head = [named && named !== agent ? named : agent, shortModel].filter(Boolean).join("/");
 			return effort ? `${head}·${effort}` : head;
 		};
-		// 传输说人话：exec 是"一次性进程"，app-server / sdk 是"常驻进程"
-		const transportWord = (value: string | undefined) => (value === undefined ? "" : value === "exec" ? "一次性" : "常驻");
 		const items = [...activeTools.values()].map(({ label, startedAt, task, effort, beatAt }) => {
 			const secs = Math.max(0, Math.round((Date.now() - startedAt) / 1000));
 			const idle = Math.max(0, Math.round((Date.now() - beatAt) / 1000));
@@ -125,17 +125,19 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 			const stalled = idle >= 45 ? ` ⚠${idle}s没输出` : "";
 			return { text: `${compactLabel(label, effort)} ${secs}s${task ? ` · ${task}` : ""}${stalled}` };
 		});
-		const mode = transportWord(lastActualTransport);
 		const labels =
 			items.length <= 2
-				? items.map((item) => `▶ ${item.text}${mode ? ` · ${mode}` : ""}`)
+				? items.map((item) => `▶ ${item.text}`)
 				: [`▶ ${items.length} 个在跑`, ...items.slice(0, 2).map((item) => item.text), `+${items.length - 2}`];
 		// 运行态只在这行说一次。以前还会 patchBar({jobs}) 再写一遍「后台任务1个」，
 		// 同一个事实出现在两个位置、单位还不一样（作业 vs 任务），用户当然看不懂。
 		// detach 派发在工具返回后仍继续跑：footer 要说清"谁在跑"，不能只报一个总数。
 		// 数据源用 board 的在跑行（和右侧 agents 面板同源），名字取账户名，避免 footer 与面板对不上。
 		const rows = [...state.boardRows.values()].filter((row) => !row.done);
-		const names = [...new Set(rows.map((row) => (row.target ?? row.agent).split(" · ")[0]))];
+		// Capability comes from the active attempt row because the last receipt may belong to another task.
+		const names = [...new Set(rows.map((row) =>
+			[(row.target ?? row.agent).split(" · ")[0], row.transport && describeTransportCapability(row.transport)].filter(Boolean).join(" · "),
+		))];
 		// 没有活跃任务但还有作业：要么本目录的作业在收尾（写报告/校验），要么作业属于别的目录。
 		// 这两种情况含义完全不同，必须分开说——之前统一叫"别处"，用户根本不知道"别处"是哪儿。
 		const localJobs = runningJobs.filter((job) => !job.cwd || job.cwd === ctx?.cwd).length;
@@ -233,10 +235,6 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 	pi.on("tool_execution_end", async (event, ctx) => {
 		const entry: any = event;
 		if (entry?.toolName !== "delegate") return;
-		// 从工具结果里取"实际传输"：回执/结果才有这个字段，配置值可能与自动选路不一致。
-		const results = entry?.result?.details?.results as Array<{ transport?: string }> | undefined;
-		const actual = Array.isArray(results) ? results.find((r) => r?.transport)?.transport : undefined;
-		if (actual) lastActualTransport = actual;
 		activeTools.delete(toolKey(entry));
 		render(ctx);
 		if (!activeTools.size) {

@@ -36,7 +36,7 @@ console.log(JSON.stringify({type:"turn.completed"}));
 		{ mode: 0o755 },
 	);
 	const { runBatch } = createOrchestrator(createExtensionState().board);
-	const base = { task: "Inspect report", structured: false, binPath: bin, sandbox: "read" };
+	const base = { task: "Inspect report", transport: "exec" as const, structured: false, binPath: bin, sandbox: "read" };
 	const [run] = await runBatch({ task: { ...base, inject: "minimal" }, baseCwd: process.cwd() });
 	context.after(() => {
 		if (run.runDir) rmSync(run.runDir, { recursive: true, force: true });

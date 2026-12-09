@@ -1,6 +1,6 @@
 import type { BridgeEvents } from "../bridge/bridge-events.js";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { AgentName, Board, BoardState } from "../core/types.js";
+import type { AgentName, Board, BoardState, RunResult } from "../core/types.js";
 import { WIDGET_ON, WIDGET_ROWS } from "../core/config.js";
 import { formatAgentTarget } from "../core/agents-config.js";
 
@@ -133,12 +133,13 @@ export function createBoard(getCtx: () => ExtensionContext | undefined, store: B
 		store.boardTimer.unref?.();
 	}
 
-	function boardAdd(id: string, agent: AgentName, label: string, target?: string): void {
+	function boardAdd(id: string, agent: AgentName, label: string, target?: string, transport: RunResult["transport"] = "exec"): void {
 		store.boardRows.set(id, {
 			id,
 			agent,
 			label,
 			target,
+			transport,
 			startedAt: Date.now(),
 			lastAction: "启动",
 			lastOutputAt: Date.now(),
@@ -163,6 +164,8 @@ export function createBoard(getCtx: () => ExtensionContext | undefined, store: B
 		r.done = { status, ms };
 		boardFlush();
 		const t = setTimeout(() => {
+			// A retry can replace this row before the completed attempt's timer expires.
+			if (store.boardRows.get(id) !== r) return;
 			store.boardRows.delete(id);
 			if (!isolateErrors) boardDraw();
 			else {

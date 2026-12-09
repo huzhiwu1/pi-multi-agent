@@ -88,7 +88,7 @@ Pi (宿主)
 | M2.13 | **统一 provider + 归一化事件流**：`AgentProvider` 接口、`AgentEvent` 映射（codex `--json` / qoder `stream-json`）、事件驱动状态机（SPEC-010） | `bridge/provider.ts`、`bridge/stream.ts`、`bridge/state-machine.ts` | fixture 回放两个方言均到 `done`；未知事件计数不崩 | ⏳ |
 | M2.18a | **SDK 适配器 + 传输选择（默认关闭）**：`selectTransport`（sdk→app-server→exec）、codex/qoder 两个适配器、回执 `transport` 字段 | `bridge/{transport,sdk-codex,sdk-qoder}.ts` | ✅ tsc 通过；verify-by-name 0 新增失败；假 SDK 用例覆盖选择/回退/映射/开关 | ✅ |
 | M2.18b | **接线**：`runSelectedAttempt` 接进 `execute()`，SDK 失败自动回退 exec，`transport/transportFallback` 写进回执 | `run/orchestrator/sdk-attempt.ts` | ✅ 5 条假 SDK 用例；默认 exec 未变；verify-by-name 0 新增失败 | ✅ |
-| M2.18c | **会话内开关**：profile 级 `transport: sdk|exec` + `/agent-transport` 命令（现在只能靠进程 env，改一次要重启 Pi） | `core/agents-config.ts`、`ui/commands.ts` | 改配置/命令即生效；`--dry-run` 显示当前实际传输 | ⏳ |
+| M2.18c | **会话内开关**：profile 级传输偏好 + `/agent-transport` 命令 | `core/agents-config.ts`、`ui/commands.ts` | 改配置/命令即生效；`--dry-run` 预览配置变更 | ✅ |
 | M2.21 | **跨 agent handoff**：结构化 claim/evidence 指针/repro/ask/doNot/confidence | `core/handoff.ts`、`ui/tools.ts` | ✅ 三条硬规则实测；`## 9 上游交接`；`handoff/<id>.json` | ✅ |
 | M2.20 | **单一真源挂载**：codex 走本地 marketplace、qoder exec/sdk 共用运行级 MCP 快照 | `core/mount.ts`、`ui/mount-command.ts` | ✅ 8 条用例；`/agent-mount` 默认 dry-run | ✅ |
 | M2.19 | **注册与登录引导（登录必经）** | `ui/setup.ts`、`core/providers.ts` | ✅ 四种用法；`loginSkipped` 从 profile 传到回执；不代登录/不存 token | ✅ |
@@ -156,7 +156,7 @@ Pi (宿主)
 | ADR-015 | 写任务**默认 worktree 隔离**，合并只落工作区（不代 commit/push），且必须过 verify/protected/drift 三门（SPEC-008） | 并行写不隔离必报错；代提交等于替人承担风险；三门是“能不能合”的最小判据 |
 | ADR-016 | 接管分 L1/L2/L3，**先探测再决定注入**；native 已有的一律不重复注入（SPEC-009） | 双份 skill/MCP = 双倍 token + 语义漂移；接管层级必须可降级、可回滚 |
 | ADR-017 | **默认最大权限**（workspace + audit，`.git`/凭据除外）+ **回执瘦身**（默认 ≤250 token） | 权限收紧会逼人绕过框架；把长报告返回主会话会让成本随轮数倍增 |
-| ADR-021 | **SDK 优先传输**：能 import 官方 SDK 就用（类型化事件/参数映射/控制面），否则 app-server，最后 exec；SDK 是 optional peer dep（SPEC-014） | 手拼 argv 会持续复现"参数假设"类事故；官方 SDK 已有验证过的映射 |
+| ADR-021 | **常驻优先传输**：Codex 自动模式依次选择 app-server、可选 SDK、exec。Qoder 默认 exec，显式请求 SDK 时校验共享租约（SPEC-012/014） | app-server 可复用连接并处理中途插话，exec 降级有回执 |
 | ADR-024 | **跨 agent 传「结论 + 证据指针」，不传 transcript**（SPEC-016）：claim 必须可追、suspected 不得当事实、单次正文 ≤2k token | 全量转贴会把 token 与错误假设一起传染；只给摘要会让对方无法定位 |
 | ADR-023 | **skills/MCP 单真源**：只维护 Pi 侧，外部 agent 位置全部派生（skills 软链、MCP 生成带标记的配置块）（SPEC-015） | 两份账必然漂移；软链让改一处全端生效，生成块保证不动用户内容 |
 | ADR-022 | Provider 注册表是唯一事实源，注册流程必须能引导登录并在成功后自检（SPEC-013） | 现在配错只有派发时才炸；用户不知道支持谁、装没装、登没登 |

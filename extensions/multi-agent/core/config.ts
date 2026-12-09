@@ -131,7 +131,7 @@ export const QODER_MAX_TOOLS = num(process.env.PI_QODER_MAX_TOOLS, 40);
 export const STRUCTURED = process.env.PI_CODEX_STRUCTURED !== "0";
 /** 实时看板：Pi TUI 编辑器下方的 agent 活动面板 */
 export const WIDGET_ON = process.env.PI_CODEX_WIDGET !== "0";
-export const WIDGET_ROWS = Math.max(2, Math.min(10, num(process.env.PI_CODEX_WIDGET_ROWS, 6)));
+export const WIDGET_ROWS = 5;
 /** 跨 run 台账（CrewAI memory 的最小实现：同仓库历史结论，后续任务直接命中，省一轮探索） */
 export const LEDGER_MAX_LINES = num(process.env.PI_CODEX_LEDGER_LINES, 200);
 /** brief 超过这个字符数才落盘让 agent 自己 read（落盘=多一轮；小 brief 直接内联更快） */

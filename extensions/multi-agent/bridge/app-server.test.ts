@@ -221,6 +221,55 @@ test("app-server falls back to exec when the availability probe or handshake fai
 	}
 });
 
+test("automatic Codex uses the mounted launch for app-server and audits both unavailable adapters", async (context) => {
+	for (const mode of ["normal", "no-help"]) {
+		const { bin, cwd } = fixture(context, mode);
+		writeFileSync(join(cwd, "auth.json"), "{}");
+		const result = await runSelectedAttempt(
+			{
+				agent: "codex", binPath: bin, configDir: cwd, cwd, runDir: cwd, label: mode,
+				argv: ["exec", "-"], prompt: "Reply OK", promptViaStdin: true, timeoutMs: 5000, sandboxLabel: "read-only",
+			},
+			{ spec: { task: "Reply OK" } },
+			async () => {
+				assert.equal(mode, "no-help");
+				return { ...skipResult(mode, ""), status: "completed" };
+			},
+			{
+				env: { CODEX_HOME: join(cwd, "logged-out") },
+				loadCodex: async () => {
+					assert.equal(mode, "no-help");
+					throw new Error("fixture SDK missing");
+				},
+			},
+		);
+		assert.equal(result.status, "completed", result.error);
+		assert.equal(result.transport, mode === "normal" ? "app-server" : "exec");
+		assert.equal(
+			result.transportFallback,
+			mode === "normal" ? undefined : "Codex app-server --help failed，sdk-codex 加载失败: fixture SDK missing",
+		);
+		if (mode === "normal") assert.equal(result.lastMessage, "OK");
+	}
+});
+
+test("automatic Codex preserves the exec-only interactive question flow", async (context) => {
+	const { bin, cwd } = fixture(context);
+	writeFileSync(join(cwd, "auth.json"), "{}");
+	const result = await runSelectedAttempt(
+		{
+			agent: "codex", binPath: bin, configDir: cwd, cwd, runDir: cwd, label: "questions",
+			argv: ["exec", "-"], prompt: "Reply OK", promptViaStdin: true, timeoutMs: 5000, sandboxLabel: "read-only",
+			questionTask: { task: "Reply OK" },
+		},
+		{ spec: { task: "Reply OK" } },
+		async () => ({ ...skipResult("questions", ""), status: "completed" }),
+	);
+	assert.equal(result.status, "completed");
+	assert.equal(result.transport, "exec");
+	assert.equal(result.transportFallback, "互动问答需要 exec");
+});
+
 test("delegation preflights the exec argv after an explicit app-server request falls back", async (context) => {
 	// The fixture uses a plain reply and no Git repository. Report and diff validation have their own tests.
 	const previousValidation = process.env.PI_CODEX_VALIDATE;

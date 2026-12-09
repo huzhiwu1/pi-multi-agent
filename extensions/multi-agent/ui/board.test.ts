@@ -56,8 +56,8 @@ test("board limits visible rows and shows failures", () => {
 	for (let i = 0; i < 8; i++) board.boardAdd(String(i), "qoder", `task-${i}`);
 	board.boardDone("7", "capped", 5000);
 	board.boardDraw();
-	assert.equal(lines.length, 7);
-	assert.equal(stripAnsi(lines[0]), "agents 7 个在跑 · 1 失败 · 另有 2 个");
+	assert.equal(lines.length, 6);
+	assert.equal(stripAnsi(lines[0]), "agents 7 个在跑 · 1 失败 · 另有 3 个");
 	assert.match(stripAnsi(lines.at(-1)!), /^✗ qoder · task-7 · 5s · capped$/);
 	if (store.boardTimer) clearTimeout(store.boardTimer);
 });
@@ -93,9 +93,11 @@ test("board 行显示 profile 与档位；没设过就说 CLI 默认，不编模
 	board.boardAdd("bare", "codex", "scan");
 	board.boardDraw();
 	assert.match(stripAnsi(lines[1]), /^● qoder-be dmodel\/high · fix · \d+s( · .*)?$/);
-	// 账户名必须带颜色（多 agent 并行时靠颜色区分是谁）。用字符串包含判断，不写死色号：
-	// 换配色不该让用例失败，但"账户名后面紧跟重置码"是必须的（否则整行都被染色）。
-	assert.ok(lines[1].includes("qoder-be\u001B[0m"), "颜色必须包住账户名并在其后重置");
+	// 颜色断言分两支，两支都必须是硬断言：
+	//  - 默认：账户名被颜色包住且随后重置（否则整行都会被染色）
+	//  - NO_COLOR：一行里不许出现任何转义序列（日志/重定向里混进 ANSI 是真实故障）
+	if (process.env.NO_COLOR) assert.ok(!lines[1].includes("\u001B["), "NO_COLOR 下不应出现 ANSI 转义");
+	else assert.ok(lines[1].includes("qoder-be\u001B[0m"), "颜色必须包住账户名并在其后重置");
 	assert.match(
 		stripAnsi(lines[2]),
 		/^● codex · scan · \d+s \( · .*\)?$|^● codex · scan · \d+s/,

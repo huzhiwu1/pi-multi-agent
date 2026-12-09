@@ -108,7 +108,7 @@ console.log(JSON.stringify({type:"turn.completed"}));
 	);
 	const { runBatch } = createOrchestrator(createExtensionState().board);
 	const [result] = await runBatch({
-		task: { task: "Inspect report", binPath: fake, sandbox: "workspace", verify: `echo verify >> "${verifies}"` },
+		task: { task: "Inspect report", transport: "exec", binPath: fake, sandbox: "workspace", verify: `echo verify >> "${verifies}"` },
 		baseCwd: cwd,
 	});
 	context.after(() => {

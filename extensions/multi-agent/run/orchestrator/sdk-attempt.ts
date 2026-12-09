@@ -1,10 +1,10 @@
 import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { DelegationPreflightOptions } from "../../core/brief-lint.js";
-import { resolveBin } from "../../core/agents-config.js";
+import { formatAgentTarget, resolveBin } from "../../core/agents-config.js";
 import type { PreparedQoderMcp } from "../../core/mount.js";
 import { STRUCTURED } from "../../core/config.js";
-import type { RunResult, SpawnArgs, TaskSpec } from "../../core/types.js";
+import type { Board, RunResult, SpawnArgs, TaskSpec } from "../../core/types.js";
 import { cancellationReason } from "../../bridge/termination.js";
 import { writeRunEvent } from "../../bridge/event-log.js";
 import { loadCodexSdk, runCodexSdk } from "../../bridge/sdk-codex.js";
@@ -17,7 +17,6 @@ import { loadThreads, saveThreads, updateMeta, writeReportArtifact, writeRunning
 import { parseAgentReport } from "../../core/report.js";
 import { skipResult } from "../report.js";
 import { readFinalMessage } from "../validation.js";
-
 import type { LiveSession } from "../../bridge/live-sessions.js";
 
 type EventTransport = "sdk-codex" | "sdk-qoder" | "app-server";
@@ -28,6 +27,7 @@ type AttemptContext = {
 	forkFrom?: string;
 	liveSession?: LiveSession;
 	appServerPool?: AppServerPool;
+	board?: Board;
 	onPromptAccepted?: () => void;
 };
 type MountedAttempt = SpawnArgs & { mountedMcp?: PreparedQoderMcp };
@@ -38,15 +38,13 @@ type SdkAttemptOptions = MountedAttempt &
 		sandbox: Sandbox;
 		appServer?: TransportOptions["appServer"];
 	};
-
 const turnStatuses = { done: "completed", failed: "failed", blocked: "skipped" } as const;
-
 function fallbackReason(spawn: SpawnArgs, context: AttemptContext, env: NodeJS.ProcessEnv, transport: EventTransport): string | undefined {
 	// 只保留「SDK 真的没有等价字段」的回退；其余一律走适配器映射（见 SPEC-014 能力表）。
 	// Interactive replies need the exec continuation path to preserve the question flow.
 	if (context.spec.answer) return `${transport} cannot resume an interactive answer`;
+	if (spawn.reportOnly) return `${transport} cannot enforce text-only report repair`;
 	if (transport === "app-server") {
-		if (spawn.reportOnly) return "app-server cannot enforce text-only report repair";
 		if (context.spec.maxTools) return "app-server has no tool-call limit (exec only)";
 		return undefined;
 	}
@@ -63,7 +61,6 @@ function fallbackReason(spawn: SpawnArgs, context: AttemptContext, env: NodeJS.P
 	// 只读也能靠 allowedTools 白名单表达，所以这里没有需要回退的条件。
 	return undefined;
 }
-
 export async function runSelectedAttempt(
 	spawn: MountedAttempt,
 	context: AttemptContext,
@@ -86,10 +83,6 @@ export async function runSelectedAttempt(
 		if (reason !== undefined) result.transportFallback = reason;
 		return result;
 	};
-	// Only exec can carry the extra directory grants to the child.
-	if (spawn.extraWriteRoots?.length) return exec("extra roots require exec");
-	if (env.PI_MULTI_AGENT_SDK !== "1" && !transport) return exec();
-
 	let codex: ReturnType<typeof loadCodexSdk> | undefined;
 	let qoder: ReturnType<typeof loadQoderSdk> | undefined;
 	const loadCodex = () =>
@@ -105,20 +98,23 @@ export async function runSelectedAttempt(
 				: {}),
 		}));
 	const loadQoder = () => (qoder ??= (options.loadQoder ?? loadQoderSdk)());
-	const appServer = transport === "app-server" && spawn.agent === "codex" ? appServerLaunch(spawn, env) : undefined;
-	const selected = await selectTransport({ agent: spawn.agent, env, transport, loadCodex, loadQoder, appServer });
+	// Reuse the launch that passed the probe because the mounted home selects the account.
+	const appServer = spawn.agent === "codex" && (!transport || transport === "app-server") ? (options.appServer ?? appServerLaunch(spawn, env)) : undefined;
+	const selected = await selectTransport({
+		...options, agent: spawn.agent, env: { ...env, ...spawn.envExtra }, transport, loadCodex, loadQoder, appServer,
+		extraWriteRoots: spawn.extraWriteRoots, sharedLeases: spawn.lease ? true : options.sharedLeases,
+	});
 	if (selected.name === "exec") return exec(selected.reason);
-	const sandbox =
-		spawn.reportOnly || spawn.planOnly || spawn.sandboxLabel === "read-only"
-			? "read"
-			: spawn.sandboxLabel === "danger-full-access"
-				? "full"
-				: "workspace";
+	// The exec runner owns BLOCKED registration, so automatic selection preserves /codex-answer.
+	if (!transport && spawn.questionTask) return exec("互动问答需要 exec");
+	const sandbox = spawn.planOnly || spawn.sandboxLabel === "read-only" ? "read"
+		: spawn.sandboxLabel === "danger-full-access" ? "full" : "workspace";
 	const reason = fallbackReason(spawn, context, env, selected.name);
 	if (reason) return exec(reason);
 	const { skills, mcp, requiredFlags } = context.spec;
 	const unsupported = [...(skills?.length ? ["skills 注入"] : []), ...(mcp?.length ? ["MCP 注入"] : []), ...(requiredFlags ?? [])];
 	if (unsupported.length) {
+		if (!transport && !skills?.length && !mcp?.length) return exec(`${selected.name} 不支持要求的 CLI 参数：${unsupported.join("、")}`);
 		return skipResult(spawn.label, `${selected.name} 不支持派发要求 ${unsupported.join("、")}，请调整要求或显式选择 exec。`);
 	}
 
@@ -373,7 +369,10 @@ export async function runSdkAttempt(
 		throw new Error(`${transportLabel} event stream ended before turn.finished`);
 	};
 
+	// A protocol attempt gets its own row so exec fallback cannot inherit its capability label.
+	const boardId = `protocol:${result.id}`;
 	try {
+		options.board?.boardAdd(boardId, agent, label, formatAgentTarget(agent, { ...options.modelSpec, profile: options.profileName, configDir: options.configDir }), transport);
 		mkdirSync(runDir, { recursive: true });
 		writeRunningMeta({ ...options, argv: [transport === "app-server" ? "app-server" : `sdk:${transport}`] }, result.id, false);
 		log.eventBytes = statSync(join(runDir, "events.jsonl"), { throwIfNoEntry: false })?.size ?? 0;
@@ -429,6 +428,7 @@ export async function runSdkAttempt(
 			}
 		}
 		result.durationMs = Date.now() - started;
+		options.board?.boardDone(boardId, result.status, result.durationMs);
 		updateMeta(runDir, {
 			status: result.status,
 			threadId: result.threadId,

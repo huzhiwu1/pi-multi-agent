@@ -55,7 +55,7 @@ console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:10,output_
 		state,
 		run: () =>
 			createOrchestrator(state.board, state).runBatch({
-				task: { task: "perform task", sandbox: "workspace", maxTools: 20, binPath: bin, structured: false },
+				task: { task: "perform task", transport: "exec", sandbox: "workspace", maxTools: 20, binPath: bin, structured: false },
 				baseCwd: cwd,
 			}),
 	};

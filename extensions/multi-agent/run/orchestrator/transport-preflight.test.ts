@@ -22,13 +22,13 @@ const spawn: SpawnArgs = {
 	sandboxLabel: "read-only",
 };
 
-test("explicit exec is selected even when SDK is enabled", async () => {
+test("explicit exec runs without loading SDK", async () => {
 	const expected = skipResult(spawn.label, "exec callback called");
 	const result = await runSelectedAttempt(
 		spawn,
 		{ spec: { task: "Return report", transport: "exec", requiredFlags: ["--cli-flag"] } },
 		async () => expected,
-		{ env: { PI_MULTI_AGENT_SDK: "1" }, loadCodex: async () => assert.fail("SDK loaded") },
+		{ loadCodex: async () => assert.fail("SDK loaded") },
 	);
 	assert.equal(result, expected);
 });
@@ -42,7 +42,7 @@ test("SDK rejects unmapped explicit CLI flags in the selected SDK scope", async 
 		spawn,
 		{ spec: { task: "Return report", requiredFlags: ["--cli-flag"] } },
 		async () => assert.fail("exec launched"),
-		{ env: { PI_MULTI_AGENT_SDK: "1" }, loadCodex },
+		{ transport: "sdk", loadCodex },
 	);
 	assert.equal(result.status, "skipped");
 	assert.match(result.error ?? "", /sdk-codex .*--cli-flag/);

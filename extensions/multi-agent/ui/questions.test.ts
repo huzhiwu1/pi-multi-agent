@@ -189,7 +189,7 @@ test("orchestrator releases scheduler slot on awaiting, does not retry and resum
 		orchestrator = createOrchestrator(state.board, state);
 	const [first] = await orchestrator.runBatch({
 		baseCwd: f.cwd,
-		task: { task: "substantial original task", binPath: f.bin, sandbox: "read" },
+		task: { task: "substantial original task", binPath: f.bin, sandbox: "read", transport: "exec" },
 	});
 	assert.equal(first.status, "awaiting");
 	assert.equal(state.scheduler!.snapshot().active, 0);
@@ -231,9 +231,9 @@ test("strict validation keeps awaiting distinct from failed and lets independent
 	const results = await orchestrator.runBatch({
 		baseCwd: repoCwd,
 		tasks: [
-			{ id: "a", task: "ask A", sandbox: "read", binPath: f.bin },
-			{ id: "b", task: "independent", sandbox: "read", binPath: f.bin, resume: threadId },
-			{ id: "c", needs: ["a"], task: "dependent", sandbox: "read", binPath: f.bin },
+			{ id: "a", task: "ask A", sandbox: "read", transport: "exec", binPath: f.bin },
+			{ id: "b", task: "independent", sandbox: "read", transport: "exec", binPath: f.bin, resume: threadId },
+			{ id: "c", needs: ["a"], task: "dependent", sandbox: "read", transport: "exec", binPath: f.bin },
 		],
 	});
 	assert.deepEqual(
@@ -263,7 +263,7 @@ test("flag disabled preserves blocked posterior report, creates no file and does
 	assert.deepEqual(commands, []);
 	const [result] = await createOrchestrator(state.board, state).runBatch({
 		baseCwd: f.cwd,
-		task: { task: "legacy blocked task", binPath: f.bin, sandbox: "read" },
+		task: { task: "legacy blocked task", binPath: f.bin, sandbox: "read", transport: "exec" },
 	});
 	assert.equal(result.status, "completed");
 	assert.equal(result.structured!.status, "blocked");
@@ -347,6 +347,7 @@ for (const wakeOn of ["fail", "done", "never"])
 					name: "question",
 					force: true,
 					binPath: f.bin,
+					transport: "exec",
 					sandbox: "read",
 					detach: true,
 					wakeOn,

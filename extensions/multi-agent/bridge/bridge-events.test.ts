@@ -154,7 +154,7 @@ test("transport retry retains first attempt cost in final result and durable rec
 	state.scheduler = createScheduler();
 	state.bridgeEvents = createBridgeEvents(state.costs, state.scheduler.stop);
 	const [result] = await createOrchestrator(state.board, state).runBatch({
-		task: { task: "test retry", sandbox: "read", binPath: bin, structured: false },
+		task: { task: "test retry", transport: "exec", sandbox: "read", binPath: bin, structured: false },
 		baseCwd: dir,
 	});
 	assert.equal(result.status, "completed");
