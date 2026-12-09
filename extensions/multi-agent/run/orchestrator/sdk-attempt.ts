@@ -42,8 +42,10 @@ type SdkAttemptOptions = MountedAttempt &
 const turnStatuses = { done: "completed", failed: "failed", blocked: "skipped" } as const;
 function fallbackReason(spawn: SpawnArgs, context: AttemptContext, env: NodeJS.ProcessEnv, transport: EventTransport): string | undefined {
 	// 只保留「SDK 真的没有等价字段」的回退；其余一律走适配器映射（见 SPEC-014 能力表）。
-	// Interactive replies need the exec continuation path to preserve the question flow.
-	if (context.spec.answer) return `${transport} cannot resume an interactive answer`;
+	// app-server 能自己 resume（且会先 thread/unsubscribe 释放 writer）；SDK 的续跑语义
+	// 不保证能把答复插进原会话，仍退回 exec。早先这里一律退回 exec，结果 exec 去 resume
+	// 正好撞上常驻 daemon 持有的 writer——answering 每次都 ad-store conflict（实测）。
+	if (context.spec.answer && transport !== "app-server") return `${transport} cannot resume an interactive answer`;
 	if (spawn.reportOnly) return `${transport} cannot enforce text-only report repair`;
 	if (transport === "app-server") {
 		if (context.spec.maxTools) return "app-server has no tool-call limit (exec only)";
