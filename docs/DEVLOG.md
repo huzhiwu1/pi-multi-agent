@@ -252,3 +252,22 @@
 - **测试**：`core/model-catalog.test.ts` 5 例（解析/解析失败/版本失效缓存/账户隔离/checkEffort 语义）、`core/dispatch-model-chain.test.ts` 5 例（解析层 + 四传输）、`ui/model-flow.test.ts` 6 例改用假 CLI（不随真机版本漂移）。
 - **偏离与裁决**：探针依赖 CLI 错误文案，属未承诺接口——解析失败即返回空、退回手动输入，不阻塞配置；这是"不维护白名单"的必然代价，已写进模块头注释。
 - **下一步**：codex 的 `models_cache.json` 只在 CLI 拉过模型表后才存在；如果为空，选择框会只剩「手动输入」，可考虑主动跑一次 `codex --version`/登录态探测来触发刷新。
+
+## 审阅：直接用厂商选项集，对流程与功能控制的影响
+
+- **结论**：不依赖厂商档位语义的控制面（额度/并发/超时/沙箱/回执/预算）都不受影响，`delegate` 的 `model/effort` 本来也是自由字符串（无 enum），所以这次改动**没有削弱已有控制**。真正受影响的是"错的档位/模型更晚才被发现"，因此在派发边界补了一次校验。
+- **逐项审阅**：
+  | 位置 | 是否依赖档位取值 | 结论 |
+  |---|---|---|
+  | `core/argv.ts`（exec） | 只做字符串拼接；codex 用 `JSON.stringify(effort)` 写 `-c model_reasoning_effort="…"` | 安全，无枚举假设，也无注入面 |
+  | `bridge/app-server.ts` | `turn/start.effort` 按协议原样传 | 协议侧枚举更严 → 错值报错含糊（见下方补的边界校验） |
+  | `bridge/sdk-codex.ts` / `sdk-qoder.ts` | `modelReasoningEffort` / `extraArgs` 透传 | 同上；SDK 类型是动态导入（any），编译期不拦 |
+  | `store/receipt.ts`、`ui/board.ts`、`agent-status` | 只当展示字符串记录 | 无影响 |
+  | 额度 / 并发 / 预算 / 超时 / 沙箱（`scheduler`、`/codex-budget`、`sandbox`） | 完全不读 effort/model | 无影响 |
+  | `delegate` 工具 schema | `model`/`effort` 已是 `Type.String()` | 无回归 |
+- **发现并修掉的三处**：
+  1. **派发边界不校验**（新问题，本次架构改动引入）：任务级 `delegate({effort:"ultra"})` 会一路带到 CLI 才失败，app-server/SDK 的报错还很含糊。新增 `core/model-guard.ts` + `ui/tools.ts:modelEffortGuard`：只在给定时校验，用 CLI 清单，命中不合格直接 `refuse` 并列出合法值，`force:true` 可跳。
+  2. **负结果被缓存**（我上一版的实现缺陷）：探测偶发失败（超时/未登录）写进缓存后，选择框会在整个 CLI 版本内都空着。改为逐字段合并、空值不落盘（`model-catalog.test.ts` 新增用例钉住）。
+  3. **`~` 未展开就交给 CLI**（实测踩坑）：`saveAccount` 用用户输入的 `~/x` 去探测身份，qoder CTI 会在**当前目录**建一个字面量 `~/` 目录（本次就在仓库里生成过一个）。改为 `expandHome` 后再探测，缓存键也用展开后的路径；`probeQoderEfforts` 同样处理。
+- **验证**：`tsc` 干净；`eslint` 0 error；新增 `model-guard.test.ts` 4 例、`model-catalog.test.ts` 6 例、`setup-menu.test.ts` 7 例全绿；`check-comments`/`check-readme` 通过；`verify-by-name` 与基线一致（2 knownFlaky + 6 个环境性 SDK 超时）。
+- **残留风险（未改，仅记录）**：① 缓存里的模型清单可能在"CLI 同版本但换了套餐"时过时，此时会误拦 → 提示里已给清缓存的办法与 `force`；② 探针依赖 qoder 的错误文案，文案变了就退回手动输入；③ app-server 协议对 effort 的枚举我们没单独建模，靠 CLI 报错兜底。

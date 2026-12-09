@@ -135,3 +135,31 @@ test("切换默认 / 改传输 / 删除都要显式确认，Esc 一律不写盘"
 	});
 	assert.equal(switched, undefined);
 });
+
+test("手填目录带 ~ 时，身份探测用展开后的绝对路径（否则 CLI 会在 cwd 建字面量 ~ 目录）", async () => {
+	seed({ profiles: {} });
+	// 假 CLI 把收到的 --config-dir 记下来，用来断言我们传了什么
+	const seen = join(directory, "seen-configdir.txt");
+	const fake = join(directory, "qoder-record");
+	writeFileSync(
+		fake,
+		`#!${process.execPath}
+const fs = require("node:fs");
+const i = process.argv.indexOf("--config-dir");
+if (i > 0) fs.writeFileSync(${JSON.stringify(seen)}, process.argv[i + 1]);
+console.log("Username: 测试账户");
+process.exit(0);
+`,
+		{ mode: 0o700 },
+	);
+	// 身份探测走 resolveBin("qoder")：用环境变量把这台机器上真实的 qoderclicn 换掉，测试才不受本机安装影响
+	process.env.PI_QODER_BIN = fake;
+	try {
+		const { ctx } = ctxWith(["添加账户（手动填目录）", "~/qoder-recorded"]);
+		await runSetupMenu({ ctx, provider: qoder, statusText, persistPat });
+	} finally {
+		delete process.env.PI_QODER_BIN;
+	}
+	assert.equal(readFileSync(seen, "utf8").startsWith("/"), true);
+	assert.equal(readFileSync(seen, "utf8").includes("~"), false);
+});

@@ -90,6 +90,26 @@ test("不同账户各自缓存（企业档位不同账户看到的模型可能�
 	assert.deepEqual(b.models, ["B"]);
 });
 
+test("负结果不缓存：偶发失败不会把选择框钉死一整版", () => {
+	clearCatalogCache();
+	let calls = 0;
+	const empty = () => {
+		calls += 1;
+		return {};
+	};
+	assert.deepEqual(catalogFor("qoder:mute", fakeCli, empty, process.env), { models: [], efforts: [] });
+	assert.deepEqual(catalogFor("qoder:mute", fakeCli, empty, process.env), { models: [], efforts: [] });
+	assert.equal(calls, 2, "空结果不写缓存，所以第二次仍会重探");
+
+	// 只探到一项时逐字段合并：另一项下次探到后不会被空值覆盖
+	catalogFor("qoder:partial", fakeCli, () => ({ efforts: ["max"] }), process.env);
+	const both = catalogFor("qoder:partial", fakeCli, () => ({ models: ["GLM-5.4"] }), process.env);
+	assert.deepEqual(both, { models: ["GLM-5.4"], efforts: ["max"] });
+	const cached = JSON.parse(readFileSync(join(directory, "model-catalog.json"), "utf8"));
+	assert.deepEqual(cached["qoder:partial"].models, ["GLM-5.4"]);
+	assert.deepEqual(cached["qoder:partial"].efforts, ["max"]);
+});
+
 test("checkEffort：探测不到时必须放行，交给 CLI 自己校验", () => {
 	assert.deepEqual(checkEffort(["max", "ultracode"], "ultracode"), { ok: true, known: true });
 	assert.deepEqual(checkEffort(["max"], "ultracode"), { ok: false, known: true });

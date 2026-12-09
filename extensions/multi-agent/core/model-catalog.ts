@@ -16,6 +16,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { AGENT_DIR } from "./config.js";
+import { homedir } from "node:os";
 
 export interface ModelCatalog {
 	models: string[];
@@ -55,7 +56,8 @@ function cliVersion(bin: string, env?: NodeJS.ProcessEnv): string {
  * 这一步发生在参数解析阶段：不会发起推理、不花额度（实测 qoder 秒回）。
  */
 export function probeQoderEfforts(bin: string, configDir?: string, env?: NodeJS.ProcessEnv): string[] {
-	const args = [...(configDir ? ["--config-dir", configDir] : []), "-p", "--tools", "", "--reasoning-effort", "__probe__", "x"];
+	const dir = configDir ? expandHome(configDir) : undefined;
+	const args = [...(dir ? ["--config-dir", dir] : []), "-p", "--tools", "", "--reasoning-effort", "__probe__", "x"];
 	const result = spawnSync(bin, args, { encoding: "utf8", timeout: 20_000, env });
 	const listed = `${result.stdout ?? ""}${result.stderr ?? ""}`.match(/Valid values are:\s*(.+)/)?.[1];
 	if (!listed) return [];
@@ -72,7 +74,8 @@ export function probeQoderEfforts(bin: string, configDir?: string, env?: NodeJS.
 
 /** 账户维度必须进 key：企业档位不同账户看到的模型不同 */
 export function catalogKey(agent: string, configDir?: string): string {
-	return `${agent}:${configDir ?? "default"}`;
+	// 展开 ~ 后作键：否则 "~/a" 与 "/home/u/a" 会存成两份缓存
+	return `${agent}:${configDir ? expandHome(configDir) : "default"}`;
 }
 
 /**
@@ -82,12 +85,23 @@ export function catalogKey(agent: string, configDir?: string): string {
 export function catalogFor(key: string, bin: string, resolve: () => Partial<ModelCatalog>, env?: NodeJS.ProcessEnv): ModelCatalog {
 	const version = cliVersion(bin, env);
 	const cache = readCache();
-	const hit = cache[key];
-	if (hit && hit.version === version) return { models: hit.models ?? [], efforts: hit.efforts ?? [] };
-	const resolved = resolve();
-	const fresh = { models: resolved.models ?? [], efforts: resolved.efforts ?? [] };
-	writeCache({ ...cache, [key]: { ...fresh, version } });
-	return fresh;
+	// 版本不同就当没命中：CLI 升级后模型线与档位通常都变过
+	const hit = cache[key]?.version === version ? cache[key] : undefined;
+	let live: Partial<ModelCatalog> | undefined;
+	const discover = () => (live ??= resolve());
+	// **空结果不进缓存**：探测偶发失败（超时/未登录）被缓存住，会让选择框整整一个版本都空着
+	const models = hit?.models?.length ? hit.models : (discover().models ?? []);
+	const efforts = hit?.efforts?.length ? hit.efforts : (discover().efforts ?? []);
+	// 逐字段合并：某一项这次没探到时保留缓存里的另一项，不整条覆盖（也绝不写入空值）
+	const merged = { models: models.length ? models : (hit?.models ?? []), efforts: efforts.length ? efforts : (hit?.efforts ?? []) };
+	const changed = merged.models.length !== (hit?.models?.length ?? 0) || merged.efforts.length !== (hit?.efforts?.length ?? 0);
+	if (changed && (merged.models.length || merged.efforts.length)) writeCache({ ...cache, [key]: { ...merged, version } });
+	return merged;
+}
+
+/** `~/x` 必须展开再交给 CLI，否则 CLI 会在当前目录建一个字面量 `~` 目录（实测踩过） */
+export function expandHome(path: string): string {
+	return path.replace(/^~(?=\/|$)/, homedir());
 }
 
 /**

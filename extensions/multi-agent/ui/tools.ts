@@ -4,6 +4,9 @@
  * Foreground and detached calls share this boundary so they accept the same brief.
  */
 import { lintDelegateTasks } from "../core/brief-lint.js";
+import { modelCatalogRefusal } from "../core/model-guard.js";
+import { pickProfile } from "../core/agents-config.js";
+import { PROVIDERS } from "../core/providers.js";
 import { questionJobStatus } from "./questions.js";
 import { startDetachedJob } from "../run/detach-job.js";
 import { registerJobTool } from "./job-tool.js";
@@ -11,12 +14,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { AgentName, ExtensionState, RunResult, TaskSpec } from "../core/types.js";
 import { planDag } from "../run/dag.js";
 import { createOrchestrator } from "../run/orchestrator.js";
-import {
-	HEAVY_HINTS,
-	getMaxDelegations,
-	MIN_TASK_CHARS,
-	RUNS_DIR,
-} from "../core/config.js";
+import { HEAVY_HINTS, getMaxDelegations, MIN_TASK_CHARS, RUNS_DIR } from "../core/config.js";
 import { planWriteSerialization, preflightHandoffs } from "./brief.js";
 import { delegateDefinition, preflightOptions } from "./delegate-schema.js";
 import { resolve } from "node:path";
@@ -208,10 +206,27 @@ function checkDelegationGuards(p: any, state: ExtensionState, hasTask: boolean) 
 		const duplicate = duplicateRunWarning(label, recentRuns(30 * 60_000));
 		if (duplicate) return refuse(duplicate);
 	}
+	// 模型/档位在派发边界校验一次（值来自厂商 CLI 的清单，见 core/model-catalog.ts）
+	const catalogIssue = modelEffortGuard(p);
+	if (catalogIssue) return refuse(catalogIssue);
 	const maxDelegations = getMaxDelegations();
 	if (state.delegations >= maxDelegations && !p.force) {
 		return refuse(`本会话已派发 ${state.delegations} 次（上限 ${maxDelegations}）。剩下的自己做，或用 /codex-budget <n> 放开上限。`);
 	}
+}
+/** 只在调用方显式给了 model/effort 时校验：profile 级配置是用户自己设的，改由选择框（有探测）把关 */
+function modelEffortGuard(p: any): string | undefined {
+	if (!p.model && !p.effort) return undefined;
+	const picked = pickProfile(p.profile ?? (p.agent === "qoder" ? "qoder" : "codex"));
+	if (picked.error) return undefined; // 路径错误交给后面的既有检查报
+	const provider = PROVIDERS.find((entry) => entry.agent === (picked.profile.agent ?? "codex"));
+	const catalog = provider?.capabilities?.({
+		bin: picked.profile.bin ?? provider.bin,
+		configDir: picked.profile.configDir,
+		env: process.env,
+	});
+	if (!catalog) return undefined;
+	return modelCatalogRefusal({ profileName: picked.name, model: p.model, effort: p.effort, catalog, force: Boolean(p.force) });
 }
 function delegateTaskDefaults(p: any) {
 	return {

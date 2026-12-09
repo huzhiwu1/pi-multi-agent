@@ -14,6 +14,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { identityText, readAccountIdentity } from "../core/account.js";
+import { expandHome } from "../core/model-catalog.js";
 import { type CheckedAgentProfile, loadAgentsConfig, resolveBin, saveAgentsConfig } from "../core/agents-config.js";
 import type { ProviderDescriptor } from "../core/providers.js";
 import { describeAccount, maskToken, type PromptCtx, promptPat } from "./account-config.js";
@@ -76,7 +77,8 @@ function saveAccount(name: string, dir: string, provider: ProviderDescriptor): s
 	const config = loadAgentsConfig();
 	const profiles = config.profiles ?? {};
 	const previous: CheckedAgentProfile | undefined = profiles[name];
-	const who = identityText(readAccountIdentity(resolveBin(provider.agent) ?? provider.bin, dir));
+	// 探测走展开后的绝对路径：把 "~/x" 原样交给 CLI 会让它在当前目录建字面量 ~ 目录
+	const who = identityText(readAccountIdentity(resolveBin(provider.agent) ?? provider.bin, expandHome(dir)));
 	// 覆盖已存在的同名账户时保留它原有的字段（model/effort/label），只改目录
 	const profile: CheckedAgentProfile = {
 		...previous,
@@ -127,7 +129,7 @@ function setupAccountManual({ ctx, provider }: SetupMenuDeps): Promise<string | 
 	return (async () => {
 		const dir = (await ctx.ui.input("账户目录（configDir），例如 ~/.qoder-cn-b", "~/.qoder-cn-b"))?.trim();
 		if (!dir) return undefined;
-		const expanded = dir.replace(/^~(?=\/|$)/, homedir());
+		const expanded = expandHome(dir);
 		const added = saveAccount(deriveName(expanded), dir, provider);
 		// 只加了目录但没有登录态时明确说出来：否则下一次派发才报"未登录"
 		const loginHint = existsSync(join(expanded, ".auth/user")) ? "" : "（该目录还没有本地登录态：配 PAT 或先 qoderclicn login）";

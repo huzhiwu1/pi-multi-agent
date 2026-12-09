@@ -57,6 +57,7 @@
 | 目标 | SPEC | PLAN | 代码与验证证据 |
 |---|---|---|---|
 | 登录引导一步完成（弹框粘贴 PAT） | SPEC-011 | — | `ui/setup.ts` 的 `promptPat`/`persistPat`/`parseArgs`，`core/providers.ts` 的 `loginHint`。证据：`ui/setup.test.ts` 新增弹框用例（落盘/掩码/取消不写盘），`verify-by-name` 与基线一致。 |
+| 派发边界的模型/档位校验 | SPEC-011 | — | `core/model-guard.ts` + `ui/tools.ts:modelEffortGuard`（用 CLI 清单，`force` 可跳）。证据：`model-guard.test.ts` 四例。 |
 | 模型/档位以厂商 CLI 为准，本项目只保存 | SPEC-011 | — | `core/model-catalog.ts`（探针 + 缓存 + 放行语义）、`core/providers.ts`（qoder 快照 / codex 模型表）、`ui/model-flow.ts`（探测为空只给手动输入）。证据：`model-catalog.test.ts` 5 例、`dispatch-model-chain.test.ts` 5 例（四传输）、真机 probe 8 档 + `system/init` 回显模型。 |
 | 分步交互可回退 + codex 模型候选 | SPEC-011 | — | `ui/step-nav.ts`（上一步约定）、`ui/model-flow.ts`（步进循环）、`core/providers.ts`（models_cache.json + effortsFor）。证据：18 例单测 + 真机探针（codex 12 个模型 / qoder 16 个）。 |
 | 配置入口收成一个菜单 | SPEC-003 | — | `ui/setup-menu.ts`（菜单本体）+ `ui/account-config.ts`（共享零件），`/agent-setup` 无参数触发。证据：`ui/setup-menu.test.ts` 五例 + jiti 真实加载。 |
