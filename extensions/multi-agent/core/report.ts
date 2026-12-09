@@ -130,7 +130,10 @@ function schemaIssue(value: unknown, schema: ReportSchema, path: string): string
 export function normalizeReportDefaults(value: unknown): unknown {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return value;
 	const report = { ...(value as Record<string, unknown>) };
-	for (const key of ["blocker", "nextStep", "firstError"]) if (!Object.hasOwn(report, key)) report[key] = "";
+	for (const key of ["blocker", "nextStep", "firstError", "tests"]) if (!Object.hasOwn(report, key)) report[key] = "";
+	// 证据类数组缺省 = "没有证据"：与写成 [] 等价，不能因为没跑命令就判违约。
+	// 实测（par-a）就是这样白跑了一轮修复：报告事实完全正确，只因为没写 commands/evidence。
+	for (const key of ["evidence", "commands"]) if (!Object.hasOwn(report, key)) report[key] = [];
 	return report;
 }
 

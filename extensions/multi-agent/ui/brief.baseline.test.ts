@@ -19,7 +19,7 @@ import { buildBriefing, compileBriefing } from "./brief.js";
  * 归一化：把临时 cwd 替换成 <CWD>，否则每次 mkdtemp 都会变。
  */
 // 2026-12-09 有意变更：brief 尾部「最后一条消息」JSON 契约对**所有** agent 追加（原来只有 codex，导致 qoder 侧判定标准不同）
-const BASELINE_SHA256 = "c127e08937ea460ac0d5dfcd3319c200670ef3415252c669f1e6457b1b7855d5";
+const BASELINE_SHA256 = "18e3cf3d50baf26199fc4dceaa74dd02741e9b25c99538f74afdd571a03c1c1a";
 
 function git(cwd: string, args: string[]) {
 	execFileSync("git", args, {

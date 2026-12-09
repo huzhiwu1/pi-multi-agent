@@ -22,7 +22,8 @@ const report = {
 test("schema v2 round-trips the report index and rejects malformed index fields", () => {
 	assert.deepEqual(reportContractViolations(JSON.stringify(report)), []);
 	assert.deepEqual(parseAgentReport(JSON.stringify(report)), report);
-	assert.match(reportContractViolations(JSON.stringify({ ...report, commands: undefined }))[0], /commands/);
+	// 缺 commands 现在是合法的（= 没跑命令，见上一条用例）；但**形态错**仍然必须拒
+	assert.match(reportContractViolations(JSON.stringify({ ...report, commands: [{ cmd: 123 }] }))[0], /commands/);
 	assert.deepEqual(reportContractViolations(JSON.stringify({ ...report, changedFiles: [{ path: "src/report.ts", summary: "" }] })), []);
 	assert.match(reportContractViolations(JSON.stringify({ ...report, changedFiles: ["src/report.ts"] }))[0], /changedFiles/);
 	assert.match(
@@ -69,4 +70,9 @@ test("缺 blocker/nextStep 不算违约（本地补空串），但缺证据字�
 	// status=blocked 却没有 blocker 仍是违约（这是语义要求，不是缺省字段）
 	const blocked = { ...withoutOptional, status: "blocked" as const };
 	assert.ok(reportContractViolations(JSON.stringify(blocked)).some((v) => /blocker/.test(v)));
+});
+
+test("缺 evidence/commands/tests 也不算违约（探针类任务实测因此白跑过一轮修复）", () => {
+	const { evidence: _e, commands: _c, tests: _t, blocker: _b, nextStep: _n, ...minimal } = report;
+	assert.deepEqual(reportContractViolations(JSON.stringify(minimal)), []);
 });
