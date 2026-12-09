@@ -7,6 +7,7 @@ import { persistJobSnapshot } from "../store/job-snapshots.js";
 import { syntheticFailure } from "./report.js";
 import { reapWorktreesQuietly } from "../core/worktree-reap.js";
 import { refreshAgentRunStatus } from "../ui/agent-status.js";
+import { slowModelHint } from "../core/model-guard.js";
 import { pruneWorktrees } from "../bridge/git.js";
 import { pruneRuns } from "../store/runs.js";
 import { renderReports } from "./report.js";
@@ -96,11 +97,15 @@ export function startDetachedJob({
 			const ok = results.every((r) => r.status === "completed");
 			const questionNotice = state.questions?.claimNotifications(results);
 			const rendered = renderReports(results, { maxInlineReportChars: 6000 });
+			// 只做**一句提示**，不自动改配置：慢得不正常的只读任务，多半是模型/强度选重了。
+			// 判据刻意简单（只读任务 + 超过 3 分钟），不做历史对比——那会把复杂度扩散到派发链。
+			const slowHint = slowModelHint(results);
 			const text = [
 				...(questionNotice ? [questionNotice] : []),
 				`${agent} 后台任务${job.status === "awaiting" ? "等待人工回答" : ok ? "完成" : "结束（有失败）"}：job ${jobId}（${label}）· ${((Date.now() - startedAt) / 1000).toFixed(0)}s`,
 				"",
 				rendered.text,
+				...(slowHint ? ["", slowHint] : []),
 				"",
 				"下一步：用一次批量调用（survey + bash 跑验证）复核，不要凭报告下结论。",
 			].join("\n");

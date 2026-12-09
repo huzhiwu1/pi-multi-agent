@@ -181,7 +181,6 @@ export function buildReceipt(
 		// 暖启动证据：复用命中（warm）与首次握手成本（handshakeMs）
 		...(result.warm !== undefined && { warm: result.warm }),
 		...(result.handshakeMs !== undefined && { handshakeMs: result.handshakeMs }),
-		...(result.routing && { routing: result.routing }),
 		...(result.nativeInventory && { nativeInventory: result.nativeInventory }),
 		...(extra?.transportFallback === undefined ? {} : { transportFallback: extra.transportFallback }),
 		sandbox: spec?.sandbox,

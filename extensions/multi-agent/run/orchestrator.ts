@@ -37,6 +37,7 @@ import { buildBriefing, compileBriefing } from "./brief.js";
 import { resolveDelegationRole, type LoadedRole } from "../prompt/role-loader.js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { checkAgentsConfig, pickProfile, resolveModelSpec } from "../core/agents-config.js";
+import { modelFixHint } from "../core/model-guard.js";
 import { homedir } from "node:os";
 import { prepareQoderMcp, resolveMountedCodexHome } from "../core/mount.js";
 import { buildArgv } from "../core/argv.js";
@@ -445,6 +446,13 @@ export function createOrchestrator(
 				);
 				// A mounted config alone cannot establish which inventory the child loaded.
 				result.controlLevel = resolveControlLevel({ agent, configDir: launchConfigDir });
+				// 模型被服务端拒绝（目录里看不到/套餐不含）时，把"下一步该敲什么"写进回执：
+				// 我们不做自动换模型（那会给框架加判定复杂度），但必须把修复动作交到用户手上。
+				if (/model_not_in_accessible_catalog|model_not_found/i.test(String(result.error ?? ""))) {
+					// 只在"模型层面被拒"时提示：其它失败（编译/test 挂）不该混进模型建议
+					const hint = modelFixHint(prof.name, spec.model);
+					result.error = result.error ? `${result.error}\n${hint}` : hint;
+				}
 
 				result.nativeInventory = "unknown";
 				if (spec.roots?.length && sandboxMode !== "read-only") {

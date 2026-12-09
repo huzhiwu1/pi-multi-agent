@@ -87,8 +87,6 @@ export interface AgentsConfig {
 	permissions?: PermissionsConfig;
 	/** 跨进程仓库锁开关（默认关；开启后同仓库任务串行、且不启用连接池）。 */
 	sharedLeases?: boolean;
-	/** 档位路由（默认开）：按任务形态自动选模型/强度，`/agent-route off` 可关 */
-	routing?: import("./model-routing.js").RoutingConfig;
 	profiles?: Record<string, AgentProfile>;
 	/** 每个 agent 的默认 profile 名 */
 	defaults?: Partial<Record<AgentName, string>>;
@@ -292,8 +290,6 @@ export interface RunResult extends RunAudit {
 	warm?: boolean;
 	/** 本次新建连接时的握手耗时；复用命中时为首次握手成本（用于证明"第二次没重付"） */
 	handshakeMs?: number;
-	/** 档位路由结果：为什么这次用了这个模型/强度（关掉路由时 applied=false） */
-	routing?: import("./model-routing.js").RoutingDecision;
 	loginSkipped?: boolean;
 	/** 取消原因（abort/timeout/user/sigterm）。终态仍是 aborted，回执映射成 cancelled。 */
 	cancelReason?: string;
