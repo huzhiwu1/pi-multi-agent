@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { slug } from "../core/shell.js";
 import { persistJobSnapshot } from "../store/job-snapshots.js";
 import { syntheticFailure } from "./report.js";
+import { reapWorktreesQuietly } from "../core/worktree-reap.js";
 import { pruneWorktrees } from "../bridge/git.js";
 import { pruneRuns } from "../store/runs.js";
 import { renderReports } from "./report.js";
@@ -78,6 +79,9 @@ export function startDetachedJob({
 			/* 恢复记录写失败不该影响终态 */
 		}
 		persistJobSnapshot(join(AGENT_DIR, "codex-jobs"), job, job.runDirs);
+		// 作业终态 = 外部 agent 进程已收工、结果已落盘：此刻才是回收 worktree 的安全时机。
+		// 只清"无改动、无独立提交"的副本，有产物的保留并由 /agent-cleanup 列出。
+		reapWorktreesQuietly(process.cwd());
 	};
 
 	void runBatch({ ...opts, signal: controller.signal, jobId })
