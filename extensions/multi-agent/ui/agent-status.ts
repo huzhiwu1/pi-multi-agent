@@ -170,6 +170,15 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 		typeof entry?.toolCallId === "string" && entry.toolCallId
 			? entry.toolCallId
 			: `agent:${entry?.input?.agent === "qoder" ? "qoder" : "codex"}`;
+	/**
+	 * start 与 end 的 key 必须来自同一处。
+	 *
+	 * 实测：`tool_execution_end` 事件只带 toolCallId、不带 input，于是 toolKey 退化成
+	 * `agent:codex`，而 start 登记的是 `agent:qoder` —— 行删不掉，页脚一直显示上一个
+	 * 任务（用户看到 qoder 在跑、标签却是 `gpt-6.2-sol/effort low`）。
+	 * 这里记住 callId→登记 key，end 时按它删，不依赖事件自带的 input。
+	 */
+	const registeredKeys = new Map<string, string>();
 
 	// 会话开始就把"当前配置"写进 footer；之后每次工具起止都会覆盖它，跑完再落回这一行。
 	const startTicker = (ctx: any) => {
@@ -209,7 +218,9 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 		const agent: AgentName = input.agent === "qoder" ? "qoder" : "codex";
 		// 用同一个 key 登记与删除：start 用 `toolCallId ?? agent`、end 用 `toolCallId ?? ""`，
 		// 缺 ID 时两边 key 不一致 → 页脚标签会一直挂着不消失。
-		activeTools.set(toolKey(entry), {
+		const startKey = toolKey(entry);
+		if (typeof entry.toolCallId === "string" && entry.toolCallId) registeredKeys.set(entry.toolCallId, startKey);
+		activeTools.set(startKey, {
 			label: describeRunTarget(agent, input.profile, { model: input.model, effort: input.effort }),
 			startedAt: Date.now(),
 			// 任务名取首行前 18 字符：footer 要回答"在干什么"，不是"跑了多久"
@@ -242,7 +253,11 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 	pi.on("tool_execution_end", async (event, ctx) => {
 		const entry: any = event;
 		if (entry?.toolName !== "delegate") return;
-		activeTools.delete(toolKey(entry));
+		// 按 start 时登记的 key 删；事件本身缺 input 时 toolKey 会算错一个 agent 前缀。
+		const callId = typeof entry.toolCallId === "string" && entry.toolCallId ? entry.toolCallId : undefined;
+		const registered = callId ? registeredKeys.get(callId) : undefined;
+		activeTools.delete(registered ?? toolKey(entry));
+		if (callId) registeredKeys.delete(callId);
 		render(ctx);
 		if (!activeTools.size) {
 			stopTicker();

@@ -48,12 +48,14 @@ test("strict report rejects invalid JSON, missing/wrong/extra fields, partial an
 		"[]",
 		JSON.stringify({ summary: "only" }),
 		JSON.stringify({ ...report, tests: 4 }),
-		JSON.stringify({ ...report, extra: true }),
 	]) {
 		const result = validateReport(text, context);
 		assert.equal(result.validation.ok, false, text);
 		assert.equal(result.validation.repairable, true, text);
 	}
+	// 未知字段不再判违约：剔除后按正常报告处理（qoder 会多写 changedFilesDetail 这类键）。
+	const tolerated = validateReport(JSON.stringify({ ...report, extra: true }), context);
+	assert.equal(tolerated.validation.ok, true);
 	for (const status of ["partial", "blocked"]) {
 		const result = validateReport(JSON.stringify({ ...report, status }), context);
 		assert.equal(result.validation.ok, false);

@@ -134,6 +134,15 @@ export function normalizeReportDefaults(value: unknown): unknown {
 	// 证据类数组缺省 = "没有证据"：与写成 [] 等价，不能因为没跑命令就判违约。
 	// 实测（par-a）就是这样白跑了一轮修复：报告事实完全正确，只因为没写 commands/evidence。
 	for (const key of ["evidence", "commands"]) if (!Object.hasOwn(report, key)) report[key] = [];
+	// 模型偶尔换个字段名：qoder 实测回 `changedFilesDetail`（语义就是 changedFiles）。
+	// 先按别名接住，否则内容正确也会被判违约、白跑两轮修复。
+	if (!Object.hasOwn(report, "changedFiles") && Array.isArray(report.changedFilesDetail)) {
+		report.changedFiles = report.changedFilesDetail;
+	}
+	// 其余未知字段直接剔除：schema v2 是闭集，但"多写一个键"不该让整份报告作废——
+	// 校验的目的是拦住缺字段/错类型，不是拦模型的手误。
+	const allowed = new Set(Object.keys(RESULT_SCHEMA.properties));
+	for (const key of Object.keys(report)) if (!allowed.has(key)) delete report[key];
 	return report;
 }
 
