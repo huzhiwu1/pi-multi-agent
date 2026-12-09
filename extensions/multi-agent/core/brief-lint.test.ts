@@ -92,3 +92,29 @@ test("任务里点名了路径却没进 files/creates 时给出警告（不拦�
 		rmSync(cwd, { recursive: true, force: true });
 	}
 });
+
+/**
+ * 恢复时不能重查 creates。
+ *
+ * 现场：外部 agent 首次 attempt 建了 `smc_addon_paired.py` 等三个文件后停下提问；
+ * 用户答复、准备 resume 时，预检按"creates 里的文件已存在"拒绝派发，错误信息还指向
+ * agent 自己刚建的文件——用户完全看不懂，续跑被彻底拦死。
+ */
+test("spec.answer 存在时跳过 creates 的存在性检查（恢复场景）", (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "brief-lint-resume-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	writeFileSync(join(dir, "already.ts"), "// 上一次 attempt 建的\n");
+	const base = { task: "继续", cwd: dir } as const;
+
+	const first = lintDelegationBrief({ ...base, creates: ["already.ts"] }, dir);
+	assert.ok(
+		first.errors.some((e) => e.field.startsWith("creates[")),
+		"首次派发时，已存在的 creates 必须拦",
+	);
+
+	const resumed = lintDelegationBrief(
+		{ ...base, creates: ["already.ts"], answer: { runId: "r", revision: 1, prompt: "ok" } } as never,
+		dir,
+	);
+	assert.ok(!resumed.errors.some((e) => e.field.startsWith("creates[")), "恢复时不该因为文件已存在而拦");
+});

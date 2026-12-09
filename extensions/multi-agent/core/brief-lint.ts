@@ -113,7 +113,12 @@ export function lintDelegationBrief(
 	// facts 必须可解析：路径错/行区间错等于"带了一份假事实"进 brief，宁可派发前拒绝。
 	for (const error of collectFacts(cwd, spec.facts).errors) errors.push({ field: "facts", message: error });
 
-	for (const [index, entry] of (spec.creates ?? []).entries()) {
+	// 恢复（问答答复、重报）时 creates 里的文件是**上一次 attempt 自己建的**：
+	// 再按"已存在就拒绝"判等于把正常续跑拦死（实测：答复无法派发，错误信息还指向
+	// 一个 agent 刚创建的文件，用户完全看不懂）。只在首次派发时做这个检查。
+	const creatingFirstTime = spec.answer === undefined;
+	const createsToCheck: [number, string][] = creatingFirstTime ? [...(spec.creates ?? []).entries()] : [];
+	for (const [index, entry] of createsToCheck) {
 		const field = `creates[${index}]`;
 		const path = resolve(cwd, entry);
 		try {
