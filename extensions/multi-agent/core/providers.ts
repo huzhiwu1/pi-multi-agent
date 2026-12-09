@@ -8,6 +8,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { AgentName } from "./types.js";
+import { catalogFor, catalogKey, type ModelCatalog, probeQoderEfforts } from "./model-catalog.js";
 
 export type ProviderProbeOptions = {
 	bin?: string;
@@ -28,6 +29,8 @@ export interface ProviderDescriptor {
 	discoverModels(options?: ProviderProbeOptions): string[];
 	/** 该模型实际支持的思考强度（CLI 自己报的）；空数组表示"没有更好的来源，用通用档位" */
 	effortsFor?(options: ProviderProbeOptions, model?: string): string[];
+	/** 一次拿全（模型 + 强度）；有缓存的 provider 用它避免两次探测 */
+	capabilities?(options: ProviderProbeOptions): ModelCatalog;
 	healthCheck(options?: ProviderProbeOptions): boolean;
 }
 
@@ -115,6 +118,21 @@ function discoverQoderModels(options: ProviderProbeOptions = {}): string[] {
 	return [...new Set(modelLines)].filter((model) => model !== "MODEL");
 }
 
+/**
+ * qoder 的能力快照：模型来自 `--list-models`，强度来自"非法值报错里的合法集合"。
+ * 两者都要付一次子进程，所以按 CLI 版本 + 账户 configDir 缓存（企业档位不同账户看到的模型可能不同）。
+ */
+function qoderCapabilities(options: ProviderProbeOptions = {}): ModelCatalog {
+	const bin = options.bin ?? "qoderclicn";
+	const configDir = options.configDir;
+	return catalogFor(
+		catalogKey("qoder", configDir),
+		bin,
+		() => ({ models: discoverQoderModels(options), efforts: probeQoderEfforts(bin, configDir, options.env) }),
+		options.env,
+	);
+}
+
 export const PROVIDERS: readonly ProviderDescriptor[] = [
 	{
 		id: "codex",
@@ -157,6 +175,9 @@ export const PROVIDERS: readonly ProviderDescriptor[] = [
 			"   要换派发对象再 /agent-profile use qoder-b。",
 			"5) SDK 传输只认 PAT；qoderclicn login 的本地登录态只能跑 exec 传输。",
 		],
+		capabilities(options = {}) {
+			return qoderCapabilities(options);
+		},
 		detectAuth: (options = {}) => {
 			const { pat, cliLogin } = qoderAuth(options);
 			return Boolean(pat) || cliLogin;
@@ -166,7 +187,8 @@ export const PROVIDERS: readonly ProviderDescriptor[] = [
 			if (pat) return "PAT";
 			return cliLogin ? "本地登录（仅 exec）" : "未认证";
 		},
-		discoverModels: discoverQoderModels,
+		discoverModels: (options = {}) => qoderCapabilities(options).models,
+		effortsFor: (options = {}) => qoderCapabilities(options).efforts,
 		healthCheck: ({ bin = "qoderclicn", env } = {}) => cliOutput(bin, ["--version"], env) !== undefined,
 	},
 ];

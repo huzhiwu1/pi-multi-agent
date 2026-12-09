@@ -188,18 +188,13 @@ export function resolveBin(agent: AgentName, override?: string): string | undefi
 	return hit;
 }
 
-/** 推理强度合法值（codex 与 qoder 都接受这些；不合法就拒绝写入，避免把无效值塞进 CLI） */
-export const EFFORT_LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"] as const;
-export type EffortLevel = (typeof EFFORT_LEVELS)[number];
-export const isEffort = (v: string): v is EffortLevel => (EFFORT_LEVELS as readonly string[]).includes(v);
-
 /**
- * 按 agent 收窄档位：`ultra` 是 codex 侧模型表里报的档位（models_cache.json 实测），
- * qoder CLI 只认到 max——把 ultra 塞给它不会报错，而是让它自己挑，排查时看不出原因。
+ * 本项目**不维护**模型与思考强度白名单：档位是厂商 provider 自己的选项
+ * （qoder 从 `--reasoning-effort` 的合法集合、codex 从模型表里每个模型的支持档位读，见 core/model-catalog.ts），
+ * 我们只负责把用户选中的值存下来、原样传给 CLI。
+ * 曾经这里有一张 EFFORT_LEVELS 表并参与校验，结果同时漏了 qoder 的 ultracode/auto/none、
+ * 又塞给它不认的 minimal/ultra——统一层只会不断和厂商脱节。
  */
-export function effortsForAgent(agent: string): string[] {
-	return agent === "codex" ? [...EFFORT_LEVELS] : EFFORT_LEVELS.filter((level) => level !== "ultra");
-}
 
 /**
  * 模型档位解析优先级（高 → 低）：

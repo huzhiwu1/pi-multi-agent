@@ -1,0 +1,104 @@
+/**
+ * 模型与思考强度的能力来源：**CLI 说支持什么，就显示什么**，本项目不再维护统一白名单。
+ *
+ * 为什么（实测 2026-12-09）：
+ *   qoder `--reasoning-effort bogus` → "Valid values are: auto, none, low, medium, high, xhigh, max, ultracode"
+ *   而曾经硬编码的 minimal/low/…/max/ultra 既漏了 ultracode/auto/none，
+ *   又提供了 qoder 不认的 minimal 和只属于 codex 的 ultra。统一层只能靠人肉对表，越修越歪。
+ *
+ * 与 `core/capabilities.ts` 的分工：那个探的是"CLI 有哪些旗标"（argv 预检用），
+ * 这个探的是"CLI 有哪些模型/档位"（选择框用），缓存文件也分开。
+ *
+ * 风险：强度是从 CLI 的错误文案里解析的，属未承诺接口——解析不到就返回空，
+ * 调用方回落到兜底展示表，不会崩；CLI 升级会让版本号变，缓存自然失效。
+ */
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { AGENT_DIR } from "./config.js";
+
+export interface ModelCatalog {
+	models: string[];
+	efforts: string[];
+}
+
+type CacheEntry = ModelCatalog & { version: string };
+type CacheFile = Record<string, CacheEntry>;
+
+const CACHE_FILE = join(AGENT_DIR, "model-catalog.json");
+
+function readCache(): CacheFile {
+	try {
+		const data = JSON.parse(readFileSync(CACHE_FILE, "utf8"));
+		return data && typeof data === "object" && !Array.isArray(data) ? (data as CacheFile) : {};
+	} catch {
+		return {};
+	}
+}
+
+function writeCache(cache: CacheFile): void {
+	try {
+		mkdirSync(AGENT_DIR, { recursive: true });
+		writeFileSync(CACHE_FILE, `${JSON.stringify(cache, null, 2)}\n`, { mode: 0o600 });
+	} catch {
+		/* 缓存写不进去不算故障：下次重新探测 */
+	}
+}
+
+function cliVersion(bin: string, env?: NodeJS.ProcessEnv): string {
+	const result = spawnSync(bin, ["--version"], { encoding: "utf8", timeout: 10_000, env });
+	return (`${result.stdout ?? ""}${result.stderr ?? ""}`.trim().split(/\r?\n/)[0] ?? "").trim();
+}
+
+/**
+ * 故意传一个不可能合法的档位，从 CLI 自己的报错里读出合法集合。
+ * 这一步发生在参数解析阶段：不会发起推理、不花额度（实测 qoder 秒回）。
+ */
+export function probeQoderEfforts(bin: string, configDir?: string, env?: NodeJS.ProcessEnv): string[] {
+	const args = [...(configDir ? ["--config-dir", configDir] : []), "-p", "--tools", "", "--reasoning-effort", "__probe__", "x"];
+	const result = spawnSync(bin, args, { encoding: "utf8", timeout: 20_000, env });
+	const listed = `${result.stdout ?? ""}${result.stderr ?? ""}`.match(/Valid values are:\s*(.+)/)?.[1];
+	if (!listed) return [];
+	// 真实 CLI 的文案以句号结尾（"…, ultracode."）：去掉尾随标点，否则最后一个值永远匹配不上
+	return [
+		...new Set(
+			listed
+				.split(/[,\s]+/)
+				.map((value) => value.replace(/[.,;]+$/, "").trim())
+				.filter(Boolean),
+		),
+	];
+}
+
+/** 账户维度必须进 key：企业档位不同账户看到的模型不同 */
+export function catalogKey(agent: string, configDir?: string): string {
+	return `${agent}:${configDir ?? "default"}`;
+}
+
+/**
+ * 取能力快照：命中缓存就不起子进程；版本号变了自动重探（CLI 升级后模型线通常跟着变）。
+ * `resolve` 只在未命中时调用——两个探测都要付一次进程启动，别在命中路径上白跑。
+ */
+export function catalogFor(key: string, bin: string, resolve: () => Partial<ModelCatalog>, env?: NodeJS.ProcessEnv): ModelCatalog {
+	const version = cliVersion(bin, env);
+	const cache = readCache();
+	const hit = cache[key];
+	if (hit && hit.version === version) return { models: hit.models ?? [], efforts: hit.efforts ?? [] };
+	const resolved = resolve();
+	const fresh = { models: resolved.models ?? [], efforts: resolved.efforts ?? [] };
+	writeCache({ ...cache, [key]: { ...fresh, version } });
+	return fresh;
+}
+
+/**
+ * 校验档位：`known=false` 表示没能从 CLI 拿到合法集合，此时放行（调用方给警告）——
+ * 拦住用户写一个"我们没探测到但 CLI 其实支持"的值，比让 CLI 自己报错更糟。
+ */
+export function checkEffort(allowed: string[], effort: string): { ok: boolean; known: boolean } {
+	return { ok: allowed.length === 0 || allowed.includes(effort), known: allowed.length > 0 };
+}
+
+/** 换套餐 / 改配置后想强制重探时用它 */
+export function clearCatalogCache(): void {
+	writeCache({});
+}

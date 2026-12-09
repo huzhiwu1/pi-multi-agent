@@ -8,14 +8,7 @@
  * 步进式循环（而不是一路 await 到底）是为了支持「上一步」：模型步可以退回账户步，
  * 强度步可以退回模型步——选错目标账户不该只能整条重来。
  */
-import {
-	type CheckedAgentsConfig,
-	effortsForAgent,
-	pickProfile,
-	resolveBin,
-	saveAgentModel,
-	saveAgentsConfig,
-} from "../core/agents-config.js";
+import { type CheckedAgentsConfig, pickProfile, resolveBin, saveAgentModel, saveAgentsConfig } from "../core/agents-config.js";
 import { type ProviderProbeOptions, PROVIDERS } from "../core/providers.js";
 import { inputStep, selectStep } from "./step-nav.js";
 
@@ -49,12 +42,13 @@ function providerOf(cfg: CheckedAgentsConfig, target: string) {
 	return PROVIDERS.find((entry) => entry.agent === agent) ?? PROVIDERS[0];
 }
 
-/** 强度候选：CLI 报了该模型支持的档位就用它（codex 有 ultra，qoder 没有），否则用通用白名单 */
+/**
+ * 强度候选**只来自 CLI**：档位是厂商的选项，我们不维护白名单。
+ * 探测不到（旧版 CLI / 未登录）就给"手动输入"，而不是编一张表让用户选到 CLI 不认的值。
+ */
 function effortChoices(cfg: CheckedAgentsConfig, target: string, model?: string): string[] {
 	const { provider, options } = targetContext(cfg, target);
-	const fromCli = provider.effortsFor?.(options, model) ?? [];
-	if (fromCli.length) return [...new Set(fromCli)];
-	return effortsForAgent(provider.agent);
+	return [...new Set(provider.effortsFor?.(options, model) ?? [])];
 }
 
 function saveChoice(cfg: CheckedAgentsConfig, target: string, model?: string, effort?: string): void {
@@ -118,12 +112,22 @@ export async function runModelFlow(ctx: FlowCtx, cfg: CheckedAgentsConfig, targe
 			continue;
 		}
 		const efforts = effortChoices(cfg, name, picked.model);
-		const result = await selectStep(ctx, `${name}：选思考强度（候选来自 CLI）`, [UNSET, ...efforts]);
+		// 探测不到就只留"不设 / 手动输入"：宁可让人打厂商文档里的值，也不摆一张我们自己编的表
+		const title = efforts.length
+			? `${name}：选思考强度（候选来自 CLI，共 ${efforts.length} 档）`
+			: `${name}：没探测到档位（可手动输入）`;
+		const result = await selectStep(ctx, title, efforts.length ? [UNSET, ...efforts, MANUAL] : [UNSET, MANUAL]);
 		if (result.kind === "back") {
 			step = 1;
 			continue;
 		}
-		picked.effort = result.value === UNSET ? undefined : result.value;
+		if (result.value === MANUAL) {
+			const typed = await inputStep(ctx, `输入 ${name} 的思考强度（以该 CLI 文档为准）`);
+			if (typed.kind === "back") continue;
+			picked.effort = typed.value;
+		} else {
+			picked.effort = result.value === UNSET ? undefined : result.value;
+		}
 		step = 3;
 	}
 

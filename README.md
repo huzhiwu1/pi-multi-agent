@@ -219,8 +219,15 @@ delegate({
 每一步都能退：选「← 返回上一步」或按 Esc 就退回上一步（子流程退回主菜单），
 只有在主菜单按 Esc 才是整体取消——取消一律不写盘。
 
-模型/强度候选来自 CLI 自己：qoder → `--list-models`；codex → `<CODEX_HOME>/models_cache.json`（含每个模型支持的强度，如 codex 的 `ultra`）。
-所以不需要手打模型名，手打只作为兜底。
+**选项由厂商 provider 提供，本项目只负责保存**（不维护任何模型/档位白名单）：
+
+| 厂商 | 模型清单 | 思考强度集合 |
+|---|---|---|
+| qoder | `qoderclicn --list-models` | `--reasoning-effort` 非法值报错里的 `Valid values are: …`（实测 `auto/none/low/medium/high/xhigh/max/ultracode`） |
+| codex | `<CODEX_HOME>/models_cache.json` | 同一文件里每个模型的 `supported_reasoning_levels`（含 `ultra`） |
+
+探测结果按「CLI 版本 + 账户 configDir」缓存在 `~/.pi/agent/model-catalog.json`，CLI 升级自动失效。
+探测不到（旧版 / 未登录 / 离线）时就只剩「手动输入」，不会给你一张我们自造的表；脚本写错值则原样保存、由 CLI 自己报错。
 
 下面的命令式写法全部保留（脚本 / CI 用），菜单只是并列入口。
 

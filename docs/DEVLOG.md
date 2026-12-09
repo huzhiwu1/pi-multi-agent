@@ -230,3 +230,25 @@
 - **验证**：`tsc` 干净；`eslint` 0 error（50 warnings）；新增/更新用例 18 例全绿（codex 模型表解析与每模型强度、模型步退账户步、强度步退模型步、配 PAT 退回主菜单、既有取消不写盘）；真实机探针：codex 选择框 12 个模型、qoder-fe 16 个；`verify-by-name` 与基线一致（3 knownFlaky + 6 个环境性 SDK 超时）。
 - **偏离与裁决**：Esc 在"第一步"仍等于取消整体（保留逃生口），只在流程内部等于后退；这与常见向导一致，且避免用户被卡在流程里退不出去。
 - **下一步**：`/agent-model codex <model> ultra` 这类脚本式写法现在也通过校验（EFFORT_LEVELS 含 ultra），但没校验"该模型是否支持 ultra"；要更严可以让命令层也读 `effortsFor`。
+
+## 模型/档位不再由我们定义：能力来自厂商 CLI，我们只保存
+
+- **原则（用户裁决）**：模型与思考强度是厂商 provider 自己的选项，本项目不自建统一层，只负责把选中值存下来并原样传给 CLI。
+- **删掉了什么**：`core/agents-config.ts` 里的 `EFFORT_LEVELS`/`isEffort`/`effortsForAgent` 及所有基于它的硬校验。历史证据：那张表是 `minimal|low|medium|high|xhigh|max|ultra`，而 qoder 真实合法集合是 `auto|none|low|medium|high|xhigh|max|ultracode`——既选不到 `ultracode`，又会写进 qoder 不认的 `minimal`/`ultra`。
+- **新增了什么**：
+  - `core/model-catalog.ts`：`probeQoderEfforts`（用非法 `--reasoning-effort` 让 CLI 自报合法集合，参数解析阶段失败、不发起推理）+ 按「CLI 版本 + 账户」缓存的 `catalogFor` + `checkEffort`（探测不到 → `known:false` → 放行，交给 CLI 校验）。
+  - `core/providers.ts`：qoder 的 `discoverModels`/`effortsFor` 统一走能力快照；codex 模型清单读 `models_cache.json`，`effortsFor` 读该模型 `supported_reasoning_levels`。
+  - `ui/model-flow.ts`：强度候选只来自探测；探测不到时只给「不设 / 手动输入」。
+  - `ui/agent-commands.ts`：校验改为 "只信 CLI 报的集合"，探测不到就不拦、也不自造候选。
+- **链路巡检**（四种传输都确认拿到 model/effort，新增 `core/dispatch-model-chain.test.ts`）：
+  | 传输 | model 去向 | effort 去向 |
+  |---|---|---|
+  | exec qoder | `-m` | `--reasoning-effort` |
+  | exec codex | `-m` | `-c model_reasoning_effort="…"` |
+  | app-server（codex 协议） | `thread/start.model` | `turn/start.effort` |
+  | codex SDK | `startThread({model})` | `modelReasoningEffort` |
+  | qoder SDK | `query({model})` | `extraArgs["reasoning-effort"]` |
+- **真机验证**：`probeQoderEfforts` 对真实 CLI 返回 8 档（`auto…ultracode`，3.9s，命中缓存后 223ms）；按本项目 argv 真实跑一次 `qoderclicn -m DeepSeek-V4-Pro --reasoning-effort low`，stream `system/init` 回执 `"model":"DeepSeek-V4-Pro"`，档位被接受（非法值会直接报错，见探针）。
+- **测试**：`core/model-catalog.test.ts` 5 例（解析/解析失败/版本失效缓存/账户隔离/checkEffort 语义）、`core/dispatch-model-chain.test.ts` 5 例（解析层 + 四传输）、`ui/model-flow.test.ts` 6 例改用假 CLI（不随真机版本漂移）。
+- **偏离与裁决**：探针依赖 CLI 错误文案，属未承诺接口——解析失败即返回空、退回手动输入，不阻塞配置；这是"不维护白名单"的必然代价，已写进模块头注释。
+- **下一步**：codex 的 `models_cache.json` 只在 CLI 拉过模型表后才存在；如果为空，选择框会只剩「手动输入」，可考虑主动跑一次 `codex --version`/登录态探测来触发刷新。

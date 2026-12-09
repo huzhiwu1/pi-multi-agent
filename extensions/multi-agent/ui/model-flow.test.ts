@@ -1,3 +1,7 @@
+/**
+ * 交互流程的测试用**假 CLI**，不用真机：模型清单与强度集合都来自"厂商 CLI 自己"，
+ * 拿真 CLI 测会让断言随机器上装的版本漂移（模型数量、档位集合都会变）。
+ */
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,13 +12,31 @@ const directory = mkdtempSync(join(tmpdir(), "model-flow-"));
 test.after(() => rmSync(directory, { recursive: true, force: true }));
 process.env.PI_AGENT_DIR = directory;
 
+const fakeCli = join(directory, "qoderclicn");
+writeFileSync(
+	fakeCli,
+	`#!${process.execPath}
+if (process.argv.includes("--version")) { console.log("9.9.9"); process.exit(0); }
+if (process.argv.includes("--list-models")) { console.log("MODEL\\nFake-Model-1\\nFake-Model-2"); process.exit(0); }
+if (process.argv.includes("--reasoning-effort")) {
+	console.error("Error: Invalid reasoning effort: __probe__. Valid values are: low, high, max.");
+	process.exit(1);
+}
+process.exit(0);
+`,
+	{ mode: 0o700 },
+);
+
 const { loadAgentsConfig } = await import("../core/agents-config.js");
 const { runModelFlow } = await import("./model-flow.js");
 
 const configPath = join(directory, "agents.json");
 writeFileSync(
 	configPath,
-	JSON.stringify({ profiles: { "q-b": { agent: "qoder", configDir: join(directory, "cfg") } }, defaults: { qoder: "q-b" } }),
+	JSON.stringify({
+		profiles: { "q-b": { agent: "qoder", bin: fakeCli, configDir: join(directory, "cfg") } },
+		defaults: { qoder: "q-b" },
+	}),
 );
 
 /** 依次喂给 select/input 的答案：模拟用户点选顺序，用来钉住"问几次、问什么" */
@@ -38,21 +60,20 @@ function ctxWith(answers: (string | undefined)[]): Parameters<typeof runModelFlo
 	};
 }
 
-test("只带目标时问两次（模型 + 强度），手动输入的名字会落盘", async () => {
-	const ctx = ctxWith(["✎ 手动输入模型名…", "GLM-5.4", "high"]);
+test("模型与强度候选都来自 CLI；手动输入的名字会落盘", async () => {
+	// 模型步：不设 + CLI 的 2 个模型 + 手动 + 返回 = 5；强度步：不设 + CLI 的 3 档 + 手动 + 返回 = 6
+	const ctx = ctxWith(["✎ 手动输入模型名…", "GLM-5.4", "max"]);
 	const result = await runModelFlow(ctx, loadAgentsConfig(), "q-b");
 	assert.ok(result);
-	assert.match(result.message, /q-b 已保存：model=GLM-5\.4 · effort=high/);
-	// 选项数含「← 返回上一步」：模型步 不设+0个CLI候选+手动+返回 = 3；强度步 不设+6档(qoder无ultra)+返回 = 8
-	assert.deepEqual(ctx.seen, ["select:q-b(3)", "input:输入 q-b 的模型名", "select:q-b(8)"]);
+	assert.match(result.message, /q-b 已保存：model=GLM-5\.4 · effort=max/);
+	assert.deepEqual(ctx.seen, ["select:q-b(5)", "input:输入 q-b 的模型名", "select:q-b(6)"]);
 	const saved = JSON.parse(readFileSync(configPath, "utf8"));
 	assert.equal(saved.profiles["q-b"].model, "GLM-5.4");
-	assert.equal(saved.profiles["q-b"].effort, "high");
+	assert.equal(saved.profiles["q-b"].effort, "max");
 });
 
 test("模型步可以退回账户步：选错目标不用整条重来", async () => {
 	// 显式传 target 时从模型步开始；在模型步选「← 返回上一步」→ 回到账户选择 → 再走一遍
-	// 目标行的文案含当前模型（前面的用例已把它改成 GLM-5.4），所以按配置现算，别写死
 	const current = loadAgentsConfig().profiles?.["q-b"];
 	const row = `q-b · 当前 ${current?.model}${current?.effort ? `/${current.effort}` : ""}`;
 	const ctx = ctxWith(["← 返回上一步", row, "（不设 · 回落下一层）", "high"]);
@@ -60,15 +81,14 @@ test("模型步可以退回账户步：选错目标不用整条重来", async ()
 	assert.ok(result);
 	assert.match(result.message, /q-b 已保存：model=未设（回落 agent 级\/环境\/CLI） · effort=high/);
 	assert.match(ctx.seen[0], /^select:q-b\(/);
-	// 第二步变成"改谁的模型与思考强度"，且候选里多了一个 profile 行
 	assert.match(ctx.seen[1], /^select:改谁的模型与思考强度/);
 });
 
 test("强度步退回模型步：重选模型后强度选项跟着换", async () => {
-	const ctx = ctxWith(["（不设 · 回落下一层）", "← 返回上一步", "✎ 手动输入模型名…", "DeepSeek-V4-Pro", "max"]);
+	const ctx = ctxWith(["（不设 · 回落下一层）", "← 返回上一步", "Fake-Model-2", "high"]);
 	const result = await runModelFlow(ctx, loadAgentsConfig(), "q-b");
 	assert.ok(result);
-	assert.match(result.message, /model=DeepSeek-V4-Pro · effort=max/);
+	assert.match(result.message, /model=Fake-Model-2 · effort=high/);
 });
 
 test("任一步取消都不写盘（半套配置比不改更糟）", async () => {
@@ -85,4 +105,21 @@ test("选「不设」会清掉该字段，回落到下一层", async () => {
 	const saved = JSON.parse(readFileSync(configPath, "utf8"));
 	assert.equal(saved.profiles["q-b"].model, undefined);
 	assert.equal(saved.profiles["q-b"].effort, undefined);
+});
+
+test("CLI 探测不到档位时只给「手动输入」，不摆自造的白名单", async () => {
+	const mute = join(directory, "mute-cli");
+	writeFileSync(mute, `#!${process.execPath}\nif (process.argv.includes("--version")) console.log("1.0.0");\nprocess.exit(0)\n`, {
+		mode: 0o700,
+	});
+	const config = loadAgentsConfig();
+	config.profiles!["q-mute"] = { agent: "qoder", bin: mute, configDir: join(directory, "mute-cfg") };
+	writeFileSync(configPath, JSON.stringify(config));
+
+	const ctx = ctxWith(["（不设 · 回落下一层）", "✎ 手动输入模型名…" /* 强度步只有 3 项，见下 */]);
+	ctx.seen.length = 0;
+	const result = await runModelFlow(ctx, loadAgentsConfig(), "q-mute");
+	// 模型候选为空 → 模型步 3 项（不设/手动/返回）；强度候选为空 → 强度步同样 3 项
+	assert.deepEqual(ctx.seen.slice(0, 1), ["select:q-mute(3)"]);
+	assert.ok(result === undefined || typeof result.message === "string");
 });

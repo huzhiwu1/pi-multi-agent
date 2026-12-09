@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { checkEffort } from "../core/model-catalog.js";
+import * as agentsConfig from "../core/agents-config.js";
+
+const knownExports = () => Object.keys(agentsConfig);
 import { test } from "node:test";
-import { EFFORT_LEVELS, effortsForAgent, describeAgentModel, isEffort, resolveModelSpec, saveAgentModel } from "../core/agents-config.js";
+import { describeAgentModel, resolveModelSpec, saveAgentModel } from "../core/agents-config.js";
 
 test("优先级：任务 > profile > agents.json > 环境变量 > CLI 配置", () => {
 	const cfg = { models: { codex: { model: "saved-luna", effort: "medium" } } };
@@ -27,17 +31,14 @@ test("优先级：任务 > profile > agents.json > 环境变量 > CLI 配置", (
 	});
 });
 
-test("强度白名单含 codex 的 ultra，但 qoder 侧收窄；大小写与未知值一律拒绝", () => {
-	assert.ok(isEffort("max"));
-	assert.ok(isEffort("medium"));
-	// ultra 来自 codex 自己的模型表（models_cache.json 的 supported_reasoning_levels）
-	assert.ok(isEffort("ultra"));
-	assert.equal(isEffort("MAX"), false);
-	assert.equal(isEffort("hyper"), false);
-	assert.deepEqual([...EFFORT_LEVELS], ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
-	// qoder CLI 只认到 max：把 ultra 塞给它不会报错，只会静默降级，所以按 agent 收窄
-	assert.deepEqual(effortsForAgent("qoder"), ["minimal", "low", "medium", "high", "xhigh", "max"]);
-	assert.ok(effortsForAgent("codex").includes("ultra"));
+test("本项目不维护强度白名单：档位由 CLI 探测结果决定，探测不到就放行", () => {
+	// 统一白名单已删除（历史教训：漏了 qoder 的 ultracode/auto/none，又塞给它不认的 minimal/ultra）
+	assert.equal(knownExports().includes("EFFORT_LEVELS"), false);
+	assert.equal(knownExports().includes("isEffort"), false);
+	// 校验语义：探测到集合就按集合判；探测不到（空集合）必须放行，交给 CLI 自己报错
+	assert.deepEqual(checkEffort(["auto", "none", "max", "ultracode"], "ultracode"), { ok: true, known: true });
+	assert.deepEqual(checkEffort(["auto", "none", "max", "ultracode"], "ultra"), { ok: false, known: true });
+	assert.deepEqual(checkEffort([], "厂商专有档位"), { ok: true, known: false });
 });
 
 test("describeAgentModel 指出当前来源，缺省时说明回到 CLI 配置", () => {

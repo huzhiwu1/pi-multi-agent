@@ -1,57 +1,97 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
-import { resolveModelSpec } from "./agents-config.js";
-import type { ProfileModel } from "./types.js";
+
+const directory = mkdtempSync(join(tmpdir(), "model-catalog-"));
+test.after(() => rmSync(directory, { recursive: true, force: true }));
+// AGENT_DIR 在 config.js 加载时定型，必须在 import 之前设置
+process.env.PI_AGENT_DIR = directory;
+
+const { catalogFor, checkEffort, clearCatalogCache, probeQoderEfforts } = await import("./model-catalog.js");
+
+const versionFile = join(directory, "version.txt");
+writeFileSync(versionFile, "1.0.0");
+const calls = join(directory, "calls.log");
+writeFileSync(calls, "");
 
 /**
- * 单账户 × 多模型：一个 profile（=一套凭据）可以开多个模型，任务用别名选。
- * 账户决定"用谁的钱/额度/并发"，模型只决定"这一轮用哪个模型"。
+ * 假 qoder：--version 读版本文件；带非法 --reasoning-effort 时回放真实 CLI 的报错文案。
+ * 每次被调用都记一行，用来断言"缓存命中不再起子进程"。
  */
-const codexCatalog: Record<string, ProfileModel> = {
-	luna: { model: "gpt-6-luna", effort: "high" },
-	sol: { model: "gpt-6.2-sol", effort: "low" },
-};
+const fakeCli = join(directory, "qoderclicn");
+writeFileSync(
+	fakeCli,
+	`#!${process.execPath}
+const fs = require("node:fs");
+fs.appendFileSync(${JSON.stringify(calls)}, process.argv.slice(2).join(" ") + "\\n");
+if (process.argv.includes("--version")) {
+	console.log(fs.readFileSync(${JSON.stringify(versionFile)}, "utf8").trim());
+	process.exit(0);
+}
+if (process.argv.includes("--reasoning-effort")) {
+	console.error("Error: Invalid reasoning effort: __probe__. Valid values are: auto, none, low, medium, high, xhigh, max, ultracode.");
+	process.exit(1);
+}
+process.exit(0);
+`,
+	{ mode: 0o700 },
+);
 
-const qoderCatalog: Record<string, ProfileModel> = {
-	deepseek: { model: "dfmodel", effort: "high" },
-	"qwen3.8": { model: "qfmodel", effort: "medium", maxParallel: 2 },
-};
-
-test("别名解析：task.model 写别名 → 展开成真实模型与默认强度", () => {
-	const r = resolveModelSpec("codex", { model: "sol" }, { models: codexCatalog }, {}, {});
-	assert.equal(r.model, "gpt-6.2-sol");
-	assert.equal(r.effort, "low");
-	assert.equal(r.source, "task");
+test("从 CLI 自己的报错里解析合法档位（不维护白名单）", () => {
+	assert.deepEqual(probeQoderEfforts(fakeCli, undefined, process.env), [
+		"auto",
+		"none",
+		"low",
+		"medium",
+		"high",
+		"xhigh",
+		"max",
+		"ultracode",
+	]);
 });
 
-test("任务级 effort 覆盖目录里的默认强度", () => {
-	const r = resolveModelSpec("codex", { model: "sol", effort: "medium" }, { models: codexCatalog }, {}, {});
-	assert.equal(r.model, "gpt-6.2-sol");
-	assert.equal(r.effort, "medium");
+test("解析不到就返回空：调用方回落到手动输入，而不是崩", () => {
+	// 不带 --reasoning-effort 的普通 CLI 不会输出这句话
+	const silent = join(directory, "silent");
+	writeFileSync(silent, `#!${process.execPath}\nprocess.exit(0)\n`, { mode: 0o700 });
+	assert.deepEqual(probeQoderEfforts(silent, undefined, process.env), []);
 });
 
-test("目录里没有的名字原样透传（strictModels 默认关，兼容旧用法）", () => {
-	const r = resolveModelSpec("codex", { model: "gpt-5-legacy" }, { models: codexCatalog }, {}, {});
-	assert.equal(r.model, "gpt-5-legacy");
+test("能力快照按版本缓存：命中后不再探测，版本变了自动重探", () => {
+	clearCatalogCache();
+	writeFileSync(calls, "");
+	let probes = 0;
+	const key = "qoder:cfg";
+	const resolve = () => {
+		probes += 1;
+		return { models: ["GLM-5.4"], efforts: ["max"] };
+	};
+	assert.deepEqual(catalogFor(key, fakeCli, resolve, process.env), { models: ["GLM-5.4"], efforts: ["max"] });
+	assert.deepEqual(catalogFor(key, fakeCli, resolve, process.env), { models: ["GLM-5.4"], efforts: ["max"] });
+	assert.equal(probes, 1, "第二次命中缓存，不应再调用探测器");
+
+	// 升级 CLI（版本号变）→ 缓存失效，重新探测
+	writeFileSync(versionFile, "2.0.0");
+	assert.deepEqual(catalogFor(key, fakeCli, resolve, process.env), { models: ["GLM-5.4"], efforts: ["max"] });
+	assert.equal(probes, 2);
+
+	const cache = JSON.parse(readFileSync(join(directory, "model-catalog.json"), "utf8"));
+	assert.equal(cache[key].version, "2.0.0");
+	writeFileSync(versionFile, "1.0.0");
 });
 
-test("同一账户多模型：两个任务各用各的模型，互不影响", () => {
-	const a = resolveModelSpec("qoder", { model: "deepseek" }, { models: qoderCatalog }, {}, {});
-	const b = resolveModelSpec("qoder", { model: "qwen3.8" }, { models: qoderCatalog }, {}, {});
-	assert.equal(a.model, "dfmodel");
-	assert.equal(b.model, "qfmodel");
-	assert.equal(b.effort, "medium");
+test("不同账户各自缓存（企业档位不同账户看到的模型可能不同）", () => {
+	clearCatalogCache();
+	const a = catalogFor("qoder:/home/a", fakeCli, () => ({ models: ["A"] }), process.env);
+	const b = catalogFor("qoder:/home/b", fakeCli, () => ({ models: ["B"] }), process.env);
+	assert.deepEqual(a.models, ["A"]);
+	assert.deepEqual(b.models, ["B"]);
 });
 
-test("不指定模型时回落到 profile 默认，不回落到目录里的任意一项", () => {
-	const r = resolveModelSpec("qoder", {}, { model: "dfmodel", effort: "high", models: qoderCatalog }, {}, {});
-	assert.equal(r.model, "dfmodel");
-	assert.equal(r.source, "profile");
-});
-
-test("多账户：不同 profile 各自一份目录，互不覆盖", () => {
-	const fe = resolveModelSpec("qoder", { model: "qwen3.8" }, { models: qoderCatalog }, {}, {});
-	const be = resolveModelSpec("qoder", { model: "deepseek" }, { models: { deepseek: { model: "dmodel" } } }, {}, {});
-	assert.equal(fe.model, "qfmodel");
-	assert.equal(be.model, "dmodel");
+test("checkEffort：探测不到时必须放行，交给 CLI 自己校验", () => {
+	assert.deepEqual(checkEffort(["max", "ultracode"], "ultracode"), { ok: true, known: true });
+	assert.deepEqual(checkEffort(["max"], "ultracode"), { ok: false, known: true });
+	assert.deepEqual(checkEffort([], "任意厂商值"), { ok: true, known: false });
 });

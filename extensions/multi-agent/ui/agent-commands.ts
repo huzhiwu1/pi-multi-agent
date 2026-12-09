@@ -3,8 +3,6 @@ import type { AgentName, ExtensionState } from "../core/types.js";
 import {
 	describeAgentModel,
 	discoverBins,
-	EFFORT_LEVELS,
-	effortsForAgent,
 	execOk,
 	loadAgentsConfig,
 	resolveBin,
@@ -14,6 +12,8 @@ import {
 } from "../core/agents-config.js";
 import { join, resolve } from "node:path";
 import { identityText, readAccountIdentity } from "../core/account.js";
+import { checkEffort } from "../core/model-catalog.js";
+import { PROVIDERS } from "../core/providers.js";
 import { runModelFlow } from "./model-flow.js";
 import { getMaxParallel, setMaxParallel } from "../core/config.js";
 import { homedir } from "node:os";
@@ -21,6 +21,20 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 
 import { registerSetupCommand } from "./setup.js";
+
+/**
+ * 档位校验：**只信 CLI 自己报的集合**。探测不到就放行（`known:false`）——
+ * 本项目不维护白名单，拦住用户写一个"我们没探测到但 CLI 支持"的值，比让 CLI 自己报错更糟。
+ */
+function effortVerdict(
+	agent: string,
+	options: { bin?: string; configDir?: string },
+	effort: string,
+): { ok: boolean; known: boolean; allowed: string[] } {
+	const provider = PROVIDERS.find((entry) => entry.agent === agent);
+	const allowed = provider?.effortsFor?.({ bin: options.bin ?? provider.bin, configDir: options.configDir, env: process.env }) ?? [];
+	return { ...checkEffort(allowed, effort), allowed };
+}
 
 export function registerAgentCommands(pi: ExtensionAPI, state: ExtensionState) {
 	registerParallelCommand(pi, state);
@@ -186,11 +200,11 @@ export function registerAgentCommands(pi: ExtensionAPI, state: ExtensionState) {
 					configDir = flag("config-dir") ?? flag("config");
 				const clearModel = raw.includes("--clear-model"),
 					clearEffort = raw.includes("--clear-effort");
-				if (effort && !effortsForAgent(pf.agent).includes(effort))
-					return ctx.ui.notify(
-						`思考强度 ${effort} 不合法（${pf.agent} 可选：${effortsForAgent(pf.agent).join(" | ")}）`,
-						"warning",
-					);
+				if (effort) {
+					const verdict = effortVerdict(pf.agent, { bin: pf.bin, configDir: pf.configDir }, effort);
+					if (!verdict.ok)
+						return ctx.ui.notify(`思考强度 ${effort} 不合法（${pf.agent} 可选：${verdict.allowed.join(" | ")}）`, "warning");
+				}
 				if (!model && !effort && !binPath && !configDir && !clearModel && !clearEffort)
 					return ctx.ui.notify(
 						`用法：/agent-profile set ${name} [--model M] [--effort high] [--bin 路径] [--config-dir 目录] [--clear-model] [--clear-effort]`,
@@ -279,7 +293,7 @@ export function registerAgentCommands(pi: ExtensionAPI, state: ExtensionState) {
 						...(profileRows.length ? ["", "profile 级档位（优先级高于 agent 级）：", ...profileRows] : []),
 						"",
 						"设置：/agent-model <codex|qoder|<profile 名>> <model> [effort]",
-						`强度可选：${EFFORT_LEVELS.join(" | ")}`,
+						"强度候选由各厂商 CLI 自己提供（见 /agent-model 的选择框）；探测不到时可以手动输入。",
 						"codex/qoder 写 agent 级默认；profile 名只改那一个账户（公司机给 qoder-fe/be/agent 分别配模型就用这个）",
 						"任务级 delegate({model,effort}) 仍然最优先。",
 					].join("\n"),
@@ -298,12 +312,12 @@ export function registerAgentCommands(pi: ExtensionAPI, state: ExtensionState) {
 			const parts = rest.filter((x) => x !== "--clear");
 			const clearing = rest.includes("--clear") || !parts.length;
 			const effortRaw = parts[1];
-			const allowedEfforts = effortsForAgent(profile?.agent ?? target);
-			if (!clearing && effortRaw && !allowedEfforts.includes(effortRaw))
-				return ctx.ui.notify(
-					`思考强度 ${effortRaw} 不合法（${profile?.agent ?? target} 可选：${allowedEfforts.join(" | ")}）`,
-					"warning",
-				);
+			// 真源是 CLI 自己报的档位；探测不到就不拦（交给 CLI 报错），也不自造候选
+			const verdict = effortRaw
+				? effortVerdict(profile?.agent ?? target, { bin: profile?.bin, configDir: profile?.configDir }, effortRaw)
+				: undefined;
+			if (!clearing && effortRaw && verdict && !verdict.ok)
+				return ctx.ui.notify(`思考强度 ${effortRaw} 不在该 CLI 的合法集合里（可选：${verdict.allowed.join(" | ")}）`, "warning");
 
 			// profile 级：只改这个实例的 model/effort（优先级高于 agent 级默认）
 			if (profile) {
