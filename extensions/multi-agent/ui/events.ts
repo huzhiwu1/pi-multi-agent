@@ -68,9 +68,11 @@ export function registerEvents(pi: ExtensionAPI, state: ExtensionState) {
 	pi.on("session_shutdown", async () => {
 		// 逐步留痕：上一次"关 Pi 时终端一起没了"没有任何现场证据，只能靠猜。
 		// 这不是正式日志，只写本地一行一条；写完立刻 flush，进程被打断也能留下前几行。
+		// 带耗时的留痕：用户反馈"/quit 时终端很卡"，需要知道时间花在哪一步（同步 git 扫描/收 daemon 都可能拖）
+		const t0 = Date.now();
 		const trace = (step: string) => {
 			try {
-				appendFileSync(join(AGENT_DIR, "shutdown-trace.log"), `${new Date().toISOString()} ${step}\n`);
+				appendFileSync(join(AGENT_DIR, "shutdown-trace.log"), `${new Date().toISOString()} +${Date.now() - t0}ms ${step}\n`);
 			} catch {
 				/* 没有证据也不能阻止退出 */
 			}
