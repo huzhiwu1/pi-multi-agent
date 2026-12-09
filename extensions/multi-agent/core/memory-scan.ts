@@ -81,4 +81,3 @@ export function describeMemory(snapshot: MemSnapshot = scanMemory()): string {
 	];
 	return lines.join("\n");
 }
-

@@ -13,6 +13,7 @@ import {
 import { join, resolve } from "node:path";
 import { identityText, readAccountIdentity } from "../core/account.js";
 import { checkEffort } from "../core/model-catalog.js";
+import { describeMemory } from "../core/memory-scan.js";
 import { findOrphanDaemons, reapOrphanDaemons } from "../core/reap-daemons.js";
 import { PROVIDERS } from "../core/providers.js";
 import { runModelFlow } from "./model-flow.js";
@@ -288,6 +289,11 @@ export function registerAgentCommands(pi: ExtensionAPI, state: ExtensionState) {
 
 			ctx.ui.notify("子命令：list | use <名> | add <名> <codex|qoder> | set <名> | rm <名> | detect [--save]", "warning");
 		},
+	});
+
+	pi.registerCommand("agent-mem", {
+		description: "只读内存盘点：可用内存 / swap / 裸 qoder daemon 占用（不杀任何进程）",
+		handler: async (_args, ctx) => ctx.ui.notify(describeMemory(), "info"),
 	});
 
 	pi.registerCommand("agent-model", {

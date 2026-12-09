@@ -25,8 +25,8 @@ export interface MemoryBudget {
 
 /**
  * 每个外部 agent 的粗估占用：qoder CLI 本体 0.3~1GB，**再加**它拉起的 MCP 子进程
- * （chrome-devtools 那类 node 进程实测 500MB+），所以按 1.8GB 估。
- * 这个数字是"防把机器带下去"的安全垫，不是精确测量：估大了只是慢一点。
+ * 每任务按 600MB 估是**实测值上取整**（qoder 跑单 +230MB、它那份 MCP +130MB，合计 ≈350~500MB）。
+ * 估大了只是慢一点，估小了就是把整台机器带下去。
  */
 const PER_TASK_MB = Number(process.env.PI_AGENT_PER_TASK_MB ?? 600);
 /** 留给系统/编辑器/其它 Pi 实例的余量（本机常年跑 IDE + 多个 Pi） */

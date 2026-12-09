@@ -317,6 +317,7 @@ export PI_AGENT_FORBID_FULL=1
 | `/agent-cleanup [--yes]` | 回收孤儿 qoder daemon（Pi 被强杀后留下的，默认只报告） |
 | `/agent-mount [--apply\|--check\|--prune\|--unmount]` | skills/MCP 单真源挂载（**默认 dry-run**） |
 | `/agent-bin [codex\|qoder] [--detect\|<path>]` | 外部 CLI 路径 |
+| `/agent-mem` | 只读内存盘点：可用内存 / swap / 裸 qoder daemon 占用（不杀进程） |
 | `/agent-model [<profile>\|<agent>]` | 不带参数就弹选择框：账户 → 模型 → 强度 → 上下文窗口（qoder） |
 | `/agent-model <profile> <model> [<档>]` | 脚本式一条命令设置；`--clear` 清空回落下一层 |
 | `/agent-profile set <名> --context-window N` | 单独设上下文窗口（`--clear-context` 清除） |

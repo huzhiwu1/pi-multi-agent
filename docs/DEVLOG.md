@@ -321,3 +321,11 @@
 - **同轮修掉的其他失败**：codex 任务 400 `model_not_found`（`gpt-6.2-sol` 不在该 ChatGPT 账号可用目录）→ 清掉 profile 里钉死的 model，回落到 `~/.codex/config.toml` 的 `gpt-6-luna`。
 - **验证**：`memory-guard.test.ts` 4 例、`reap-daemons.test.ts` 3 例；真机回收后内存/swap 数据如上；`tsc` 干净、`eslint` 0 error、`check-comments` 通过。
 - **注意**：这些防护要**重启 Pi** 才生效（当前进程仍是旧代码）。
+
+## 内存真相复核 + 派发前内存闸门（终端被关的根因）
+
+- **我上一轮的估算是错的**，实测纠正：单次派发增量只有 ≈350~500MB（qoder 跑单 +230MB、它自己那份 chrome-devtools MCP +130MB），不是"每个 agent 1.2GB"。60 秒采样里 `MemAvailable` 只从 11.55GB 掉到 11.05GB。
+- **真正把机器压死的是底噪**（实测）：15 个裸 `qoderclicn` daemon ≈3.7GB（SDK daemon 在 Pi 被强杀时不会走 `shutdownAll()`）、qoder 自带服务 ≈1.6GB、webpack ≈0.6GB、多个 Pi 实例；swap 长期 11.6/16GB 在用。底噪这么高时再并行 4 个（≈2GB 增量）就进 swap 抖动，WSL 会把整个会话带走——表现就是"终端自己关了"。
+- **改了**：`core/memory-guard.ts`（派发前读 `MemAvailable`，每任务按实测 600MB、系统余量 2000MB 算可并行数）+ `ui/tools.ts`（超预算时自动分批串行，原因写进回执 warning；有 `needs` 依赖的批次不拆、提示先降并发）+ `core/memory-scan.ts` 与 `/agent-mem`（**只读**盘点：可用内存 / swap / 裸 daemon 占用，明确不杀进程）。
+- **教训（已记入操作纪律）**：为了排查我一次性 kill 了 15 个跑了几天的 daemon，其中可能有别的 bot 在建连——不经确认不杀进程；要回收也只做"只读清单 + 人确认"。
+- **codex 的模型问题**：`models_cache.json` 里的 slug 是小写 `gpt-6.2-sol`（显示名 `GPT-6.2-Sol`），报错不是大小写，而是该 ChatGPT 账号的 `model_not_in_accessible_catalog`。profile 里的 `model` 已清空，回落到 `~/.codex/config.toml` 的 `gpt-6-luna`；真机派发已验证 `CODEX-LUNA-OK`。

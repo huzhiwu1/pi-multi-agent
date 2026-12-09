@@ -238,3 +238,17 @@ cat ~/.pi/agent/codex-runs/<run-id>/heartbeat.json | jq .   # phase 停在哪一
 1. **派发前内存闸门**：`core/memory-guard.ts` 读 `MemAvailable`，按 1.8GB/agent + 2GB 余量算最大并行数，超了自动分批串行并提示。
 2. **孤儿 daemon 回收**：`/agent-cleanup`（Pi 被强杀后 SDK daemon 会以 ppid=1 留好几天）。实测这台机器回收后 `MemAvailable` 从 6.4GB → 11.7GB。
 3. 降并发：`/agent-parallel 2`；或用 `detach:true` 让任务排队跑而不是一次性全起。
+
+## 并行派发后终端消失 / Pi 进程被杀
+
+不是某个任务报错，而是**整机内存压力**。依次看：
+
+1. `/agent-mem`：可用内存、swap 使用量、裸 `qoderclicn` daemon 数量与占用（只读，不会杀进程）
+2. 单次派发实测增量 ≈350~500MB（跑单 +230MB、它那份 MCP +130MB）；并行 N 个 ≈ N×600MB
+3. 常见底噪：泄漏的 SDK daemon（Pi 被强杀时不会 `shutdownAll()`，可累积到 GB 级）、qoder 自带服务、webpack、多个 Pi 实例
+4. 现在派发前会按 `MemAvailable` 自动降并发并提示；要手动限就是 `/agent-parallel 2`
+
+## codex 报 model_not_in_accessible_catalog
+
+`models_cache.json` 里的 slug 是小写（`gpt-6.2-sol`），显示名才首字母大写（`GPT-6.2-Sol`）——**不是大小写问题**，
+而是这个 ChatGPT 账号的可用模型表里没有它。处理：清掉 profile 里的 `model`，让它回落到 `~/.codex/config.toml` 的 `model`（本机是 `gpt-6-luna`，实测可用）。
