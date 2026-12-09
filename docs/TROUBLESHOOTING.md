@@ -257,11 +257,6 @@ cat ~/.pi/agent/codex-runs/<run-id>/heartbeat.json | jq .   # phase 停在哪一
 3. 常见底噪：泄漏的 SDK daemon（Pi 被强杀时不会 `shutdownAll()`，可累积到 GB 级）、qoder 自带服务、webpack、多个 Pi 实例
 4. 现在派发前会按 `MemAvailable` 自动降并发并提示；要手动限就是 `/agent-parallel 2`
 
-## codex 报 model_not_in_accessible_catalog
-
-`models_cache.json` 里的 slug 是小写（`gpt-6.2-sol`），显示名才首字母大写（`GPT-6.2-Sol`）——**不是大小写问题**，
-而是这个 ChatGPT 账号的可用模型表里没有它。处理：清掉 profile 里的 `model`，让它回落到 `~/.codex/config.toml` 的 `model`（本机是 `gpt-6-luna`，实测可用）。
-
 ## 并行派发后终端自己关闭（已修）
 
 不是内存：用户单独开 6~7 个 qoder/codex 都没事。
@@ -305,3 +300,20 @@ cat ~/.pi/agent/codex-runs/<run-id>/heartbeat.json | jq .   # phase 停在哪一
 2. qoder 自带服务 `qoder-cn-server` ≈1.6GB
 3. 多个 Pi 实例 + webpack 等常驻进程
 4. **WSL 2.0.5 不主动回收内存**：`.wslconfig` 的 `memory=20GB swap=16GB` 一旦被吃满，宿主机会重启整个实例（`uptime` 归零）
+
+## codex 报 model_not_in_accessible_catalog
+
+**症状**。派发指定模型时，app-server 的 `turn/start` 返回 400 `model_not_in_accessible_catalog`。
+
+**先看两处**。
+
+1. 在失败任务的 `<runDir>/progress.log` 搜索 `Defaulting to fallback metadata`。如果出现，再查看 `<runDir>/app-server.stderr.log` 是否有模型目录刷新超时。
+2. 查看 `~/.codex/models_cache.json` 的 `client_version`，与派发实际使用的二进制执行 `codex --version` 时显示的版本比较。若设置了 `profiles.codex.bin`，用该路径执行 `--version`。
+
+**按结果处置**。
+
+1. **版本不一致**。先把 `profiles.codex.bin` 指向与缓存版本一致的可执行文件，再用同一模型重试。I-016 记录了公司机对齐至 0.175.0 后的结果，派发 `completed`，耗时 28.4s，fallback 警告 0 次。
+2. **版本一致、目录刷新成功且无 fallback，但仍被拒**。排查当前账号的模型权限，并换成该账号在 app-server 上实测可用的模型。`model/list` 列出模型后，`turn/start` 仍返回 400 的情况见 I-013。
+3. **只有 exec 成功**。用同一账号、二进制和模型走 app-server 复测，查看该轮的 `progress.log` 和回执。I-014 记录了同机 exec 成功而 app-server 返回 400 的情况。
+
+实测记录见 [ISSUES.md](ISSUES.md) 的 I-013、I-014 和 I-016。

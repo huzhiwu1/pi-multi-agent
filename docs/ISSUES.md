@@ -138,6 +138,7 @@
 - **附带发现（待查）**：那轮派发前 `agents.json` 里 codex 的 `transport` 已设为 `"exec"`，但实际走的是 app-server → **profile.transport 可能没被这条 detached 路径采纳**（`run/orchestrator/sdk-attempt.ts:74` 是 `context.spec.transport ?? options.transport`，需要确认 spec 里是否残留了别的值）。
 - **当前处置**：`app-server` 的 `thread/start` 已有"去掉 model 重试"的兜底；但本次失败发生在 `turn/start`，所以兜底没触发 → 需要把兜底扩展到 turn 级，或直接 `app-server → exec` 降级重跑一次。
 - **状态**：`open`。用户将在家里电脑复核 exec / app-server 两条路；本机结论是"exec 可用、app-server 被拒"，与"家里能用"一致。
+- **交叉引用**：[codex 报 model_not_in_accessible_catalog](TROUBLESHOOTING.md#codex-报-model_not_in_accessible_catalog)。
 
 ## I-015 模型退回兜底挂错了层级：拒绝是**通知**不是 RPC 错误
 
@@ -164,3 +165,5 @@
 - **处置**：`agents.json` 的 `profiles.codex.bin` 固定为 0.175（或干脆不设，让 `resolveBin` 取最新），模型可继续用 `gpt-6.2-sol`；
   若再次失败，先看 `<runDir>/app-server.stderr.log` 里有没有 refresh 超时。
 - **待办（未做）**：派发前检查 `models_cache.client_version` 与所选 bin 版本是否一致，不一致时提示"可能触发刷新超时"，并把结论写进回执。
+- **状态**：`fixed`。公司机对齐至 0.175.0 后，派发 `completed`，耗时 28.4s，`progress.log` 中 fallback 警告 0 次。
+- **交叉引用**：[codex 报 model_not_in_accessible_catalog](TROUBLESHOOTING.md#codex-报-model_not_in_accessible_catalog)。

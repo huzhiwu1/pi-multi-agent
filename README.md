@@ -307,6 +307,15 @@ export PI_AGENT_FORBID_FULL=1
 /agent-mount --apply
 ```
 
+### 一条命令诊断 codex 模型问题
+
+```bash
+node scripts/diagnose-codex-model.mjs --model gpt-6.2-sol
+```
+
+输出：所有 codex 二进制的版本 → 缓存 `client_version`/`fetched_at`/目标模型是否在缓存 → 版本对齐判定 → 三种结论与修法。
+完整踩坑与通用排查法见 `docs/PITFALLS-model-catalog.md`。
+
 ## 命令速查
 
 | 命令 | 作用 |
