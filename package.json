@@ -14,9 +14,6 @@
 	"pi": {
 		"extensions": [
 			"./extensions/pi-multi-agent.ts"
-		],
-		"skills": [
-			"./skills"
 		]
 	},
 	"scripts": {

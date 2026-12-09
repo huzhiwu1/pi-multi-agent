@@ -309,7 +309,7 @@ export PI_AGENT_FORBID_FULL=1
 ```
 
 挂载的方向是**单向链接**：`~/.pi/agent/skills/<name>` → 外部 agent 的配置根（codex: `<CODEX_HOME>/plugins/pi-bundle/skills/`，qoder: `<configDir>/skills/`），靠 marker 文件记录归属。
-**本扩展自带一个 skill**（`skills/multi-agent`，派发运行期事实：并发上限、失败处置、回传提取），随 `pi install` 加载；`/agent mount` 搬的是用户自己的 `~/.pi/agent/skills`，不改写技能内容。MCP 同理（源是 `~/.pi/agent/mcp.json`）。
+**本扩展不带任何 skill**：派单判据、工具指南与运行期事实（并发上限、detach、卡死判据、回传提取）全部由 `before_agent_start` 注入 system prompt，做法同 Pi 官方 `claude-rules` 示例，装完即生效。`/agent mount` 搬的是用户自己的 `~/.pi/agent/skills`，不改写技能内容。MCP 同理（源是 `~/.pi/agent/mcp.json`）。
 
 ### 在 tmux 里跑 Pi（关窗口不丢会话）
 
