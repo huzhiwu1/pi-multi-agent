@@ -101,19 +101,15 @@ export const PROVIDERS: readonly ProviderDescriptor[] = [
 		agent: "qoder",
 		bin: "qoderclicn",
 		loginKind: "pat",
-		// 提示直接写成可照抄的步骤：只说"设置环境变量"等于没说，多账户场景下用户
-		// 既不知道该设哪个变量，也不知道不同账户的 PAT 会不会互相覆盖。
+		// 只给一条路：写进 agents.json。一次性 export 会随终端消失，用户复现不了也没法排障。
 		loginHint: [
 			"1) 建 PAT：https://qoder.cn/account/integrations → 生成后整串复制（形如 pt-…）。",
-			"2) 落地二选一：",
-			"   a. 全局：在启动 Pi 的终端 export QODERCN_PERSONAL_ACCESS_TOKEN=pt-… 再重启 Pi（不落盘）。",
-			"   b. 分账户：写进 agents.json 的 profile.env，派发时立即生效、不必重启：",
-			'      "qoder-fe": { "agent": "qoder", "configDir": "~/.qoder-cn",',
-			'                    "env": { "QODERCN_PERSONAL_ACCESS_TOKEN": "pt-…" } }',
-			"3) 多账户：一个账户 = 一个 profile（各自 configDir + 各自 env.PAT），互不覆盖；",
-			"   新账户 /agent-profile add qoder-b qoder --config-dir ~/.qoder-cn-b 后再补 env，",
-			"   切换默认账户 /agent-profile use qoder-b（默认账户决定 /agent-setup 探测谁）。",
-			"4) SDK 传输只认 PAT；qoderclicn login 的本地登录态只能跑 exec 传输。",
+			"2) 回到交互里重跑 /agent-setup qoder-cn，弹框直接粘进去（只回显掩码）。",
+			"   脚本/CI 可用 /agent-setup qoder-cn --pat pt-…（会进会话记录，慎用）。",
+			"3) 写入位置是 agents.json 的 profile.env.QODERCN_PERSONAL_ACCESS_TOKEN，重启 Pi 也不用重配。",
+			"4) 多账户：一账户一 profile（各自 configDir + 各自 env.PAT），弹框会让你选写哪个；",
+			"   /agent-profile add qoder-b qoder --config-dir ~/.qoder-cn-b 加账户，/agent-profile use qoder-b 切默认。",
+			"5) SDK 传输只认 PAT；qoderclicn login 的本地登录态只能跑 exec 传输。",
 		],
 		detectAuth: (options = {}) => {
 			const { pat, cliLogin } = qoderAuth(options);

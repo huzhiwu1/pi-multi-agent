@@ -16,7 +16,7 @@ import { homedir } from "node:os";
  */
 export const binCache = new Map<string, string | undefined>();
 export type BriefLimits = typeof DEFAULT_BRIEF_LIMITS;
-type CheckedAgentProfile = AgentProfile & { transport?: string; sandbox?: string };
+export type CheckedAgentProfile = AgentProfile & { transport?: string; sandbox?: string };
 export type CheckedAgentsConfig = AgentsConfig & {
 	limits?: Partial<BriefLimits>;
 	profiles?: Record<string, CheckedAgentProfile>;

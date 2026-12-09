@@ -53,3 +53,7 @@
 | 目标 | SPEC | PLAN | 代码与验证证据 |
 |---|---|---|---|
 | 登录引导可照抄、多账户可隔离 | SPEC-011 | — | `core/providers.ts` 的 `loginHint`/`describeAuth` + `qoderAuth`，`ui/setup.ts` 按 `defaults.<agent>` 解析 profile 并合并 `profile.env`。证据：`core/providers.test.ts` 新用例、README 公司机段落、`verify-by-name` 与 stash 基线失败集合一致。 |
+
+| 目标 | SPEC | PLAN | 代码与验证证据 |
+|---|---|---|---|
+| 登录引导一步完成（弹框粘贴 PAT） | SPEC-011 | — | `ui/setup.ts` 的 `promptPat`/`persistPat`/`parseArgs`，`core/providers.ts` 的 `loginHint`。证据：`ui/setup.test.ts` 新增弹框用例（落盘/掩码/取消不写盘），`verify-by-name` 与基线一致。 |

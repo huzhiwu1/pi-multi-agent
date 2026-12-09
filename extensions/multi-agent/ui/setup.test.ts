@@ -20,7 +20,10 @@ const { buildReceipt } = await import("../store/receipt.js");
 const { skipResult } = await import("../run/report.js");
 const { renderDelegateReceipts } = await import("./receipt-view.js");
 
-async function invoke(args: string): Promise<string> {
+async function invoke(
+	args: string,
+	extra: { hasUI?: boolean; input?: () => string | undefined; select?: () => string | undefined } = {},
+): Promise<string> {
 	let output = "";
 	let command: Parameters<ExtensionAPI["registerCommand"]>[1] | undefined;
 	registerSetupCommand({
@@ -30,10 +33,13 @@ async function invoke(args: string): Promise<string> {
 		},
 	} as Pick<ExtensionAPI, "registerCommand"> as ExtensionAPI);
 	await command!.handler(args, {
+		hasUI: extra.hasUI ?? false,
 		ui: {
 			notify(message: string) {
 				output = message;
 			},
+			input: async () => extra.input?.(),
+			select: async () => extra.select?.(),
 		},
 	} as never);
 	return output;
@@ -77,4 +83,37 @@ test("agent-setup --exec-fallback saves loginSkipped and exec and carries the ma
 	assert.equal(result.transport, "exec");
 	assert.equal(buildReceipt(result.id, result)?.loginSkipped, true);
 	assert.match(renderDelegateReceipts([result]).text, /⚠ 未登录，能力受限（\/agent-setup 可修复）/);
+});
+
+test("agent-setup --pat 把 PAT 持久写进 profile.env，回显只给掩码", async () => {
+	const token = "pt-abcdefghijklmnopqrstuvwxyz";
+	const output = await invoke(`qoder-cn --pat ${token}`);
+	assert.match(output, /已把 PAT（pt-ab…wxyz）持久写入 qoder-cn\.env/);
+	assert.doesNotMatch(output, /efghijklmn/);
+	const saved = JSON.parse(readFileSync(configPath, "utf8"));
+	assert.equal(saved.profiles["qoder-cn"].env.QODERCN_PERSONAL_ACCESS_TOKEN, token);
+	assert.equal(saved.defaults.qoder, "qoder-cn");
+	// 落盘后必须能被状态表看见：profile.env 优先于进程环境，否则用户存了盘仍被判未就绪。
+	assert.match(await invoke("qoder-cn --check"), /qoder-cn \| .*\| 是 \| PAT/);
+});
+
+test("未登录时 /agent-setup qoder-cn 弹框粘贴 PAT，落盘且只回显掩码", async () => {
+	// 复用上一个用例落盘的 agents.json，先摘掉 env 造出"未登录"状态
+	const saved = JSON.parse(readFileSync(configPath, "utf8"));
+	delete saved.profiles["qoder-cn"].env;
+	// configDir 指向空的临时目录：否则会被本机 ~/.qoder-cn 的本地登录态判成"已登录"，走不到弹框
+	saved.profiles["qoder-cn"].configDir = join(directory, "qoder-cfg");
+	writeFileSync(configPath, JSON.stringify(saved));
+	const token = "pt-zzzzzzzzzzzzzzzzzzzzzzzz";
+	const output = await invoke("qoder-cn", { hasUI: true, input: () => token });
+	assert.match(output, /已把 PAT（pt-zz…zzzz）持久写入 qoder-cn\.env/);
+	assert.doesNotMatch(output, /zzzzzzzzzz/);
+	assert.equal(JSON.parse(readFileSync(configPath, "utf8")).profiles["qoder-cn"].env.QODERCN_PERSONAL_ACCESS_TOKEN, token);
+	// 取消（输入框返回空）时不得写盘
+	const cleared = JSON.parse(readFileSync(configPath, "utf8"));
+	delete cleared.profiles["qoder-cn"].env;
+	writeFileSync(configPath, JSON.stringify(cleared));
+	const cancelled = await invoke("qoder-cn", { hasUI: true, input: () => undefined });
+	assert.match(cancelled, /qoder\.cn\/account\/integrations/);
+	assert.equal(JSON.parse(readFileSync(configPath, "utf8")).profiles["qoder-cn"].env, undefined);
 });

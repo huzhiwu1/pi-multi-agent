@@ -212,32 +212,37 @@ qoder 一个账户 = 一个 profile：**独立 configDir + 独立 PAT**，互不
 /agent-profile use qoder-b              # 切默认账户（默认账户决定 /agent-setup 探谁）
 ```
 
-然后给每个 profile 配 PAT。两种落地方式，按账户隔离就选 b：
+然后配 PAT。交互里就一条命令，弹框粘进去即可（只回显掩码，不会写进会话记录）：
 
 ```bash
-# a. 全局一份：只适合单账户。export 后必须重启 Pi（进程环境已定型）
-export QODERCN_PERSONAL_ACCESS_TOKEN=pt-…
+/agent-setup qoder-cn        # 弹框粘贴 PAT；多账户时会先问给哪个账户
 ```
 
+写进去的是 `agents.json` 的 `profile.env`，持久生效，重启 Pi / 换终端都不用重配。脚本或 CI 可用：
+
+```bash
+/agent-setup qoder-cn --pat pt-…   # 参数会进会话记录，交互环境不建议用
+```
+
+手写形式（只改文件时）：
+
 ```jsonc
-// b. 按账户：写进 agents.json 对应 profile 的 env，下一次派发即生效，不必重启
 {
   "profiles": {
-    "qoder-fe":  { "agent": "qoder", "configDir": "~/.qoder-cn",
-                   "env": { "QODERCN_PERSONAL_ACCESS_TOKEN": "pt-…" } },
+    "qoder-fe":    { "agent": "qoder", "configDir": "~/.qoder-cn",
+                     "env": { "QODERCN_PERSONAL_ACCESS_TOKEN": "pt-…" } },
     "qoder-agent": { "agent": "qoder", "configDir": "~/.qoder-cn-profiles/agent",
-                   "env": { "QODERCN_PERSONAL_ACCESS_TOKEN": "pt-…" } }
+                     "env": { "QODERCN_PERSONAL_ACCESS_TOKEN": "pt-…" } }
   }
 }
 ```
 
 | 凭据 | 来源 | 能跑 exec | 能跑 SDK |
 |---|---|---|---|
-| PAT | `QODERCN_PERSONAL_ACCESS_TOKEN`（进程环境或 profile.env） | ✅ | ✅ |
+| PAT | `profile.env.QODERCN_PERSONAL_ACCESS_TOKEN`（`/agent-setup` 写入） | ✅ | ✅ |
 | 本地登录 | `qoderclicn login` → `<configDir>/.auth/user` | ✅ | ❌ |
 
-PAT 优先不落盘（README/仓库里永不出现）；公司机沙箱受限、需要无人值守时再落 `agents.json`，
-该文件默认 600，但仍是明文——PAT 泄露就直接去 integrations 页吊销重发。
+PAT 明文存在 `agents.json`（默认 600），仓库里永不出现；泄露了就去 integrations 页吊销重发。
 `/agent-setup --check` 的「认证来源」列会显示 `PAT` / `本地登录（仅 exec）`，据此判断能不能上 SDK。
 
 其他公司机设置：

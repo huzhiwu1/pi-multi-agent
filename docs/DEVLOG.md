@@ -156,3 +156,17 @@
 - **验证**：`tsc -p tsconfig.json` 无输出；`eslint extensions` 0 error；`check-comments` / `check-readme` 通过；`node scripts/verify-by-name.mjs` 失败集合 8 个（2 knownFlaky + 6 个 SDK 传输用例），与改动前 stash 基线**完全相同**（6 个是 5s 超时的环境问题，非本次回归）。新增用例 `providers.test.ts` "qoder 认证区分 PAT 与本地登录" 通过。真实配置探针：默认 profile `qoder-fe` → `detectAuth: true / describeAuth: PAT`。
 - **偏离与裁决**：README 原先写"PAT 不落盘"，改为"优先不落盘，公司机可落 `agents.json`（600，明文）"——按用户实际部署形态裁决；`detectAuth` 纳入本地登录态是因为 `qoderclicn login` 确实能跑 exec，报"未就绪"属于错误引导。
 - **下一步**：`/agent-profile` 尚无写 `env` 的子命令，配 PAT 仍需手改 `agents.json`；如需一键配置再补参数（注意 PAT 会进命令历史）。
+
+## qoder 登录引导改成交互式粘贴（产品视角）
+
+- **意图**：上一版把 PAT 的两种落地（export / profile.env）都摆出来，用户仍要记"变量名 + 重启"，而且 token 会被粘到命令行里进会话记录。改成：一条命令 `/agent-setup qoder-cn` → 输入框粘一次 → 只回显掩码，其余全持久化。
+- **改了什么**：
+  - `ui/setup.ts:67-100` 新增 `promptPat`：未认证且 `ctx.hasUI` 时弹输入框；多账户（同一 agent 有 >1 个 profile）先 `select` 问写哪个账户，避免把 A 的额度记到 B。
+  - `ui/setup.ts:112-135` `parseArgs` 集中参数校验，新增 `--pat <token>`（脚本/CI 用，会进会话记录，README 已标注）。
+  - `ui/setup.ts:31-64` `createProbe` / `persistPat` / `loginHintText` 提为模块级；handler 复杂度从 44 回到 33（改前基线 32），行数 227。
+  - `core/providers.ts` `loginHint` 改为"弹框粘贴 → 只回显掩码 → 写 profile.env"，并说明多账户会先让你选。
+  - `README.md` 公司机/多账户段落：交互命令为主，`--pat` 降为脚本路径，手写 JSON 只作参考。
+  - `core/agents-config.ts:19` `CheckedAgentProfile` 导出（`setup.ts` 复用其 `transport` 字段，避免重复定义形状）。
+- **验证**：`tsc` 干净；`eslint` 0 error（handler complexity 33 为既有量级）；`check-comments`/`check-readme` 通过；`ui/setup.test.ts` 4 例、`core/providers.test.ts` 2 例全绿（含新增"弹框落盘 + 只回显掩码 + 取消不写盘"）；`verify-by-name` 失败集合与基线一致（6 SDK 用例 5s 超时属环境问题）。
+- **偏离与裁决**：Pi 的 `ctx.ui.input()` 没有掩码模式，终端里的输入回显无法消除（组件层自绘风险远大于收益），因此承诺降到"之后的输出与会话记录只出现掩码"，并在输入框标题里写明。软键盘/IME 粘贴走内置 Input，比自绘可靠。
+- **下一步**：若要彻底不外露，可在 Pi 侧给 `input()` 加 `mask` 选项（上游改动）；本扩展侧不再自行实现组件。
