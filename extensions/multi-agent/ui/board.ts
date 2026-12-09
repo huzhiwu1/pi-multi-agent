@@ -77,7 +77,14 @@ export function createBoard(getCtx: () => ExtensionContext | undefined, store: B
 			// 模型与强度是"这次花了什么代价"的直接依据，用户明确要求可见；账户在前是因为它才决定钱从哪出。
 			// 账户名上账户色，其余保持默认色：一行里只有"谁"是彩色的，读起来不吵
 			const modeled = [model, effort].filter(Boolean).join("/");
-			const tag = [paintAccount(palette, who, who), modeled].filter(Boolean).join(" ");
+			// 常驻/一次性要一眼看见：它决定"这一轮能不能插话"，也和页脚的能力标签同源。
+			// 面板空间有限，只写两个字，细节（是否可插话/热启动）留给回执。
+			const capability = r.transport
+				? r.transport === "app-server" || r.transport === "sdk-qoder"
+					? paint("ok", "常驻")
+					: paint("dim", "一次性")
+				: "";
+			const tag = [paintAccount(palette, who, who), modeled, capability].filter(Boolean).join(" ");
 			if (r.done) {
 				const ok = r.done.status === "completed";
 				// 非 completed 的终态要写出原因（capped/timeout/aborted）——只有一个红叉等于没说清为什么失败

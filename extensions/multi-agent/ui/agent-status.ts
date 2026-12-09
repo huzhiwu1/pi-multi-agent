@@ -156,7 +156,12 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 				: otherJobs
 					? `▶ 别的目录还有 ${otherJobs} 个派发在跑（/codex jobs 看列表）`
 					: "";
-		const line = [labels.join(" · "), background].filter(Boolean).join(" · ");
+		// 页脚的第一职责是「有没有事等人处理」，不是「跑得多热闹」：
+		// 有积压问题时只显示待答（运行状态在上方 agents 面板里本来就看得见，
+		// 两边都写会让待答提示被运行态挤掉 —— 用户实测反复遇到）。
+		const pending = state.questions?.open?.().length ?? 0;
+		const attention = pending ? `?${pending} 待答 · ctrl+q` : "";
+		const line = attention || [labels.join(" · "), background].filter(Boolean).join(" · ");
 		if (typeof ctx?.ui?.setStatus === "function") ctx.ui.setStatus(AGENT_RUN_STATUS_KEY, line || undefined);
 		// 渲染完再保证 ticker 在转：时长与"静默 Ns"都靠它推进，detach 派发没有别的触发点。
 		if (!ticker && (rows.length || localJobs || otherJobs)) ensureTicker(ctx);
