@@ -45,6 +45,37 @@ ok "pi $(pi --version 2>/dev/null || echo '?')"
 
 installed() { pi list 2>/dev/null | grep -Fq "$DIR"; }
 
+# 冲突检测：只报告"别的包是否还注册 delegate"，不自动卸载别人的包。
+# 为什么不自动清：pi-plan-cost 里还有 plan-quota / plan-review 等在用扩展，
+# 整包移除会连带删掉它们；旧桥的正确退场是它自己的 package.json 不再登记 codex.ts。
+check_delegate_conflicts() {
+	legacy_hits=$(
+		pi list 2>/dev/null |
+			awk '/^  (\/|\.)/{path=$1} /^    (\/|\.)/{print path; path=""}' |
+			sort -u |
+			while read -r pkg; do
+				[ -d "$pkg" ] && [ -f "$pkg/package.json" ] || continue
+				[ "$(cd "$pkg" && pwd -P)" = "$(cd "$DIR" && pwd -P)" ] && continue
+				# 只看该包 package.json 里**真正登记**的扩展：仓库里留着旧文件但不再登记，就没有冲突。
+				node -e '
+					const fs=require("fs"),path=require("path");
+					const pkg=process.argv[1];
+					let j={}; try{ j=JSON.parse(fs.readFileSync(path.join(pkg,"package.json"),"utf8")); }catch{ process.exit(0); }
+					for (const rel of (j.pi&&j.pi.extensions)||[]) {
+						try { if (/name:\s*"delegate"/.test(fs.readFileSync(path.join(pkg,rel),"utf8"))) { console.log(pkg); break; } } catch {}
+					}
+				' "$pkg"
+			done
+	)
+	if [ -n "$legacy_hits" ]; then
+		warn "以下已安装的包仍注册 delegate（会与本包重名冲突）："
+		printf '    %s\n' $legacy_hits
+		warn "处理：让那个包的 package.json 不再登记对应扩展；或 pi remove <该包>（会连带移除它的其它扩展）"
+	else
+		ok "没有其它包重复注册 delegate"
+	fi
+}
+
 case "$MODE" in
 check)
 	say "2) 仓库"
@@ -59,8 +90,10 @@ check)
 	fi
 	say "3) Pi 是否加载"
 	installed && ok "Pi 已加载本包" || die "Pi 未加载：跑 bash install.sh"
-	say "4) 生效方式"
-	echo "   新开会话或 /reload；改动会同时影响 pi-plan-cost 里的旧桥（见 M1.8）"
+	say "4) 冲突检查"
+	check_delegate_conflicts
+	say "5) 生效方式"
+	echo "   新开会话或 /reload"
 	exit 0
 	;;
 
@@ -97,10 +130,7 @@ pi remove "$DIR" >/dev/null 2>&1 || true
 pi install "$DIR" >/dev/null 2>&1 || die "pi install 失败：单独执行 pi install \"$DIR\" 看输出"
 installed && ok "Pi 已加载本包" || die "install 后 pi list 仍看不到 $DIR"
 
-# 与 pi-plan-cost 的旧桥冲突提醒（M1.8 未完成前两个包都会注册 delegate）
-if pi list 2>/dev/null | grep -Fq "pi-plan-cost"; then
-	warn "pi-plan-cost 仍在 pi list 里：只要它的 package.json 不再登记 codex.ts，就不会重名注册 delegate"
-fi
+check_delegate_conflicts
 
 if [ "$WITH_DEV" = 1 ]; then
 	say "4) 开发依赖"
