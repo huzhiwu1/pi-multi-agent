@@ -22,6 +22,8 @@ export interface Question {
 	expiresAt: number;
 	revision: number;
 	state: "open" | "answered" | "cancelled";
+	/** 取消时间：回收测试 fixture / 失效工作目录时写入，便于排查"问题为什么消失" */
+	cancelledAt?: number;
 	notifiedAt?: number;
 	answer?: string;
 	answeredAt?: number;
@@ -70,9 +72,15 @@ function createQuestionStore(root: string) {
 	};
 	// Keep expired questions out of the answerable list even when their run still awaits input.
 	// 最久没答的排最前：新问题不断进来时，老问题不该被淹没（选择器只显示前几条时尤其重要）。
+	// cwd 已失效的问题一律不列：选中它只会得到「不是可访问目录」（实测踩过——测试 fixture
+	// 的临时目录被删后，假问题仍挂在真实列表里，用户按 ctrl+q 选中就报错）。
+	const usable = (q: Question) => {
+		const cwd = q.resumeSpec?.cwd;
+		return typeof cwd !== "string" || existsSync(cwd);
+	};
 	const open = () =>
 		all()
-			.filter((q) => q.state === "open" && q.expiresAt > Date.now() && current(q))
+			.filter((q) => q.state === "open" && q.expiresAt > Date.now() && current(q) && usable(q))
 			.sort((a, b) => a.createdAt - b.createdAt);
 	const listing = () =>
 		open()
@@ -118,6 +126,27 @@ function recoverQuestions(root: string) {
 			}
 		}
 		if (!alive) patch(entry.name, { status: "orphaned" });
+	}
+	// 顺手回收"工作目录已不存在"的问题：它们永远派不出去，留着只会污染待答列表。
+	for (const entry of readdirSync(root, { withFileTypes: true })) {
+		if (!entry.isDirectory()) continue;
+		const file = join(root, entry.name, "questions.json");
+		if (!existsSync(file)) continue;
+		try {
+			const data = JSON.parse(readFileSync(file, "utf8")) as QuestionFile;
+			let changed = false;
+			for (const q of data.questions ?? []) {
+				const cwd = q.resumeSpec?.cwd;
+				if (q.state === "open" && typeof cwd === "string" && !existsSync(cwd)) {
+					q.state = "cancelled";
+					q.cancelledAt = Date.now();
+					changed = true;
+				}
+			}
+			if (changed) writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`);
+		} catch {
+			/* 坏文件交给 recover 之外的路径处理，这里不阻塞其它 run */
+		}
 	}
 }
 export function createQuestions(root = process.env.PI_CODEX_RUNS_DIR ?? RUNS_DIR) {

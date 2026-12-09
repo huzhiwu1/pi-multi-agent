@@ -667,3 +667,48 @@ test("ctrl+q 在开关打开时注册、关闭时不注册", (t) => {
 	);
 	assert.equal(off.length, 0);
 });
+
+/**
+ * 失效工作目录的问题不能再出现在待答列表里。
+ *
+ * 实测事故：测试 fixture 的临时目录被删后，假问题仍挂在真实列表，用户按 ctrl+q
+ * 选中后只得到「delegate cwd ... 不是可访问目录」——一个点了必然报错的选项。
+ */
+test("cwd 已不存在的问题不出现在待答列表，且被 recover 回收", (t) => {
+	flags(t, { PI_CODEX_QUESTIONS: "1" });
+	const root = temp(t);
+	const deadCwd = join(root, "gone");
+	mkdirSync(join(root, "run-dead"), { recursive: true });
+	mkdirSync(deadCwd, { recursive: true });
+	writeFileSync(
+		join(root, "run-dead", "questions.json"),
+		JSON.stringify({
+			schemaVersion: 1,
+			runId: "run-dead",
+			questions: [
+				{
+					questionId: "q-dead",
+					runId: "run-dead",
+					threadId,
+					agent: "codex",
+					question: "还答得了吗？",
+					context: "",
+					nextStep: "continue",
+					createdAt: Date.now(),
+					expiresAt: Date.now() + 86400_000,
+					revision: 1,
+					state: "open",
+					resumeSpec: { task: "t", cwd: deadCwd },
+				},
+			],
+		}),
+	);
+	writeFileSync(join(root, "run-dead", "meta.json"), JSON.stringify({ status: "awaiting", threadId, questionRevision: 1 }));
+	const questions = createQuestions(root);
+	rmSync(deadCwd, { recursive: true, force: true });
+	assert.deepEqual(questions.open(), [], "cwd 没了就不该列出");
+	// recover 把它标成 cancelled，文件里不再反复出现
+	questions.recover();
+	const stored = JSON.parse(readFileSync(join(root, "run-dead", "questions.json"), "utf8"));
+	assert.equal(stored.questions[0].state, "cancelled");
+});
