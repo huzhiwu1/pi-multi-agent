@@ -53,7 +53,22 @@ export interface TransportOptions {
 	loadQoder?: typeof loadQoderSdk;
 }
 
+// `--help` 探测按二进制路径缓存：一次派发链里可能被问多次（预检、重试、报告修复），
+// 每次都串行 spawn 一个进程等于给每次派发加 5s 上限的额外等待；真实可用性仍由 initialize 握手决定。
+const appServerProbe = new Map<string, Promise<boolean>>();
+
 async function appServerAvailable(launch: AppServerLaunch): Promise<boolean> {
+	const key = `${launch.bin}\u0000${launch.cwd}`;
+	const cached = appServerProbe.get(key);
+	if (cached) return cached;
+	const probe = probeAppServer(launch);
+	appServerProbe.set(key, probe);
+	// 失败不缓存，避免一次环境抖动（比如 PATH 还没就绪）永久判死
+	probe.then((ok) => { if (!ok) appServerProbe.delete(key); }).catch(() => appServerProbe.delete(key));
+	return probe;
+}
+
+async function probeAppServer(launch: AppServerLaunch): Promise<boolean> {
 	return new Promise((resolve) => {
 		execFile(
 			launch.bin,

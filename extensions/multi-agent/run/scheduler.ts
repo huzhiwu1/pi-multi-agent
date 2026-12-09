@@ -135,9 +135,11 @@ export function createScheduler(opts: { maxParallel?: number; now?: () => number
 			if (selected.request.threadKey) threads.add(selected.request.threadKey);
 			selected.start();
 		}
+		// 冷却到期的唤醒必须排上：早先这里排除了 blocked 组，导致额度冷却结束后没人重新 pump，
+		// 队首只能等满 queueTimeoutMs 才报 queue-timeout（K8s client-go 的延迟队列同样按最早 readyAt 唤醒）。
 		const deadlines = queue
 			.map((e) => groupFor(e.request.quotaGroup))
-			.filter((g) => !g.blocked && g.until > now())
+			.filter((g) => g.until > now())
 			.map((g) => g.until);
 		if (opts.leases && queue.length && active < effective) deadlines.push(now() + 100);
 		if (active < effective && deadlines.length)

@@ -109,7 +109,7 @@ export async function runSelectedAttempt(
 		return skipResult(spawn.label, `${selected.name} 不支持派发要求 ${unsupported.join("、")}，请调整要求或显式选择 exec。`);
 	}
 
-	const { result, initializationFailed } = await runSdkAttempt({
+	const { result, initializationFailed, mayHaveRun } = await runSdkAttempt({
 		...spawn,
 		...context,
 		sandbox,
@@ -119,11 +119,14 @@ export async function runSelectedAttempt(
 		appServer,
 	});
 	// Limit retry to bridge failures so task failures and cancellations keep their outcome.
+	// 且**只在"确定没跑到"时才允许回退**：SDK/app-server 已经开了会话再回退 exec，
+	// 等于把同一个任务（可能已产生写副作用）再跑一遍——RFC 9110 对非幂等请求的自动重试也是这个口径。
 	if (
 		result.status === "failed" &&
 		result.bridgeError &&
 		!spawn.reportOnly &&
 		!spawn.signal?.aborted &&
+		!mayHaveRun &&
 		(selected.name !== "app-server" || initializationFailed)
 	)
 		return exec(result.bridgeError);
@@ -132,7 +135,7 @@ export async function runSelectedAttempt(
 
 export async function runSdkAttempt(
 	options: SdkAttemptOptions,
-): Promise<{ result: RunResult; transport: EventTransport; initializationFailed?: boolean }> {
+): Promise<{ result: RunResult; transport: EventTransport; initializationFailed?: boolean; mayHaveRun?: boolean }> {
 	const { agent, cwd, runDir, label, signal, transport } = options;
 	const started = Date.now();
 	const transportLabel = transport === "app-server" ? transport : "SDK";
@@ -160,6 +163,8 @@ export async function runSdkAttempt(
 	let close: (() => void) | undefined;
 	let timedOut = false;
 	let initializationFailed = false;
+	// 上游是否可能已经开始执行任务（拿到 session 后即为真）
+	let mayHaveRun = false;
 	const cancelSession = () => {
 		// Open and abort can race. Both paths share the interrupt so the query sees it once.
 		if (cancel && !cancellation)
@@ -261,6 +266,8 @@ export async function runSdkAttempt(
 			writeRunEvent(log, JSON.stringify(event));
 			switch (event.kind) {
 				case "session.started":
+					// 一旦拿到 session，上游就可能已经开始干活：此后再回退 exec = 重复执行副作用
+					mayHaveRun = true;
 					result.threadId = event.id;
 					updateMeta(runDir, { threadId: event.id });
 					break;
@@ -359,5 +366,5 @@ export async function runSdkAttempt(
 			truncated: result.truncated,
 		});
 	}
-	return { result, transport, ...(initializationFailed ? { initializationFailed } : {}) };
+	return { result, transport, mayHaveRun, ...(initializationFailed ? { initializationFailed } : {}) };
 }

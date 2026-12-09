@@ -176,3 +176,23 @@ test("SDK abort interrupts an active attempt without falling back", async (testC
 	assert.equal(result.status, "aborted");
 	assert.equal(result.error, "fixture cancelled");
 });
+
+test("SDK 已开 session 后断流不回退 exec（避免把已有副作用的任务再跑一遍）", async (testContext) => {
+	const spawn = fixture(testContext);
+	const result = await runSelectedAttempt(
+		spawn,
+		{ spec },
+		async () => assert.fail("session 已开就不该再走 exec：那会把写操作重复执行一次"),
+		{
+			env: { PI_MULTI_AGENT_SDK: "1" },
+			loadCodex: fakeCodex(async () => ({
+				events: (async function* () {
+					yield { type: "thread.started", thread_id: "th-1" };
+					throw new Error("stream broke after the turn began");
+				})(),
+			})),
+		},
+	);
+	assert.equal(result.status, "failed");
+	assert.match(String(result.bridgeError ?? ""), /stream broke/);
+});
