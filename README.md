@@ -335,6 +335,20 @@ bash scripts/pi-tmux.sh          # 或把 scripts/pi-tmux.sh 装成 PATH 里的 
 装好本扩展就会在系统提示词里注入 `<codex-delegation>` 段（何时派 / 何时自己做 / 拿不准先做一轮），
 **不需要改任何 `AGENTS.md` 才生效**；完整判据与"要不要收敛自己 AGENTS.md"的说明见 `docs/DELEGATION-POLICY.md`。
 
+### 跨 agent 中转（三端闭环）
+
+前端 agent 发现接口问题，答案在后端 agent 那里时：
+
+1. 前端停下提问（`awaiting` + `blocker`，需 `PI_CODEX_QUESTIONS=1`）
+2. 主 agent 先自己查代码；查不到就向相关 agent 提问：
+   ```
+   delegate({ resumeRun: "<后端 run-id|name|latest>", task: "只回答下列问题，不要改代码：…" })
+   ```
+   它在**原会话**里回答，不重跑任务
+3. 拿到答案后用 `codex_answer({ question_id, answer })` 转回前端，会话续跑
+
+边界：目标 agent 还在跑时只能 `steer` 单向投递，回答要等它下一次收工；急的话挑一个已完成的相关 run 问。
+
 ### 一条命令诊断 codex 模型问题
 
 ```bash
