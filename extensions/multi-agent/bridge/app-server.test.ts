@@ -58,6 +58,15 @@ readline.createInterface({ input: process.stdin }).on("line", line => {
 			break;
 		case "turn/start":
 			if (${JSON.stringify(mode)} === "abort") return;
+			if (${JSON.stringify(mode)} === "model-rejected-via-notification") {
+				// 复刻公司机：turn/start 回 200，400 由 turn/completed 通知带回
+				if (!global.__rejected) {
+					global.__rejected = true;
+					reply({ turn: { id: "turn" } });
+					write({ method: "turn/completed", params: { threadId: "thread", turn: { id: "turn", status: "failed", error: { message: "model_not_in_accessible_catalog" } } } });
+					return;
+				}
+			}
 			if (${JSON.stringify(mode)} === "model-rejected-in-turn") {
 				// 第一次（带 model 的会话）在 turn 阶段被拒，模拟公司机：模型目录里没有该模型
 				if (!global.__rejected) {
@@ -212,4 +221,28 @@ test("turn 阶段因模型目录拒绝时，退回不带 model 的会话并上�
 	assert.equal(events.at(-1)?.kind, "turn.finished");
 	assert.deepEqual(fallbacks.length, 1, "必须如实上报模型退回");
 	assert.match(fallbacks[0], /model_not_in_accessible_catalog/);
+});
+
+test("模型不可用由 turn/completed 通知带回时也要重开（公司机 400 走这条路）", async (context) => {
+	const previousValidation = process.env.PI_CODEX_VALIDATE;
+	process.env.PI_CODEX_VALIDATE = "0";
+	context.after(() => {
+		if (previousValidation === undefined) delete process.env.PI_CODEX_VALIDATE;
+		else process.env.PI_CODEX_VALIDATE = previousValidation;
+	});
+	const { cwd } = fixture(context, "model-rejected-via-notification");
+	const server = await startAppServer({ bin: join(cwd, "codex"), cwd });
+	context.after(() => server.close());
+	const fallbacks: string[] = [];
+	const events = [];
+	for await (const event of runAppServerTurn(server, {
+		cwd,
+		prompt: "Reply OK",
+		sandbox: "read",
+		model: "gpt-6.2-sol",
+		onModelFallback: (reason: string) => fallbacks.push(reason),
+	})) events.push(event);
+	assert.equal(fallbacks.length, 1, "通知形式的拒绝也要触发退回");
+	assert.match(fallbacks[0], /model_not_in_accessible_catalog/);
+	assert.equal(events.at(-1)?.kind, "turn.finished");
 });

@@ -154,6 +154,8 @@ export async function runSdkAttempt(
 ): Promise<{ result: RunResult; transport: EventTransport; initializationFailed?: boolean; mayHaveRun?: boolean }> {
 	const { agent, cwd, runDir, label, signal, transport } = options;
 	const started = Date.now();
+	// 供收尾判定"模型目录是不是 fallback"（跨 openEvents 与最终结算都要用）
+	let appServerConnection: Awaited<ReturnType<typeof startAppServer>> | undefined;
 	const transportLabel = transport === "app-server" ? transport : "SDK";
 	const result: RunResult = {
 		id: basename(runDir),
@@ -245,7 +247,7 @@ export async function runSdkAttempt(
 			if (transport === "app-server") {
 				const outputSchema: unknown = options.outputSchema ? JSON.parse(readFileSync(options.outputSchema, "utf8")) : undefined;
 				const launch = options.appServer ?? appServerLaunch(options, process.env);
-				const start = () => startAppServer({ ...launch, signal: stop.signal, lease: options.lease });
+				const start = () => startAppServer({ ...launch, signal: stop.signal, lease: options.lease, stderrLog: join(options.runDir, "app-server.stderr.log") });
 				poolKey = appServerConnectionKey(launch);
 				appServerStartup = pool ? pool.getConnection(poolKey, start, stop.signal) : start();
 				const connection = await appServerStartup.catch((error) => {
@@ -254,6 +256,7 @@ export async function runSdkAttempt(
 					throw error;
 				});
 				connection.setSignal(stop.signal);
+				appServerConnection = connection;
 				if (!pool) close = connection.close;
 				stop.signal.throwIfAborted();
 				return runAppServerTurn(connection, {
@@ -432,5 +435,8 @@ export async function runSdkAttempt(
 			truncated: result.truncated,
 		});
 	}
+	// 模型目录是否真拿到了：fallback 元数据意味着"这个模型名可能根本没被服务端接受"，
+	// 这条差异（家机 ok / 公司机 fallback）比任何猜测都可靠，直接写进回执。
+	if (transport === "app-server" && appServerConnection) result.modelCatalog = appServerConnection.sawFallbackMetadata() ? "fallback" : "ok";
 	return { result, transport, mayHaveRun, ...(initializationFailed ? { initializationFailed } : {}) };
 }

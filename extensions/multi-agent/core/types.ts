@@ -273,6 +273,8 @@ export interface RunAudit {
 	factsDigest?: string[];
 	/** app-server 因模型目录不可见而退回服务端默认模型时的原因（空 = 用的就是 profile 指定的模型）。 */
 	modelFallback?: string;
+	/** `fallback` = app-server 没拉到模型目录（网络/代理/版本），此时模型名不一定被服务端接受。 */
+	modelCatalog?: "ok" | "fallback";
 	nativeInventory?: "enumerated" | "unknown";
 }
 

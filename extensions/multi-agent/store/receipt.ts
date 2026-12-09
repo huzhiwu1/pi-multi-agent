@@ -177,6 +177,7 @@ export function buildReceipt(
 		...(result.controlLevel && { controlLevel: result.controlLevel }),
 		...(result.factsDigest?.length && { factsDigest: result.factsDigest }),
 		...(result.modelFallback && { modelFallback: result.modelFallback }),
+		...(result.modelCatalog && { modelCatalog: result.modelCatalog }),
 		...(result.nativeInventory && { nativeInventory: result.nativeInventory }),
 		...(extra?.transportFallback === undefined ? {} : { transportFallback: extra.transportFallback }),
 		sandbox: spec?.sandbox,

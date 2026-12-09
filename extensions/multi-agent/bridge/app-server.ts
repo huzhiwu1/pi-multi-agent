@@ -5,6 +5,7 @@
  * stderr is diagnostic only and is never interpreted as protocol traffic.
  */
 import { spawn } from "node:child_process";
+import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import type { Lease } from "../core/types.js";
 import type { AgentEvent, SdkRunSpec } from "./transport.js";
@@ -14,6 +15,8 @@ type AppServerOptions = {
 	cwd: string;
 	env?: NodeJS.ProcessEnv;
 	signal?: AbortSignal;
+	/** 把 app-server 的 stderr 追加到这里（诊断用；不影响协议）。 */
+	stderrLog?: string;
 	lease?: Pick<Lease, "launching" | "spawned" | "spawnFailed">;
 };
 type Notification = { method: string; params: Record<string, unknown> };
@@ -28,6 +31,11 @@ const string = (value: unknown) => (typeof value === "string" ? value : undefine
 const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
 
 export class AppServerExitError extends Error {}
+
+/** 模型在这个账号的 accessible catalog 里不可见（公司机实测两种表述）。 */
+function isModelUnavailable(message: string): boolean {
+	return /model_not_in_accessible_catalog|model_not_found/i.test(message);
+}
 
 /** 取消时的协议中断窗口：先发 interrupt 让模型自己收尾（ACP 的 cancel 语义），超时才 kill。 */
 const INTERRUPT_GRACE_MS = 3_000;
@@ -62,6 +70,9 @@ export async function startAppServer(options: AppServerOptions) {
 	let nextId = 0;
 	let failure: Error | undefined;
 	let stderr = "";
+	// 诊断日志：app-server 的 stderr 里藏着"模型目录拉不到"这类关键线索，
+	// 只留在内存里（退出时拼进错误）没法事后排查，所以给一个可选的落盘路径。
+	const stderrLog = options.stderrLog;
 	let signal: AbortSignal | undefined;
 	let interruptTimer: ReturnType<typeof setTimeout> | undefined;
 	let markClosed!: () => void;
@@ -117,12 +128,22 @@ export async function startAppServer(options: AppServerOptions) {
 	child.stdin.on("error", close);
 	child.stdout.on("error", close);
 	child.stderr.on("data", (chunk) => {
-		stderr = (stderr + String(chunk)).slice(-2048);
+		const text = String(chunk);
+		stderr = (stderr + text).slice(-2048);
+		if (!stderrLog) return;
+		try {
+			appendFileSync(stderrLog, text);
+		} catch {
+			/* 日志写不进去不应影响派发 */
+		}
 	});
 	// Descendants can keep stdio open after the server has already exited.
 	child.on("exit", (code, exitSignal) =>
 		close(new AppServerExitError(`Codex app-server exited (${code ?? exitSignal})${stderr.trim() ? `: ${stderr.trim()}` : ""}`)),
 	);
+
+	/** stderr 里出现过 fallback 元数据告警：说明客户端没拉到模型目录（网络/代理/版本）。 */
+	const sawFallbackMetadata = () => /fallback metadata|Model metadata for/i.test(stderr);
 
 	function send(message: object) {
 		child.stdin.write(JSON.stringify(message) + "\n");
@@ -198,6 +219,7 @@ export async function startAppServer(options: AppServerOptions) {
 	return {
 		request,
 		close,
+		sawFallbackMetadata,
 		pid: child.pid,
 		closed,
 		get isClosed() {
@@ -345,45 +367,69 @@ export async function* runAppServerTurn(
 			if (!startedTurn) throw new Error("Codex app-server turn/start returned no turn ID");
 			return { threadId: startedId, turnId: startedTurn };
 		};
-		let opened: { threadId: string; turnId: string };
-		try {
-			opened = await openTurn(true);
-		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
-			if (!/model_not_in_accessible_catalog|model_not_found/i.test(message) || !spec.model) throw error;
-			// 模型目录不可见时退回"服务端自己的默认模型"，并如实上报——不要静默换模型。
-			spec.onModelFallback?.(message);
-			opened = await openTurn(false);
-		}
-		const { threadId, turnId } = opened;
-		yield { kind: "session.started", id: threadId };
-		const target = { threadId, turnId };
-		activeTarget = target;
-		// Completion may already be buffered by the time turn/start replies.
-		if (!failure && !queue.some((event) => completesTarget(event, target))) detachSteering = spec.attachSteering?.(target);
-		connection.trackTurn({ threadId, turnId });
-		yield { kind: "turn.started", turn: 1 };
-
-		// A fast turn can send completion before its RPC reply. Buffer first,
-		// then filter by both IDs so a resumed thread cannot settle on old events.
-		while (true) {
-			if (queue.length === 0) {
-				if (failure) throw failure;
-				await new Promise<void>((resolve) => {
-					wake = resolve;
-				});
-				wake = undefined;
-			}
-			for (const notification of queue.splice(0)) {
-				const params = notification.params;
-				if (params.threadId !== threadId || (params.turnId ?? record(params.turn).id) !== turnId) continue;
-				const event = mapNotification(notification);
-				if (event) yield event;
-				if (event?.kind === "turn.finished") {
-					connection.trackTurn(undefined);
-					return;
+		/**
+		 * 一次"开会话 + 跑完 turn"的完整尝试。
+		 *
+		 * 关键：**模型不可用的拒绝可能以 `turn/completed{status:failed}` 通知的形式到达**
+		 * （公司机实测：turn/start 先回 200，随后 400 由通知带回）。只在 RPC 上 catch 是抓不到的，
+		 * 所以把"失败原因"从事件流里带出来，由外层决定要不要整体重开。
+		 */
+		const attempts: { withModel: boolean; reason?: string }[] = [{ withModel: true }, { withModel: false }];
+		for (const attempt of attempts) {
+			const withModel = attempt.withModel && Boolean(spec.model);
+			if (!attempt.withModel && attempts[0].withModel === false) break;
+			let opened: { threadId: string; turnId: string };
+			try {
+				opened = await openTurn(withModel);
+			} catch (error) {
+				const message = error instanceof Error ? error.message : String(error);
+				if (withModel && isModelUnavailable(message)) {
+					spec.onModelFallback?.(message);
+					continue;
 				}
+				throw error;
 			}
+			const { threadId, turnId } = opened;
+			yield { kind: "session.started", id: threadId };
+			const target = { threadId, turnId };
+			activeTarget = target;
+			// Completion may already be buffered by the time turn/start replies.
+			if (!failure && !queue.some((event) => completesTarget(event, target))) detachSteering = spec.attachSteering?.(target);
+			connection.trackTurn({ threadId, turnId });
+			yield { kind: "turn.started", turn: 1 };
+
+			let finishReason: string | undefined;
+			// A fast turn can send completion before its RPC reply. Buffer first,
+			// then filter by both IDs so a resumed thread cannot settle on old events.
+			while (true) {
+				if (queue.length === 0) {
+					if (failure) throw failure;
+					await new Promise<void>((resolve) => {
+						wake = resolve;
+					});
+					wake = undefined;
+				}
+				let done = false;
+				for (const notification of queue.splice(0)) {
+					const params = notification.params;
+					if (params.threadId !== threadId || (params.turnId ?? record(params.turn).id) !== turnId) continue;
+					const event = mapNotification(notification);
+					if (event?.kind === "turn.finished" && event.status !== "done") finishReason = event.reason;
+					if (event) yield event;
+					if (event?.kind === "turn.finished") {
+						connection.trackTurn(undefined);
+						done = true;
+						break;
+					}
+				}
+				if (done) break;
+			}
+			// 模型目录里没有这个模型：整轮重开一次（不带 model），并如实上报退回。
+			if (withModel && finishReason && isModelUnavailable(finishReason)) {
+				spec.onModelFallback?.(finishReason);
+				continue;
+			}
+			return;
 		}
 	} finally {
 		detachSteering?.();
