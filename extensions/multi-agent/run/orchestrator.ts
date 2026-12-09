@@ -445,6 +445,7 @@ export function createOrchestrator(
 				);
 				// A mounted config alone cannot establish which inventory the child loaded.
 				result.controlLevel = resolveControlLevel({ agent, configDir: launchConfigDir });
+
 				result.nativeInventory = "unknown";
 				if (spec.roots?.length && sandboxMode !== "read-only") {
 					const auditedRoot = validationContext?.baseline.error ? undefined : validationContext?.baseline.root;
