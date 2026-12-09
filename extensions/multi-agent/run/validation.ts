@@ -2,7 +2,7 @@ import { createWorktree } from "../bridge/git.js";
 import { processStart, signalProcessGroupVerified } from "../core/sys.js";
 import { createAttemptBudget } from "../bridge/termination.js";
 import type { PermissionsConfig } from "../core/permissions.js";
-import { parseAgentReport, validateReportRules, validateReportSchema } from "../core/report.js";
+import { normalizeReportDefaults, parseAgentReport, validateReportRules, validateReportSchema } from "../core/report.js";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -211,7 +211,7 @@ export function validateReport(
 		const parsed = JSON.parse(candidate);
 		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("expected an object");
 		report = parseAgentReport(candidate);
-		validateReportFields(parsed, error);
+		validateReportFields(parsed as Record<string, unknown>, error);
 	} catch {
 		error("invalid-json", "最终答复须为一个合法 JSON 对象");
 	}

@@ -166,10 +166,13 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 	state.refreshAgentStatus = (ctx: unknown) => render(ctx);
 
 	// 缺 toolCallId 的历史事件用"按 agent 归并"的 key：宁可两个并发委托共享一行，也不要残留一行。
-	const toolKey = (entry: { toolCallId?: unknown; input?: { agent?: string } }) =>
+	// Pi 的 tool_execution_* 事件里参数叫 `args`（不是 `input`）：读错字段会让 agent 永远
+	// 落成默认的 codex，页脚于是把 qoder 任务标成 codex 的档位（实测显示 gpt-6.2-sol）。
+	const toolArgs = (entry: { args?: unknown; input?: unknown }) => ((entry?.args ?? entry?.input ?? {}) as { agent?: string }) ?? {};
+	const toolKey = (entry: { toolCallId?: unknown; args?: unknown; input?: unknown }) =>
 		typeof entry?.toolCallId === "string" && entry.toolCallId
 			? entry.toolCallId
-			: `agent:${entry?.input?.agent === "qoder" ? "qoder" : "codex"}`;
+			: `agent:${toolArgs(entry).agent === "qoder" ? "qoder" : "codex"}`;
 	/**
 	 * start 与 end 的 key 必须来自同一处。
 	 *
@@ -214,7 +217,7 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 	pi.on("tool_execution_start", async (event, ctx) => {
 		const entry: any = event;
 		if (entry?.toolName !== "delegate") return;
-		const input: any = entry.input ?? {};
+		const input: any = toolArgs(entry);
 		const agent: AgentName = input.agent === "qoder" ? "qoder" : "codex";
 		// 用同一个 key 登记与删除：start 用 `toolCallId ?? agent`、end 用 `toolCallId ?? ""`，
 		// 缺 ID 时两边 key 不一致 → 页脚标签会一直挂着不消失。

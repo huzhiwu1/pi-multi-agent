@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { attentionFooter, describeTransportCapability, resolveEffectiveTransport } from "./agent-status.js";
+import { attentionFooter, describeRunTarget, describeTransportCapability, resolveEffectiveTransport } from "./agent-status.js";
 import type { ExtensionState } from "../core/types.js";
 
 const cfg = { profiles: { codex: { agent: "codex" }, skipped: { agent: "codex", loginSkipped: true } } } as never;
@@ -51,4 +51,16 @@ test("刷新入口把 ctx 交给已注册的渲染：启动/作业终态靠它�
 	state.refreshAgentStatus = (ctx) => seen.push(ctx);
 	refreshAgentRunStatus({ ...state, uiCtx: fakeCtx } as unknown as typeof state);
 	assert.equal(seen.at(-1), fakeCtx);
+});
+
+/**
+ * 事件字段契约靠「行为」守住，不靠读源码：qoder 必须解析到自己的档位。
+ *
+ * 曾经读错字段（Pi 用 `args`，我们读 `input`）→ agent 静默回落成 codex，
+ * 页脚把 qoder 任务标成 gpt-6.2-sol；这里锁住解析结果，读错字段会直接红。
+ */
+test("qoder 解析到自己的档位而不是 codex 的", () => {
+	const qoder = describeRunTarget("qoder", undefined, {});
+	assert.match(qoder, /^qoder/);
+	assert.doesNotMatch(qoder, /gpt-/, "qoder 不该落到 codex 的模型");
 });
