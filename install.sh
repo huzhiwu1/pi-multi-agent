@@ -6,6 +6,7 @@
 #   bash install.sh --dry-run      # 只看会做什么，不动手
 #   bash install.sh --uninstall    # 从 Pi 卸载（不删仓库、不删 run 数据）
 #   bash install.sh --with-dev     # 额外装开发依赖（跑测试用）
+#   bash install.sh --fix-legacy   # 把别的包里仍注册 delegate/codex_job 的扩展从它的 package.json 摘掉（带备份）
 #
 # 覆盖项：PI_MULTI_AGENT_DIR（默认 ~/workspace/pi-multi-agent）、PI_AGENT_DIR（默认 ~/.pi/agent）
 set -euo pipefail
@@ -15,6 +16,7 @@ DIR="${PI_MULTI_AGENT_DIR:-$HOME/workspace/pi-multi-agent}"
 AGENT_DIR="${PI_AGENT_DIR:-$HOME/.pi/agent}"
 MODE=install
 WITH_DEV=0
+FIX_LEGACY=0
 MIN_NODE=22
 
 say() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
@@ -28,6 +30,7 @@ while [ $# -gt 0 ]; do
 	--dry-run) MODE=dry ;;
 	--uninstall) MODE=uninstall ;;
 	--with-dev) WITH_DEV=1 ;;
+	--fix-legacy) FIX_LEGACY=1 ;;
 	-h | --help) sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
 	*) die "未知参数：$1" ;;
 	esac
@@ -68,9 +71,36 @@ check_delegate_conflicts() {
 			done
 	)
 	if [ -n "$legacy_hits" ]; then
-		warn "以下已安装的包仍注册 delegate（会与本包重名冲突）："
+		warn "以下已安装的包仍注册 delegate / codex_job，会与本包重名冲突："
 		printf '    %s\n' $legacy_hits
-		warn "处理：让那个包的 package.json 不再登记对应扩展；或 pi remove <该包>（会连带移除它的其它扩展）"
+		if [ "$FIX_LEGACY" = 1 ]; then
+			for pkg in $legacy_hits; do
+				node -e '
+					const fs=require("fs"),path=require("path");
+					const pkg=process.argv[1];
+					const file=path.join(pkg,"package.json");
+					const j=JSON.parse(fs.readFileSync(file,"utf8"));
+					const list=(j.pi&&j.pi.extensions)||[];
+					const keep=[];
+					for (const rel of list) {
+						let drop=false;
+						try { drop=/name:\s*"(delegate|codex_job)"/.test(fs.readFileSync(path.join(pkg,rel),"utf8")); } catch {}
+						if (!drop) keep.push(rel);
+					}
+					if (keep.length===list.length) process.exit(0);
+					fs.copyFileSync(file, `${file}.bak-${Date.now()}`);
+					j.pi.extensions=keep;
+					fs.writeFileSync(file, JSON.stringify(j,null,2)+"\n");
+					console.log(`  改 ${file}: 摘掉 ${list.length-keep.length} 个注册 delegate/codex_job 的扩展（已备份）`);
+				' "$pkg"
+			done
+			warn "改完需要 /reload 让 Pi 重新加载"
+		else
+			warn "处理（任选其一）："
+			echo "    a) 让那个包的 package.json 不再登记对应扩展"
+			echo "    b) 重跑本脚本时加 --fix-legacy（自动摘掉并备份 package.json）"
+			echo "    c) pi remove <该包>（会连带移除它的其它扩展）"
+		fi
 	else
 		ok "没有其它包重复注册 delegate"
 	fi
