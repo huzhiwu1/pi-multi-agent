@@ -148,12 +148,23 @@ export function createRunRecovery(
 			if (record.schemaVersion === 1 && typeof record.id === "string") records.set(record.id, record);
 		}
 		for (const id of new Set([...records.keys(), ...grouped.keys()])) {
-			if (jobs.get(id)?.abort) continue; // Preserve the live local AbortController and batch state.
+			const existing = jobs.get(id);
 			const record = records.get(id),
 				runs = grouped.get(id) ?? [];
 			const terminal = record && !["running", "awaiting"].includes(record.status);
 			const job = recoveredJob({ id, record, runs, status: recoveredJobStatus(record, runs, host, terminal), scopeCwd });
-			if (job) jobs.set(id, job);
+			if (!job) continue;
+			// 内存里已有的 job（detach 天生带 abort）**就地更新状态**，不替换对象：
+			// 替换会丢掉 batch 状态与控制器，而恢复对象里的 results 是空的。
+			//
+			// 原来这里是 `if (existing?.abort) continue` —— 状态从此不再同步。实测后果：
+			// 问答已回答、run 早已 failed，`codex_job` 仍显示「awaiting 1251s」。
+			if (existing?.abort) {
+				existing.status = job.status;
+				existing.finishedAt = job.finishedAt ?? existing.finishedAt;
+				continue;
+			}
+			jobs.set(id, job);
 		}
 	}
 	return { save, refresh };

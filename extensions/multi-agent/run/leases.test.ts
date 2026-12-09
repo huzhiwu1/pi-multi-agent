@@ -393,3 +393,29 @@ test("native process identity probe is stable, or shared admission refuses unver
 	assert.equal(lease?.owner.processStart, start);
 	lease?.release();
 });
+
+/**
+ * 已存在的 detach job 必须能从磁盘刷新状态。
+ *
+ * 实测现场（a-share，job mxgfs5rb-4d2）：问题已回答、run 早已 failed，
+ * `codex_job` 仍显示「awaiting 1251s」，用户以为还有活要干。
+ * 根因是 refresh() 里 `if (jobs.get(id)?.abort) continue` —— 内存里已有的 job
+ * 从此不再同步，而 detach job 天生带 abort。
+ */
+test("recovered job 保留 abort 但状态以磁盘 meta 为准", (t) => {
+	const f = fixture(t);
+	const recovery = createRunRecovery(f.runs, f.jobs);
+	meta(f.runs, "run-1", { status: "awaiting", jobId: "job-1" });
+	const jobs = new Map<string, Job>();
+	recovery.refresh(jobs);
+	assert.equal(jobs.get("job-1")?.status, "awaiting");
+
+	// 模拟：答复后 run 失败，磁盘已更新，但内存里的 job 还带着 abort。
+	meta(f.runs, "run-1", { status: "failed", jobId: "job-1" });
+	const live = jobs.get("job-1")!;
+	const abort = () => {};
+	live.abort = abort;
+	recovery.refresh(jobs);
+	assert.equal(jobs.get("job-1")?.status, "failed", "状态必须跟随磁盘");
+	assert.equal(jobs.get("job-1")?.abort, abort, "控制器要保留，否则 /codex jobs cancel 失效");
+});

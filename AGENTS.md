@@ -60,6 +60,41 @@
 未通过即视为**未完成**：不许提交、不许报"done"。派单时必须在验收里写明这条命令；
 报告里必须列出"新增/修改的注释位置（文件:行）"，没有清单视为没做。
 
+## 质量与稳定性（逐条对齐 Pi 上游，可验）
+
+参考 `~/workspace/pi/AGENTS.md:40-46` 的七条硬规则，翻译成本项目的判据。
+每条都写清"怎么验"，否则规则会退化成口号。
+
+| Pi 的规则 | 我们的判据 | 怎么验 |
+|---|---|---|
+| tagged unions for every state and result | `RunResult.status`、`Question.state`、`TransportName` 都是字面量联合，不用裸 `string` | `tsc`；新状态必须加进联合类型 |
+| casts only where TS cannot express an invariant, each with a short why | `as any` / `as never` 必须带一行理由（为什么类型系统表达不了） | review；现有 6 处待清（见 ISSUES） |
+| every runtime check names the trust boundary it serves | 校验只允许出现在三类边界：**wire 输入**（app-server 消息）、**schema 参数**（工具入参）、**版本协商**（CLI 能力探测）。同进程内模块之间的值不再校验 | review：看到 `if (!x) throw` 先问"这是哪个边界" |
+| no defensive code against broken adapters, callers or our own modules | 不写"防自己人"的检查（多余 `??`、双重判空、给内部函数加 try） | review；例外必须写明为什么这个调用方不可信 |
+| caches are WeakMaps keyed by their owner, each with a GC test; no module-level strong caches | 模块级缓存**必须有上限**并带"不会无限长"的用例 | `core/sys-cache.test.ts`；新增缓存照抄 `remember()` |
+| one test file per source file | 新增源文件必须带同名 `.test.ts`；存量缺口登记在 ISSUES，只减不增 | `verify-by-name` + review |
+| re-read every changed file as a stranger, then `npm run check` (full output, no tail) | 提交前重读 diff；闸门跑**全量输出**（不 `tail`） | `pnpm run check:fast` 之后再跑 `verify-by-name` |
+
+### 四道闸（顺序固定，全绿才许提交）
+
+```bash
+pnpm run check:fast          # tsc + lint + 注释守门 + README 守门（~5s）
+node scripts/verify-by-name.mjs   # 按用例名判定，新增失败=0（~37s）
+bash scripts/smoke.sh        # jiti 真加载扩展（tools/commands 数量对）
+gh run list --workflow=verify     # push 后 CI 必须绿
+```
+
+判据不是"我跑过"，而是**闸门的输出**：新增失败必须为 0；已知抖动只能待在
+`scripts/test-baseline.json` 里，且每条都要有理由。
+
+### 禁止事项（都是有代价的）
+
+- **禁止直接 `node --test`**：不设 `PI_CODEX_RUNS_DIR` 时 `config.ts` 会抛错——否则 fixture
+  写进真实 runs 目录（实测 6 小时内制造了 127 个假 run）
+- **禁止模块级无界缓存**：TTL 只管新鲜度，不管表会不会只增不减
+- **禁止用"数量"验收测试**（`failures < N`）：同一份代码连跑两次失败数会漂移，只认名字
+- **禁止改测试去迁就实现**：确需改要给出 old/new 与理由，且不许削弱断言
+
 ## 修复流程：大问题先文档、再方案、后修复
 
 **什么算大问题**：改了跨模块契约、状态机语义、或用户可见行为（不只是文案/格式/typo）。

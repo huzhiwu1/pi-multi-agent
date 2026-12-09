@@ -9,7 +9,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { ExtensionState } from "../core/types.js";
 import { Type } from "typebox";
 import { AGENT_DIR, RUNS_DIR } from "../core/config.js";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { jobSnapshotWriteFailures, loadJobSnapshots } from "../store/job-snapshots.js";
 import { orderAndLimitJobSnapshots, resolveJobQuery } from "../store/job-query.js";
 import { summarize } from "./report.js";
@@ -23,7 +23,7 @@ export function registerJobTool(pi: ExtensionAPI, state: ExtensionState) {
 		// 不写 promptSnippet 就不会出现在 <tools> 摘要段：后台任务的进度查询渠道就少了一个入口。
 		promptSnippet: "Check a detached codex job: status, progress, final reports",
 		promptGuidelines: ["Use codex_job to read a detached delegate run's status and reports instead of tailing its log files."],
-		async execute(_id, params) {
+		async execute(_id, params, _signal, _onUpdate, ctx) {
 			const want = (params as any).job_id as string | undefined;
 			state.runRecovery?.refresh(state.jobs);
 			if (!want) {
@@ -32,8 +32,18 @@ export function registerJobTool(pi: ExtensionAPI, state: ExtensionState) {
 				const merged = new Map(disk.map((j) => [j.id, j]));
 				for (const j of state.jobs.values()) merged.set(j.id, j);
 				const ordered = orderAndLimitJobSnapshots([...merged.values()]);
+				// 全部列出（多仓库开发是常态），但**每个作业标明它属于哪个目录**：
+				// 之前不带来源，用户在这里看到别的仓库的作业会以为是自己派的。
+				// 当前目录不加前缀（默认视角），其他目录标 `@仓库名`。
+				const here = ctx.cwd ?? process.cwd();
+				const tag = (cwd?: string) => {
+					if (!cwd || cwd === here) return "";
+					return `  @${basename(cwd)}`;
+				};
 				const rows = ordered.jobs
-					.map((j) => `${j.id}  ${j.status.padEnd(8)} ${((Date.now() - j.startedAt) / 1000).toFixed(0)}s  ${j.label}`)
+					.map(
+						(j) => `${j.id}  ${j.status.padEnd(8)} ${((Date.now() - j.startedAt) / 1000).toFixed(0)}s  ${j.label}${tag(j.cwd)}`,
+					)
 					.join("\n");
 				const notices = [
 					ordered.remaining ? `还有 ${ordered.remaining} 条更早的记录，见 ~/.pi/agent/codex-jobs` : "",
