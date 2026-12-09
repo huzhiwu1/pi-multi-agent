@@ -137,6 +137,16 @@ export function createBoard(getCtx: () => ExtensionContext | undefined, store: B
 	}
 
 	function boardAdd(id: string, agent: AgentName, label: string, target?: string, transport?: RunResult["transport"]): void {
+		const existing = store.boardRows.get(id);
+		// 同一个 run 会有多次 started：报告重报（repair）与 exec 回退都会再发一次。
+		// 那些二次尝试的 transport 往往就是 exec，直接覆盖会把 qoder 的 sdk-qoder 降级显示成
+		// 「一次性 · 不可插话」——用户看到的能力标签与真实运行对不上（实测）。
+		// 规则：已有更具体的能力（非 exec）时保留它，只有缺 transport 才补。
+		if (existing && existing.transport && existing.transport !== "exec" && transport === "exec") {
+			existing.lastAction = "启动";
+			existing.lastOutputAt = Date.now();
+			return;
+		}
 		store.boardRows.set(id, {
 			id,
 			agent,

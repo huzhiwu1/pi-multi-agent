@@ -42,17 +42,17 @@ test("strict report rejects invalid JSON, missing/wrong/extra fields, partial an
 	const { cwd } = repo(t),
 		baseline = captureWorkspace(cwd);
 	const context = { cwd, baseline, spec: { task: "read", sandbox: "read" } };
-	for (const text of [
-		"not JSON",
-		"```json\n" + JSON.stringify(report) + "\n```",
-		"[]",
-		JSON.stringify({ summary: "only" }),
-		JSON.stringify({ ...report, tests: 4 }),
-	]) {
+	for (const text of ["not JSON", "[]", JSON.stringify({ summary: "only" }), JSON.stringify({ ...report, tests: 4 })]) {
 		const result = validateReport(text, context);
 		assert.equal(result.validation.ok, false, text);
 		assert.equal(result.validation.repairable, true, text);
 	}
+	// 代码块包一层也算「能解析」：为了形式白跑一轮修复，代价是一次真实模型调用。
+	const fenced = validateReport("```json\n" + JSON.stringify(report) + "\n```", context);
+	assert.equal(fenced.validation.ok, true);
+	// 模型常在 JSON 前后带一句话（qoder 实测）：剥掉前后缀后应当正常通过。
+	const prefixed = validateReport(`I'll start by reading the brief.\n${JSON.stringify(report)}\nDone.`, context);
+	assert.equal(prefixed.validation.ok, true);
 	// 未知字段不再判违约：剔除后按正常报告处理（qoder 会多写 changedFilesDetail 这类键）。
 	const tolerated = validateReport(JSON.stringify({ ...report, extra: true }), context);
 	assert.equal(tolerated.validation.ok, true);

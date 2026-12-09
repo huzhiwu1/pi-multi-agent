@@ -203,12 +203,17 @@ export function validateReport(
 	const error = (code: string, message: string) => validation.errors.push({ code, message });
 	let report: AgentReport | undefined;
 	try {
-		const parsed = JSON.parse(text);
+		// 模型常在 JSON 前后带一句话（qoder 实测："I'll start by reading the brief.{...}"）。
+		// 只剥前后缀、不归一化字段：tests:4 这类类型错误必须仍然被校验抓到。
+		const start = text.indexOf("{");
+		const end = text.lastIndexOf("}");
+		const candidate = start >= 0 && end > start ? text.slice(start, end + 1) : text;
+		const parsed = JSON.parse(candidate);
 		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("expected an object");
-		report = parseAgentReport(text);
+		report = parseAgentReport(candidate);
 		validateReportFields(parsed, error);
 	} catch {
-		error("invalid-json", "Final answer must be exactly one JSON object");
+		error("invalid-json", "最终答复须为一个合法 JSON 对象");
 	}
 	// 只读任务不校验 base-drift：它不可能污染基线，仅仅因为别的进程在此期间提交就判failed 是假警报
 	// （实测踩过：一个只读列目录的任务因为并行提交被标 failed）。

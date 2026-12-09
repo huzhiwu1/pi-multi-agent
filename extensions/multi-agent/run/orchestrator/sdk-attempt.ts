@@ -422,6 +422,7 @@ export async function runSdkAttempt(
 			agent,
 			label,
 			formatAgentTarget(agent, { ...options.modelSpec, profile: options.profileName, configDir: options.configDir }),
+			// options.transport 由 runSelectedAttempt 传成 selected.name（实际选中的传输）。
 			transport,
 		);
 		mkdirSync(runDir, { recursive: true });
