@@ -308,6 +308,9 @@ export PI_AGENT_FORBID_FULL=1
 /agent-mount --apply
 ```
 
+挂载的方向是**单向链接**：`~/.pi/agent/skills/<name>` → 外部 agent 的配置根（codex: `<CODEX_HOME>/plugins/pi-bundle/skills/`，qoder: `<configDir>/skills/`），靠 marker 文件记录归属。
+**本扩展不自带任何 skill**，也不改写技能内容——它只是把 Pi 这边的真源接过去，让外部 agent 用上你已经在用的技能。MCP 同理（源是 `~/.pi/agent/mcp.json`）。
+
 ### 一条命令诊断 codex 模型问题
 
 ```bash
