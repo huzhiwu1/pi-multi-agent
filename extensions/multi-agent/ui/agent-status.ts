@@ -64,6 +64,12 @@ export function attentionFooter(state: ExtensionState, _env: NodeJS.ProcessEnv =
 	return parts.length ? parts.join(" · ") : undefined;
 }
 
+/** 传输的展示口径：profile 显式 > 环境开关 > 默认 exec（与 transport.ts 同序）。 */
+export function resolveEffectiveTransport(profileTransport?: string, env: NodeJS.ProcessEnv = process.env): string {
+	if (profileTransport) return profileTransport === "sdk" ? "sdk" : profileTransport;
+	return env.PI_MULTI_AGENT_SDK === "1" ? "sdk" : "exec";
+}
+
 export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 	// Detached jobs can outlive tool execution, so pending updates follow the registry lifecycle.
 	let unsubscribeSteering: (() => void) | undefined;
@@ -73,10 +79,13 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 	const render = (ctx: any) => {
 		// 只数「状态是 running 且进程还活着」的：状态是文件里写死的，Pi 被 kill -9 后会永远停在 running
 		const runningJobs = [...state.jobs.values()].filter((job) => job.status === "running" && processAlive(job.ownerPid) !== false);
-		// 运行中：`▶ codex · sol · 12s`——只显示"谁在跑、跑多久"，模型档位只在真的分叉时才值得占位。
+		// 运行中：`▶ codex · sol · 12s · app-server`。
+		// 为什么带传输：它决定"能不能本轮插话"（只有 app-server / qoder daemon 可以）和快慢，
+		// 是运行期真正会变、也真的会影响你下一步动作的信息——空闲时不显示（配置类信息不占位）。
 		const labels = [...activeTools.values()].map(({ label, startedAt }) => {
 			const secs = Math.max(0, Math.round((Date.now() - startedAt) / 1000));
-			return `▶ ${label.split(" · ").slice(0, 2).join(" · ")} · ${secs}s`;
+			const head = label.split(" · ").slice(0, 2).join(" · ");
+			return `▶ ${head} · ${secs}s · ${effectiveTransport()}`;
 		});
 		// 后台任务数量交给统一状态栏（status-bar），这里只保留「谁在跑」的简短标签，
 		// 避免 footer 出现两处意思相同的话。
@@ -87,6 +96,15 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 			patchBar(ctx, { jobs: 0, jobsOther: 0 });
 		}
 		if (typeof ctx?.ui?.setStatus === "function") ctx.ui.setStatus(AGENT_RUN_STATUS_KEY, labels.join(" · ") || undefined);
+	};
+
+	/** 有效传输：profile 显式设置优先，其次环境开关，最后默认 exec（与 transport.ts 的选择顺序一致）。 */
+	const effectiveTransport = (): string => {
+		try {
+			return resolveEffectiveTransport((pickProfile("codex").profile as { transport?: string } | undefined)?.transport);
+		} catch {
+			return "exec";
+		}
 	};
 
 	// 缺 toolCallId 的历史事件用"按 agent 归并"的 key：宁可两个并发委托共享一行，也不要残留一行。
