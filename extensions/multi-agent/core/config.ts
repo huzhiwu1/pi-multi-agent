@@ -3,6 +3,21 @@ import { homedir } from "node:os";
 import { readFileSync, writeFileSync, rmSync } from "node:fs";
 
 export const AGENT_DIR = process.env.PI_AGENT_DIR || join(homedir(), ".pi/agent");
+/**
+ * run 目录。**测试必须显式指定**：漏设就会把 fixture 写进用户的真实数据目录。
+ *
+ * 实测代价：近 6 小时 200 个 run 里 127 个是测试产生的假 run（`question-*`、
+ * `ask-me-something`、`legacy-blocked-task`），占 21MB，还会污染 `/codex runs`
+ * 与待答列表。根因是模块级常量在 import 时就把路径定死——测试里事后设 env 已经太晚。
+ *
+ * 闸门放在这里而不是各测试文件：一处失效就等于全部失效，还不如直接报错。
+ */
+if (process.env.NODE_TEST_CONTEXT && !process.env.PI_CODEX_RUNS_DIR) {
+	throw new Error(
+		"测试必须设置 PI_CODEX_RUNS_DIR（用 `pnpm test` / `node scripts/test.mjs`，它们会指向临时目录；" +
+			"不要直接 node --test —— 那会把 fixture 写进 ~/.pi/agent/codex-runs）",
+	);
+}
 export const RUNS_DIR = process.env.PI_CODEX_RUNS_DIR || join(AGENT_DIR, "codex-runs");
 export const THREADS_FILE = join(AGENT_DIR, "codex-threads.json");
 export const WORKTREE_DIR = process.env.PI_CODEX_WORKTREE_DIR || join(AGENT_DIR, "codex-worktrees");

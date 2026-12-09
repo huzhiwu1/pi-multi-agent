@@ -33,6 +33,7 @@
 |---|---|
 | `./node_modules/.bin/tsc -p tsconfig.json` | 类型检查（pnpm 无 TTY 时用这个） |
 | `node scripts/verify-by-name.mjs` | 按失败用例名验收；无用例汇总行会 exit 2（防假绿灯） |
+| `pnpm test` / `node scripts/test.mjs` | 跑测试。**禁止直接 `node --test`**：不设 `PI_CODEX_RUNS_DIR` 时 `config.ts` 会抛错（防止 fixture 写进真实 runs 目录） |
 | `bash scripts/smoke.sh` | jiti 真实加载扩展，2 tools + 3 commands（`/codex` `/qoder` `/agent`） |
 | `bash install.sh --check` | 安装自检 |
 | `gh run list --workflow=verify` | 看 CI 最近一次 verify（push/PR 自动触发） |

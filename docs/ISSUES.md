@@ -408,3 +408,33 @@ for (const [i, path] of safe.entries()) if (!path || !permitted(path)) error("ou
 
 **验证**：`verify-by-name` 5 个失败全在已知集合，新增 0；
 `validation.test.ts` 的 whitelist 用例已按新口径改写。
+
+## 2026-12-10 · 测试把 fixture 写进真实 runs 目录（近 6 小时 127/200 个假 run）
+
+**现场**：`~/.pi/agent/codex-runs` 近 6 小时 200 个 run，其中 **127 个是测试产生的**
+（`question-*`、`ask-me-something`、`legacy-blocked-task`、`ask-a-*`），占 9MB，
+还会污染 `/codex runs`、`/codex jobs` 与待答列表。
+
+**根因**：`RUNS_DIR` 是模块级常量，import 时就把路径定死：
+
+```ts
+export const RUNS_DIR = process.env.PI_CODEX_RUNS_DIR || join(AGENT_DIR, "codex-runs");
+```
+
+测试想隔离只能在此**之前**设 env。`scripts/test.mjs` 设了，所以 `pnpm test` 干净；
+但任何人直接 `node --test`（包括我在跑单个用例时）都会污染真实目录。
+
+**方案（候选）**：
+
+| 方案 | 做法 | 取舍 |
+|---|---|---|
+| A. import 前设 env | `node --import ./test/setup.mjs` | ❌ 只在记得加参数时有效 |
+| B. `RUNS_DIR` 改惰性函数 | 53 处调用点全改 | ❌ 改动面大，收益仅测试 |
+| **C. 测试环境闸门** | 检测 `NODE_TEST_CONTEXT` 且未设 env → 直接抛错 | ✅ 一处失效等于全部失效；与 Pi「宁可失败不要假绿」一致 |
+
+选 C。
+
+**修复**：`core/config.ts` 在 `RUNS_DIR` 前加闸门——测试环境下未设 `PI_CODEX_RUNS_DIR`
+就抛错并说明改用 `pnpm test`。验证：直跑 `node --test` 报错、`node scripts/test.mjs` 正常。
+
+**清理**：删除 127 个假 run（只删名字匹配且 cwd 在临时目录/已失效的），释放 9MB，剩 73 个真实 run。
