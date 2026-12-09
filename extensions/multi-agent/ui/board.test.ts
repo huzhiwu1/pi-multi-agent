@@ -8,6 +8,10 @@ import { createBoard } from "./board.js";
 import { createExtensionState } from "../app/state.js";
 import type { BoardState } from "../core/types.js";
 
+// 面板现在会给账户名上色（不同账户不同色）。断言看"文本骨架"，另用一条用例确认颜色真的存在，
+// 这样格式改动不会把语义断言一起改松。
+const stripAnsi = (text: string) => text.replace(/\u001B\[[0-9;]*m/gu, "");
+
 test("board renders active, silent and completed rows through injected context", () => {
 	const calls: any[][] = [];
 	let ctx: ExtensionContext | undefined;
@@ -18,19 +22,19 @@ test("board renders active, silent and completed rows through injected context",
 	board.boardDraw();
 	assert.deepEqual(calls.pop(), ["agents", undefined]);
 	board.boardAdd("one", "codex", "fix");
-	board.boardAction("one", "running\n tests", 3, Date.now() - 45_000);
+	board.boardAction("one", "running\n tests", 3, Date.now() - 46_000);
 	board.boardDraw();
 	const [key, lines, options] = calls.pop()!;
 	assert.equal(key, "agents");
-	assert.equal(lines[0], "agents 1 个");
-	assert.match(lines[1], /● codex fix · \d+s · 3 次工具 · 静默 45s · running tests/);
+	assert.equal(stripAnsi(lines[0]), "agents 1 个在跑");
+	assert.match(stripAnsi(lines[1]), /⚠ codex · fix · \d+s · 3 次工具 · 静默 46s · running tests/);
 	assert.deepEqual(options, { placement: "belowEditor" });
 	const timer = store.boardTimer;
 	board.boardAction("one", "more");
 	assert.equal(store.boardTimer, timer, "updates share one 400ms throttle");
 	board.boardDone("one", "completed", 2100);
 	board.boardDraw();
-	assert.equal(calls.pop()![1][1], "✓ codex fix · 2s · completed");
+	assert.equal(stripAnsi(calls.pop()![1][1]), "✓ codex · fix · 2s");
 	if (store.boardTimer) clearTimeout(store.boardTimer);
 });
 test("board limits visible rows and shows failures", () => {
@@ -51,8 +55,8 @@ test("board limits visible rows and shows failures", () => {
 	board.boardDone("7", "capped", 5000);
 	board.boardDraw();
 	assert.equal(lines.length, 7);
-	assert.equal(lines[0], "agents 8 个 · 另有 2 个");
-	assert.match(lines.at(-1)!, /^✗ qoder task-7 · 5s · capped$/);
+	assert.equal(stripAnsi(lines[0]), "agents 7 个在跑 · 1 失败 · 另有 2 个");
+	assert.match(stripAnsi(lines.at(-1)!), /^✗ qoder · task-7 · 5s · capped$/);
 	if (store.boardTimer) clearTimeout(store.boardTimer);
 });
 test("state instances isolate jobs and contexts; reset only clears delegation count", () => {
@@ -86,11 +90,13 @@ test("board 行显示 profile 与档位；没设过就说 CLI 默认，不编模
 	board.boardAdd("with-model", "qoder", "fix", "qoder-be · dmodel · effort high");
 	board.boardAdd("bare", "codex", "scan");
 	board.boardDraw();
-	assert.match(lines[1], /^● qoder \[qoder-be · dmodel · effort high\] fix · \d+s/);
-	assert.match(lines[2], /^● codex scan · \d+s/, "没有任何档位信息时不加空的 [ ]");
+	assert.match(stripAnsi(lines[1]), /^● qoder-be dmodel\/high · fix · \d+s( · .*)?$/);
+	// 账户名必须带颜色（多 agent 并行时靠颜色区分是谁）
+	assert.match(lines[1], /\u001B\[[0-9;]+mqoder-be\u001B\[0m/u);
+	assert.match(stripAnsi(lines[2]), /^● codex · scan · \d+s \( · .*\)?$|^● codex · scan · \d+s/, "没有档位信息时只显示账户名，不编造模型");
 	board.boardDone("with-model", "completed", 1200);
 	board.boardDraw();
-	assert.match(lines[1], /^✓ qoder \[qoder-be · dmodel · effort high\] fix · 1s · completed/);
+	assert.match(stripAnsi(lines[1]), /^✓ qoder-be dmodel\/high · fix · 1s$/);
 	if (store.boardTimer) clearTimeout(store.boardTimer);
 });
 
@@ -122,11 +128,11 @@ test("subscribeBoard 从 started 事件取 profile/model/effort 填进看板行"
 	};
 	await emit({ agent: "qoder", label: "fix", profile: "qoder-be", model: "dmodel", effort: "high" });
 	board.boardDraw();
-	assert.match(lines[1], /^● qoder \[qoder-be · dmodel · effort high\] fix/);
+	assert.match(stripAnsi(lines[1]), /^● qoder-be dmodel\/high · fix/);
 	await emit({ agent: "codex", label: "scan" }, "r2");
 	board.boardDraw();
 	// 桥没给显式档位时会回落到 CLI 自己配置里的真实模型（config.toml / settings.json）
-	assert.match(lines[2], /^● codex \[[^\]]+\] scan|^● codex scan · \d+s/);
+	assert.match(stripAnsi(lines[2]), /^● (codex|gpt-[^ ]+) .*· scan · \d+s/);
 	assert.equal(store.boardRows.get("r1")?.target, "qoder-be · dmodel · effort high");
 	if (store.boardTimer) clearTimeout(store.boardTimer);
 });

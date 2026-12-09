@@ -80,7 +80,9 @@ export function createBoard(getCtx: () => ExtensionContext | undefined, store: B
 			const tag = [paintAccount(palette, who, who), modeled].filter(Boolean).join(" ");
 			if (r.done) {
 				const ok = r.done.status === "completed";
-				return `${paint(ok ? "ok" : "fail", ok ? "✓" : "✗")} ${tag} · ${r.label} · ${paint("dim", `${(r.done.ms / 1000).toFixed(0)}s`)}`;
+				// 非 completed 的终态要写出原因（capped/timeout/aborted）——只有一个红叉等于没说清为什么失败
+				const why = ok ? "" : ` · ${paint("fail", r.done.status)}`;
+				return `${paint(ok ? "ok" : "fail", ok ? "✓" : "✗")} ${tag} · ${r.label} · ${paint("dim", `${(r.done.ms / 1000).toFixed(0)}s`)}${why}`;
 			}
 			const secs = ((now - r.startedAt) / 1000).toFixed(0);
 			const silent = Math.round((now - r.lastOutputAt) / 1000);
