@@ -229,3 +229,16 @@ test("validation receipt freezes reports and fails closed on storage errors", (t
 	assert.equal(writeValidation(result, 2, "repair"), false);
 	assert.equal(accepted(result), false);
 });
+
+/**
+ * 只给 `tests` 补默认值：qoder 实测常漏这个字段（报告里写"未运行验证"但不写空串），
+ * 而"没跑验证"与"字段缺失"语义等价。别的字段**不能**照样补——blocker/nextStep 的
+ * 缺失会影响 DAG 的父失败传播（实测补全部默认值让 4 条用例红）。
+ */
+test("缺 tests 视为未跑验证并通过；tests 类型错仍然拒绝", (t) => {
+	const { cwd } = repo(t);
+	const context = { cwd, baseline: captureWorkspace(cwd), spec: { task: "read", sandbox: "read" } };
+	const { tests: _drop, ...noTests } = report;
+	assert.equal(validateReport(JSON.stringify(noTests), context).validation.ok, true);
+	assert.equal(validateReport(JSON.stringify({ ...report, tests: 4 }), context).validation.ok, false);
+});

@@ -219,7 +219,13 @@ export function validateReport(
 		const parsed = JSON.parse(candidate);
 		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("expected an object");
 		report = parseAgentReport(candidate);
-		validateReportFields(parsed as Record<string, unknown>, error);
+		// 只补 `tests` 这一个字段：qoder 实测经常漏（它的报告里会说"未运行验证"但
+		// 不写空串），而"没跑验证"与"没写这个字段"语义等价。
+		// **不要顺手补别的**：blocker/nextStep 缺省会影响 DAG 的父失败传播判定
+		// （实测补全部默认值让 4 条 dag/validation 用例红）。
+		const fields = { ...(parsed as Record<string, unknown>) };
+		if (!Object.hasOwn(fields, "tests")) fields.tests = "";
+		validateReportFields(fields, error);
 	} catch {
 		error("invalid-json", "最终答复须为一个合法 JSON 对象");
 	}
