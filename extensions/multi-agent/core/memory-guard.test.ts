@@ -21,6 +21,15 @@ test("再紧也至少保留 1 个（要不要跑由调用方决定）", () => {
 	assert.equal(parallelBudget(4, { availableMb: 800, perTaskMb: 600 }).allowed, 1);
 });
 
+test("swap 快满时一律只跑 1 个（WSL 会把整个实例重启）", () => {
+	const tight = parallelBudget(4, { availableMb: 16_000, swapRatio: 0.72 });
+	assert.equal(tight.allowed, 1);
+	assert.match(tight.note!, /swap 已用 72%/);
+	assert.match(tight.note!, /只串行跑 1 个/);
+	// swap 正常时不因它降并发
+	assert.equal(parallelBudget(4, { availableMb: 16_000, swapRatio: 0.05 }).allowed, 4);
+});
+
 test("读不到内存信息时不限制（非 Linux 不影响原行为）", () => {
 	const budget = parallelBudget(4, { availableMb: undefined as unknown as number });
 	assert.ok(budget.allowed >= 1);

@@ -73,7 +73,8 @@ export function resolveEffectiveTransport(profileTransport?: string, env: NodeJS
 export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 	// Detached jobs can outlive tool execution, so pending updates follow the registry lifecycle.
 	let unsubscribeSteering: (() => void) | undefined;
-	const activeTools = new Map<string, { label: string; startedAt: number }>();
+	// label 展示用（agent · profile · model），task 是"在干什么"，beat 是"还活着吗"
+	const activeTools = new Map<string, { label: string; startedAt: number; task: string; effort?: string; beatAt: number }>();
 	// 上一次派发**实际**用的传输（来自结果/回执），没有就留空——宁可不显示，也不显示错的。
 	let lastActualTransport: string | undefined;
 	let ticker: ReturnType<typeof setInterval> | undefined;
@@ -84,13 +85,22 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 		// 运行中：`▶ codex · sol · 12s · app-server`。
 		// 为什么带传输：它决定"能不能本轮插话"（只有 app-server / qoder daemon 可以）和快慢，
 		// 是运行期真正会变、也真的会影响你下一步动作的信息——空闲时不显示（配置类信息不占位）。
-		const labels = [...activeTools.values()].map(({ label, startedAt }) => {
+		// footer 空间有限：模型名只留尾段（gpt-6.2-sol → sol、Qwen3.8-Flash → Flash），
+		// 最多列 2 个，其余折成 +N——细节去 /agent-status 或回执里看。
+		const compactLabel = (label: string) => {
+			const [agent, named, model] = label.split(" · ");
+			const shortModel = model ? (model.split("-").pop() ?? model) : "";
+			return [named && named !== agent ? named : agent, shortModel].filter(Boolean).join("/");
+		};
+		const items = [...activeTools.values()].map(({ label, startedAt, task, beatAt }) => {
 			const secs = Math.max(0, Math.round((Date.now() - startedAt) / 1000));
-			const head = label.split(" · ").slice(0, 2).join(" · ");
-			// 只显示**已知实际生效**的传输：跑起来之前只能给配置值，容易与真实选路不一致（评审指出）。
-			const transport = lastActualTransport ?? "";
-			return `▶ ${head} · ${secs}s${transport ? ` · ${transport}` : ""}`;
+			const idle = Math.max(0, Math.round((Date.now() - beatAt) / 1000));
+			// 静默超过 45s 说明可能卡住（模型在想 / 上游挂了），这是运行期唯一值得打断视线的信号
+			const stalled = idle >= 45 ? ` ⚠${idle}s静默` : "";
+			return { text: `${compactLabel(label)} ${secs}s${task ? ` · ${task}` : ""}${stalled}` };
 		});
+		const labels = items.slice(0, 2).map((item) => `▶ ${item.text}${lastActualTransport ? ` · ${lastActualTransport}` : ""}`);
+		if (items.length > 2) labels.push(`+${items.length - 2}`);
 		// 后台任务数量交给统一状态栏（status-bar），这里只保留「谁在跑」的简短标签，
 		// 避免 footer 出现两处意思相同的话。
 		if (runningJobs.length) {
@@ -110,7 +120,6 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 		const line = [labels.join(" · "), background].filter(Boolean).join(" · ");
 		if (typeof ctx?.ui?.setStatus === "function") ctx.ui.setStatus(AGENT_RUN_STATUS_KEY, line || undefined);
 	};
-
 
 	// 缺 toolCallId 的历史事件用"按 agent 归并"的 key：宁可两个并发委托共享一行，也不要残留一行。
 	const toolKey = (entry: { toolCallId?: unknown; input?: { agent?: string } }) =>
@@ -155,8 +164,24 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 		activeTools.set(toolKey(entry), {
 			label: describeRunTarget(agent, input.profile, { model: input.model, effort: input.effort }),
 			startedAt: Date.now(),
+			// 任务名取首行前 18 字符：footer 要回答"在干什么"，不是"跑了多久"
+			task: String(input.task ?? input.tasks?.[0]?.task ?? input.chain?.[0]?.task ?? "")
+				.split("\n")[0]
+				.slice(0, 18),
+			effort: input.effort,
+			beatAt: Date.now(),
 		});
 		startTicker(ctx);
+		render(ctx);
+	});
+
+	// onUpdate → Pi 的 tool_execution_update：把它当心跳。qoder / codex 一视同仁，都用同一条通道。
+	pi.on("tool_execution_update", async (event, ctx) => {
+		const entry: any = event;
+		if (entry?.toolName !== "delegate") return;
+		const active = activeTools.get(toolKey(entry));
+		if (!active) return;
+		active.beatAt = Date.now();
 		render(ctx);
 	});
 

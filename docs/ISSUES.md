@@ -1,0 +1,70 @@
+# 问题记录（多 agent 协作实测）
+
+> 记录原则：只写**实测到的事实**与复现线索，不写猜测。每条含：现象 / 证据 / 影响 / 当前状态。
+> 状态：`open`（未修）、`mitigated`（有兜底但根因未除）、`fixed`（已修并有验证）。
+
+## I-001 codex app-server 拒绝 gpt-6.2-sol，exec 却可用
+
+- **现象**：`delegate({agent:"codex", profile:"codex", model:"gpt-6.2-sol"})` 走 app-server 时返回 400
+  `model_not_found / model_not_in_accessible_catalog`；同一台机、同一账号用 CLI exec 跑 `-m gpt-6.2-sol` 正常。
+- **证据**：
+  - 失败回执：`codex-runs/mxfqbqdd-…/result.json`（app-server 路径，3 次重试后放弃）
+  - exec 成功：`codex exec --skip-git-repo-check -m gpt-6.2-sol` 返回 `reply OK`；会话 rollout
+    `~/.codex/sessions/2026/12/09/rollout-2026-12-09T14-08-03-*.jsonl` 全文只出现 `gpt-6.2-sol`
+  - CLI 自身日志同刻报 `failed to refresh available models: request timed out`（模型表刷新失败，可能因此回退到受限目录）
+  - 本机存在多个 codex 二进制：`~/.pi/agent/bin/codex`=0.164.0、`~/.codex/packages/app-server-daemon/releases/{0.174,0.175}/bin/codex`
+- **影响**：模型选择看起来"不可用"，用户被迫用 CLI 默认模型；`/agent-setup` 的模型清单与实际可用性不一致。
+- **当前状态**：`mitigated` —— codex profile 暂设 `transport: "exec"`（exec 对 sol 可用），根因（app-server 侧的模型目录刷新/校验）未定位。
+
+## I-002 footer 对 codex 与 qoder 的区别对待
+
+- **现象**：底部状态栏出现过 `▶ codex · gpt-6-luna · 32s` 单独一栏；`/codex`、`/qoder` 命令写的是旧 key `codex`，
+  而 `delegate` 工具写的是 `agent-run`，两者并存。
+- **证据**：`ui/commands.ts` 曾用 `setStatus("codex", …)`；`ui/agent-status.ts` 用 `AGENT_RUN_STATUS_KEY`。
+- **影响**：同一件事两条状态行；用户无法从 footer 判断"哪个 agent、什么模型、什么强度、在做什么、怎么调的"。
+- **当前状态**：`open`（本轮已把 key 统一为 `agent-run`，并按"一视同仁"重写渲染，待验证与最终形态确认）。
+
+## I-003 DeepSeek-V4-Pro 不遵守报告 JSON 契约
+
+- **现象**：`review-core` / 早期探针任务里，qoder-fe（DeepSeek-V4-Pro）把最终答复写成中文散文（"结论／变更清单…"），
+  不输出 schema v2 的 JSON，重报 3 次仍失败；同样的 prompt 下 GLM-5.4、Qwen3.8-Flash 重试 1~2 次即通过。
+- **证据**：`codex-runs/mxfp81uz-…/report.md` 为散文；`report-repair-1..3` 目录存在但内容仍是散文。
+- **影响**：该模型上的正式评审/实现任务容易在"格式"上被判失败，浪费额度与时间。
+- **当前状态**：`open`（已把最终契约块 `FINAL_CONTRACT` 对**所有** agent 追加，位置在 prompt 尾部；需实测是否足够）。
+
+## I-004 进程组信号误杀终端（已修）
+
+- **现象**：并行派发后用户终端被关闭；我们的进程仍存活。
+- **证据**：`bridge/agent-spawn.ts` 清理用 `kill(-pgid)`，组长退出后 pgid 可能被复用；用户单独开 6~7 个 agent 无此现象。
+- **当前状态**：`fixed`（`core/sys.ts:signalProcessGroupVerified` 先验证组长启动标识；`agent-spawn` 与 `validation` 两处改用它；`core/sys-signal.test.ts` 覆盖）。
+
+## I-005 qoder SDK daemon 泄漏
+
+- **现象**：机器上累积 15 个裸 `qoderclicn` daemon（无参数 = `startDaemon`），年龄 4~8 天，合计 ≈3.7GB。
+- **证据**：`ps` 快照（pid/ppid/age/rss）；`~/.pi/agent/sessions` 近 9 天 15 个会话文件，数量吻合。
+- **当前状态**：`mitigated`（`extensions/pi-multi-agent.ts` 注册 `session_shutdown` → `shutdownAll()`；被强杀仍可能残留；`/agent-mem` 提供只读盘点）。
+
+## I-006 内存闸门的估算与真实成本
+
+- **现象**：早期把每 agent 成本估成 1.2GB 并据此判断"4 个并行会吃 4~8GB"，与实测不符。
+- **证据**：60s 采样：单次派发增量 ≈350~500MB（跑单 +230MB、它那份 chrome-devtools MCP +130MB）；`MemAvailable` 只降 ≈0.5GB。
+- **当前状态**：`fixed`（`core/memory-guard.ts` 按 600MB/任务 + 2000MB 余量；文档已更正）。
+
+## I-007 报告修复（format repair）会改动工作区
+
+- **现象**：`MEM-PROBE-OK` 那轮被判 `report-not-completed: Format repair changed the workspace`——
+  格式修复阶段 agent 动了工作区，触发漂移检查。
+- **影响**：纯问答任务也可能因为"修报告"改文件而失败。
+- **当前状态**：`open`（待定：修复阶段是否应强制只读）。
+## I-008 终端退出 = WSL 整个实例被重启（已定位，非进程误杀）
+
+- **现象**：多 agent 并行派发数次之后，用户终端"自动退出"；不是某个任务报错，也不是 Pi 进程崩。
+- **决定性证据（2026-12-09 第二次）**：事后立刻 `uptime` = **up 1 min**，`SwapFree` 回到 16GB 满值、`MemAvailable` 16.4GB ——
+  说明整个 WSL 实例被重启过（所有进程一起消失）。事发前的快照是：`MemAvailable` ≈6.5GB、**swap 已用 11.6/16GB**。
+  `.wslconfig`：`memory=20GB` + `swap=16GB`。WSL 版本 2.0.5。
+- **结论**：这是宿主机（vmmem）级别的内存压力导致的实例重启，不是我们 kill 错了进程。
+  第一次的 `kill(-pgid)` 误杀是真的（已修，I-004），但**终端消失的主因是这里**。
+- **当前状态**：`mitigated`
+  - `core/memory-guard.ts`：新增 swap 判据——swap 使用率 ≥ 30% 时**只串行跑 1 个**（并说明原因）。
+  - 仍建议用户侧调小 `.wslconfig`（例如 `memory=12GB`、`swap=8GB`，并考虑 `autoMemoryReclaim=gradual`），
+    否则底噪一高还是会被重启。

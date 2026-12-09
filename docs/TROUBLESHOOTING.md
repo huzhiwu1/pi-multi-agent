@@ -260,3 +260,12 @@ cat ~/.pi/agent/codex-runs/<run-id>/heartbeat.json | jq .   # phase 停在哪一
 真因是进程组信号的误杀——清理子进程时用 `kill(-pgid)`，组长退出后 pgid 可能被内核复用（很可能落到终端自己的 shell 进程组上），
 迟到的 SIGKILL 就打到了别人身上。现在所有组信号前都会核对组长启动标识（`core/sys.ts:signalProcessGroupVerified`），
 不一致就不发；宁可留下残余子孙进程，也不误杀别人的进程组。
+
+## 终端"自动退出"：先看 uptime
+
+如果退出后 `uptime` 只有几秒/几分钟、`SwapFree` 又回到满值，那不是我们的进程被杀，而是**整个 WSL 实例被重启**：
+
+1. `grep -E 'SwapTotal|SwapFree|MemAvailable' /proc/meminfo` —— 重启会把这些计数清零
+2. `cat /mnt/c/Users/*/.wslconfig` —— 本机是 `memory=20GB` + `swap=16GB`（宿主机压力大时 vmmem 会杀掉实例）
+3. 建议：`memory=12GB`、`swap=8GB`（够用即可），有条件加 `autoMemoryReclaim=gradual`
+4. 我们这侧：swap 使用率 ≥30% 时派发会自动降到串行（`core/memory-guard.ts`）

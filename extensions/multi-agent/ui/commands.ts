@@ -6,6 +6,7 @@
  * 2. **派发前先预检**：brief 五项 + 配置 schema，在 spawn 之前拒绝（避免白烧额度）；
  * 3. **答案先落盘再执行**：`/codex-answer` 的预检失败必须让问题留在 open 状态，不能吞答复。
  */
+import { AGENT_RUN_STATUS_KEY } from "./agent-status.js";
 import { registerOpenCommand } from "./receipt-view.js";
 import { registerSteerCommand } from "./steer-command.js";
 import { registerMountCommand } from "./mount-command.js";
@@ -57,7 +58,7 @@ export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
 		if (diagnostics.warnings.length) ctx.ui.notify(diagnostics.warnings.join("\n"), "warning");
 		if (!state.scheduler) state.delegations++;
 		const started = Date.now();
-		ctx.ui.setStatus("codex", `${agent} 运行中…`);
+		ctx.ui.setStatus(AGENT_RUN_STATUS_KEY, `▶ ${agent} · …`);
 		let counted = false;
 		const results = await runBatch({
 			onStarted: () => {
@@ -68,9 +69,9 @@ export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
 			},
 			task: spec,
 			baseCwd,
-			onProgress: (t) => ctx.ui.setStatus("codex", `${agent}: ${t.slice(0, 60)}`),
+			onProgress: (t) => ctx.ui.setStatus(AGENT_RUN_STATUS_KEY, `▶ ${agent} · ${t.slice(0, 40)}`),
 		});
-		ctx.ui.setStatus("codex", "");
+		ctx.ui.setStatus(AGENT_RUN_STATUS_KEY, undefined);
 		ctx.ui.notify(
 			`${[state.questions?.claimNotifications(results), summarize(results)].filter(Boolean).join("\n")}\n(${((Date.now() - started) / 1000).toFixed(0)}s)`,
 			results.every((r) => r.status === "completed" || r.status === "awaiting") ? "info" : "error",
@@ -325,14 +326,14 @@ function registerMergeCommand(pi: ExtensionAPI, state: ExtensionState) {
 			let memoryVerifyExit: number | null = null;
 			if (verifyCmd) {
 				if (!meta.worktree) return ctx.ui.notify(`这次不是 worktree 运行，没法先验证；去 ${dir} 手工看`, "warning");
-				ctx.ui.setStatus("codex", `验证中：${verifyCmd}`);
+				ctx.ui.setStatus(AGENT_RUN_STATUS_KEY, `▶ 验证中 · ${verifyCmd}`);
 				const vr = spawnSync("bash", ["-lc", verifyCmd], {
 					cwd: meta.worktree,
 					encoding: "utf8",
 					timeout: 600_000,
 					maxBuffer: 32 * 1024 * 1024,
 				});
-				ctx.ui.setStatus("codex", "");
+				ctx.ui.setStatus(AGENT_RUN_STATUS_KEY, undefined);
 				memoryVerifyExit = vr.status;
 				const out = `${vr.stdout ?? ""}${vr.stderr ?? ""}`;
 				try {

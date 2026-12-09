@@ -177,7 +177,7 @@ export function buildBriefing(spec: TaskSpec, cwd: string, resumeThread?: string
 			"- 验证：命令 + 关键输出（失败也要贴）",
 			"- 风险/遗留：没做完的、需要 Pi 决定的",
 			STRUCTURED
-				? '\n## 7.1 最终答复的机器契约（Pi 靠它省一次往返，务必遵守）\n- 最终答复**必须是一个 JSON 对象**（codex 已由 --output-schema 强约束；qoder 请自行遵守），字段：\n  `status`(completed|partial|blocked) / `summary`(1~3 句) / `report`(按第 7 节四段格式的完整报告) / `changedFiles`(数组) / `tests`(命令+输出) / `blocker` / `nextStep`\n- 如果产出本身是**文件**（文档/长报告/大段代码），`report` 只写 3~5 行摘要 + 文件路径，**不要把全文复制进 report**（输出 token 翻倍，而且生成期间的静默会被看门狗误判成卡住）\n- 遇到「必须由人来决定、你无法从仓库和 brief 里确认」的分叉（改协议/删数据/跨仓库操作/产品取舍）：**不要猜、也不要空等**（非交互执行没有提问通道），把一句话问题写进 `blocker`、把「人回答后怎么接着干」写进 `nextStep`，提前收工并标 `status:"blocked"`；Pi 会用 `resume` 带着人的答复继续同一会话\n- 不要在 JSON 外面再包代码块，不要加任何解释文字'
+				? '\n## 7.1 最终答复的机器契约（Pi 靠它省一次往返，务必遵守）\n- 最终答复**必须是一个 JSON 对象**（codex 侧另有 `--output-schema` 兜底，两者要求相同），字段：\n  `status`(completed|partial|blocked) / `summary`(1~3 句) / `report`(按第 7 节四段格式的完整报告) / `changedFiles`(数组) / `tests`(命令+输出) / `blocker` / `nextStep`\n- 如果产出本身是**文件**（文档/长报告/大段代码），`report` 只写 3~5 行摘要 + 文件路径，**不要把全文复制进 report**（输出 token 翻倍，而且生成期间的静默会被看门狗误判成卡住）\n- 遇到「必须由人来决定、你无法从仓库和 brief 里确认」的分叉（改协议/删数据/跨仓库操作/产品取舍）：**不要猜、也不要空等**（非交互执行没有提问通道），把一句话问题写进 `blocker`、把「人回答后怎么接着干」写进 `nextStep`，提前收工并标 `status:"blocked"`；Pi 会用 `resume` 带着人的答复继续同一会话\n- 不要在 JSON 外面再包代码块，不要加任何解释文字'
 				: "",
 			resumeThread ? `\n## 8 会话\n这是既有会话 \`${resumeThread}\` 的后续；已有上下文直接沿用，不要重复通读。` : "",
 		],
@@ -194,7 +194,9 @@ export function buildBriefing(spec: TaskSpec, cwd: string, resumeThread?: string
 		// 把机器契约**再说一遍并放在尾部**：实测 DeepSeek-V4-Pro 这类模型会把中段的 §7.1 忽略掉，
 		// 回复成中文散文，于是三次重报都失败。放在尾部（recency）比只在中段声明有效；
 		// 但必须排在 handoff 之前——上游交接天然是"最后一块资料"。
-		STRUCTURED ? ["", FINAL_CONTRACT] : [],
+		// 对所有 agent 都追加同一份机机契约：codex 有 --output-schema 强约束、qoder 只能靠提示，
+		// 但"要什么格式"不能因此不同——否则同一个失败在两家上判定标准不一样。
+		["", FINAL_CONTRACT],
 		...(spec.handoff ? ["", renderHandoff(spec.handoff)] : []),
 	]
 		.join("\n")

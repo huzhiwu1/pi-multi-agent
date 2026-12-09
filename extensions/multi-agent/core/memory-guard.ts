@@ -14,6 +14,26 @@
  */
 import { readFileSync } from "node:fs";
 
+/**
+ * 宿主机（WSL2）层面的警戒线：本机 `.wslconfig` 是 memory=20GB + swap=16GB，
+ * 实测 swap 用到 11.6/16GB 时 Windows 会直接把整个 WSL 实例重启——所有进程一起消失，
+ * 用户看到的就是"终端自动退出"（2026-12-09 两次，均以 `uptime` 归零确认）。
+ * 所以判据不能只看 MemAvailable：swap 快满时**一律只跑 1 个**。
+ */
+const SWAP_WARN_RATIO = Number(process.env.PI_AGENT_SWAP_WARN_RATIO ?? 0.3);
+
+function readSwapUsage(): { usedMb: number; totalMb: number; ratio: number } | undefined {
+	try {
+		const info = readFileSync("/proc/meminfo", "utf8");
+		const total = Number(info.match(/^SwapTotal:\s+(\d+)/m)?.[1] ?? 0) / 1024;
+		const free = Number(info.match(/^SwapFree:\s+(\d+)/m)?.[1] ?? 0) / 1024;
+		if (!total) return undefined;
+		return { usedMb: Math.round(total - free), totalMb: Math.round(total), ratio: (total - free) / total };
+	} catch {
+		return undefined;
+	}
+}
+
 export interface MemoryBudget {
 	/** 本次允许的并行数（至少 1） */
 	allowed: number;
@@ -46,7 +66,21 @@ function readMemAvailableMb(): number | undefined {
  * 低于一个任务的余量也不再往下减到 0：那是"要不要干"的问题，由调用方决定，
  * 这里只保证不让 N 个同时起。
  */
-export function parallelBudget(requested: number, options: { availableMb?: number; perTaskMb?: number } = {}): MemoryBudget {
+export function parallelBudget(
+	requested: number,
+	options: { availableMb?: number; perTaskMb?: number; swapRatio?: number } = {},
+): MemoryBudget {
+	// swap 快满 = 宿主机已经在挣扎，这时候并行的代价是"整台机器被重启"，只跑一个
+	const swap = options.swapRatio !== undefined ? { ratio: options.swapRatio } : readSwapUsage();
+	if (swap && swap.ratio >= SWAP_WARN_RATIO) {
+		return {
+			allowed: 1,
+			availableMb: options.availableMb ?? readMemAvailableMb(),
+			note: `swap 已用 ${Math.round(swap.ratio * 100)}%（≈${Math.round(swap.ratio * 100)}% of ${
+				"totalMb" in swap ? `${swap.totalMb}MB` : "swap"
+			}）：WSL 在这种压力下会重启整个实例（终端会直接退出），本次只串行跑 1 个。`,
+		};
+	}
 	const availableMb = options.availableMb ?? readMemAvailableMb();
 	if (availableMb === undefined) return { allowed: Math.max(1, requested) };
 	const perTask = options.perTaskMb ?? PER_TASK_MB;
