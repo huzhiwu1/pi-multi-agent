@@ -438,3 +438,19 @@ export const RUNS_DIR = process.env.PI_CODEX_RUNS_DIR || join(AGENT_DIR, "codex-
 就抛错并说明改用 `pnpm test`。验证：直跑 `node --test` 报错、`node scripts/test.mjs` 正常。
 
 **清理**：删除 127 个假 run（只删名字匹配且 cwd 在临时目录/已失效的），释放 9MB，剩 73 个真实 run。
+
+## 2026-12-10 · UI 渲染层没有自动化验证（已知缺口）
+
+**现状**：footer 与 agents 面板的**渲染输出**无法自动化验证。
+
+- 已覆盖：`attentionFooter()`（纯函数，5 条用例）、数据层（open 问题数）、
+  `refreshAgentStatus` 的委托关系
+- 未覆盖：`render()` 里真正 `setStatus(...)` 的字符串、面板行的 `❓等回答` 标记
+
+原因是 `render()` 是 `registerAgentStatus` 的内部函数，验证它需要 mock 整条 Pi 事件流
+（`session_start` → `state.liveSessions.subscribe` 立即回调 → `ctx.ui.setStatus`），
+试过一次：mock 里 `ctx` 的作用域链对不上，测试比被测代码更长。
+
+**判定**：接受这个缺口，改用「端到端人工确认」——
+派一个会提问的任务，看面板是否出现 `❓等回答`、答完 footer 是否归零。
+验证记录写在这里，下一个人不用重新试 mock。
