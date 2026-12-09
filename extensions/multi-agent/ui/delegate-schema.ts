@@ -124,7 +124,12 @@ export function delegateDefinition() {
 				Type.Array(Type.String(), { description: "How the result will be verified (commands / expected diff)" }),
 			),
 			constraints: Type.Optional(Type.Array(Type.String(), { description: "Extra rules for codex (e.g. do not touch migrations)" })),
-			context: Type.Optional(Type.String({ description: "What you already discovered (saves codex an exploration pass)" })),
+			context: Type.Optional(
+				Type.String({
+					description:
+						"What you already discovered: conclusions + `path:line` pointers, not pasted file contents (the brief is codex's only context; dumping raw output wastes its input and goes stale)",
+				}),
+			),
 			files: Type.Optional(
 				Type.Array(Type.String(), { description: "Paths to excerpt into the brief, optionally with ranges like src/a.ts:120-180" }),
 			),

@@ -168,6 +168,7 @@ export function buildBriefing(spec: TaskSpec, cwd: string, resumeThread?: string
 				: []),
 			"",
 			"## 6 文件（指针 + 摘录）",
+			"以下是派发时的快照，可能已过期；**动手前请用 read 确认最新内容**，不要直接基于摘录改。",
 			files.length ? files.join("\n\n") : "（未指定文件；按目标自行定位，先 grep 再读）",
 			"",
 			"## 7 报告格式（必须严格遵守）",
