@@ -322,27 +322,41 @@ export async function* runAppServerTurn(
 		// 实测（2026-12-09）：同一账号 exec 能用 gpt-6.2-sol，app-server 的 thread/start 却报
 		// model_not_in_accessible_catalog（它的模型目录刷新超时，退回了受限列表）。
 		// 这里做一次不带 model 的重试：让服务端用它自己的配置，而不是让整轮派发失败。
-		const thread = record(
-			await startThread(true).catch((error: unknown) => {
-				const message = error instanceof Error ? error.message : String(error);
-				if (!/model_not_in_accessible_catalog|model_not_found/i.test(message) || !spec.model) throw error;
-				spec.onModelFallback?.(message);
-				return startThread(false);
-			}),
-		);
-		const threadId = string(record(thread.thread).id);
-		if (!threadId) throw new Error(`Codex app-server ${method} returned no thread ID`);
+		/**
+		 * 开 thread + 发 turn，返回 turnId。
+		 *
+		 * 为什么合成一步：model 相关的拒绝**可能发生在 turn/start**（服务端按 thread 上的 model 校验目录），
+		 * 只在 thread/start 上兜底会漏掉这条路径——公司机上就是"开 thread 成功、turn 400"。
+		 * 合成后可以整体重试一次"不带 model"的会话。
+		 */
+		const openTurn = async (withModel: boolean): Promise<{ threadId: string; turnId: string }> => {
+			const thread = record(await startThread(withModel));
+			const startedId = string(record(thread.thread).id);
+			if (!startedId) throw new Error(`Codex app-server ${method} returned no thread ID`);
+			const response = record(
+				await connection.request("turn/start", {
+					threadId: startedId,
+					input: textInput(spec.prompt),
+					effort: spec.effort,
+					outputSchema: spec.outputSchema,
+				}),
+			);
+			const startedTurn = string(record(response.turn).id);
+			if (!startedTurn) throw new Error("Codex app-server turn/start returned no turn ID");
+			return { threadId: startedId, turnId: startedTurn };
+		};
+		let opened: { threadId: string; turnId: string };
+		try {
+			opened = await openTurn(true);
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			if (!/model_not_in_accessible_catalog|model_not_found/i.test(message) || !spec.model) throw error;
+			// 模型目录不可见时退回"服务端自己的默认模型"，并如实上报——不要静默换模型。
+			spec.onModelFallback?.(message);
+			opened = await openTurn(false);
+		}
+		const { threadId, turnId } = opened;
 		yield { kind: "session.started", id: threadId };
-		const response = record(
-			await connection.request("turn/start", {
-				threadId,
-				input: textInput(spec.prompt),
-				effort: spec.effort,
-				outputSchema: spec.outputSchema,
-			}),
-		);
-		const turnId = string(record(response.turn).id);
-		if (!turnId) throw new Error("Codex app-server turn/start returned no turn ID");
 		const target = { threadId, turnId };
 		activeTarget = target;
 		// Completion may already be buffered by the time turn/start replies.

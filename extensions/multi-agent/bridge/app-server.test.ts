@@ -58,6 +58,15 @@ readline.createInterface({ input: process.stdin }).on("line", line => {
 			break;
 		case "turn/start":
 			if (${JSON.stringify(mode)} === "abort") return;
+			if (${JSON.stringify(mode)} === "model-rejected-in-turn") {
+				// 第一次（带 model 的会话）在 turn 阶段被拒，模拟公司机：模型目录里没有该模型
+				if (!global.__rejected) {
+					global.__rejected = true;
+					write({ id, error: { message: "model_not_in_accessible_catalog" } });
+					return;
+				}
+			}
+			if (${JSON.stringify(mode)} === "model-rejected-in-turn" && params.threadId !== "thread") process.exit(4);
 			// A completion from another turn and a completion before the reply
 			// expose adapters that subscribe too late or fail to match both IDs.
 			write({ method: "turn/completed", params: { threadId: "thread", turn: { id: "old", status: "failed" } } });
@@ -114,9 +123,10 @@ test("app-server abort rejects an in-flight request and closes the connection", 
 	const connection = await startAppServer({ ...launch, signal: abort.signal });
 	context.after(() => connection.close());
 	const events = runAppServerTurn(connection, { prompt: "Reply OK", cwd: launch.cwd, sandbox: "read" });
-	await events.next();
+	// session.started 现在在 turn/start 之后才发（模型目录被拒时可以整体重开），
+	// 所以这里按时间中止，而不是等第一个事件。
 	const pending = events.next();
-	abort.abort();
+	setTimeout(() => abort.abort(), 50);
 	await assert.rejects(pending, /aborted/);
 });
 
@@ -177,4 +187,29 @@ test("delegation preflights the exec argv after an explicit app-server request f
 	assert.match(result.transportFallback ?? "", /app-server --help failed/);
 	assert.ok("argvPreflight" in result);
 	assert.equal(result.lastMessage.trim(), "OK");
+});
+
+test("turn 阶段因模型目录拒绝时，退回不带 model 的会话并上报原因", async (context) => {
+	const previousValidation = process.env.PI_CODEX_VALIDATE;
+	process.env.PI_CODEX_VALIDATE = "0";
+	context.after(() => {
+		if (previousValidation === undefined) delete process.env.PI_CODEX_VALIDATE;
+		else process.env.PI_CODEX_VALIDATE = previousValidation;
+	});
+	const { cwd } = fixture(context, "model-rejected-in-turn");
+	const server = await startAppServer({ bin: join(cwd, "codex"), cwd });
+	context.after(() => server.close());
+	const fallbacks: string[] = [];
+	const events = [];
+	for await (const event of runAppServerTurn(server, {
+		cwd,
+		prompt: "Reply OK",
+		sandbox: "read",
+		model: "gpt-6.2-sol",
+		onModelFallback: (reason: string) => fallbacks.push(reason),
+	})) events.push(event);
+	assert.equal(events[0]?.kind, "session.started");
+	assert.equal(events.at(-1)?.kind, "turn.finished");
+	assert.deepEqual(fallbacks.length, 1, "必须如实上报模型退回");
+	assert.match(fallbacks[0], /model_not_in_accessible_catalog/);
 });

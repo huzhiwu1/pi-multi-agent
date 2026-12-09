@@ -111,7 +111,8 @@ async function resolveTransport(options: TransportOptions) {
 	if (flag === "0" || transport === "exec") return { selection: { name: "exec" } as const };
 	// 没显式指定时按"登录优先"自动选择：能登录就走协议（app-server / SDK），
 	// 只有拿不到凭据或 CLI 不支持时才退回 exec —— exec 是兜底，不是默认。
-	if (!transport) {
+	// `PI_MULTI_AGENT_SDK=1` 是"强制走 SDK"的运维开关，优先级高于自动选路。
+	if (!transport && flag !== "1") {
 		if (agent === "codex") {
 			const launch = options.appServer ?? { bin: resolveBin(agent) ?? "codex", cwd: process.cwd(), env };
 			// app-server / SDK 走的是同一份 codex 登录态：没有 auth 就都起不来，
@@ -219,7 +220,13 @@ export async function runTransport(
 				// This standalone adapter owns its process because it has no Pi session pool.
 				events: (async function* () {
 					try {
-						yield* runAppServerTurn(connection, { ...spec, outputSchema, forkFrom: spawn.planOnly ? spec.resume : undefined });
+						yield* runAppServerTurn(connection, {
+							...spec,
+							outputSchema,
+							forkFrom: spawn.planOnly ? spec.resume : undefined,
+							// 模型目录不可见时会退回服务端默认模型：把原因带到事件里，别让人以为跑的是 sol。
+							onModelFallback: (reason: string) => spawn.onModelFallback?.(reason),
+						});
 					} finally {
 						connection.close();
 					}

@@ -271,6 +271,8 @@ export interface RunAudit {
 	controlLevel?: "L1" | "L2" | "L3";
 	/** 本次派发引用的事实原文摘要（path:lines=sha256），事后可核对引用的是哪一版。 */
 	factsDigest?: string[];
+	/** app-server 因模型目录不可见而退回服务端默认模型时的原因（空 = 用的就是 profile 指定的模型）。 */
+	modelFallback?: string;
 	nativeInventory?: "enumerated" | "unknown";
 }
 
@@ -379,6 +381,8 @@ export interface ArgvCfg {
 }
 
 export interface SpawnArgs {
+	/** app-server 因模型目录不可见而退回默认模型时回调（用于回执留痕）。 */
+	onModelFallback?: (reason: string) => void;
 	extraWriteRoots?: string[];
 	lease?: Lease;
 	questionTask?: TaskSpec;

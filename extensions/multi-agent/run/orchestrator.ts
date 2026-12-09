@@ -322,6 +322,8 @@ export function createOrchestrator(
 			attemptCount = 0;
 		const quotaGroup = prof.profile.quotaGroup?.trim() || "default";
 		const launchConfigDir = agent === "qoder" ? configDir : resolveMountedCodexHome(configDir);
+		// app-server 退回默认模型时的原因（本 attempt 内有效）
+		let modelFallback: string | undefined;
 		const runOnce = async (
 			resumeThread: string | undefined,
 			forkFrom?: string,
@@ -387,6 +389,10 @@ export function createOrchestrator(
 							: {}),
 						validation: validationContext,
 						extraWriteRoots: !repairing && sandboxMode !== "read-only" ? spec.roots : undefined,
+						// 模型目录不可见而退回默认模型时留痕：回执里能看到"这次跑的不是 sol"。
+						onModelFallback: (reason: string) => {
+							modelFallback = reason;
+						},
 						reportOnly: repairing,
 						trackAdmission: !!scheduler,
 						batchId,
@@ -525,6 +531,7 @@ export function createOrchestrator(
 			status: res.status,
 			error: res.error,
 		});
+		if (modelFallback) res.modelFallback ??= modelFallback;
 		/* The caller needs the receipt on disk when it receives the final result. */ return finalizeSpawnPhase(
 			spec.role === undefined ? spec : { ...spec, sandbox: p.sandboxKey },
 			p,
