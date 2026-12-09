@@ -15,6 +15,8 @@
 		"probes Codex subcommand help with independent option scopes",
 		"failed re-probe after cache invalidation skips non-dependent argv validation",
 		"shared config alone installs scheduler, records metadata and reloads /codex-jobs; disabled output stays legacy",
-		"app-server falls back to exec when the availability probe or handshake fails"
+		"app-server falls back to exec when the availability probe or handshake fails",
+		"上一次没走完关闭流程 → 判为非正常退出（带时间与 pid）",
+		"subscribeBoard 从 started 事件取 profile/model/effort 填进看板行"
 	]
 }
