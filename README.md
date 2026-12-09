@@ -200,6 +200,10 @@ delegate({
 | `sdk-codex` / `sdk-qoder` | 显式 `sdk`，或 codex 无 app-server | **常驻**：SDK 起 daemon，会话内复用，结束 `shutdownAll()` |
 | `exec` | 显式 `exec`、`PI_MULTI_AGENT_SDK=0`、或 SDK 装不上 / 未登录 | **一次性**：每次派发一个 `codex exec` / `qoderclicn -p`，跑完退出 |
 
+并行会先过内存闸门：每次派发前读 `MemAvailable`，按每个 agent 约 1.8GB（CLI + 它的 MCP 子进程）算这次最多并行几个；
+不够就自动分批串行并提示（有依赖的批次不拆，直接让你降 `/agent-parallel`）。WSL2 上 4 个 agent 同时起会把整机压进 swap，
+最坏的结果是会话被回收、终端直接退出——这个闸门就是为它设的。
+
 qoder 的默认是 `sdk-qoder`，需要 `@qoder-ai/qoder-agent-sdk`；**没装时扩展自己帮你装**：
 `/agent-setup` 菜单里选「安装 SDK（让传输走常驻进程）」，装到 `~/.pi/agent/sdk`（不改你的仓库，也不动本包的 node_modules）。
 `/agent-setup --check` 的状态表末尾会显示 `SDK=已装/未装`。
@@ -309,7 +313,8 @@ export PI_AGENT_FORBID_FULL=1
 |---|---|
 | `/agent-setup [provider] [--check\|--exec-fallback]` | 注册/登录引导、能力状态 |
 | `/agent-transport [profile] [sdk\|app-server\|exec\|auto] [--dry-run]` | 查看/切换传输 |
-| `/agent-parallel [n]` | **本会话**最多同时调用几个外部 agent（默认 4，范围 1-16） |
+| `/agent-parallel [n]` | **本会话**最多同时调用几个外部 agent（默认 4，范围 1-16）；实际并行数还会被内存闸门压到更小 |
+| `/agent-cleanup [--yes]` | 回收孤儿 qoder daemon（Pi 被强杀后留下的，默认只报告） |
 | `/agent-mount [--apply\|--check\|--prune\|--unmount]` | skills/MCP 单真源挂载（**默认 dry-run**） |
 | `/agent-bin [codex\|qoder] [--detect\|<path>]` | 外部 CLI 路径 |
 | `/agent-model [<profile>\|<agent>]` | 不带参数就弹选择框：账户 → 模型 → 强度 → 上下文窗口（qoder） |

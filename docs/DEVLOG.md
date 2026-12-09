@@ -308,3 +308,16 @@
 - **真机验证（SDK 路径）**：脚本直接跑 `runQoderSdk(model=DeepSeek-V4-Pro, effort=medium, contextWindow=1000000)` → `turn: done`，qoder 日志 `context_window=1000000`（此前同类会话是 `none`）——证明 `extraArgs["context-window"]` 确实传到了 CLI。
 - **观察（未改，属厂商行为）**：同一条日志里 `reasoning_effort=none`，而 be 账户（qfmodel）同样的参数会记 `low`。即 `DeepSeek-V4-Pro`（dmodel）上 qoder 似乎忽略 effort；这属于 CLI 侧语义，我们仍按要求原样传递。
 - **测试**：`sdk-install.test.ts` 3 例（未装返回 undefined / 装后可解析可导入 / 两个包互不覆盖）；`transport.test.ts` 更新为"env 不得出现在 query options"。
+
+## 多 agent 并行把终端搞退出：根因与防护
+
+- **现象**：并行派发（3×qoder + 1×codex）时用户终端直接退出；我这边两次 `tasks` 派发也一次 `failed`、一次 `No result provided`。
+- **根因（内存，不是信号误杀）**：WSL2 机器 19GB，派发时 `MemAvailable` 仅 6.4GB、swap 已用 11/16GB。并行 4 个 agent 每个 0.3~1GB，再各自拉 MCP 子进程（chrome-devtools 类 node 500MB+），瞬时新增 4~8GB → 进 swap 抖动 / 会话被回收。排查过进程组误杀（`agent-spawn` 用 `detached:true` 只杀自己的组）与 app-server 池的 PID 复用（已按 pid+启动标识校验），都不是。
+- **放大器**：Pi 被强杀时 SDK daemon 没人收尾，机器上留有 4 个 5~8 天的孤儿 `qoderclicn`（约 1.7GB，swap 也被它们占着）。回收后 `MemAvailable` 6.4GB → 11.7GB、`SwapFree` 4.9GB → 10.5GB。
+- **修复**：
+  1. `core/memory-guard.ts`：派发前按 `MemAvailable` 算并行预算（1.8GB/agent + 2GB 余量），不足则按批串行并提示；有 `needs` 依赖的批次不拆，直接要求降 `/agent-parallel`。
+  2. `core/reap-daemons.ts` + `/agent-cleanup [--yes]`：只杀 **ppid==1 且 >1h** 的 `qoderclicn`，交互中的进程有父进程不会被误杀。
+  3. `run/brief.ts`：把 JSON 契约在 brief **末尾**再声明一次并给骨架——qoder-fe（DeepSeek-V4-Pro）三次重报都输出中文散文，`report-not-completed` 的根因是模型忽略了中段的 §7.1。
+- **同轮修掉的其他失败**：codex 任务 400 `model_not_found`（`gpt-6.2-sol` 不在该 ChatGPT 账号可用目录）→ 清掉 profile 里钉死的 model，回落到 `~/.codex/config.toml` 的 `gpt-6-luna`。
+- **验证**：`memory-guard.test.ts` 4 例、`reap-daemons.test.ts` 3 例；真机回收后内存/swap 数据如上；`tsc` 干净、`eslint` 0 error、`check-comments` 通过。
+- **注意**：这些防护要**重启 Pi** 才生效（当前进程仍是旧代码）。

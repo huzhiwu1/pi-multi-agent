@@ -227,3 +227,14 @@ cat ~/.pi/agent/codex-runs/<run-id>/heartbeat.json | jq .   # phase 停在哪一
 先看 `/agent-setup --check` 末尾的 `SDK=`：`未装` 就会退回 exec（exec 能用，但不是常驻）。
 `/agent-setup` → 「安装 SDK（让传输走常驻进程）」装到 `~/.pi/agent/sdk`，装完下一次派发即生效。
 回执里若是 `SDK 未安装（@qoder-ai/qoder-agent-sdk），已用 exec`，就是这个原因（不是凭据问题）。
+
+## 派发多个 agent 时终端直接退出
+
+先怀疑内存，不是 bug 在杀进程。这台机器是 WSL2（19GB），实测并行 4 个 agent 时：
+每个 qoder CLI 0.3~1GB，再加它拉起的 MCP 子进程（chrome-devtools 那类 node 进程 500MB+），瞬时新增 4~8GB；
+当时 `MemAvailable` 只剩 6.4GB、swap 已用 11GB —— 系统进 swap 抖动，最坏的结果是整个会话被回收。
+
+现在的防护：
+1. **派发前内存闸门**：`core/memory-guard.ts` 读 `MemAvailable`，按 1.8GB/agent + 2GB 余量算最大并行数，超了自动分批串行并提示。
+2. **孤儿 daemon 回收**：`/agent-cleanup`（Pi 被强杀后 SDK daemon 会以 ppid=1 留好几天）。实测这台机器回收后 `MemAvailable` 从 6.4GB → 11.7GB。
+3. 降并发：`/agent-parallel 2`；或用 `detach:true` 让任务排队跑而不是一次性全起。

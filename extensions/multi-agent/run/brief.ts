@@ -191,11 +191,26 @@ export function buildBriefing(spec: TaskSpec, cwd: string, resumeThread?: string
 		...acceptance,
 		...policy,
 		...(facts.length ? ["", renderFacts(facts)] : []),
+		// 把机器契约**再说一遍并放在尾部**：实测 DeepSeek-V4-Pro 这类模型会把中段的 §7.1 忽略掉，
+		// 回复成中文散文，于是三次重报都失败。放在尾部（recency）比只在中段声明有效；
+		// 但必须排在 handoff 之前——上游交接天然是"最后一块资料"。
+		STRUCTURED ? ["", FINAL_CONTRACT] : [],
 		...(spec.handoff ? ["", renderHandoff(spec.handoff)] : []),
 	]
 		.join("\n")
 		.trim();
 }
+
+/**
+ * 最后一条提醒：必须且只能是一个 JSON 对象。带最小骨架，避免模型"知道要 JSON 但不知道字段"。
+ * 放在 brief 末尾是刻意的——长 brief 中段的契约容易被忽略。
+ */
+const FINAL_CONTRACT = [
+	"## 最后一条消息（硬要求，重报三次的根因就是这里）",
+	"- 只输出一个 JSON 对象，字段齐全：`status` / `summary` / `report` / `changedFiles` / `tests`（可选：`blocker` / `nextStep`）",
+	'- 骨架：`{"status":"completed","summary":"一句话","report":"按第 7 节四段","changedFiles":[],"tests":"命令+输出"}`',
+	"- 不要代码块、不要前后解释文字、不要用 Markdown 标题替代 JSON",
+].join("\n");
 
 /** Compile the canonical snapshot while preserving the legacy brief contract. */
 export function compileBriefing(

@@ -5,6 +5,7 @@
  */
 import { lintDelegateTasks } from "../core/brief-lint.js";
 import { modelCatalogRefusal } from "../core/model-guard.js";
+import { parallelBudget } from "../core/memory-guard.js";
 import { pickProfile } from "../core/agents-config.js";
 import { PROVIDERS } from "../core/providers.js";
 import { questionJobStatus } from "./questions.js";
@@ -168,6 +169,29 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 			);
 		}
 		const detail = p.detail ?? (p.maxOutputChars === undefined ? "brief" : "full");
+		// 并行前先算内存预算：这台 WSL2 机器上 4 个 agent 同时起会把系统压进 swap，终端会被一起带走。
+		// 有依赖（needs）的批次不能拆，只能提示；无依赖的按预算分批串行，慢一点但不会把机器带下去。
+		const parallel = parallelBudget(Math.max(1, normalizedTasks?.length ?? 1));
+		if (normalizedTasks && normalizedTasks.length > 1 && parallel.allowed < normalizedTasks.length) {
+			const hasDeps = normalizedTasks.some((task) => Boolean((task as { needs?: unknown[] })?.needs?.length));
+			if (hasDeps) {
+				return {
+					...refuse(`${parallel.note ?? ""}\n这批任务之间有依赖，不能自动拆批；请先 /agent-parallel 降并发再派。`),
+					isError: true,
+				};
+			}
+			state.lastCtx?.ui?.notify?.(parallel.note ?? "", "warning");
+			const collected: RunResult[] = [];
+			for (let index = 0; index < normalizedTasks.length; index += parallel.allowed) {
+				collected.push(
+					...(await runBatch({ ...opts, tasks: normalizedTasks.slice(index, index + parallel.allowed), task: undefined })),
+				);
+			}
+			warnings.push(parallel.note ?? "");
+			const chunked = collected.map((result) => (detail === "full" ? result : recordSkippedReceipt(result, RUNS_DIR)));
+			pruneRuns(pruneWorktrees);
+			return withWarnings(delegateResult(chunked, state, { detail, maxOutputChars: p.maxOutputChars }, guardNote, serialize));
+		}
 		const results = (await runBatch(opts)).map((result) => (detail === "full" ? result : recordSkippedReceipt(result, RUNS_DIR)));
 		pruneRuns(pruneWorktrees);
 		return withWarnings(delegateResult(results, state, { detail, maxOutputChars: p.maxOutputChars }, guardNote, serialize));

@@ -71,3 +71,5 @@
 | 目标 | 证据 |
 |---|---|
 | delegate → qoder 真实链路可用 | 运行 `mxfnr4rz-…` 状态 completed / 19.1s，回执 `DELEGATE-OK`；事件流 `system/init` 回显 `model=DeepSeek-V4-Pro`。|
+
+| 并行派发不再压垮机器 | — | — | `core/memory-guard.ts`（内存闸门）、`core/reap-daemons.ts` + `/agent-cleanup`（孤儿 daemon）。证据：两组单测 + 真机回收后 MemAvailable 6.4→11.7GB。 |

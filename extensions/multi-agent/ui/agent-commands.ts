@@ -13,6 +13,7 @@ import {
 import { join, resolve } from "node:path";
 import { identityText, readAccountIdentity } from "../core/account.js";
 import { checkEffort } from "../core/model-catalog.js";
+import { findOrphanDaemons, reapOrphanDaemons } from "../core/reap-daemons.js";
 import { PROVIDERS } from "../core/providers.js";
 import { runModelFlow } from "./model-flow.js";
 import { getMaxParallel, setMaxParallel } from "../core/config.js";
@@ -38,6 +39,7 @@ function effortVerdict(
 
 export function registerAgentCommands(pi: ExtensionAPI, state: ExtensionState) {
 	registerParallelCommand(pi, state);
+	registerCleanupCommand(pi);
 	registerSetupCommand(pi);
 	pi.registerCommand("agent-bin", {
 		description: "查看/保存外部 agent 的二进制路径：/agent-bin [codex|qoder] [--detect | <绝对路径>]",
@@ -423,6 +425,35 @@ export function registerTransportCommand(pi: ExtensionAPI): void {
 			else current.transport = action;
 			saveAgentsConfig(config as never);
 			ctx.ui.notify(`${name}: transport 已设为 ${action}（下一次派发生效）`, "info");
+		},
+	});
+}
+
+/**
+ * 回收孤儿 qoder daemon：Pi 被强杀时 SDK daemon 没人收尾，会以 ppid=1 挂几天占内存。
+ * 先 dry-run 报清单，加 --yes 才真杀。
+ */
+function registerCleanupCommand(pi: ExtensionAPI) {
+	pi.registerCommand("agent-cleanup", {
+		description: "回收孤儿 qoder daemon（默认只报告，加 --yes 才杀）",
+		handler: async (args, ctx) => {
+			const yes = (args ?? "").includes("--yes");
+			const orphans = findOrphanDaemons();
+			if (!orphans.length) return ctx.ui.notify("没有超过 1 小时的孤儿 qoder daemon。", "info");
+			const lines = orphans.map((o) => `  pid=${o.pid}  ${o.rssMb}MB  已运行 ${Math.round(o.elapsedSec / 3600)}h`);
+			if (!yes) {
+				return ctx.ui.notify(
+					["这些 qoder daemon 没有父进程（Pi 被强杀后留下的），占着内存：", ...lines, "确认回收：/agent-cleanup --yes"].join(
+						"\n",
+					),
+					"warning",
+				);
+			}
+			const result = reapOrphanDaemons(false);
+			ctx.ui.notify(
+				`已回收 ${result.killed} 个孤儿 daemon，释放约 ${result.freedMb}MB${result.skipped ? `（${result.skipped} 个没杀成）` : ""}`,
+				"info",
+			);
 		},
 	});
 }
