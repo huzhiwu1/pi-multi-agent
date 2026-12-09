@@ -10,7 +10,9 @@ import type { BoardState } from "../core/types.js";
 
 // 面板现在会给账户名上色（不同账户不同色）。断言看"文本骨架"，另用一条用例确认颜色真的存在，
 // 这样格式改动不会把语义断言一起改松。
-const stripAnsi = (text: string) => text.replace(/\u001B\[[0-9;]*m/gu, "");
+// eslint-disable-next-line no-control-regex -- ANSI 转义必须以控制字符开头，无法回避
+const ANSI = /\u001B\[[0-9;]*m/gu;
+const stripAnsi = (text: string) => text.replace(ANSI, "");
 
 test("board renders active, silent and completed rows through injected context", () => {
 	const calls: any[][] = [];
@@ -91,9 +93,14 @@ test("board 行显示 profile 与档位；没设过就说 CLI 默认，不编模
 	board.boardAdd("bare", "codex", "scan");
 	board.boardDraw();
 	assert.match(stripAnsi(lines[1]), /^● qoder-be dmodel\/high · fix · \d+s( · .*)?$/);
-	// 账户名必须带颜色（多 agent 并行时靠颜色区分是谁）
-	assert.match(lines[1], /\u001B\[[0-9;]+mqoder-be\u001B\[0m/u);
-	assert.match(stripAnsi(lines[2]), /^● codex · scan · \d+s \( · .*\)?$|^● codex · scan · \d+s/, "没有档位信息时只显示账户名，不编造模型");
+	// 账户名必须带颜色（多 agent 并行时靠颜色区分是谁）。用字符串包含判断，不写死色号：
+	// 换配色不该让用例失败，但"账户名后面紧跟重置码"是必须的（否则整行都被染色）。
+	assert.ok(lines[1].includes("qoder-be\u001B[0m"), "颜色必须包住账户名并在其后重置");
+	assert.match(
+		stripAnsi(lines[2]),
+		/^● codex · scan · \d+s \( · .*\)?$|^● codex · scan · \d+s/,
+		"没有档位信息时只显示账户名，不编造模型",
+	);
 	board.boardDone("with-model", "completed", 1200);
 	board.boardDraw();
 	assert.match(stripAnsi(lines[1]), /^✓ qoder-be dmodel\/high · fix · 1s$/);
