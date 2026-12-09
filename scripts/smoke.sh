@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 只读自测：typecheck → build → 用 Pi 的 jiti 加载器真实加载入口，校验工具/命令注册。
+# 只读自测：有开发依赖时检查类型和构建，始终通过 Pi 的 jiti 加载入口并校验注册。
 # 不启动任何外部 agent、不花模型额度。
 set -euo pipefail
 
@@ -16,16 +16,25 @@ pj_global() {
 	return 0
 }
 
-TYPEBOX="$(pj_global 'typebox@*/node_modules/typebox')"
-[ -n "$TYPEBOX" ] || { echo "找不到 typebox（Pi 的依赖）"; exit 1; }
+# 全局 tsc 并不能提供项目的类型依赖，普通安装仍可用 Pi 自带的加载器验收。
+if [ -x "$W/node_modules/.bin/tsc" ]; then
+	TYPEBOX="$(pj_global 'typebox@*/node_modules/typebox')"
+	[ -n "$TYPEBOX" ] || { echo "找不到 typebox（Pi 的依赖）"; exit 1; }
 
-rm -rf "$OUT"
-mkdir -p "$OUT/node_modules"
-ln -sfn "$TYPEBOX" "$OUT/node_modules/typebox"
-printf '{"type":"module"}\n' >"$OUT/package.json"
+	rm -rf "$OUT"
+	mkdir -p "$OUT/node_modules"
+	ln -sfn "$TYPEBOX" "$OUT/node_modules/typebox"
+	printf '{"type":"module"}\n' >"$OUT/package.json"
 
-echo "== typecheck ==" && (cd "$W" && tsc -p tsconfig.json) && echo ok
-echo "== build ==" && (cd "$W" && tsc -p tsconfig.build.json) && echo ok
+	echo "== typecheck =="
+	(cd "$W" && "$W/node_modules/.bin/tsc" -p tsconfig.json)
+	echo ok
+	echo "== build =="
+	(cd "$W" && "$W/node_modules/.bin/tsc" -p tsconfig.build.json)
+	echo ok
+else
+	echo "跳过类型检查和构建：运行 bash install.sh --with-dev 安装开发依赖后可启用。"
+fi
 
 echo "== Pi/jiti source load =="
 # Pi 的安装渠道不止 pnpm 一种：volta/npm 全局都在各自的 node_modules 下。

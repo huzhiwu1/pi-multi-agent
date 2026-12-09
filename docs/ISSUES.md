@@ -223,3 +223,14 @@ qoder（sdk daemon） | 12.1s · `warm:false` · `handshakeMs 410ms` | **11.0s**
 
 `isBareQoder` 曾要求命令行只有一个词 → SDK daemon（带 `--sdk`）永远识别不到 →
 `daemon-registry.json` 从未被创建 → 启动回收没有依据。现判据为"含 `--sdk`"，实测登记表已能正常写入。
+
+### 2026-12-10 · 家机(macOS) · 3 个并行任务中 report-repair 撞 thread writer 锁
+
+- 现象：并行派发 `smoke-degrade` / `readme-prereq` / `newcomer-review` 三个任务，前两个 completed；
+  第三个主 turn 已完成（`turn.finished=done`），随后报告校验不合格触发重报，`thread/resume` 报
+  `ad-store conflict: thread 01a25b32-… already has an active writer`（code -32600），run 被判 failed。
+- 根因：`core/report-repair.ts:67` 立即 resume 同一 thread，不等上一轮 writer 释放；
+  codex daemon 的 ad-store 对同一 thread 只允许一个 writer。
+- 影响：并行数 ≥2 且任一 run 需要重报时，该 run 可能被误判失败，回执带 `report-not-completed`。
+- 方向：把 `already has an active writer` 归入可重试错误（与 429 同策略：指数退避 + 有限次），
+  重试放 transport 层而非 repair 层，让所有 resume 路径都受益。

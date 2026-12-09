@@ -56,6 +56,8 @@ Pi 是主控台，`codex` / `qoder` 是干活的手。框架负责三件事：
 - Node.js ≥ 22
 - [Pi](https://github.com/earendil-works/pi) ≥ 1.7
 - 至少一个外部 agent CLI：`codex` 或 `qoderclicn`（官方 SDK 为可选依赖）
+  - Codex：运行 `npm i -g @openai/codex` 安装，再运行 `codex login` 登录。
+  - Qoder：中国版 CLI `qoderclicn` 装好后，在 Pi 里运行 `/agent setup qoder-cn`，按提示登录。
 
 ## 安装
 
@@ -80,6 +82,8 @@ bash install.sh --check    # 仓库是否最新 / Pi 是否加载
 bash scripts/smoke.sh      # 真实加载扩展：2 tools + 3 commands
 ```
 
+普通安装的 smoke 自检直接加载扩展。运行 `bash install.sh --with-dev` 后，自检也会执行类型检查和构建。
+
 装完在 Pi 里 `/reload`（或新开会话）生效。
 
 > 卸载：`bash install.sh --uninstall`（不动仓库，也不删历史 run 数据）
@@ -87,6 +91,8 @@ bash scripts/smoke.sh      # 真实加载扩展：2 tools + 3 commands
 ## 五分钟上手
 
 ### 1. 让 Pi 认识你的 agent
+
+用法：`/agent setup [codex|qoder-cn] [--check | --pat <token> | --profile <名> | --exec-fallback]`
 
 ```bash
 /agent setup              # 四列状态：安装 / 登录 / 模型数 / 健康

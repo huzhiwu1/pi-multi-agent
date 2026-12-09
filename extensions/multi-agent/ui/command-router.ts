@@ -9,6 +9,9 @@ type Command = Parameters<ExtensionAPI["registerCommand"]>[1];
 type CommandHandler = Command["handler"];
 type CommandNamespace = "codex" | "agent";
 
+/** Pi 的补全项只需要这两个字段；不导入 pi-tui 类型，避免多一个 peer。 */
+type CompletionItem = { value: string; label: string };
+
 export interface CommandRegistrar {
 	addCommand(name: string, command: Command): void;
 }
@@ -18,6 +21,43 @@ export function parseCommandInput(input: string) {
 	// whitespace in the rest because handlers may accept free-form instructions.
 	const [, name = "", args = ""] = input.trimStart().match(/^(\S+)(?:\s+([\s\S]*))?$/) ?? [];
 	return { name, args };
+}
+
+/**
+ * 一级子命令补全：输入 `/codex ` 就列出全部子命令。
+ *
+ * 子命令化的代价是「看不见」：Pi 的 `/` 补全只认注册的命令名，三个入口下拉不出
+ * jobs/runs/… 这些子命令。这里补上参数层补全，让用户不用背。
+ * 首参数不匹配任何子命令时返回 null——`/codex 修个 bug` 的任务文本不能被拦截。
+ */
+function argumentCompletions(table: Map<string, Command>) {
+	return (prefix: string): CompletionItem[] | null => {
+		const items = [...table].map(([name, command]) => ({ value: name, label: `${name} — ${command.description}` }));
+		const filtered = items.filter((item) => item.value.startsWith(prefix));
+		return filtered.length ? filtered : null;
+	};
+}
+
+/** 打错子命令时给最近的一个候选，减少「未知子命令」后的二次试错。 */
+function nearestName(name: string, keys: string[]): string | undefined {
+	const distance = (a: string, b: string): number => {
+		const row = Array.from({ length: b.length + 1 }, (_, i) => i);
+		for (let i = 1; i <= a.length; i++) {
+			let prev = row[0];
+			row[0] = i;
+			for (let j = 1; j <= b.length; j++) {
+				const next = row[j];
+				row[j] = Math.min(row[j] + 1, row[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+				prev = next;
+			}
+		}
+		return row[b.length];
+	};
+	const ranked = keys
+		.map((key) => ({ key, distance: distance(name, key) }))
+		.filter(({ distance: d }) => d <= 2)
+		.sort((a, b) => a.distance - b.distance);
+	return ranked[0]?.key;
 }
 
 export function createCommandRouter() {
@@ -34,28 +74,42 @@ export function createCommandRouter() {
 			const route = (namespace: CommandNamespace, dispatch?: CommandHandler): CommandHandler => async (input, ctx) => {
 				const { name, args } = parseCommandInput(input ?? "");
 				const table = commands[namespace];
+				if (!name) {
+					// 无参数先列子命令：子命令化后入口只有三个，不列出来就只能看文档。
+					// 派发入口 `/codex` 也走这里，别再退到 dispatch 去只打一行用法。
+					return ctx.ui.notify(
+						[
+							`/${namespace} 子命令`,
+							...[...table].map(([sub, command]) => `  /${namespace} ${sub} — ${command.description}`),
+							...(dispatch ? [`  /${namespace} <任务描述> — 直接派发`] : []),
+						].join("\n"),
+						"info",
+					);
+				}
 				const command = table.get(name);
 				if (command) return command.handler(args, ctx);
 				// A disabled feature name is still reserved: intending to inspect
 				// costs or answer a question must never start a paid delegation.
 				if (dispatch && name !== "cost" && name !== "answer") return dispatch(input, ctx);
-				if (!name) return ctx.ui.notify(
-					[...table].map(([name, command]) => `/${namespace} ${name} — ${command.description}`).join("\n"),
-					"info",
+				const suggestion = nearestName(name, [...table.keys()]);
+				return ctx.ui.notify(
+					`未知子命令 ${name}${suggestion ? `，你是不是想输入 ${suggestion}？` : ""}\n可用：${[...table.keys()].join("、")}`,
+					"warning",
 				);
-				return ctx.ui.notify(`未知子命令 ${name}，可用：${[...table.keys()].join("、")}`, "warning");
 			};
 			pi.registerCommand("codex", {
-				description: "派发 Codex 任务或管理派发记录",
+				description: "派发 Codex 任务；子命令 jobs runs log open resume steer answer merge budget cost",
 				handler: route("codex", dispatchCodex),
+				getArgumentCompletions: argumentCompletions(commands.codex),
 			});
 			pi.registerCommand("qoder", {
 				description: "把任务派给本机 qoderclicn（credits 计费；--read 只读）",
 				handler: dispatchQoder,
 			});
 			pi.registerCommand("agent", {
-				description: "配置和管理外部 agent（无参数显示子命令）",
+				description: "配置外部 agent；子命令 setup profile model bin transport parallel mount cleanup mem",
 				handler: route("agent"),
+				getArgumentCompletions: argumentCompletions(commands.agent),
 			});
 		},
 	};
