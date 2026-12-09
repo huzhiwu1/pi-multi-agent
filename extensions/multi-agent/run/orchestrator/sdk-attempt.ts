@@ -9,7 +9,7 @@ import { cancellationReason } from "../../bridge/termination.js";
 import { writeRunEvent } from "../../bridge/event-log.js";
 import { loadCodexSdk, runCodexSdk } from "../../bridge/sdk-codex.js";
 import { loadQoderSdk, runQoderSdk } from "../../bridge/sdk-qoder.js";
-import { AppServerExitError, runAppServerTurn, startAppServer } from "../../bridge/app-server.js";
+import { AppServerExitError, runAppServerTurn, startAppServer, steerTurn } from "../../bridge/app-server.js";
 import { eventToolCommand } from "../../bridge/state-machine.js";
 import { appServerLaunch, selectTransport, type Sandbox, type SdkRunSpec, type TransportOptions } from "../../bridge/transport.js";
 import { loadThreads, saveThreads, updateMeta, writeReportArtifact, writeRunningMeta } from "../../store/runs.js";
@@ -17,9 +17,17 @@ import { parseAgentReport } from "../../core/report.js";
 import { skipResult } from "../report.js";
 import { readFinalMessage } from "../validation.js";
 
+import type { LiveSession } from "../../bridge/live-sessions.js";
+
 type EventTransport = "sdk-codex" | "sdk-qoder" | "app-server";
 type SdkLoaders = Pick<TransportOptions, "loadCodex" | "loadQoder">;
-type AttemptContext = { spec: TaskSpec & DelegationPreflightOptions; resume?: string; forkFrom?: string };
+type AttemptContext = {
+	spec: TaskSpec & DelegationPreflightOptions;
+	resume?: string;
+	forkFrom?: string;
+	liveSession?: LiveSession;
+	onPromptAccepted?: () => void;
+};
 type MountedAttempt = SpawnArgs & { mountedMcp?: PreparedQoderMcp };
 type SdkAttemptOptions = MountedAttempt &
 	AttemptContext &
@@ -64,6 +72,10 @@ export async function runSelectedAttempt(
 	const transport = context.spec.transport ?? options.transport;
 	const exec = async (reason?: string): Promise<RunResult> => {
 		const result = await runCodex(spawn);
+		// Exec exposes no input acknowledgement. A successful result or actual response
+		// establishes delivery, while a bare failed launch cannot establish it.
+		if (result.status === "completed" || result.status === "awaiting" || result.messages.length || result.commands.length)
+			context.onPromptAccepted?.();
 		const reasonForCancellation = cancellationReason(result.status, spawn.signal);
 		if (reasonForCancellation !== undefined) result.cancelReason ??= reasonForCancellation;
 		// The bypass belongs on exec results even when there is no transport failure to report.
@@ -161,11 +173,13 @@ export async function runSdkAttempt(
 	let cancellation: Promise<void> | undefined;
 	let cancel: (() => Promise<void>) | undefined;
 	let close: (() => void) | undefined;
+	let detachSteering: (() => void) | undefined;
 	let timedOut = false;
 	let initializationFailed = false;
 	// 上游是否可能已经开始执行任务（拿到 session 后即为真）
 	let mayHaveRun = false;
 	const cancelSession = () => {
+		detachSteering?.();
 		// Open and abort can race. Both paths share the interrupt so the query sees it once.
 		if (cancel && !cancellation)
 			cancellation = cancel().catch(() => {
@@ -233,6 +247,15 @@ export async function runSdkAttempt(
 					resume: options.resume,
 					forkFrom: options.forkFrom ?? (options.planOnly ? options.resume : undefined),
 					outputSchema,
+					settleSteering: options.liveSession?.settle,
+					attachSteering(target) {
+						stop.signal.throwIfAborted();
+						detachSteering = options.liveSession?.attach({
+							turnId: target.turnId,
+							send: (text, expectedTurnId) => steerTurn(connection, target, expectedTurnId ?? target.turnId, text),
+						});
+						return () => detachSteering?.();
+					},
 				});
 			}
 			if (transport === "sdk-codex") {
@@ -259,13 +282,26 @@ export async function runSdkAttempt(
 			});
 			close = session.close;
 			cancel = session.cancel;
+			// Qoder exposes an input stream. Its acknowledgement means the stream consumed the message.
 			if (stop.signal.aborted) await cancelSession();
+			else detachSteering = options.liveSession?.attach({ send: session.deliver });
 			return session.events;
 		};
 		let delta = "";
+		let confirmPrompt = options.onPromptAccepted;
 		for await (const event of await openEvents()) {
 			if (stop.signal.aborted) continue;
 			writeRunEvent(log, JSON.stringify(event));
+			if (
+				event.kind === "turn.started" ||
+				event.kind === "message.delta" ||
+				event.kind === "message.completed" ||
+				event.kind === "tool.result" ||
+				(event.kind === "turn.finished" && event.status === "done")
+			) {
+				confirmPrompt?.();
+				confirmPrompt = undefined;
+			}
 			switch (event.kind) {
 				case "session.started":
 					// 一旦拿到 session，上游就可能已经开始干活：此后再回退 exec = 重复执行副作用
@@ -352,6 +388,7 @@ export async function runSdkAttempt(
 		clearTimeout(timer);
 		signal?.removeEventListener("abort", abort);
 		stop.signal.removeEventListener("abort", cancelSession);
+		detachSteering?.();
 		close?.();
 		// The attempt deadline can settle during initialization. Keep scheduler
 		// release and exec fallback behind child termination even in that race.

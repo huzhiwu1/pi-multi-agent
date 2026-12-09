@@ -18,7 +18,8 @@ test("计划模式 brief 明确禁止写盘，并要求文件级步骤与风险"
 test("实现阶段 brief 仍是改动语义（不继承计划规则）", () => {
 	const brief = buildBriefing({ task: "按计划实现", files: ["a.ts"] }, "/tmp");
 	assert.doesNotMatch(brief, /本轮只出计划/);
-	assert.match(brief, /允许新建与上述路径同目录/);
+	// 新口径：不再逐文件授权，改为"仓库内自由 + 拒绝表"
+	assert.match(brief, /仓库内任意文件/);
 });
 
 test("plan 自动降为只读沙箱，显式 sandbox 不再生效", () => {

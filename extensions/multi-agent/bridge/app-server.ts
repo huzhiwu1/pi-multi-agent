@@ -222,17 +222,29 @@ function mapNotification({ method, params }: Notification): AgentEvent | undefin
 
 export async function* runAppServerTurn(
 	connection: AppServerConnection,
-	spec: SdkRunSpec & { resume?: string; forkFrom?: string; outputSchema?: unknown },
+	spec: SdkRunSpec & {
+		resume?: string;
+		forkFrom?: string;
+		outputSchema?: unknown;
+		attachSteering?: (target: TurnTarget) => () => void;
+		settleSteering?: () => Promise<unknown>;
+	},
 ): AsyncGenerator<AgentEvent> {
 	const queue: Notification[] = [];
 	let wake: (() => void) | undefined;
 	let failure: Error | undefined;
+	let activeTarget: TurnTarget | undefined;
+	let detachSteering: (() => void) | undefined;
+	const completesTarget = ({ method, params }: Notification, target: TurnTarget) =>
+		method === "turn/completed" && params.threadId === target.threadId && (params.turnId ?? record(params.turn).id) === target.turnId;
 	connection.subscribe(
 		(notification) => {
+			if (activeTarget && completesTarget(notification, activeTarget)) detachSteering?.();
 			if (notification.params.turnId || notification.method === "turn/completed") queue.push(notification);
 			wake?.();
 		},
 		(error) => {
+			detachSteering?.();
 			failure = error;
 			wake?.();
 		},
@@ -263,6 +275,10 @@ export async function* runAppServerTurn(
 		);
 		const turnId = string(record(response.turn).id);
 		if (!turnId) throw new Error("Codex app-server turn/start returned no turn ID");
+		const target = { threadId, turnId };
+		activeTarget = target;
+		// Completion may already be buffered by the time turn/start replies.
+		if (!failure && !queue.some((event) => completesTarget(event, target))) detachSteering = spec.attachSteering?.(target);
 		yield { kind: "turn.started", turn: 1 };
 
 		// A fast turn can send completion before its RPC reply. Buffer first,
@@ -284,6 +300,9 @@ export async function* runAppServerTurn(
 			}
 		}
 	} finally {
+		detachSteering?.();
+		// The final event can precede an accepted steer RPC reply on the same connection.
+		await spec.settleSteering?.();
 		connection.close();
 	}
 }

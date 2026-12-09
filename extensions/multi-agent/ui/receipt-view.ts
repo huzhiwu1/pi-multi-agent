@@ -1,8 +1,11 @@
-import { basename, resolve } from "node:path";
-import { OUTPUT_CHARS } from "../core/config.js";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { spawnSync } from "node:child_process";
+import { readdirSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
+import { OUTPUT_CHARS, RUNS_DIR } from "../core/config.js";
 import { weightOf } from "../core/shell.js";
 import type { RunResult } from "../core/types.js";
-import { summarizeSteeringReceipt } from "../run/session.js";
+import { summarizeSteeringReceipt } from "../core/steering.js";
 import { buildReceipt, readReceipt } from "../store/receipt.js";
 import { readReportArtifact } from "../store/runs.js";
 import type { Questions } from "./questions.js";
@@ -17,7 +20,7 @@ function shorten(text: string, limit: number): string {
 	return line.length <= limit ? line : `${line.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, "")}…`;
 }
 
-function briefReceipt(result: RunResult, notice: string): string {
+function briefReceipt(result: RunResult, notice: string, pending: number | undefined): string {
 	const path = result.runDir ? resolve(result.runDir, "receipt.json") : "receipt.json（未生成）";
 	const persisted = result.runDir ? readReceipt(result.runDir) : undefined;
 	const receipt = persisted ?? buildReceipt(result.id, result);
@@ -36,7 +39,7 @@ function briefReceipt(result: RunResult, notice: string): string {
 	const log = result.runDir ? `/codex-log ${basename(result.runDir)}` : "/codex-log";
 	const repairs = result.reportRepairs ?? receipt?.reportRepairs;
 	const injection = result.injected ?? receipt?.injected;
-	const steering = receipt?.steering?.length ? summarizeSteeringReceipt(receipt.steering) : undefined;
+	const steering = receipt?.steering?.length || pending ? summarizeSteeringReceipt(receipt?.steering ?? [], pending) : undefined;
 	// Keep status, receipt location, and any failure reason available without opening the full log.
 	const required = [
 		`状态：${result.status}`,
@@ -48,7 +51,7 @@ function briefReceipt(result: RunResult, notice: string): string {
 		(result.loginSkipped === true || receipt?.loginSkipped === true) && "⚠ 未登录，能力受限（/agent-setup 可修复）",
 		steering &&
 			shorten(
-				`插话：${steering.applied} 次生效 / ${steering.dropped} 次丢弃${steering.reasons.length ? `（${steering.reasons.join("；")}）` : ""}`,
+				`插话：${steering.applied} 次生效 / ${steering.dropped} 次丢弃${steering.deferred ? ` / ${steering.deferred} 待投递` : ""}${steering.reasons.length ? `（${steering.reasons.join("；")}）` : ""}`,
 				160,
 			),
 		reason && `原因：${reason}`,
@@ -90,12 +93,18 @@ export function renderDelegateReceipts(
 		guardNote?: string;
 		questions?: Pick<Questions, "claimNotifications" | "renderNotification">;
 		footer?: string;
+		/** Counts come from the owning session because the receipt is durable history. */
+		pendingSteering?: ReadonlyMap<string, number>;
 	} = {},
 ): ReturnType<typeof renderReports> {
 	if (options.detail === "full") {
 		const budget = options.maxOutputChars ?? OUTPUT_CHARS;
 		const rendered = renderReports(results, { maxOutputChars: budget });
-		const text = [options.guardNote, options.questions?.claimNotifications(results), rendered.text, options.footer]
+		const pending = results.flatMap(({ id }) => {
+			const count = options.pendingSteering?.get(id);
+			return count ? [`${id} ↳${count} 待投递`] : [];
+		});
+		const text = [options.guardNote, options.questions?.claimNotifications(results), rendered.text, ...pending, options.footer]
 			.filter(Boolean)
 			.join("\n");
 		return { ...rendered, text: withReportPointers(text, Math.max(budget, 500) * (results.length + 1), results) };
@@ -104,9 +113,41 @@ export function renderDelegateReceipts(
 	const text = results
 		.map((result) =>
 			options.questions
-				? options.questions.renderNotification(result, (notice) => briefReceipt(result, notice))
-				: briefReceipt(result, ""),
+				? options.questions.renderNotification(result, (notice) =>
+						briefReceipt(result, notice, options.pendingSteering?.get(result.id)),
+					)
+				: briefReceipt(result, "", options.pendingSteering?.get(result.id)),
 		)
 		.join("\n\n");
 	return { text, envelopes };
+}
+
+/** Open the directory that owns the artifacts linked by receipts. */
+export function registerOpenCommand(pi: ExtensionAPI) {
+	pi.registerCommand("codex-open", {
+		description: "打开某次 codex 运行的产物目录：/codex-open [run-id 前缀]（默认最新）",
+		handler: async (args, ctx) => {
+			const ref = (args ?? "").trim();
+			let dir = "";
+			try {
+				const dirs = (readdirSync(RUNS_DIR, { withFileTypes: true }) as any[])
+					.filter((e: any) => e.isDirectory())
+					.map((e: any) => e.name)
+					.sort()
+					.reverse();
+				const hit = ref ? dirs.find((d: string) => d.includes(ref)) : dirs[0];
+				if (hit) dir = join(RUNS_DIR, hit);
+			} catch {
+				dir = "";
+			}
+			if (!dir) return ctx.ui.notify(`没找到 run${ref ? `（${ref}）` : ""}；先 /codex-runs 看看`, "warning");
+			const opener = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open";
+			try {
+				spawnSync(opener, [dir], { stdio: "ignore" });
+				ctx.ui.notify(`已打开 ${dir}`, "info");
+			} catch {
+				ctx.ui.notify(`打开失败；目录是 ${dir}`, "warning");
+			}
+		},
+	});
 }

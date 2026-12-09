@@ -5,7 +5,7 @@ import { prepareOutputSchema, type DelegationPreflightOptions } from "../core/br
 import type { TransportName } from "../bridge/transport.js";
 import { randomUUID } from "node:crypto";
 import type { Lease } from "./leases.js";
-import type { AgentName, Board, ExtensionState, PrepOk, RunResult, TaskSpec, ThreadRecord } from "../core/types.js";
+import type { AgentName, Board, ExtensionState, PrepOk, RunResult, TaskSpec } from "../core/types.js";
 import { AdmissionError } from "./scheduler.js";
 import { createSettledRunner } from "./runner-settlement.js";
 import { createWorktree } from "../bridge/git.js";
@@ -30,7 +30,7 @@ import { join, resolve } from "node:path";
 import { isGitRepo, slug } from "../core/shell.js";
 import { RESULT_SCHEMA, parseAgentReport, reportContractViolations } from "../core/report.js";
 import { pool, skipResult } from "./report.js";
-import { ensureSessionMetadata, recordSkippedReceipt, writeHandoff } from "../store/receipt.js";
+import { ensureSessionMetadata, readSteeringHistory, recordSkippedReceipt, writeHandoff } from "../store/receipt.js";
 import { readLedger } from "../store/ledger.js";
 import { buildBriefing, compileBriefing } from "./brief.js";
 import { resolveDelegationRole, type LoadedRole } from "../prompt/role-loader.js";
@@ -47,14 +47,14 @@ import { finalizeSpawnPhase } from "./orchestrator/finalize.js";
 import { recoverTransportAndReport } from "./orchestrator/recovery.js";
 import { resolveDispatchIntent, type SandboxKey } from "../core/sandbox.js";
 import { findThreadCheckpoint, prepareCheckpointPrompts } from "../store/checkpoint.js";
-import { MAX_STEERING_MESSAGES, resolveSessionThread, runTaskSession } from "./session-loop.js";
+import { MAX_STEERING_MESSAGES, resolveSessionResume, runTaskSession } from "./session-loop.js";
 export function createOrchestrator(
 	board: Board,
-	services?: Pick<ExtensionState, "scheduler" | "bridgeEvents" | "costs" | "questions" | "memory"> & {
+	services?: Pick<ExtensionState, "scheduler" | "bridgeEvents" | "costs" | "questions" | "memory" | "liveSessions"> & {
 		runnerHooks?: import("../bridge/runner-hooks.js").RunnerHooks;
 	},
 ) {
-	const { scheduler, bridgeEvents, costs, questions, memory } = services ?? {};
+	const { scheduler, bridgeEvents, costs, questions, memory, liveSessions } = services ?? {};
 	const validationEnabled = process.env.PI_CODEX_VALIDATE === "1";
 	const POLICY = { validationEnabled, retryTransport: RETRY_TRANSPORT, schedulerEnabled: !!scheduler };
 	const dagEnabled = process.env.PI_CODEX_DAG === "1";
@@ -66,29 +66,14 @@ export function createOrchestrator(
 			Boolean(spec.planOnly),
 		);
 		if (!dispatchIntent.ok) return { error: dispatchIntent.error };
+		// Active steering needs distinct targets for parallel tasks with the same label.
 		const runId =
 			(questions && spec.answer?.runId) ||
-			`${Date.now().toString(36)}-${slug(spec.name ?? spec.task)}${scheduler || bridgeEvents || validationEnabled || spec.handoff ? `-${randomUUID().slice(0, 8)}` : ""}`;
+			`${Date.now().toString(36)}-${slug(spec.name ?? spec.task)}${scheduler || bridgeEvents || validationEnabled || liveSessions || spec.handoff ? `-${randomUUID().slice(0, 8)}` : ""}`;
 		const runDir = join(RUNS_DIR, runId);
 		const name = spec.name ?? slug(spec.task, 32);
-		let resumeThread: string | undefined;
-		let resumeRecord: ThreadRecord | undefined;
-		let forkFrom: string | undefined;
-		let note = "";
-		/* Answers carry the continuation thread assigned by the question flow. */ if (questions && spec.answer && spec.resume) {
-			resumeThread = spec.resume;
-		} else if (spec.resume) {
-			const r = resolveSessionThread(spec.resume);
-			if (!r.threadId) return { error: r.error ?? "会话解析失败" };
-			resumeThread = r.threadId;
-			resumeRecord = r.record;
-			if (resumeRecord && resolve(resumeRecord.cwd) !== cwd) {
-				// resume 不能切换 cwd，改走 fork。
-				forkFrom = resumeRecord.threadId;
-				note = `（会话 ${spec.resume} 绑定在 ${resumeRecord.cwd} → 已 fork 到 ${cwd}）`;
-				resumeThread = undefined;
-			}
-		}
+		const session = resolveSessionResume(spec.resume, cwd, Boolean(questions && spec.answer));
+		if (session.error !== undefined) return { error: session.error };
 		return {
 			cwd,
 			sandboxKey: dispatchIntent.intent.sandbox,
@@ -96,10 +81,7 @@ export function createOrchestrator(
 			runId,
 			runDir,
 			name,
-			resumeThread,
-			resumeRecord,
-			forkFrom,
-			note,
+			...session,
 		};
 	};
 	type PreparedSpawnPhaseOk = {
@@ -320,6 +302,7 @@ export function createOrchestrator(
 		spec = { ...requested, ...(!injected.skills && { skills: undefined }), ...(!injected.mcp && { mcp: undefined }) } as TaskSpec;
 		const p = prepareSpec(spec, baseCwd);
 		if ("error" in p) return skipResult(spec.name ?? "run", p.error);
+		const steeringHistory = spec.answer ? readSteeringHistory(p.runDir) : undefined;
 		const phase = prepareSpawnPhase(spec, p);
 		if (!("agent" in phase)) {
 			const skipped = skipResult(p.name, phase.error);
@@ -338,6 +321,7 @@ export function createOrchestrator(
 			forkFrom?: string,
 			kind: AttemptKind = "initial",
 			repair?: { prompt: string; attempt: number },
+			steering?: { liveSession?: import("../bridge/live-sessions.js").LiveSession; onPromptAccepted?: () => void },
 		) => {
 			const repairing = !!repair;
 			const attemptPrompt =
@@ -423,7 +407,7 @@ export function createOrchestrator(
 						signal,
 						onProgress,
 					},
-					{ spec: repairing ? { ...spec, answer: undefined } : spec, resume: resumeThread, forkFrom },
+					{ spec: repairing ? { ...spec, answer: undefined } : spec, resume: resumeThread, forkFrom, ...steering },
 					async (spawn) => {
 						/* This callback only launches exec, including after a transport fallback. */ const preflightSpec: TaskSpec &
 							DelegationPreflightOptions = { ...spec, transport: "exec" };
@@ -457,23 +441,42 @@ export function createOrchestrator(
 				};
 			}
 		};
+		// Register the logical run across scheduler waits and transport attempts.
+		// The exec path can then accept a queued message without touching child stdin.
 		const res = await runTaskSession(spec.steer, {
 			run: p,
 			signal,
-			attempt: async ({ turn, prompt: delta, resume, forkFrom }) => {
+			liveSessions,
+			steeringHistory,
+			attempt: async ({ turn, prompt: delta, resume, forkFrom, liveSession, confirmDelivery }) => {
 				if (delta !== undefined) {
 					prompt = delta;
 					// Existing retry budgets count attempts within a turn, so a continuation needs its own.
 					if (budget) budget = createAttemptBudget();
 				}
-				const firstResult = await runOnce(resume, forkFrom);
+				let promptAccepted = false;
+				const steering = {
+					liveSession,
+					onPromptAccepted:
+						confirmDelivery &&
+						(() => {
+							promptAccepted = true;
+							confirmDelivery();
+						}),
+				};
+				const firstResult = await runOnce(resume, forkFrom, "initial", undefined, steering);
 				return retryAndValidatePhase(
 					firstResult,
 					turn === 1 ? p : { ...p, resumeThread: resume },
 					phase,
 					signal,
-					(value) => (prompt = value),
-					runOnce,
+					// A retry can replace its prompt once a thread is known. Keep the delta
+					// attached until a transport has accepted it.
+					(value) => (prompt = delta && !promptAccepted ? value + "\n\n" + delta : value),
+					// Report repair is a separate text-only attempt. Keep user changes queued
+					// for the task's next turn instead of sending them to the repair process.
+					(resumeThread, forkSource, kind, repair) =>
+						runOnce(resumeThread, forkSource, kind, repair, repair ? undefined : steering),
 					() => attemptCount,
 				);
 			},
@@ -486,6 +489,7 @@ export function createOrchestrator(
 			reportRepairs: res.reportRepairs,
 			structured: res.structured,
 			...(res.turns === undefined ? {} : { turns: res.turns }),
+			...(res.status === "awaiting" && res.steering?.length ? { steering: res.steering } : {}),
 			integrity: res.integrity,
 			reportRef: res.reportRef,
 			status: res.status,

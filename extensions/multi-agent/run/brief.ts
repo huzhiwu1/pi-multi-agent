@@ -134,14 +134,15 @@ export function buildBriefing(spec: TaskSpec, cwd: string, resumeThread?: string
 		acceptance: ["## 2 验收标准", accept, ""],
 		policy: [
 			"## 3 约束",
-			`- 只改这些路径：${allowed.length ? allowed.join("、") : "（未指定 → 只改实现目标所必需的最小集合，并在报告里逐个说明）"}`,
-			creates.length ? `- 允许新建（仅这些）：${creates.join("、")}` : "",
-			// 单测不该需要单独授权：否则「新增模块必须配单测」与白名单必然冲突，外部 agent 只能停工
-			...(spec.planOnly ? [] : ["- 允许新建与上述路径同目录的 `*.test.ts`（单测无需另行授权）"]),
-			...(creates.length
-				? []
-				: ["- 本节没列「允许新建」：若目标确实需要新文件，先停下来在报告里写「需要授权新建 <路径>」，不要自行扩大范围"]),
-			"- 不改既有测试的判定与 CI 配置、不 git push、不联网发布、不新增依赖（除非目标必须）",
+			// 2026-12-09 改口径：白名单 → 拒绝表。
+			// 原因：白名单的失败模式是"漏列一个文件就停工"，实测已浪费 5 次派发；
+			// 而真正的安全边界是"仓库内 / 仓库外 + 受保护路径"，逐文件点名既不安全也不高效。
+			// 业界同类：Codex sandbox 的 workspace-write、Claude Code 的仓库内自由 —— 都是容器边界 + 危险路径拒绝。
+			"- 可改动范围：**仓库内任意文件**（含新建、重构、顺手修调用点）；不必逐文件申请",
+			"- 硬性禁止：改 `.git/`、`node_modules/`、`.env*` 与密钥文件；不 commit、不 push、不改 CI 配置、不新增依赖（除非目标必须）",
+			...(allowed.length ? [`- 本任务重点涉及（摘录已注入 brief，可作起点）：${allowed.join("、")}`] : []),
+			...(creates.length ? [`- 计划新建：${creates.join("、")}（实际按需要来，超出也允许，报告里说明即可）`] : []),
+			"- 报告里必须列出**实际改动**的每个文件（`changedFiles`），这是审计依据，不是许可清单",
 			"- 遇到歧义：停下并在报告里说明，不要猜",
 			constraints,
 			"",

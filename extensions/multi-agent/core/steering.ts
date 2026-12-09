@@ -30,7 +30,7 @@ export function compactSteeringReceipt(entries: SteeringReceiptEntry[]): Steerin
 	];
 }
 
-export function summarizeSteeringReceipt(entries: SteeringReceiptEntry[]) {
+export function summarizeSteeringReceipt(entries: SteeringReceiptEntry[], pending = 0) {
 	let applied = 0;
 	let dropped = 0;
 	const reasons = new Set<string>();
@@ -48,5 +48,6 @@ export function summarizeSteeringReceipt(entries: SteeringReceiptEntry[]) {
 			}
 		}
 	}
-	return { applied, dropped, reasons: [...reasons] };
+	// Runtime counts are optional so historical summaries retain their wire shape.
+	return { applied, dropped, reasons: [...reasons], ...(pending ? { deferred: pending } : {}) };
 }

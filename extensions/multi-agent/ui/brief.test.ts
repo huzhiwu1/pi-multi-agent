@@ -29,7 +29,7 @@ test("buildBriefing includes all seven sections, machine contract, file range an
 		assert.match(brief, /`changedFiles`.*`tests`.*`blocker`.*`nextStep`/);
 		assert.match(brief, /## 4\.1 你在隔离 worktree 里/);
 		assert.match(brief, /工作副本：`\/worktree`/);
-		assert.match(brief, /只改这些路径：.*input\.ts\n/);
+		assert.match(brief, /本任务重点涉及.*input\.ts/);
 		assert.match(brief, /second\nthird/);
 		assert.match(brief, /工具调用超过 5 次/);
 		assert.match(brief, /不要派生子 agent/);
@@ -40,15 +40,18 @@ test("buildBriefing includes all seven sections, machine contract, file range an
 		rmSync(cwd, { recursive: true, force: true });
 	}
 });
-test("buildBriefing 把新建文件列入白名单（避免 §1/§3 歧义导致 agent 直接停下）", () => {
-	const brief = buildBriefing({ task: "新建一份设计文档", creates: ["docs/NEW.md:1-20"] }, "/tmp");
-	assert.match(brief, /只改这些路径：docs\/NEW\.md/);
-	assert.match(brief, /允许新建（仅这些）：docs\/NEW\.md/);
-	assert.doesNotMatch(brief, /NEW\.md:1-20/);
+test("§3 改为拒绝表：仓库内自由改动，files/creates 只作为起点提示", () => {
+	const brief = buildBriefing({ task: "新建一份设计文档", creates: ["docs/NEW.md:1-20"], files: ["src/a.ts"] }, "/tmp");
+	// 关键：不再出现"只改这些路径"这种停工型措辞
+	assert.doesNotMatch(brief, /只改这些路径/);
+	assert.match(brief, /仓库内任意文件/);
+	assert.match(brief, /计划新建：docs\/NEW\.md/);
+	assert.match(brief, /本任务重点涉及（摘录已注入 brief）：docs\/NEW\.md、src\/a\.ts|本任务重点涉及.*src\/a\.ts/);
+	assert.match(brief, /changedFiles/);
 });
 test("buildBriefing keeps default constraints and omits optional worktree/resume sections", () => {
 	const brief = buildBriefing({ task: "只读调查" }, "/tmp");
-	assert.match(brief, /未指定 → 只改实现目标所必需的最小集合/);
+	assert.match(brief, /仓库内任意文件/);
 	assert.match(brief, /改动任务跑一次仓库现有命令/);
 	assert.match(brief, /无；需要时自行读取仓库/);
 	assert.doesNotMatch(brief, /## 4\.1|## 8 会话|不要派生子 agent/);

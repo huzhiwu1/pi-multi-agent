@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { isAbsolute, join, resolve } from "node:path";
 import type { AgentReport, RunResult, Status, TaskSpec } from "../core/types.js";
 import type { Handoff, HandoffInput } from "../core/handoff.js";
-import { compactSteeringReceipt } from "../core/steering.js";
+import { compactSteeringReceipt, type SteeringReceiptEntry } from "../core/steering.js";
 
 /**
  * 调用契约（SPEC-001）：每次派发都必须落到一条回执。
@@ -238,6 +238,22 @@ export function recordSkippedReceipt(result: RunResult, runsDirectory: string, s
 		return persisted;
 	} catch {
 		return result;
+	}
+}
+
+/** Awaiting questions have no receipt yet, but their settled steering belongs to the same run. */
+export function readSteeringHistory(runDir: string): { turns: number; steering: SteeringReceiptEntry[] } | undefined {
+	try {
+		const { turns, steering } = JSON.parse(readFileSync(join(runDir, "meta.json"), "utf8"));
+		if (!Number.isSafeInteger(turns) || !Array.isArray(steering)) return undefined;
+		return {
+			turns,
+			steering: steering.filter(
+				(entry) => Number.isSafeInteger(entry?.turn) && (entry.status === "applied" || entry.status === "dropped"),
+			),
+		};
+	} catch {
+		return undefined;
 	}
 }
 

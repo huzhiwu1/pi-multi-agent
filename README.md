@@ -48,7 +48,7 @@ Pi 是主控台，`codex` / `qoder` 是干活的手。框架负责三件事：
 | **回执 `receipt.json`** | 唯一结论：五态 + 产物（含 sha256）+ 命令 + 原因 + 下一步 |
 | **worktree** | 写任务在独立检出里做，补丁落盘，不直接动你的工作区 |
 | **transport** | 任务怎么交给外部 agent：`exec`（命令行）/ `sdk`（官方 SDK）/ `app-server`（常驻 JSON-RPC） |
-| **steering** | 在 turn 边界给同一个会话追加一句话（不是往运行中的进程里插话） |
+| **steering** | 给同一个会话追加指示，实时送达或在下一轮投递 |
 | **handoff** | 跨 agent 交接：`claim` + 证据指针 + 复现步骤 + 禁区，**禁止转贴全文** |
 
 ## 要求
@@ -126,6 +126,10 @@ delegate({
 ```
 
 这两句话会在**每轮结束的边界**投递给同一个会话（最多 4 轮、8 条），没送到的会记 `dropped` + 原因。
+
+后台派发进行中，在同一个 Pi 会话输入 `/codex-steer <run-id|latest> <text>`。`latest` 选最近开始且仍在运行的派发。
+Codex app-server 的当前轮或 Qoder SDK 的输入流可接收实时指示。exec、Codex SDK 或连接尚未就绪时，指示排到下一轮，页脚显示 `↳N 待投递`。
+最终回执记录实际投递轮次 `applied`，或者未投递的 `dropped` 和原因。已结束的 run 可用 `/codex-log` 查看后决定是否续跑。
 
 ### 4. 跨 agent 交接
 
@@ -214,6 +218,7 @@ PAT 走环境变量（不落盘、不进仓库）：`QODERCN_PERSONAL_ACCESS_TOK
 | `/agent-profile` | 账户/实例注册 |
 | `/codex` `/qoder` | 直接派发（等价于 delegate） |
 | `/codex-jobs` `/codex-log` `/codex-runs` `/codex-open` | 后台任务、日志、历史、产物目录 |
+| `/codex-steer <run-id\|latest> <text>` | 给进行中的派发追加指示 |
 | `/codex-answer <id> <答复>` | 回答 agent 的追问（`awaiting` 状态） |
 | `/codex-merge` | 把 worktree 补丁合回工作区（过三门：状态/验证/漂移） |
 | `/codex-budget [n\|reset]` | 本会话派发上限 |

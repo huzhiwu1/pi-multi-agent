@@ -105,6 +105,10 @@ cat ~/.pi/agent/codex-runs/<run-id>/heartbeat.json | jq .   # phase 停在哪一
 
 ---
 
+### 页脚显示「待投递」
+
+用 `/codex-steer <run-id|latest> <text>` 补话后，如果传输只能在下一轮接收，页脚会显示 `↳N 待投递`。若当前轮完成且能续接，下一轮会带上这些指示。达到四轮上限、取消或无法续接时，用 `/codex-log <run-id>` 定位回执，查看 `dropped` 的原因。已经结束的 run 如需补话，请先从日志确认可续接的会话。
+
 ## 4. 配置建议（按"少停住"排序）
 
 ```jsonc
@@ -112,7 +116,7 @@ cat ~/.pi/agent/codex-runs/<run-id>/heartbeat.json | jq .   # phase 停在哪一
   "profiles": {
     "codex": {
       "agent": "codex",
-      "transport": "sdk",      // SDK 有类型化事件；app-server 才能本轮 steer
+      "transport": "sdk",      // SDK 有类型化事件；Codex 同轮 steer 需要 app-server
       "model": "gpt-6.2-sol",
       "effort": "low"
     },

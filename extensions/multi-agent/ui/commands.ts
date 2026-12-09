@@ -6,6 +6,8 @@
  * 2. **派发前先预检**：brief 五项 + 配置 schema，在 spawn 之前拒绝（避免白烧额度）；
  * 3. **答案先落盘再执行**：`/codex-answer` 的预检失败必须让问题留在 open 状态，不能吞答复。
  */
+import { registerOpenCommand } from "./receipt-view.js";
+import { registerSteerCommand } from "./steer-command.js";
 import { registerMountCommand } from "./mount-command.js";
 import { lintDelegateTasks } from "../core/brief-lint.js";
 import { registerAnswerCommand } from "./questions.js";
@@ -89,6 +91,7 @@ export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
 	registerJobsCommand(pi, state);
 	registerRunsCommand(pi);
 	registerLogCommand(pi, state);
+	registerSteerCommand(pi, state.liveSessions);
 	registerBudgetCommand(pi, state);
 
 	registerOpenCommand(pi);
@@ -262,35 +265,6 @@ function registerBudgetCommand(pi: ExtensionAPI, state: ExtensionState) {
 				`codex: 上限已提高到 ${n}（写入 ${join(AGENT_DIR, "codex-budget.json")}，重启/重载后仍生效；/codex-budget reset 恢复默认）`,
 				"info",
 			);
-		},
-	});
-}
-
-function registerOpenCommand(pi: ExtensionAPI) {
-	pi.registerCommand("codex-open", {
-		description: "打开某次 codex 运行的产物目录：/codex-open [run-id 前缀]（默认最新）",
-		handler: async (args, ctx) => {
-			const ref = (args ?? "").trim();
-			let dir = "";
-			try {
-				const dirs = (readdirSync(RUNS_DIR, { withFileTypes: true }) as any[])
-					.filter((e: any) => e.isDirectory())
-					.map((e: any) => e.name)
-					.sort()
-					.reverse();
-				const hit = ref ? dirs.find((d: string) => d.includes(ref)) : dirs[0];
-				if (hit) dir = join(RUNS_DIR, hit);
-			} catch {
-				dir = "";
-			}
-			if (!dir) return ctx.ui.notify(`没找到 run${ref ? `（${ref}）` : ""}；先 /codex-runs 看看`, "warning");
-			const opener = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open";
-			try {
-				spawnSync(opener, [dir], { stdio: "ignore" });
-				ctx.ui.notify(`已打开 ${dir}`, "info");
-			} catch {
-				ctx.ui.notify(`打开失败；目录是 ${dir}`, "warning");
-			}
 		},
 	});
 }

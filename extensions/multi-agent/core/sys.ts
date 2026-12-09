@@ -22,8 +22,27 @@ export function processAlive(pid: unknown): boolean | undefined {
 		return code === "ESRCH" ? false : code === "EPERM" ? true : undefined;
 	}
 }
+/**
+ * 进程启动标识的短期缓存。
+ *
+ * 为什么需要：共享租约的准入队列每 ~100ms 就会问一次"owner 还活着吗"，
+ * 而 `ps` 是同步子进程——不缓存等于每 100ms 阻塞一次事件循环（实测单次可达数十毫秒）。
+ * 只缓存**成功**的结果并设 TTL：pid 被复用的情况由启动时间本身区分；
+ * 查不到（进程已死/无权限）不缓存，否则会把"已退出"记成"还活着"。
+ */
+const startCache = new Map<number, { value: string; at: number }>();
+const START_TTL_MS = 30_000;
+
 /** Linux uses boot ID + kernel start ticks; Darwin uses the kernel process start date. */
-export function processStart(pid: number): string | undefined {
+export function processStart(pid: number, now: () => number = Date.now): string | undefined {
+	const hit = startCache.get(pid);
+	if (hit && now() - hit.at < START_TTL_MS) return hit.value;
+	const value = readProcessStart(pid);
+	if (value !== undefined) startCache.set(pid, { value, at: now() });
+	return value;
+}
+
+function readProcessStart(pid: number): string | undefined {
 	if (processAlive(pid) === false) return undefined;
 	try {
 		if (process.platform === "linux") {
@@ -76,7 +95,32 @@ export function atomicJson(path: string, value: unknown): void {
 }
 
 // 使用 Git 公共目录，使同仓库的 worktree 共享配额与状态。
-export function repositoryKey(cwd: string): string {
+/**
+ * 仓库作用域的短期缓存（键 = 解析后的 cwd）。
+ *
+ * 同一个 cwd 的 `git-common-dir` 在一次会话里几乎不会变；而它被准入轮询反复调用。
+ * 失败也缓存一个很短的 TTL（1s），避免"目录还不是 git 仓库"时每次都等满 2s 超时。
+ */
+const repoCache = new Map<string, { value: string; at: number }>();
+const REPO_TTL_MS = 30_000;
+const REPO_FAILURE_TTL_MS = 1_000;
+
+export function repositoryKey(cwd: string, now: () => number = Date.now): string {
+	const key = resolve(cwd);
+	const hit = repoCache.get(key);
+	if (hit && now() - hit.at < REPO_TTL_MS) return hit.value;
+	try {
+		const value = readRepositoryKey(cwd);
+		repoCache.set(key, { value, at: now() });
+		return value;
+	} catch (error) {
+		// 失败不写入长缓存；用一个短 TTL 占位，避免连等超时，但允许仓库随后被创建
+		repoCache.set(key, { value: key, at: now() + REPO_TTL_MS - REPO_FAILURE_TTL_MS });
+		throw error;
+	}
+}
+
+function readRepositoryKey(cwd: string): string {
 	const git = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
 		cwd,
 		encoding: "utf8",

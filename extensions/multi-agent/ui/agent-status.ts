@@ -65,6 +65,8 @@ export function attentionFooter(state: ExtensionState, _env: NodeJS.ProcessEnv =
 }
 
 export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
+	// Detached jobs can outlive tool execution, so pending updates follow the registry lifecycle.
+	let unsubscribeSteering: (() => void) | undefined;
 	const activeTools = new Map<string, { label: string; startedAt: number }>();
 	let ticker: ReturnType<typeof setInterval> | undefined;
 
@@ -109,10 +111,17 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 	};
 
 	pi.on("session_start", async (_event, ctx) => {
+		unsubscribeSteering?.();
+		unsubscribeSteering = state.liveSessions?.subscribe((count) =>
+			ctx.ui.setStatus("agent-steering", count ? `↳${count} 待投递` : undefined),
+		);
 		const attention = attentionFooter(state);
 		if (attention) ctx.ui.setStatus(AGENT_RUN_STATUS_KEY, attention);
 	});
 
+	pi.on("session_shutdown", async () => {
+		unsubscribeSteering?.();
+	});
 	pi.on("tool_execution_start", async (event, ctx) => {
 		const entry: any = event;
 		if (entry?.toolName !== "delegate") return;

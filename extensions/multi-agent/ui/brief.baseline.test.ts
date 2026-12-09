@@ -18,7 +18,7 @@ import { buildBriefing, compileBriefing } from "./brief.js";
  * 所以先把**当前输出的指纹**钉住：谁动了 brief 结构，这条测试先红。
  * 归一化：把临时 cwd 替换成 <CWD>，否则每次 mkdtemp 都会变。
  */
-const BASELINE_SHA256 = "ad6b719d9426d89db2c30e6a96eaed6776aa0369e32fa4cb13ef879afcbe9884";
+const BASELINE_SHA256 = "e893f4d78135f0be3fff2524f8a4c7199627984947011aebe8854a98667a9951";
 
 function git(cwd: string, args: string[]) {
 	execFileSync("git", args, {

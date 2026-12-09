@@ -171,24 +171,34 @@ export function shutdownAll(): Promise<void> {
 }
 
 function createPrompt(initial: string) {
-	const queue = [initial];
+	const queue: { content: string; accept?: () => void; reject?: (error: Error) => void }[] = [{ content: initial }];
 	let closed = false;
 	let wake: (() => void) | undefined;
 	return {
 		push(text: string) {
 			if (closed) throw new Error("Qoder prompt is closed");
-			queue.push(text);
+			queue.push({ content: text });
 			wake?.();
+		},
+		deliver(content: string) {
+			if (closed) return Promise.reject(new Error("Qoder prompt is closed"));
+			return new Promise<void>((accept, reject) => {
+				queue.push({ content, accept, reject });
+				wake?.();
+			});
 		},
 		close() {
 			closed = true;
+			// An accepted enqueue can still lose the race with the result event.
+			for (const pending of queue.splice(0)) pending.reject?.(new Error("Qoder session ended before delivery"));
 			wake?.();
 		},
 		async *[Symbol.asyncIterator](): AsyncIterator<UserMessage> {
 			while (!closed) {
-				const content = queue.shift();
-				if (content !== undefined) {
-					yield { type: "user", message: { role: "user", content }, parent_tool_use_id: null };
+				const next = queue.shift();
+				if (next !== undefined) {
+					next.accept?.();
+					yield { type: "user", message: { role: "user", content: next.content }, parent_tool_use_id: null };
 				} else {
 					await new Promise<void>((resolve) => {
 						wake = resolve;
@@ -211,7 +221,7 @@ export async function runQoderSdk(sdk: QoderSdkLike, spec: SdkRunSpec, options: 
 			prompt.close();
 		}
 	};
-	return { events: mapMessages(query, prompt.close), steer: prompt.push, cancel, close: prompt.close };
+	return { events: mapMessages(query, prompt.close), steer: prompt.push, deliver: prompt.deliver, cancel, close: prompt.close };
 }
 
 async function* mapMessages(query: QoderQuery, close: () => void): AsyncIterable<AgentEvent> {
