@@ -63,8 +63,10 @@ function createQuestionStore(root: string) {
 	};
 	const current = (q: Question) => {
 		const m = meta(q.runId);
+		// A stale question must not resume a thread after a newer revision or run transition.
 		return m.status === "awaiting" && m.questionRevision === q.revision && m.threadId === q.threadId;
 	};
+	// Keep expired questions out of the answerable list even when their run still awaits input.
 	const open = () => all().filter((q) => q.state === "open" && q.expiresAt > Date.now() && current(q));
 	const listing = () =>
 		open()
@@ -72,10 +74,12 @@ function createQuestionStore(root: string) {
 			.join("\n") || "（无可用 questionId）";
 	return { dir, path, load, locked, meta, patch, all, current, open, listing };
 }
+// Keep the manifest consistent with the visible run status for later continuations.
 function settleDag(results: RunResult[]) {
 	for (const ref of new Set(results.map((r) => r.dagManifestRef).filter((ref): ref is string => !!ref))) {
 		const manifest = read<{ nodes: { id: string; status: string }[] }>(ref);
 		for (const result of results) {
+			// Match by task ID so parallel branches retain their own outcomes.
 			const node = manifest.nodes.find((item) => item.id === result.taskId);
 			if (node)
 				node.status =
@@ -194,6 +198,7 @@ export function createQuestions(root = RUNS_DIR) {
 					}
 					const oneLine = answer.replace(/\s+/g, " ").trim();
 					if (!oneLine) throw new Error("答复不能为空");
+					// Resume against the original worktree so the answer sees the changes that prompted the question.
 					const spec: TaskSpec = {
 						...q.resumeSpec,
 						resume: q.threadId,
@@ -208,10 +213,12 @@ export function createQuestions(root = RUNS_DIR) {
 					// 预检在**落盘之前**跑：拒绝时必须把问题留在 open 状态，否则这条答复就永久丢了。
 					const problems = validate?.(spec);
 					if (problems?.length) throw new Error(`答复无法派发：\n${problems.join("\n")}`);
+					// Consume only after preflight so a rejected continuation leaves the revision usable.
 					q.state = "answered";
 					q.answer = oneLine;
 					q.answeredAt = Date.now();
 					atomic(path(q.runId), file); // Consume before enqueue: crashes never replay an answer.
+					// Record which revision owns the continuation before handing it to the caller.
 					patch(q.runId, { status: "enqueued", answerRevision: q.revision });
 					return spec;
 				}),
@@ -288,16 +295,20 @@ export function registerAnswerCommand(
 }
 
 export function questionJobStatus(results: RunResult[]): "done" | "failed" | "awaiting" {
+	// Awaiting settles the current dispatch with a continuation available to the caller.
+	// DAG descendants blocked solely by that pause must not make the whole job fail.
 	const waiting = new Set(results.filter((r) => r.status === "awaiting").map((r) => r.taskId));
 	let changed = true;
 	while (changed) {
 		changed = false;
 		for (const r of results)
+			// Require every blocker to be waiting so mixed failures stay visible.
 			if (r.blockedBy?.length && r.blockedBy.every((id) => waiting.has(id)) && !waiting.has(r.taskId)) {
 				waiting.add(r.taskId);
 				changed = true;
 			}
 	}
+	// A failure unrelated to a pending answer still takes precedence over the waiting branch.
 	if (results.some((r) => r.status !== "completed" && r.status !== "awaiting" && !(r.taskId && waiting.has(r.taskId)))) return "failed";
 	return results.some((r) => r.status === "awaiting") ? "awaiting" : "done";
 }

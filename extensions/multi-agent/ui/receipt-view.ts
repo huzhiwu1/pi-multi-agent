@@ -37,6 +37,7 @@ function briefReceipt(result: RunResult, notice: string): string {
 	const repairs = result.reportRepairs ?? receipt?.reportRepairs;
 	const injection = result.injected ?? receipt?.injected;
 	const steering = receipt?.steering?.length ? summarizeSteeringReceipt(receipt.steering) : undefined;
+	// Keep status, receipt location, and any failure reason available without opening the full log.
 	const required = [
 		`状态：${result.status}`,
 		`回执：${path}${result.status === "awaiting" ? "（待终态写入）" : ""}`,
@@ -57,6 +58,7 @@ function briefReceipt(result: RunResult, notice: string): string {
 	const logLine = `日志全文：${log}`;
 	// The character budget applies only to the next step and conclusion.
 	const available = BRIEF_RECEIPT_CHARACTERS - required.length - logLine.length - 2;
+	// Spend the remaining space on the next action before the conclusion so the caller can continue.
 	const nextLine = shorten(`下一步：${next}`, available);
 	const summary = result.structured?.summary || result.integrity?.summary || result.name;
 	const conclusion = shorten(`结论：${summary}`, available - nextLine.length - 1);

@@ -1,3 +1,7 @@
+/**
+ * Resolves task roles within the permissions granted by the selected profile.
+ * The same permission ceiling applies whether a role comes from explicit input, routing, or a default.
+ */
 import type { RoleDefinition } from "./types.js";
 
 export type RoleRoutingRequest = {
@@ -67,6 +71,7 @@ export function resolveRoleForTask<Definition extends RoleDefinition>(
 		if (matches.length) {
 			const highestScore = Math.max(...matches.map((match) => match.score));
 			const bestMatches = matches.filter((match) => match.score === highestScore);
+			// Reject ties so permission and prompt selection cannot depend on filesystem discovery order.
 			if (bestMatches.length > 1)
 				throw new Error(
 					`Ambiguous role routing: ${bestMatches

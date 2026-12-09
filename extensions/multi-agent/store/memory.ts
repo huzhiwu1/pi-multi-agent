@@ -1,10 +1,9 @@
-import { createHash, randomUUID } from "node:crypto";
+import { fingerprint, hash, snapshot, validRunId } from "./memory-source.js";
+import type { Layer, MemoryRecord } from "./memory-types.js";
+import { randomUUID } from "node:crypto";
 import {
-	existsSync,
-	lstatSync,
 	mkdirSync,
 	readFileSync,
-	readlinkSync,
 	readdirSync,
 	realpathSync,
 	renameSync,
@@ -12,15 +11,13 @@ import {
 	unlinkSync,
 } from "node:fs";
 import { hostname } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { AGENT_DIR, RUNS_DIR } from "../core/config.js";
 import { atomicJson, identityAlive, processStart } from "../core/sys.js";
 import { archiveMemoryReceipt, memoryReceipt, writeMemoryReceipt } from "./merge-receipt.js";
 import type { RunResult } from "../core/types.js";
-
+// Recall treats the index as a lookup aid and uses run receipts to establish provenance.
 export const MEMORY_CONTEXT_CHARS = 4000;
-type Layer = "short" | "long" | "entity";
-type Status = "provisional" | "verified" | "superseded";
 interface Payload {
 	summary: string;
 	accepted: boolean;
@@ -39,87 +36,9 @@ interface Source {
 	sourceHash: string;
 	payload: Payload;
 }
-export interface MemoryRecord {
-	schemaVersion: 1;
-	id: string;
-	layer: Layer;
-	text: string;
-	sourceRunId: string;
-	sourceHash: string;
-	createdAt: number;
-	ttlDays: number;
-	status: Status;
-	version: number;
-	entity?: string;
-	references?: string[];
-	supersededBy?: string;
-}
-interface Snapshot {
-	schemaVersion: 1;
-	repoId: string;
-	version: number;
-	records: MemoryRecord[];
-	entities: Record<string, string[]>;
-}
-const hash = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 const digest = (value: unknown) => hash(JSON.stringify(value));
 const oneLine = (value: string) => value.replace(/\s+/g, " ").trim();
-const validRunId = (value: unknown): value is string =>
-	typeof value === "string" && !!value && value !== "." && value !== ".." && !/[\\/\0\r\n]/.test(value);
-function fingerprint(root: string, path: string): string {
-	if (!path || isAbsolute(path) || path.includes("\\") || path.split("/").includes("..")) throw new Error("Unsafe memory path");
-	const abs = resolve(root, path);
-	let parent = dirname(abs);
-	/* Deleted paths still need an ancestry check against their nearest existing directory. */ while (!existsSync(parent))
-		parent = dirname(parent);
-	const rel = relative(root, realpathSync(parent));
-	if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw new Error("Memory path escapes repository");
-	try {
-		/* The target string fingerprints the link itself without reading its destination. */ const stat = lstatSync(abs);
-		return hash(`${stat.mode}:` + (stat.isSymbolicLink() ? readlinkSync(abs) : hash(readFileSync(abs))));
-	} catch (error) {
-		/* Absence is evidence, so recreating a file invalidates recall. */ if ((error as NodeJS.ErrnoException).code === "ENOENT")
-			return "missing";
-		throw error;
-	}
-}
-function snapshot(path: string, repoId: string): Snapshot {
-	if (!existsSync(path)) return { schemaVersion: 1, repoId, version: 0, records: [], entities: {} };
-	const data: Snapshot = JSON.parse(readFileSync(path, "utf8"));
-	if (
-		data?.schemaVersion !== 1 ||
-		data.repoId !== repoId ||
-		!Number.isInteger(data.version) ||
-		!Array.isArray(data.records) ||
-		!data.entities
-	)
-		throw new Error("Invalid memory schema");
-	/* Duplicate record IDs would make entity references ambiguous. */ const ids = new Set(data.records.map((r) => r.id));
-	if (
-		ids.size !== data.records.length ||
-		data.records.some(
-			(r) =>
-				r.schemaVersion !== 1 ||
-				!["short", "long", "entity"].includes(r.layer) ||
-				!["provisional", "verified", "superseded"].includes(r.status) ||
-				typeof r.text !== "string" ||
-				!Number.isFinite(r.createdAt) ||
-				!Number.isFinite(r.ttlDays) ||
-				r.ttlDays <= 0 ||
-				!Number.isInteger(r.version) ||
-				!validRunId(r.sourceRunId),
-		)
-	)
-		throw new Error("Invalid memory record");
-	if (Object.values(data.entities).some((refs) => !Array.isArray(refs) || refs.some((id) => !ids.has(id))))
-		throw new Error("Invalid entity index");
-	for (const r of data.records.filter((r) => r.layer === "entity")) {
-		if (!r.entity || !data.entities[r.entity]?.includes(r.id) || !r.references?.length || r.references.some((id) => !ids.has(id)))
-			throw new Error("Incomplete entity index");
-	}
-	return data;
-}
-
+// Repository identity scopes the evidence so another checkout’s records cannot be selected by run ID alone.
 export function createMemory(
 	readRepositoryFacts: (cwd: string) => { key: string; root: string; head: string },
 	opts: { root?: string; runsRoot?: string; now?: () => number; lockTimeoutMs?: number } = {},
@@ -279,7 +198,7 @@ export function createMemory(
 				}
 				data.records.push(...entries);
 				for (const r of entries.filter((r) => r.entity)) (data.entities[r.entity!] ??= []).push(r.id);
-				/* Make evidence available before readers see the index entries that depend on it. */ writeMemoryReceipt(
+				/* Persist evidence first so an interrupted write cannot publish index entries pointing to missing receipts. */ writeMemoryReceipt(
 					result.runDir,
 					"memory.json",
 					receipt,
@@ -406,7 +325,7 @@ export function createMemory(
 						return false;
 					if (
 						!original ||
-						original.sourceHash !== r.sourceHash ||
+						/* A reused run ID can refer to newer evidence than this index entry. */ original.sourceHash !== r.sourceHash ||
 						/* Without fingerprints, the source commit is the only anchor for detecting stale context. */ (!Object.keys(
 							original.payload.paths,
 						).length &&

@@ -42,6 +42,7 @@ export function lintDelegationBrief(
 ): { ok: boolean; errors: BriefDiagnostic[]; warnings: BriefDiagnostic[] } {
 	const errors: BriefDiagnostic[] = [];
 	const warnings: BriefDiagnostic[] = [];
+	// An answer can resume in its original worktree, where relative excerpts may resolve differently.
 	const cwd = resolve(baseCwd, spec.answer?.worktree ?? spec.cwd ?? ".");
 	try {
 		if (!statSync(cwd).isDirectory()) throw new Error("不是目录");
@@ -91,6 +92,7 @@ export function lintDelegationBrief(
 				continue;
 			}
 			const parent = existingParent(dirname(path));
+			// Resolve the existing ancestor so a symlink cannot hide overlap with files.
 			const destination = join(realpathSync(parent), path.slice(parent.length));
 			if (
 				[...files].some((file) => destination === file || destination.startsWith(file + sep) || file.startsWith(destination + sep))
@@ -106,6 +108,7 @@ export function lintDelegationBrief(
 	}
 
 	if (spec.verify?.trim()) {
+		// Syntax and command lookup catch common setup errors without executing the verification body.
 		const shellOptions = { cwd, timeout: 1000, env: { ...process.env, BASH_ENV: "" } };
 		const parse = spawnSync("bash", ["--noprofile", "--norc", "-n"], { ...shellOptions, input: spec.verify });
 		const command = spec.verify.trim().match(/^([\w./-]+)(?=\s|$)/)?.[1];
@@ -118,6 +121,7 @@ export function lintDelegationBrief(
 			errors.push({ field: "verify", message: `找不到命令 ${command}，请修正命令或配置 PATH` });
 		}
 	}
+	// Byte limits account for multibyte excerpts and keep combined context within the brief budget.
 	const contextBytes = Buffer.byteLength(spec.context ?? "");
 	const byteBudgets = [
 		{ field: "context", actual: contextBytes, limit: limits.contextBytes, advice: "把大段内容保存到文件并用 files 引用必要的行" },

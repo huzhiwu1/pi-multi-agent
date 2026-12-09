@@ -1,3 +1,7 @@
+/**
+ * Keeps optional prompt sections within each layer’s budget while preserving the layer contract.
+ * Whole-section removal gives callers a readable prompt and a diagnostic for every omission.
+ */
 import type { PromptLayer, PromptSection } from "./types.js";
 
 export const PROMPT_CHARACTER_BUDGETS: Record<PromptLayer["name"], number> = {
@@ -22,6 +26,7 @@ export function applyLayerBudget(layer: PromptLayer, budget = PROMPT_CHARACTER_B
 	let text = assemble();
 	const trims: string[] = [];
 	if (text.length <= budget) return { text, trims };
+	// Drop lower priorities first and use input order for ties so trim diagnostics are reproducible.
 	const candidates = sections
 		.map((section, index) => ({ section, index }))
 		.filter(({ section }) => !section.protected)
@@ -32,5 +37,6 @@ export function applyLayerBudget(layer: PromptLayer, budget = PROMPT_CHARACTER_B
 		text = assemble();
 		if (text.length <= budget) break;
 	}
+	// Required layer text and protected sections can exceed the budget even after every optional section is gone.
 	return { text, trims };
 }

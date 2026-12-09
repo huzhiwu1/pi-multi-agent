@@ -30,6 +30,7 @@ export function createBoard(getCtx: () => ExtensionContext | undefined, store: B
 	}
 
 	function boardFlush(): void {
+		// Stream events arrive in bursts. Keep the first 400 ms deadline so sustained output cannot starve redraws.
 		if (store.boardTimer) return;
 		store.boardTimer = setTimeout(() => {
 			store.boardTimer = undefined;
@@ -42,6 +43,7 @@ export function createBoard(getCtx: () => ExtensionContext | undefined, store: B
 				}
 			}
 		}, 400);
+		// A pending redraw should never keep an otherwise finished session alive.
 		store.boardTimer.unref?.();
 	}
 

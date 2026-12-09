@@ -49,6 +49,12 @@ export default tseslint.config(
 			complexity: ["warn", 25],
 		},
 	},
+	// 例外：orchestrator 仍未拆完（prepare 族 / retry 族待抽离，见 docs/DEVLOG.md 的"已知债务"）。
+	// 这里放宽而不是关掉——一旦超过 620 就说明又塞了新职责，必须停下来拆。
+	{
+		files: ["extensions/multi-agent/run/orchestrator.ts"],
+		rules: { "max-lines": ["error", { max: 620, skipBlankLines: true, skipComments: true }] },
+	},
 	// 命名护栏：禁止无意义缩写/占位名（与任务书 §3 的命名约束同源，这里机器强制）
 	{
 		files: ["extensions/**/*.ts"],

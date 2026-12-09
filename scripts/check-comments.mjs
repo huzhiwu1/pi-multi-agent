@@ -16,6 +16,7 @@ const MIN_RATIO = 0.04;
 const root = new URL("..", import.meta.url).pathname;
 const git = (args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
 
+// Compare with HEAD so staged and unstaged edits face the same gate. Untracked modules need a separate listing because git diff omits them.
 let changed = [];
 try {
 	changed = [

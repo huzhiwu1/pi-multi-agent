@@ -1,3 +1,8 @@
+/**
+ * Adapts SDK thread events to the bridge event contract so callers can share settlement logic.
+ * Each streamed invocation has its own CLI process lifetime and receives that run’s abort signal.
+ * A resumed thread supplies a conversation ID, so resuming does not require keeping the CLI alive.
+ */
 import type { AgentEvent, SdkRunSpec } from "./transport.js";
 
 const sandboxModes = {
@@ -40,6 +45,7 @@ export interface CodexLike {
 }
 
 export async function loadCodexSdk(options: CodexOptions = {}): Promise<CodexLike> {
+	// Keep the SDK optional so installations using other transports can still load the bridge.
 	const packageName = "@openai/codex-sdk";
 	const sdk = (await import(packageName)) as { Codex?: new () => CodexLike };
 	if (typeof sdk.Codex !== "function") throw new Error("incompatible SDK: missing Codex");
