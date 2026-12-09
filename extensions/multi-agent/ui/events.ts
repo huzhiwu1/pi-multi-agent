@@ -12,7 +12,33 @@ import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { AGENT_DIR } from "../core/config.js";
 
+/**
+ * 信号留痕：`shutdown-trace.log` 只证明"我们的关闭流程跑完了"，证明不了是谁让它跑的。
+ * 用户反复遇到"终端一起退出"，需要区分三种情况：
+ *   1. 用户 /quit          → 无信号，trace 四行齐全；
+ *   2. 终端窗口关闭/断开   → 先收 SIGHUP，我们这里会记一行 signal=SIGHUP；
+ *   3. 外部 kill / OOM     → signal=SIGTERM/SIGKILL（SIGKILL 记不下来，那就只能看到"没有 markSessionEnd"）。
+ * 记完不拦截、不改变行为：Pi 自己仍按原逻辑优雅退出。
+ */
+function watchTerminationSignals(): void {
+	const write = (line: string) => {
+		try {
+			appendFileSync(join(AGENT_DIR, "shutdown-trace.log"), `${new Date().toISOString()} ${line}\n`);
+		} catch {
+			/* 取证失败不影响退出 */
+		}
+	};
+	for (const signal of ["SIGHUP", "SIGTERM", "SIGINT"] as const) {
+		try {
+			process.once(signal, () => write(`signal=${signal}`));
+		} catch {
+			/* 某些平台不支持 */
+		}
+	}
+}
+
 export function registerEvents(pi: ExtensionAPI, state: ExtensionState) {
+	watchTerminationSignals();
 	registerAgentStatus(pi, state);
 	pi.on("session_start", async (_e, ctx) => {
 		// 先判上一次是怎么结束的：被 SIGKILL / 终端消失时关闭钩子不跑，只有脏标记能留下证据
