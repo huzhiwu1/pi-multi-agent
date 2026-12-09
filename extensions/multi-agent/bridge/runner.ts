@@ -51,6 +51,8 @@ function createRunContext(a: SpawnArgs, dependencies: RunnerDependencies): RunCo
 		batchId: a.batchId,
 		agent: a.agent,
 		label: a.label,
+		// runner 是 exec 路径；显式写出来，否则 board 行会缺传输而页脚不敢标能力。
+		transport: "exec",
 		modelSpec: a.modelSpec,
 		profileName: a.profileName,
 	});

@@ -133,7 +133,7 @@ export function createBoard(getCtx: () => ExtensionContext | undefined, store: B
 		store.boardTimer.unref?.();
 	}
 
-	function boardAdd(id: string, agent: AgentName, label: string, target?: string, transport: RunResult["transport"] = "exec"): void {
+	function boardAdd(id: string, agent: AgentName, label: string, target?: string, transport?: RunResult["transport"]): void {
 		store.boardRows.set(id, {
 			id,
 			agent,
@@ -202,6 +202,7 @@ export function subscribeBoard(board: Board, events: BridgeEvents): () => void {
 				p.agent ?? "codex",
 				p.label ?? event.runId,
 				describeStartedTarget(p.agent, p.profile, p.model, p.effort),
+				p.transport,
 			);
 		else if (event.type === "progress") board.boardAction(event.runId, p.text ?? "", p.tools);
 		else board.boardDone(event.runId, p.status ?? "failed", p.durationMs ?? 0);

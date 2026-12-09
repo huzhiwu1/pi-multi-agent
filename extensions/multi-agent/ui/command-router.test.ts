@@ -41,7 +41,7 @@ test("command namespaces route help, subcommands and free-form tasks", async () 
 	await registrations.get("agent")!.handler("unknown", ctx);
 	await registrations.get("codex")!.handler("answer", ctx);
 	assert.deepEqual(notices, [
-		"/agent setup — 配置",
+		"/agent 子命令\n  /agent setup — 配置",
 		"未知子命令 unknown，可用：setup",
 		"未知子命令 answer，可用：steer",
 	]);

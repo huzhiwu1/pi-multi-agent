@@ -19,6 +19,8 @@ export interface BridgeEvent {
 	payload: {
 		agent?: AgentName;
 		label?: string;
+		/** 实际生效的传输；页脚用它标“可插话/不可插话”，缺省则宁可不标也不猜。 */
+		transport?: "exec" | "sdk-codex" | "sdk-qoder" | "app-server";
 		/** 实际传给 CLI 的档位（没设就是 undefined，由 UI 标注「CLI 默认」） */
 		model?: string;
 		effort?: string;
@@ -69,6 +71,8 @@ export function createBridgeEvents(costs: CostLedger, onFailure: () => void = ()
 		batchId?: string;
 		agent: AgentName;
 		label: string;
+		/** 实际生效的传输：页脚据此说「可插话 / 不可插话」，不猜。 */
+		transport?: RunResult["transport"];
 		/** 档位与 profile：只用于 UI 展示（页脚/看板），不影响执行 */
 		modelSpec?: ModelChoice;
 		profileName?: string;
@@ -103,6 +107,7 @@ export function createBridgeEvents(costs: CostLedger, onFailure: () => void = ()
 			? emit("started", {
 					agent: args.agent,
 					label: args.label,
+					transport: args.transport,
 					model: args.modelSpec?.model,
 					effort: args.modelSpec?.effort,
 					profile: args.profileName,

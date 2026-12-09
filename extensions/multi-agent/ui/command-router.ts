@@ -93,7 +93,7 @@ export function createCommandRouter() {
 				if (dispatch && name !== "cost" && name !== "answer") return dispatch(input, ctx);
 				const suggestion = nearestName(name, [...table.keys()]);
 				return ctx.ui.notify(
-					`未知子命令 ${name}${suggestion ? `，你是不是想输入 ${suggestion}？` : ""}\n可用：${[...table.keys()].join("、")}`,
+					`未知子命令 ${name}，可用：${[...table.keys()].join("、")}${suggestion ? `\n你是不是想输入 ${suggestion}？` : ""}`,
 					"warning",
 				);
 			};
