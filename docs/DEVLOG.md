@@ -292,3 +292,19 @@
 - **验证**：`tsc` 干净；`eslint` 0 error；新增 `qoder-settings.test.ts` 3 例、`dispatch-model-chain` 增补 argv/SDK 的 `--context-window` 断言（含"不配就不传"）；`model-flow.test.ts` 6 例按新步骤更新后全绿；`check-comments`/`check-readme` 通过；`verify-by-name` 与基线一致。
 - **数据落地**：`qoder-fe`（胡志武）已按账户自己声明的值设 `contextWindow=1000000`；`qoder-agent`/`qoder-be` 的 settings.json 里没有 model 配置，暂不设（选择框会引导，值是它们各自声明后才填）。
 - **下一步**：`be`/`agent` 若在 TUI 里用 `/context-window` 设过，就跑一次 `/agent-model <账户>` 第 4 步「沿用账户设置」把我们这边的配置对齐。
+
+## 真机协作验证 + 文档收口
+
+- **真实派发（2026-12-09 12:58）**：`delegate({agent:"qoder", profile:"qoder-fe", sandbox:"read"})` → `completed`，19.1s，回执 `DELEGATE-OK`。事件流里 `system/init` 回显 `"model":"DeepSeek-V4-Pro"`（内部别名 dmodel），说明模型确实带到了 CLI；qoder 运行日志同一会话为 `headless_writer_created`，符合我们走 headless 的预期。
+- **发现一个操作陷阱**：这次派发前后 `agents.json` 被运行中 Pi 的旧代码重写了一次（12:58:02），把新增的 `contextWindow` 字段与 `qoder-fe` 的 `effort` 一起丢了——旧代码不认识新字段。已重新写入 `qoder-fe.contextWindow=1000000`，并把"改配置/升级扩展后先重启 Pi"写进 `docs/TROUBLESHOOTING.md`。
+- **本轮改动生效前提**：`--context-window` 与能力探测都是本次会话新代码，运行中的 Pi 还没有；重启后 `/agent-model` 才会出现第 4 步、派发才会带窗口。
+- **文档**：README 补「四步流程」「命令速查」里的 `/agent-profile set --context-window`；TROUBLESHOOTING 新增两节（`context_window=none` 排查、旧代码覆盖 agents.json）。
+
+## SDK 缺失改为扩展自装 + 修掉 SDK 路径上的 env 传参错误
+
+- **背景**：本机 qoder 默认传输退回 exec，原因是没装 `@qoder-ai/qoder-agent-sdk`（不是没 PAT）。
+- **自装**：新增 `core/sdk-install.ts`——`importSdk` 先裸导入、再回落 `<PI_AGENT_DIR>/sdk`；`installSdk` 用 `npm install --no-save --prefix ~/.pi/agent/sdk`；菜单加「安装 SDK」项（qoder / codex / 两个都装），`/agent-setup --check` 末尾显示 `SDK=`。实装验证：qoder SDK 120s 装好，`selectTransport` 立刻从 `exec` 变 `sdk-qoder`。
+- **修了一个真 bug**：`buildQoderQueryOptions` 把 `env`（含 `QODERCN_CONFIG_DIR` / `envExtra`）塞进 query options，而 SDK 在 daemon 绑定后**拒绝**该字段：`options.env is part of startDaemon() configuration and cannot be overridden by a daemon-bound Query.` 也就是说这条路径上的账户隔离从来没能生效。改为 env/configDir 只在 `startDaemon` 传，daemon 缓存键加上 configDir（换目录=另一个账户环境，不能复用）。
+- **真机验证（SDK 路径）**：脚本直接跑 `runQoderSdk(model=DeepSeek-V4-Pro, effort=medium, contextWindow=1000000)` → `turn: done`，qoder 日志 `context_window=1000000`（此前同类会话是 `none`）——证明 `extraArgs["context-window"]` 确实传到了 CLI。
+- **观察（未改，属厂商行为）**：同一条日志里 `reasoning_effort=none`，而 be 账户（qfmodel）同样的参数会记 `low`。即 `DeepSeek-V4-Pro`（dmodel）上 qoder 似乎忽略 effort；这属于 CLI 侧语义，我们仍按要求原样传递。
+- **测试**：`sdk-install.test.ts` 3 例（未装返回 undefined / 装后可解析可导入 / 两个包互不覆盖）；`transport.test.ts` 更新为"env 不得出现在 query options"。

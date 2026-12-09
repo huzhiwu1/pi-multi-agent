@@ -18,6 +18,7 @@ import { expandHome } from "../core/model-catalog.js";
 import { type CheckedAgentProfile, loadAgentsConfig, resolveBin, saveAgentsConfig } from "../core/agents-config.js";
 import type { ProviderDescriptor } from "../core/providers.js";
 import { describeAccount, maskToken, type PromptCtx, promptPat } from "./account-config.js";
+import { installSdk, resolveSdkFromRoot, SDK_PACKAGES, type SdkAgent } from "../core/sdk-install.js";
 import { runModelFlow } from "./model-flow.js";
 import { BACK_TO_MENU, selectStep } from "./step-nav.js";
 
@@ -183,6 +184,33 @@ async function setupTransport({ ctx }: SetupMenuDeps): Promise<string | MenuResu
 	}
 }
 
+/** 协议传输（sdk-*）需要官方 SDK；没装时在这里一条命令装上，省得用户自己找包名 */
+async function setupInstallSdk({ ctx }: SetupMenuDeps): Promise<string | MenuResult> {
+	const picked = await selectStep(ctx, "安装哪个 SDK？（装到 ~/.pi/agent/sdk，不改进你的仓库）", [
+		"qoder（@qoder-ai/qoder-agent-sdk）",
+		"codex（@openai/codex-sdk）",
+		"两个都装",
+	]);
+	if (picked.kind === "back") return BACK_TO_MENU;
+	const targets: SdkAgent[] = picked.value.startsWith("qoder")
+		? ["qoder"]
+		: picked.value.startsWith("codex")
+			? ["codex"]
+			: ["qoder", "codex"];
+	const lines: string[] = [];
+	for (const agent of targets) {
+		// 已经装过就不重复装（用户自己装在裸导入能解析到的位置也算装上）
+		if (resolveSdkFromRoot(agent)) {
+			lines.push(`${agent}: 已安装（${SDK_PACKAGES[agent]}）`);
+			continue;
+		}
+		const result = await installSdk(agent);
+		lines.push(result.ok ? `${agent}: ${result.detail}` : `${agent}: 安装失败 — ${result.detail}`);
+	}
+	lines.push("装好后下一次派发就会优先走 SDK（/agent-transport 可查当前生效传输）。");
+	return lines.join("\n");
+}
+
 async function setupRemove({ ctx }: SetupMenuDeps): Promise<string | MenuResult> {
 	const config = loadAgentsConfig();
 	const names = Object.keys(config.profiles ?? {});
@@ -218,6 +246,7 @@ const ACTIONS: { label: string; run: (deps: SetupMenuDeps) => Promise<string | M
 		},
 	},
 	{ label: "改传输（exec / sdk / auto）", run: setupTransport },
+	{ label: "安装 SDK（让传输走常驻进程）", run: setupInstallSdk },
 	{ label: "删除账户", run: setupRemove },
 ];
 

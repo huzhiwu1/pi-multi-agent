@@ -169,8 +169,8 @@ test("Qoder 参数映射：resume/fork/env/effort/maxTurns/只读 都能对上 S
 
 	assert.equal(queryOptions.resume, "session-1");
 	assert.equal(queryOptions.forkSession, true);
-	assert.equal(queryOptions.env?.QODERCN_CONFIG_DIR, "/tmp/qoder-home");
-	assert.equal(queryOptions.env?.HTTPS_PROXY, "http://p:8080");
+	// env 属于 daemon 启动参数：daemon 绑定后传给 query 会被 SDK 拒绝（实测报错见 sdk-qoder.ts 注释）
+	assert.equal(queryOptions.env, undefined);
 	assert.deepEqual(queryOptions.extraArgs, { "reasoning-effort": "high" });
 	assert.equal(queryOptions.maxTurns, 7);
 	assert.deepEqual(queryOptions.allowedTools, ["Read", "Grep", "Glob"]);

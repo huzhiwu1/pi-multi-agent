@@ -124,7 +124,14 @@ async function resolveTransport(options: TransportOptions) {
 		}
 		const sdk = await tryLoadSdk(options);
 		if (sdk) return sdk;
-		return { selection: { name: "exec", reason: "qoder 无可用凭据（PAT）或 SDK 不可加载" } as const };
+		// 把"凭据在不在"和"SDK 装没装"分开说：混成一句话会让人去重配 PAT（实测踩过）
+		const hasPat = Boolean(env.QODERCN_PERSONAL_ACCESS_TOKEN?.trim() || env.QODER_PERSONAL_ACCESS_TOKEN?.trim());
+		return {
+			selection: {
+				name: "exec",
+				reason: hasPat ? "SDK 未安装（@qoder-ai/qoder-agent-sdk），已用 exec" : "qoder 无可用凭据（PAT）或 SDK 不可加载",
+			},
+		} as const;
 	}
 	if (transport && transport !== sdkName) {
 		return { selection: { name: "exec", reason: `${transport} cannot run ${agent}` } as const };

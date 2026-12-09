@@ -1,3 +1,4 @@
+import { importSdk } from "../core/sdk-install.js";
 import type { MountedMcpServers } from "../core/mount.js";
 import type { AgentEvent, SdkRunSpec } from "./transport.js";
 
@@ -98,14 +99,9 @@ export function buildQoderQueryOptions(
 		queryOptions.resume = options.resume;
 		if (options.fork) queryOptions.forkSession = true;
 	}
-	if (options.configDir || options.envExtra) {
-		// configDir 是显式声明的隔离根，优先级最高：先铺 envExtra，再用它覆盖。
-		// 反过来写会让调用方传一个同名环境变量就悄悄换掉隔离目录（测试抓不到，事后极难查）。
-		queryOptions.env = {
-			...options.envExtra,
-			...(options.configDir ? { QODERCN_CONFIG_DIR: options.configDir } : {}),
-		};
-	}
+	// env / configDir **不能**在这里传：daemon 绑定后的 query 会直接报
+	// "options.env is part of startDaemon() configuration and cannot be overridden by a daemon-bound Query."
+	// 它们属于 daemon 启动参数，见 daemonEnv()。
 	// SDK options preserve the transport boundary and match the exec strict-config policy.
 	if (options.mcpServers) {
 		queryOptions.mcpServers = options.mcpServers;
@@ -131,12 +127,23 @@ export function buildQoderQueryOptions(
 }
 
 export async function loadQoderSdk(): Promise<QoderSdkLike> {
-	const packageName = "@qoder-ai/qoder-agent-sdk";
-	const sdk = (await import(packageName)) as Partial<QoderSdkLike>;
+	// 裸导入找不到时回落到 <PI_AGENT_DIR>/sdk（由 /agent-setup 菜单或 /agent-sdk 安装）
+	const sdk = (await importSdk("qoder")) as Partial<QoderSdkLike>;
 	for (const method of ["accessTokenFromEnv", "startDaemon", "shutdownDaemon", "query"] as const) {
 		if (typeof sdk[method] !== "function") throw new Error(`incompatible SDK: missing ${method}`);
 	}
 	return sdk as QoderSdkLike;
+}
+
+/**
+ * daemon 级环境：configDir 是显式声明的隔离根，优先级最高（先铺 envExtra 再覆盖）。
+ * 反过来的顺序会让调用方传一个同名环境变量就悄悄换掉隔离目录——事后极难查。
+ */
+function daemonEnv(options: QoderRunOptions): Record<string, string> {
+	return {
+		...(options.envExtra ?? {}),
+		...(options.configDir ? { QODERCN_CONFIG_DIR: options.configDir } : {}),
+	};
 }
 
 const daemons = new Map<string, { sdk: QoderSdkLike; daemon: Promise<object> }>();
@@ -144,20 +151,24 @@ let pendingShutdown: Promise<void> | undefined;
 
 async function getDaemon(sdk: QoderSdkLike, options: QoderRunOptions): Promise<object> {
 	if (pendingShutdown) await pendingShutdown;
-	const cached = daemons.get(options.profile);
+	// 键里带上 configDir：同一 profile 换了隔离目录就是另一个账户环境，不能复用旧 daemon
+	const key = `${options.profile}::${options.configDir ?? ""}`;
+	const cached = daemons.get(key);
 	if (cached) return cached.daemon;
+	const env = daemonEnv(options);
 	const daemon = Promise.resolve().then(() =>
 		sdk.startDaemon({
 			auth: options.auth ?? sdk.accessTokenFromEnv("QODERCN_PERSONAL_ACCESS_TOKEN"),
 			pathToQoderCLIExecutable: options.pathToQoderCLIExecutable,
+			...(Object.keys(env).length ? { env } : {}),
 		}),
 	);
 	const entry = { sdk, daemon };
-	daemons.set(options.profile, entry);
+	daemons.set(key, entry);
 	try {
 		return await daemon;
 	} catch (error) {
-		if (daemons.get(options.profile) === entry) daemons.delete(options.profile);
+		if (daemons.get(key) === entry) daemons.delete(key);
 		throw error;
 	}
 }

@@ -192,6 +192,18 @@ delegate({
 }
 ```
 
+传输的进程模型（决定"常驻还是每次新起"）：
+
+| 传输 | 何时用 | 进程 |
+|---|---|---|
+| `app-server` | codex 默认（已登录且 `codex app-server --help` 可用） | **常驻**：按 `bin + cwd` 连接池复用，多次派发同一进程；空闲回收 |
+| `sdk-codex` / `sdk-qoder` | 显式 `sdk`，或 codex 无 app-server | **常驻**：SDK 起 daemon，会话内复用，结束 `shutdownAll()` |
+| `exec` | 显式 `exec`、`PI_MULTI_AGENT_SDK=0`、或 SDK 装不上 / 未登录 | **一次性**：每次派发一个 `codex exec` / `qoderclicn -p`，跑完退出 |
+
+qoder 的默认是 `sdk-qoder`，需要 `@qoder-ai/qoder-agent-sdk`；**没装时扩展自己帮你装**：
+`/agent-setup` 菜单里选「安装 SDK（让传输走常驻进程）」，装到 `~/.pi/agent/sdk`（不改你的仓库，也不动本包的 node_modules）。
+`/agent-setup --check` 的状态表末尾会显示 `SDK=已装/未装`。
+
 传输不用手改文件：
 
 ```bash
@@ -211,7 +223,7 @@ delegate({
 添加账户（自动扫描已登录目录）
 添加账户（手动填目录）
 切换默认账户
-改模型 / 思考强度
+改模型 / 思考强度（四步：账户 → 模型 → 强度 → 上下文窗口）
 改传输（exec / sdk / auto）
 删除账户
 ```
@@ -300,8 +312,9 @@ export PI_AGENT_FORBID_FULL=1
 | `/agent-parallel [n]` | **本会话**最多同时调用几个外部 agent（默认 4，范围 1-16） |
 | `/agent-mount [--apply\|--check\|--prune\|--unmount]` | skills/MCP 单真源挂载（**默认 dry-run**） |
 | `/agent-bin [codex\|qoder] [--detect\|<path>]` | 外部 CLI 路径 |
-| `/agent-model [<profile>\|<agent>]` | 模型与思考强度：不带参数就弹选择框（账户 → 模型 → 强度） |
+| `/agent-model [<profile>\|<agent>]` | 不带参数就弹选择框：账户 → 模型 → 强度 → 上下文窗口（qoder） |
 | `/agent-model <profile> <model> [<档>]` | 脚本式一条命令设置；`--clear` 清空回落下一层 |
+| `/agent-profile set <名> --context-window N` | 单独设上下文窗口（`--clear-context` 清除） |
 | `/agent-profile` | 账户/实例注册 |
 | `/codex` `/qoder` | 直接派发（等价于 delegate） |
 | `/codex-jobs [--status running\|done\|failed]` | 后台任务；超过 24h 的旧记录自动归档到 `~/.pi/agent/codex-jobs/archive/` |

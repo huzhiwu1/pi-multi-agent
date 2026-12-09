@@ -1,3 +1,4 @@
+import { importSdk } from "../core/sdk-install.js";
 /**
  * Adapts SDK thread events to the bridge event contract so callers can share settlement logic.
  * Each streamed invocation has its own CLI process lifetime and receives that run’s abort signal.
@@ -46,8 +47,7 @@ export interface CodexLike {
 
 export async function loadCodexSdk(options: CodexOptions = {}): Promise<CodexLike> {
 	// Keep the SDK optional so installations using other transports can still load the bridge.
-	const packageName = "@openai/codex-sdk";
-	const sdk = (await import(packageName)) as { Codex?: new () => CodexLike };
+	const sdk = (await importSdk("codex")) as { Codex?: new () => CodexLike };
 	if (typeof sdk.Codex !== "function") throw new Error("incompatible SDK: missing Codex");
 	const codex = new (sdk.Codex as new (o?: CodexOptions) => CodexLike)(options);
 	if (typeof codex.startThread !== "function" || typeof codex.resumeThread !== "function") {

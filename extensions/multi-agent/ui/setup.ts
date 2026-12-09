@@ -10,6 +10,7 @@ import { resolve } from "node:path";
 import { binCache, checkAgentsConfig, type CheckedAgentsConfig, execOk, resolveBin, saveAgentsConfig } from "../core/agents-config.js";
 import { PROVIDERS, type ProviderDescriptor } from "../core/providers.js";
 import { describeAccount, maskToken, PAT_SHAPE, promptPat } from "./account-config.js";
+import { resolveSdkFromRoot } from "../core/sdk-install.js";
 import { runSetupMenu } from "./setup-menu.js";
 import type { CheckedAgentProfile } from "../core/agents-config.js";
 
@@ -122,7 +123,10 @@ function renderStatus(
 		const account = profileFor(entry);
 		const who = account?.label ?? "";
 		const scope = ` · 账户=${account ? `${profileNameFor(entry)}${who ? ` ${who}` : ""}` : "未注册"}`;
-		return `${entry.id} | ${installed ? "是" : "未确认"} | ${loggedIn ? "是" : "未就绪"} | ${auth} | ${count} | ${healthy ? "通过" : "未通过"}${limited}${scope}`;
+		// SDK 装没装决定能不能走常驻传输（app-server 是 codex CLI 自带，不需要额外包）
+		const sdk = entry.agent === "codex" ? "app-server 内置" : resolveSdkFromRoot("qoder") ? "已装" : "未装（菜单可装）";
+		const sdkText = ` · SDK=${sdk}`;
+		return `${entry.id} | ${installed ? "是" : "未确认"} | ${loggedIn ? "是" : "未就绪"} | ${auth} | ${count} | ${healthy ? "通过" : "未通过"}${limited}${scope}${sdkText}`;
 	});
 	return ["Provider | 安装 | 登录 | 认证来源 | 模型数 | 健康", ...rows].join("\n");
 }

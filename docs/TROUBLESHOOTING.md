@@ -206,3 +206,24 @@ cat ~/.pi/agent/codex-runs/<run-id>/heartbeat.json | jq .   # phase 停在哪一
 
 现象表里的每一行都必须能指到**一处代码或一条提交**；修完把 ✅ 写上，未修的留在表里。
 新增"卡住/报错"类问题时先写进这里，再改代码——否则下次还会从零排查一遍。
+## qoder 的上下文窗口显示 `context_window=none`
+
+见 `~/.qoder-cn/logs/runs/*/qodercli.log` 里 `[session.runtime_config] transcript.recorded …` 行：
+
+- 交互会话：`model=dfmodel reasoning_effort=max context_window=1000000`（来自 `settings.json` 的 `model.preferences["qoder/<别名>"].contextWindow`）
+- **我们派发（`-m` + headless）**：`context_window=none` —— 账户里声明的窗口**不会**自动带过去
+
+对齐办法：`/agent-model <账户>` 第 4 步选「沿用账户设置」，或 `/agent-profile set <账户> --context-window 1000000`。
+之后我们会在 argv 里加 `--context-window <n>`（qoder SDK 走 `extraArgs["context-window"]`），日志应显示该数字。
+
+## 手改 agents.json 被"吃掉"字段
+
+运行中的 Pi 进程用的是**它启动时**加载的扩展代码。如果旧代码不认识的字段（例如新增的 `contextWindow`）
+在这个过程中被 `/agent-setup` / `/agent-model` 的某次保存覆盖，字段会消失。改完配置或升级扩展后，
+先重启 Pi 再做配置操作，避免新旧代码互相覆盖。
+
+## qoder 一直在跑 exec，明明配了 PAT
+
+先看 `/agent-setup --check` 末尾的 `SDK=`：`未装` 就会退回 exec（exec 能用，但不是常驻）。
+`/agent-setup` → 「安装 SDK（让传输走常驻进程）」装到 `~/.pi/agent/sdk`，装完下一次派发即生效。
+回执里若是 `SDK 未安装（@qoder-ai/qoder-agent-sdk），已用 exec`，就是这个原因（不是凭据问题）。
