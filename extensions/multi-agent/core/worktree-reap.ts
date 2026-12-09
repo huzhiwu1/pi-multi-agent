@@ -12,7 +12,7 @@
  * 为什么不看"文件是否已存在于主仓库"：那需要逐文件比对内容，代价高且容易误判
  * （同名文件不同内容），而 HEAD 相同 + 工作区干净已经足以证明"没有本副本独有的产物"。
  */
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, realpathSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { RUNS_DIR, WORKTREE_DIR } from "../core/config.js";
@@ -98,6 +98,19 @@ function changesAlreadyInRepo(worktree: string, repoCwd: string): boolean {
 }
 
 /** 本仓库登记的 worktree 路径集合（用于排除共用目录里别的仓库的副本）。 */
+/**
+ * 路径规范化：macOS 的 /var 是 /private/var 的符号链接。
+ *
+ * git 输出真实路径（/private/var/...），目录扫描拿到的是 /var/...，直接比对永远不相等——
+ * 实测导致 worktree 回收在 macOS 上完全失效（测试里 inspect 判 safe，reap 却一个都不删）。
+ */
+function canonicalPath(path: string): string {
+	try {
+		return realpathSync(path);
+	} catch {
+		return path; // 已被删掉的路径没有 realpath，保留原样让调用方去判
+	}
+}
 function registeredWorktrees(repoCwd: string): Set<string> {
 	const out = git(["worktree", "list", "--porcelain"], repoCwd);
 	if (!out.ok) return new Set();
@@ -105,7 +118,7 @@ function registeredWorktrees(repoCwd: string): Set<string> {
 		out.out
 			.split("\n")
 			.filter((line) => line.startsWith("worktree "))
-			.map((line) => line.slice("worktree ".length).trim()),
+			.map((line) => canonicalPath(line.slice("worktree ".length).trim())),
 	);
 }
 
@@ -189,7 +202,7 @@ export function reapCleanWorktrees(options: { worktreeDir: string; runsDir?: str
 		if (!removable(entry.state) || options.dryRun) continue;
 		// 只摘除**本仓库登记**的副本：目录里可能混着别的仓库的 worktree（共用 WORKTREE_DIR 时），
 		// 而 `git worktree remove` 失败后强删文件会直接毁掉另一个仓库的工作区（评审复现 exit 128）。
-		if (!registered.has(entry.path)) continue;
+		if (!registered.has(canonicalPath(entry.path))) continue;
 		const byGit = git(["worktree", "remove", "--force", entry.path], options.repoCwd);
 		if (!byGit.ok) continue; // git 拒绝 = 保留；宁可留目录，不可强删
 		removed.push(entry.path);
