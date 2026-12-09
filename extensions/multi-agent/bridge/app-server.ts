@@ -6,6 +6,7 @@
  */
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
+import type { Lease } from "../core/types.js";
 import type { AgentEvent, SdkRunSpec } from "./transport.js";
 
 type AppServerOptions = {
@@ -13,6 +14,7 @@ type AppServerOptions = {
 	cwd: string;
 	env?: NodeJS.ProcessEnv;
 	signal?: AbortSignal;
+	lease?: Pick<Lease, "launching" | "spawned" | "spawnFailed">;
 };
 type Notification = { method: string; params: Record<string, unknown> };
 type PendingRequest = { resolve(value: unknown): void; reject(error: Error): void };
@@ -27,9 +29,30 @@ const number = (value: unknown) => (typeof value === "number" && Number.isFinite
 
 export class AppServerExitError extends Error {}
 
+function spawnAppServer(options: AppServerOptions) {
+	options.lease?.launching();
+	try {
+		return spawn(options.bin, ["app-server"], { cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "pipe"] });
+	} catch (error) {
+		options.lease?.spawnFailed();
+		throw error;
+	}
+}
+
 export async function startAppServer(options: AppServerOptions) {
 	options.signal?.throwIfAborted();
-	const child = spawn(options.bin, ["app-server"], { cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "pipe"] });
+	const child = spawnAppServer(options);
+	// Signal delivery does not prove exit. Wait on the process itself because
+	// descendants can hold its pipes open after it has exited.
+	const terminated = options.lease
+		? new Promise<void>((resolve) => {
+				if (child.pid !== undefined) child.once("exit", () => resolve());
+				else child.once("close", () => {
+					options.lease?.spawnFailed();
+					resolve();
+				});
+			})
+		: undefined;
 	const lines = createInterface({ input: child.stdout });
 	const pending = new Map<number, PendingRequest>();
 	let nextId = 0;
@@ -124,17 +147,21 @@ export async function startAppServer(options: AppServerOptions) {
 	}
 
 	try {
+		// Publish as soon as spawn returns a PID to minimize the orphan window.
+		if (child.pid !== undefined) options.lease?.spawned(child.pid);
 		await request("initialize", { clientInfo: { name: "pi-multi-agent", version: "0.1.0" }, capabilities: {} });
 		if (failure) throw failure;
 		send({ method: "initialized" });
 	} catch (error) {
 		close();
+		if (terminated) await terminated;
 		throw error;
 	}
 
 	return {
 		request,
 		close,
+		terminated,
 		subscribe(notification: (message: Notification) => void, closed: (error: Error) => void) {
 			listen = notification;
 			onClose = closed;

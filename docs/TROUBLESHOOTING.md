@@ -1,0 +1,135 @@
+# 为什么子 agent 会"报错"或"跑一半停住"
+
+> 一句话：**人能跑通 codex/qoder，是因为人在终端里能回答交互式审批**；桥是无 TTY 的后台进程，
+> 一旦 CLI 等一个永远没人按的回车，表现出来就是"卡住"，久一点就变成"超时/报错"。
+> 本文按现象 → 根因 → 修法逐条列，并说明**最大自主模式为什么不会让 agent 失去提问能力**。
+
+---
+
+## 1. 现象与根因对照
+
+| 现象（你看到的） | 真实原因 | 怎么修 | 状态 |
+|---|---|---|---|
+| codex 跑到一半**停住**，很久后超时 | CLI 的审批策略默认 `on-request`：模型想执行命令就弹审批，无 TTY → 无人回答 | 固定传 `-a never`；权限边界交给 `-s` 沙箱 | ✅ 已修 |
+| qoder 同样停住 | `--permission-mode accept_edits` 遇到"要不要执行这条命令"仍要交互确认 | 写任务改走 yolo：`bypass_permissions` + `--dangerously-skip-permissions` | ✅ 已修 |
+| 派发**立刻**以 `queue-timeout` 结束（0s） | ①额度耗尽后调度器把组**永久封锁**；②冷却到期没人重新唤醒队列 | ①封锁改成冷却期（`until`）；②唤醒时间包含 blocked 组的 `until` | ✅ 已修 |
+| 回执 `failed`，但**任务其实干了一半**，重派后又干一遍 | 事件流断流 → 判成 bridgeError → 回退 exec **整单重跑** | 记录 `mayHaveRun`（拿到 session 即真）；只有"确定没跑到"才回退 | ✅ 已修 |
+| `-a` 被能力预检判为"参数不存在" | codex 把 `-a/--ask-for-approval` 声明在**顶层 usage**，预检只查子命令作用域 | 预检找不到时回退查顶层（全局参数） | ✅ 已修 |
+| Pi 崩了之后 `queue-timeout`，但 codex 进程还在跑 | app-server/SDK 子进程没写进租约记录，判不出"旧进程是否还活着" | 复用 exec 的 launching→running 契约，登记 PID + 启动标识，按**进程终止事件**释放 | 🔨 修中 |
+| 同一 thread 之后一直进不去 | `launching` 状态卡死：owner 已死也不回收 | 给 launching 加可核验记录 + 超时回收 | 🔨 修中 |
+| 共享租约下偶发 100ms 卡顿 | 准入轮询里同步 `ps`/`git`（`spawnSync` 阻塞事件循环） | 每请求只解析一次仓库作用域，探测移出高频路径 | ⏳ 未修（只在开共享租约时走这条） |
+
+### 为什么"人可以用，桥不行"
+
+```
+人：  codex exec "改这个模块"
+      → CLI 问 "允许执行 npm test 吗？(y/N)"
+      → 人敲 y                ← 桥缺的就是这一步
+机器：stdin 不是 TTY，没人回答
+      → CLI 挂着等 / 直接失败
+```
+
+所以"最大权限"在桥里不是一句口号，而是两个具体开关：
+
+| agent | 开关 | 作用 |
+|---|---|---|
+| codex | `-a never` | 不再请求交互审批（审批策略关掉） |
+| codex | `-s workspace-write` / `-s danger-full-access` | 真正的权限边界（沙箱） |
+| qoder | `--permission-mode bypass_permissions` + `--dangerously-skip-permissions` | yolo：不弹任何确认 |
+| qoder | `--permission-mode dont_ask`（读任务用） | 不弹确认，但不给写权限 |
+
+**关键区别**：关掉的是**终端交互审批**，不是"不许它求助"。见下一节。
+
+---
+
+## 2. 最大自主 ≠ 失联：它照样能问主 agent
+
+关掉交互审批只解决"没人按键"，求助走的是**另一条通道**（结构化问题，不依赖 TTY）：
+
+```mermaid
+sequenceDiagram
+    participant U as 用户
+    participant P as Pi（主 agent）
+    participant C as codex / qoder
+    U->>P: delegate({ task, sandbox: "workspace" })
+    P->>C: 带着 brief 派发（-a never / yolo）
+    C->>C: 发现brief 有歧义（比如"要不要删旧表"）
+    C-->>P: 停下来提问（报告 status=awaiting + questions[]）
+    P-->>U: 回执：?1 待回答 + 问题正文
+    U->>P: /codex-answer <id> 删，但要先备份
+    P->>C: 带着答复 resume 同一 thread（等价 steer）
+    C->>P: 继续执行 → completed
+```
+
+要点：
+
+1. **`awaiting` 是一个正式终态**，不是失败：回执里写明问题、`next` 告诉你怎么办。
+2. 答复走 `/codex-answer`，内部是**同一个 thread 的续跑**——和 `delegate({steer:[...]})` 是同一条通道。
+3. 所以：**yolo 只影响"要不要按键"，不影响"能不能问"**。它甚至更容易问——不用等人守着终端。
+
+---
+
+## 3. 出问题时的三步诊断
+
+```bash
+# 1) 看回执的状态与原因（唯一真相）
+/codex-log <run-id>          # 或直接看 ~/.pi/agent/codex-runs/<run-id>/receipt.json
+
+# 2) 看它卡在哪个阶段（不是"卡住"就一定是审批）
+cat ~/.pi/agent/codex-runs/<run-id>/meta.json | jq '{status, phase, attempt, transport}'
+cat ~/.pi/agent/codex-runs/<run-id>/heartbeat.json | jq .   # phase 停在哪一档
+
+# 3) 看后台任务视角
+/codex-jobs                  # 在跑/排队/卡住的都在这里
+```
+
+判读规则：
+
+| 回执 | 含义 | 下一步 |
+|---|---|---|
+| `stalled` | 心跳超时，进程可能还活着 | `resume` 续跑，不要重派 |
+| `failed` + `bridgeError` | 桥自身出错（含"曾可能已执行"） | 看 `threadId`，用 resume 而不是新派 |
+| `blocked` + `reason: queue-timeout` | 没真正开始跑 | 看额度冷却/并发，不要重试 |
+| `awaiting` + `questions[]` | 在等你回答 | `/codex-answer` |
+
+---
+
+## 4. 配置建议（按"少停住"排序）
+
+```jsonc
+{
+  "profiles": {
+    "codex": {
+      "agent": "codex",
+      "transport": "sdk",      // SDK 有类型化事件；app-server 才能本轮 steer
+      "model": "gpt-6.2-sol",
+      "effort": "low"
+    },
+    "qoder": { "agent": "qoder", "bin": "~/.local/bin/qoderclicn" }
+  }
+}
+```
+
+| 场景 | 建议 |
+|---|---|
+| 想少停住、少人工 | 写任务 `sandbox: "workspace"`（codex: `workspace-write`；qoder: yolo） |
+| 公司机受限 | `export PI_AGENT_FORBID_FULL=1`，桥会拒绝 `sandbox:"full"` 并说明原因 |
+| 只读审计 | `sandbox: "read"`（codex `-s read-only` / qoder `dont_ask`） |
+| 要中途改需求 | 用 `delegate({steer:[...]})` 或 `/codex-answer`，别重派 |
+
+---
+
+## 5. 已知边界（不在本轮修）
+
+- **共享租约下的同步探测**：`ps`/`git` 用 `spawnSync`，每 ~100ms 一次，会短促阻塞事件循环。
+  仅在开启共享租约时走这条路径；单机默认关。要长期多 Pi 并发同仓库，必须改成异步。
+- **app-server 的 `turn/steer` 还没接到 Pi 命令层**：适配器已导出，缺一个"本轮插话"的入口。
+- **knownFlaky 用例**：11 条时序类用例在默认环境偶尔失败；判据是 `verify-by-name`（按用例名比对），
+  不是"失败数量为 0"。
+
+---
+
+## 6. 这份文档怎么维护
+
+现象表里的每一行都必须能指到**一处代码或一条提交**；修完把 ✅ 写上，未修的留在表里。
+新增"卡住/报错"类问题时先写进这里，再改代码——否则下次还会从零排查一遍。

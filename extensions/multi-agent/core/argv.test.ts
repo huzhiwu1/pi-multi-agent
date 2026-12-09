@@ -25,6 +25,8 @@ test("codex fresh invocation keeps cwd, sandbox, model, effort and output schema
 			base.cwd,
 			"-s",
 			"workspace-write",
+			"-a",
+			"never",
 			"--add-dir",
 			base.cwd,
 			"--json",
@@ -54,6 +56,8 @@ test("codex resume 也带 -C/-s：sandbox 不再静默沿用上一轮（plan 的
 		base.cwd,
 		"-s",
 		"workspace-write",
+		"-a",
+		"never",
 		"--add-dir",
 		base.cwd,
 		"resume",
@@ -70,13 +74,14 @@ test("codex resume 也带 -C/-s：sandbox 不再静默沿用上一轮（plan 的
 test("codex fork takes precedence over resume and restores cwd and sandbox", () => {
 	const { argv } = buildArgv("codex", { ...base, resumeThread: "old", forkFrom: "fork", outputSchema: "/schema" });
 	// -C/-s 必须在 fork 之前（exec 级选项），fork 之后不接任何执行级开关
-	assert.deepEqual(argv.slice(0, 5), ["exec", "-C", base.cwd, "-s", "workspace-write"]);
+	assert.deepEqual(argv.slice(0, 7), ["exec", "-C", base.cwd, "-s", "workspace-write", "-a", "never"]);
 	assert.ok(argv.indexOf("fork") < argv.indexOf("--json"));
 	assert.ok(argv.includes("--output-schema"));
 });
 for (const [sandboxKey, mode] of [
 	["read", "dont_ask"],
-	["workspace", "accept_edits"],
+	// 写任务走 yolo：accept_edits 在无 TTY 下遇到"要不要执行命令"会停住
+	["workspace", "bypass_permissions"],
 	["full", "bypass_permissions"],
 ]) {
 	test(`qoder ${sandboxKey} maps permissions and uses positional prompt`, () => {
@@ -90,7 +95,7 @@ for (const [sandboxKey, mode] of [
 				mode,
 				"-w",
 				base.cwd,
-				...(sandboxKey === "full" ? ["--dangerously-skip-permissions"] : []),
+				...(mode === "bypass_permissions" ? ["--dangerously-skip-permissions"] : []),
 				// 只在显式档位（env/任务/profile）非空时才出现；默认交给 qoder 自身 settings.json
 				...modelFlags(QODER_MODEL, QODER_EFFORT),
 				"--add-dir",
@@ -118,11 +123,12 @@ test("qoder resume and profile flags ignore codex-only fork and output schema", 
 				"-o",
 				"stream-json",
 				"--permission-mode",
-				"accept_edits",
+				"bypass_permissions",
 				"-w",
 				base.cwd,
 				"--config-dir",
 				"/account",
+				"--dangerously-skip-permissions",
 				"-r",
 				"session",
 				"-m",

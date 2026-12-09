@@ -22,9 +22,23 @@ interface LeaseRecord extends ProcessIdentity {
 	ttl: number;
 	phase: "acquired" | "launching" | "running";
 	child?: ProcessIdentity;
+	launchingAt?: number;
+}
+function staleUnrecordedLaunch(record: LeaseRecord): boolean {
+	// Older writers only recorded acquiredAt. Give current writers a full
+	// grace period from launch, since the owner can die between spawn and save.
+	const started = record.launchingAt ?? record.acquiredAt;
+	return (
+		record.phase === "launching" &&
+		record.child === undefined &&
+		Number.isFinite(started) &&
+		Number.isFinite(record.ttl) &&
+		record.ttl > 0 &&
+		Date.now() - started >= record.ttl
+	);
 }
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
-/** Only local bridge clients participate. TTL is descriptive, never permission to steal a live slot. */
+/** Only local bridge clients participate. TTL only bounds an unrecorded launch after its owner dies. */
 export function createSharedLeases(root = join(AGENT_DIR, "leases"), probe = processStart): SharedLeases {
 	const host = hostname();
 	const owner = { pid: process.pid, processStart: probe(process.pid) ?? "" };
@@ -66,10 +80,13 @@ export function createSharedLeases(root = join(AGENT_DIR, "leases"), probe = pro
 			if (!record || record.hostname !== host || identityAlive(record, probe) !== false) return;
 			// Re-read after proving the writer dead: it may have published a child since our first read.
 			record = parse();
-			if (!record || record.hostname !== host || identityAlive(record, probe) !== false || record.phase === "launching") return;
-			if (record.phase !== "acquired" && record.phase !== "running") return;
+			if (!record || record.hostname !== host || identityAlive(record, probe) !== false) return;
+			const expiredLaunch = staleUnrecordedLaunch(record);
+			if (record.phase !== "acquired" && record.phase !== "running" && !expiredLaunch) return;
 			if (record.phase === "running" && (!record.child || identityAlive(record.child, probe) !== false)) return;
-			if (`${record.leaseId}.json` === names[0]) remove(dir, record.leaseId);
+			if (`${record.leaseId}.json` !== names[0]) return;
+			remove(dir, record.leaseId);
+			if (expiredLaunch) process.emitWarning(`Reclaimed expired launching lease ${record.leaseId} after owner ${record.pid} exited`);
 		} catch (error) {
 			if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 		}
@@ -154,6 +171,10 @@ export function createSharedLeases(root = join(AGENT_DIR, "leases"), probe = pro
 			healthy: () => healthy,
 			launching() {
 				record.phase = "launching";
+				record.launchingAt = Date.now();
+				// A retry can reuse the lease. The previous attempt's dead PID
+				// cannot establish the identity of the child about to be spawned.
+				if (record.child && identityAlive(record.child, probe) === false) delete record.child;
 				save();
 			},
 			spawned(pid) {

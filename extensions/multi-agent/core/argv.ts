@@ -11,7 +11,10 @@ import { join } from "node:path";
 export function buildArgv(agent: AgentName, c: ArgvCfg & { mountedMcpConfig?: string }): { argv: string[]; promptViaStdin: boolean } {
 	if (agent === "qoder") {
 		// qoder 没有 OS 级 sandbox，只有 permission-mode
-		const mode = c.sandboxKey === "read" ? "dont_ask" : c.sandboxKey === "full" ? "bypass_permissions" : "accept_edits";
+		// 读任务用 dont_ask（不弹审批但也不放写）；写任务走 yolo（bypass_permissions）——
+		// 半自动的 accept_edits 在无 TTY 环境下遇到"要不要执行这条命令"就会停住，
+		// 表现同样是"跑一半不动"。权限边界由我们的 roots/protected 守卫兜底。
+		const mode = c.sandboxKey === "read" ? "dont_ask" : "bypass_permissions";
 		const argv = ["-p", "-o", "stream-json", "--permission-mode", mode, "-w", c.cwd];
 		if (c.configDir) argv.push("--config-dir", c.configDir);
 		// Strict mode keeps the reviewed run snapshot from merging with ambient MCP settings.
@@ -32,6 +35,9 @@ export function buildArgv(agent: AgentName, c: ArgvCfg & { mountedMcpConfig?: st
 	// 子命令不接受它们（clap 报 unexpected argument），而一旦不传 -s，
 	// resume 会沿用上一轮的 sandbox —— plan 阶段留下的 read-only 会被静默带进实现阶段。
 	argv.push("-C", c.cwd, "-s", c.sandboxMode);
+	// 桥是无 TTY 的后台进程：一旦模型请求审批，没有人能回答，进程会**卡住直到超时**
+	// （表现就是"跑到一半停住"）。审批策略必须显式关掉；权限边界由 -s 沙箱控制，不靠交互。
+	argv.push("-a", "never");
 	if (c.sandboxMode !== "read-only") argv.push("--add-dir", c.cwd);
 	// resume 绑定首轮 cwd；要换 cwd 就 fork（fork 接受 exec 级 -C，且保留原会话上下文）
 	if (c.forkFrom) argv.push("fork", c.forkFrom);

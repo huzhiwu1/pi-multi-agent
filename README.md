@@ -282,6 +282,7 @@ bash scripts/smoke.sh            # 真实加载冒烟
 |---|---|
 | [`docs/TECHNICAL-DESIGN.md`](docs/TECHNICAL-DESIGN.md) | 技术方案：架构分层、一次派发的生命周期、状态机、19 张内嵌 Mermaid |
 | [`docs/TRACEABILITY.md`](docs/TRACEABILITY.md) | 目标 → SPEC → 代码 → 验证证据 对齐表 |
+| [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) | **为什么会报错/跑一半停住**：现象→根因→修法、诊断三步、配置建议 |
 | [`docs/QUALITY.md`](docs/QUALITY.md) | 代码/架构质量判据与反例 |
 | [`docs/PRODUCTION-CASES.md`](docs/PRODUCTION-CASES.md) | 20 个真实场景与高频问题 |
 | [`docs/specs/`](docs/specs) | 16 份规格（调用契约、会话、传输、单真源、handoff…） |

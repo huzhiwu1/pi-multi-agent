@@ -207,6 +207,7 @@ export async function runSdkAttempt(
 		}
 	};
 
+	let appServerStartup: ReturnType<typeof startAppServer> | undefined;
 	const consume = async () => {
 		const sdkSpec: SdkRunSpec = {
 			prompt: options.prompt,
@@ -220,7 +221,8 @@ export async function runSdkAttempt(
 			if (transport === "app-server") {
 				const outputSchema: unknown = options.outputSchema ? JSON.parse(readFileSync(options.outputSchema, "utf8")) : undefined;
 				const launch = options.appServer ?? appServerLaunch(options, process.env);
-				const connection = await startAppServer({ ...launch, signal: stop.signal }).catch((error) => {
+				appServerStartup = startAppServer({ ...launch, signal: stop.signal, lease: options.lease });
+				const connection = await appServerStartup.catch((error) => {
 					// Once a turn may have started, exec fallback could repeat its side effects.
 					initializationFailed = true;
 					throw error;
@@ -351,6 +353,13 @@ export async function runSdkAttempt(
 		signal?.removeEventListener("abort", abort);
 		stop.signal.removeEventListener("abort", cancelSession);
 		close?.();
+		// The attempt deadline can settle during initialization. Keep scheduler
+		// release and exec fallback behind child termination even in that race.
+		if (options.lease && appServerStartup) {
+			const connection = await appServerStartup.catch(() => undefined);
+			connection?.close();
+			await connection?.terminated;
+		}
 		result.durationMs = Date.now() - started;
 		updateMeta(runDir, {
 			status: result.status,

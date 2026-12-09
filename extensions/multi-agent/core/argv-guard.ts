@@ -55,7 +55,13 @@ export function validateArgv(
 		if (!positionalOnly && token.startsWith("-") && token !== "-") {
 			const [flag] = token.split("=", 1);
 			const misplaced = Boolean(subcommand && execOnlyFlags.has(flag));
-			const arity = misplaced ? capabilities.exec?.flags[flag] : scope?.flags[flag];
+			// 有些开关是 CLI 的**全局参数**（例如 codex 的 -a/--ask-for-approval），
+			// 它们的声明只出现在顶层 usage 里。只看子命令作用域会把合法参数判成非法，
+			// 所以子命令里找不到时回退到顶层再查一次。
+			const arity =
+				(misplaced ? capabilities.exec?.flags[flag] : scope?.flags[flag]) ??
+				capabilities.root?.flags[flag] ??
+				capabilities.exec?.flags[flag];
 			if (misplaced) errors.push(`${flag} 必须放在 ${subcommand} 之前`);
 			else if (arity === undefined) errors.push(`${flag} 未出现在 ${subcommand ?? dialect} 的 --help 中`);
 			if (arity === 1 && !token.includes("=")) {
