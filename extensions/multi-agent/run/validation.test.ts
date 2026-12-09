@@ -80,10 +80,19 @@ test("changedFiles must match new tracked/untracked changes and the whitelist; e
 	assert.equal(validateReport(text, context).validation.ok, true);
 	assert.deepEqual(validateReport(text, context).validation.actualFiles, ["new.ts", "source.ts"]);
 	assert.equal(validateReport(JSON.stringify(report), context).validation.ok, false);
+	// 仓库内的额外改动不再算越界：brief 从 2026-12-09 起就是「仓库内任意文件」口径，
+	// 验收也改成拒绝表（只拦仓外 + 保护路径）。见 docs/ISSUES.md 2026-12-10 条。
 	writeFileSync(join(cwd, "outside.txt"), "unauthorized");
 	writeFileSync(join(cwd, "__proto__"), "unauthorized");
 	assert.ok(validateReport(text, context).validation.actualFiles.includes("__proto__"));
-	assert.ok(validateReport(text, context).validation.errors.some((e) => e.code === "outside-whitelist"));
+	assert.ok(!validateReport(text, context).validation.errors.some((e) => e.code === "outside-whitelist"));
+	// 保护路径仍然拒绝：.git/ 里的东西不能算改动。
+	writeFileSync(join(cwd, ".git", "probe"), "x");
+	const protectedRun = validateReport(JSON.stringify({ ...report, changedFiles: [{ path: ".git/probe", summary: "" }] }), context);
+	assert.ok(
+		protectedRun.validation.errors.some((e) => e.code === "protected-path"),
+		"保护路径必须拒绝",
+	);
 	writeFileSync(join(cwd, "preexisting.txt"), "changed user data");
 	assert.ok(validateReport(text, context).validation.actualFiles.includes("preexisting.txt"));
 });

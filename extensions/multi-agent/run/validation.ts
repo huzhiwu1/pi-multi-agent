@@ -123,19 +123,25 @@ function validateChangedFiles(
 	validation: ValidationResult,
 	error: (code: string, message: string) => void,
 ) {
-	const allowed = [...(context.spec.files ?? []), ...(context.spec.creates ?? [])]
-		.map((p) => p.replace(/:\d+(?:-\d+)?$/, ""))
-		.map((p) => {
-			const abs = resolve(context.cwd, p);
-			return relative(context.cwd, abs).split(sep).join("/");
-		});
-	const permitted = (path: string) =>
-		allowed.some(
-			(p) =>
-				path === p ||
-				(existsSync(resolve(context.cwd, p)) && lstatSync(resolve(context.cwd, p)).isDirectory() && path.startsWith(`${p}/`)),
-		) ||
-		(path.endsWith(".test.ts") && allowed.some((p) => dirname(p) === dirname(path)));
+	/**
+	 * 允许改动的判据是**拒绝表**，不是白名单。
+	 *
+	 * brief 从 2026-12-09 起就写"仓库内任意文件"（`run/brief.ts` 记录了原因：白名单的
+	 * 失败模式是"漏列一个文件就停工"，实测浪费过 5 次派发），但这里的验收曾按
+	 * files+creates 判——口径迁移只做了一半。实测（a-share run mxgfs5rh）：agent 按
+	 * brief 改了仓库内两个文件，报告 status: completed，验收却报 outside-whitelist
+	 * 判 failed。**照着 brief 做反而过不了**。
+	 *
+	 * 安全边界没有放宽：仓外、.git/、node_modules/、.env* 仍拒绝；只读任务另有
+	 * read-only-changed（一个字节都不许改）。
+	 */
+	const refused = (path: string) => {
+		if (path === ".." || path.startsWith("../")) return true;
+		if (/(^|\/)(\.git|node_modules)(\/|$)/.test(path)) return true;
+		if (/(^|\/)\.env([./]|$)/.test(path)) return true;
+		return false;
+	};
+	const permitted = (path: string) => !refused(path);
 	const declared = (report?.changedFiles ?? []).map((file) => file.path);
 	const safe = declared.map((p) => normalized(p, context.cwd));
 	for (const [i, path] of safe.entries()) if (!path || !permitted(path)) error("outside-whitelist", declared[i]);
@@ -148,7 +154,9 @@ function validateChangedFiles(
 	// 边界优先于白名单：仓库内一律放行（agent 要有自由度去重构、顺手改调用点），
 	// 只有「逃出仓库根」和「受保护路径」才硬拦。
 	// 业界同类：codex 的 workspace-write、Claude Code 的仓库内自由 + 危险操作请求批准。
-	const scope = checkWriteScope(context.cwd, [...new Set([...validation.actualFiles, ...declared])], allowed, {
+	// allowed 传空 = 仓库内任意放行（与 brief 第 3 节一致）；逃逸与保护路径由
+	// checkWriteScope 自己判（它只在 allow 非空时才把"列表外"算 drift）。
+	const scope = checkWriteScope(context.cwd, [...new Set([...validation.actualFiles, ...declared])], [], {
 		...context.permissions,
 		roots: context.spec.roots,
 	});

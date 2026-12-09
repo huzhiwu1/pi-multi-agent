@@ -354,3 +354,57 @@ if (report?.status !== "blocked" || !report.blocker?.trim() || !report.nextStep?
 - 需要保证：partial 但没有 blocker 的 run 仍然 failed（已由 `!report.blocker?.trim()` 拦住）
 
 **修复**：`finish()` 的判定改为 `blocked || partial`。
+
+## 2026-12-10 · brief 说"仓库内任意改"，验收却按 files+creates 白名单拒绝
+
+**现场**（`~/workspace/a-share-kronos-smc-trading`，run `mxgfs5rh-forward-capture-and-batc`）：
+
+主 agent 回答后 resume 跑了约 10 分钟，报告 `status: completed`，但 run 判 failed：
+
+```
+error: outside-whitelist: scripts/research-eval/test_forward_ledger.py;
+       outside-whitelist: docs/changes/research-reset-20261210
+```
+
+而 brief 第 3 节写的是：
+
+```
+- 可改动范围：**仓库内任意文件**（含新建、重构、顺手修调用点）；不必逐文件申请
+- 计划新建：…（实际按需要来，超出也允许，报告里说明即可）
+```
+
+**根因：口径迁移做了一半**。
+
+- `run/brief.ts:139` 的注释记录了 2026-12-09 的改口径决定：
+  > 「白名单 → 拒绝表。原因：白名单的失败模式是"漏列一个文件就停工"，实测已浪费 5 次派发」
+- 但 `run/validation.ts:127` 的验收**仍按白名单**：
+
+```ts
+const allowed = [...(context.spec.files ?? []), ...(context.spec.creates ?? [])];
+for (const [i, path] of safe.entries()) if (!path || !permitted(path)) error("outside-whitelist", declared[i]);
+```
+
+于是 agent 按 brief 改了仓库内的文件，验收却按旧白名单判越界 —— **agent 无论怎么做都过不了**。
+
+**影响面**：所有不传 `files`/`creates` 的写任务都会在"改了预期之外的文件"时失败。
+这在调研/重构类任务里是常态（改调用点、加测试文件）。
+
+**方案（候选）**：
+
+| 方案 | 做法 | 取舍 |
+|---|---|---|
+| A. 验收改成拒绝表 | 允许仓库内任意路径，只拒 `.git/`、`node_modules/`、`.env*`、仓库外 | ✅ 与 brief 一致；Docker/codex sandbox 都是这个模型 |
+| B. brief 改回白名单 | brief 严格按 files+creates 写"只能改这些" | ❌ 回到"漏列一个文件就停工"，已被证明浪费派发 |
+| C. 两者并存 | 白名单只警告不判死 | ❌ 最糟：既有噪音又没有保护 |
+
+选 A。**安全边界不变**：仓库外、`.git/`、`node_modules/`、`.env*`、密钥文件仍然拒绝；
+只读任务另由 `read-only-changed` 拦住（不许任何改动）。
+
+**修复**：
+- `validateChangedFiles` 的 `permitted()` 从「files+creates 白名单」改为拒绝表
+  （仓外 / `.git` / `node_modules` / `.env*`）
+- `checkWriteScope` 的 `allowed` 传空：它只在 allow 非空时才把"列表外"算 drift
+- 测试改为：仓库内任意改动放行 + `.git/` 仍 `protected-path`
+
+**验证**：`verify-by-name` 5 个失败全在已知集合，新增 0；
+`validation.test.ts` 的 whitelist 用例已按新口径改写。
