@@ -67,3 +67,19 @@ test("退出时中止过任务 → 记录在标记里，下次启动能说清为
 		f.done();
 	}
 });
+
+test("上一个 Pi 还活着：不算非正常退出（多实例同时跑的情况）", async () => {
+	const f = withDir();
+	try {
+		markSessionStart(1000, 111, f.dir);
+		// 111 还活着 → 变成 other，而不是 unclean
+		const { unclean, other } = markSessionStart(2000, 222, f.dir, (pid) => pid === 111);
+		assert.equal(unclean, undefined, "另一个实例活着时不能报'非正常退出'");
+		assert.equal(other?.pid, 111);
+		// 111 已死 → 仍按非正常退出处理
+		const dead = markSessionStart(3000, 333, f.dir, () => false);
+		assert.equal(dead.unclean?.pid, 222);
+	} finally {
+		f.done();
+	}
+});

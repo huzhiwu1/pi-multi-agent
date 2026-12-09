@@ -14,6 +14,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AGENT_DIR } from "./config.js";
+import { processAlive } from "./sys.js";
 
 // 目录可注入：用例要隔离，否则测试会覆盖真实会话的标记文件（那样连"上次异常退出"都测不准）
 const markerPath = (dir: string) => join(dir, "last-exit.json");
@@ -61,10 +62,18 @@ export function readExitMarker(dir = AGENT_DIR): ExitMarker | undefined {
 }
 
 /** 会话开始：先判定上一次，再把本次写成"进行中"。 */
-export function markSessionStart(now = Date.now(), pid = process.pid, dir = AGENT_DIR): { unclean?: ExitMarker } {
+export function markSessionStart(
+	now = Date.now(),
+	pid = process.pid,
+	dir = AGENT_DIR,
+	alive: (candidate: number) => boolean | undefined = processAlive,
+): { unclean?: ExitMarker; other?: ExitMarker } {
 	const previous = readExitMarker(dir);
 	write({ pid, at: now, clean: false }, dir);
 	if (!previous || previous.clean || previous.pid === pid) return {};
+	// 上一个会话的进程**还活着**（多实例/多目录同时跑）：那不是"非正常退出"，
+	// 只是另一个 Pi 还在工作。误报会让用户以为崩溃，实测已发生过一次（tmux 新开会话时）。
+	if (alive(previous.pid) === true) return { other: previous };
 	return { unclean: previous };
 }
 

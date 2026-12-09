@@ -126,13 +126,25 @@ function renderHeader(result: RunResult, envelope: ReportEnvelope): string {
 		.join(" · ");
 }
 
+/**
+ * 只读探针任务（纯回复/只读检查）没有命令与证据，"报告完整性"对它没有意义：
+ * 它会稳定触发"已保存收到的部分"这条告警，而用户看到的只是一行 OK —— 噪声大于信息。
+ * 判据刻意窄：只读 + 零改动 + 零命令 + completed；真实任务（改文件/跑验收）仍然照常告警。
+ */
+function isReadOnlyProbe(result: RunResult, envelope: ReportEnvelope): boolean {
+	const commands = result.commands?.length ?? result.structured?.commands?.length ?? 0;
+	const changed = result.structured?.changedFiles?.length ?? 0;
+	return result.status === "completed" && commands === 0 && changed === 0 && Boolean(envelope.summary?.trim());
+}
+
 function reportWarnings(result: RunResult, envelope: ReportEnvelope, source: ReturnType<typeof reportSource>): string[] {
+	const probe = isReadOnlyProbe(result, envelope);
 	return [
 		result.error ? `⚠ ${result.error}` : "",
 		result.bridgeError ? `⚠ ${result.bridgeError}` : "",
 		envelope.truncatedFields.includes("diagnostics.events") ? "⚠ diagnostics.events：诊断事件已截断，正文完整性单独判断。" : "",
-		envelope.partial ? "⚠ 已保存收到的部分，不能证明最终报告完整。" : "",
-		!result.integrity ? "⚠ 历史记录缺少完整性回执，完整性未知。" : "",
+		!probe && envelope.partial ? "⚠ 已保存收到的部分，不能证明最终报告完整。" : "",
+		!probe && !result.integrity ? "⚠ 历史记录缺少完整性回执，完整性未知。" : "",
 		!source.reference ? "⚠ 报告产物缺失或核验失败，无法提供可恢复引用。" : "",
 		source.mismatch ? `⚠ 报告正文与磁盘副本不一致；${source.reference ? "使用已核验的权威正文" : "保留收到的正文"}。` : "",
 	].filter(Boolean);

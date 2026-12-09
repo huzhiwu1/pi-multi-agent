@@ -233,3 +233,43 @@ test("verified canonical artifacts beat stale structured previews and corrupt ar
 	assert.equal(corrupt.envelopes[0].artifacts.length, 0);
 	assert.match(corrupt.text, /报告产物缺失或核验失败/);
 });
+
+test("只读探针任务不报完整性噪声；真任务照旧报警", async () => {
+	const { renderReports } = await import("../run/report.js");
+	const base = {
+		id: "r1",
+		name: "probe",
+		status: "completed" as const,
+		exitCode: 0,
+		durationMs: 1000,
+		usage: { input: 10, cached: 0, output: 5, reasoning: 0 },
+		commands: [],
+		messages: [],
+		lastMessage: "",
+	};
+	const probe = {
+		...base,
+		structured: {
+			status: "completed",
+			summary: "OK",
+			report: "OK",
+			tests: "",
+			blocker: "",
+			nextStep: "",
+			changedFiles: [],
+			firstError: null,
+			evidence: [],
+			commands: [],
+		},
+	} as never;
+	const probed = renderReports([probe], { maxInlineReportChars: 4000 });
+	assert.doesNotMatch(probed.text, /不能证明最终报告完整/, "只读探针不该出现完整性告警");
+	// 有命令的真实任务：仍然报警
+	const real = {
+		...base,
+		commands: [{ cmd: "pnpm test", exit: 1 }],
+		structured: { ...(probe as never as { structured: object }).structured },
+	} as never;
+	const realOut = renderReports([real], { maxInlineReportChars: 4000 });
+	assert.match(realOut.text, /不能证明最终报告完整|缺少完整性回执/);
+});

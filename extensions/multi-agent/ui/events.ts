@@ -44,8 +44,14 @@ export function registerEvents(pi: ExtensionAPI, state: ExtensionState) {
 		// 先判上一次是怎么结束的：被 SIGKILL / 终端消失时关闭钩子不跑，只有脏标记能留下证据
 		// 先读旧标记（markSessionStart 会立刻覆盖它），否则拿不到"上次中止过哪些任务"
 		const lastExit = readLastExitMarker();
-		const { unclean } = markSessionStart();
+		const { unclean, other } = markSessionStart();
 		if (unclean) ctx.ui.notify(describeUncleanExit(unclean), "warning");
+		// 另一个 Pi 还活着：不吓人，但值得说一句（多实例同时跑同一目录容易互相干扰）
+		if (other)
+			ctx.ui.notify(
+				`另一个 Pi 也在跑（pid=${other.pid}，本目录）。两个实例会各自看到对方留下的作业/工作区，别在同一批文件上并发改。`,
+				"info",
+			);
 		if (lastExit?.interrupted?.length) ctx.ui.notify(describeInterrupted(lastExit.interrupted), "warning");
 		state.lastCtx = ctx;
 		state.uiCtx = ctx;
