@@ -61,6 +61,27 @@ export function processAlive(pid: unknown): boolean | undefined {
  * 只缓存**成功**的结果并设 TTL：pid 被复用的情况由启动时间本身区分；
  * 查不到（进程已死/无权限）不缓存，否则会把"已退出"记成"还活着"。
  */
+/**
+ * 有界写入：TTL 只管"读到的值是否还新鲜"，不管"键还会不会被访问"。
+ *
+ * 没有容量上限时，过期的条目永远留在 Map 里——pid 会复用、cwd 会新增，
+ * 一个长会话下来这张表只增不减（Pi 的 AGENTS.md 明确禁止模块级强缓存，
+ * 就是这条）。上限按 FIFO 淘汰：对 TTL 缓存而言"最久未写入"足够近似
+ * "最久未使用"，而精确 LRU 的 bookkeeping 比它省下的内存更贵。
+ */
+const CACHE_LIMIT = 256;
+function remember<K, V>(cache: Map<K, V>, key: K, value: V): void {
+	cache.set(key, value);
+	if (cache.size <= CACHE_LIMIT) return;
+	for (const oldest of cache.keys()) {
+		cache.delete(oldest);
+		if (cache.size <= CACHE_LIMIT) break;
+	}
+}
+/** 观测用：测试要断言"不会无限长"，而不是去读私有字段。 */
+export function cacheSizes(): { start: number; repo: number } {
+	return { start: startCache.size, repo: repoCache.size };
+}
 const startCache = new Map<number, { value: string; at: number }>();
 const START_TTL_MS = 30_000;
 
@@ -69,7 +90,7 @@ export function processStart(pid: number, now: () => number = Date.now): string 
 	const hit = startCache.get(pid);
 	if (hit && now() - hit.at < START_TTL_MS) return hit.value;
 	const value = readProcessStart(pid);
-	if (value !== undefined) startCache.set(pid, { value, at: now() });
+	if (value !== undefined) remember(startCache, pid, { value, at: now() });
 	return value;
 }
 
@@ -142,11 +163,11 @@ export function repositoryKey(cwd: string, now: () => number = Date.now): string
 	if (hit && now() - hit.at < REPO_TTL_MS) return hit.value;
 	try {
 		const value = readRepositoryKey(cwd);
-		repoCache.set(key, { value, at: now() });
+		remember(repoCache, key, { value, at: now() });
 		return value;
 	} catch (error) {
 		// 失败不写入长缓存；用一个短 TTL 占位，避免连等超时，但允许仓库随后被创建
-		repoCache.set(key, { value: key, at: now() + REPO_TTL_MS - REPO_FAILURE_TTL_MS });
+		remember(repoCache, key, { value: key, at: now() + REPO_TTL_MS - REPO_FAILURE_TTL_MS });
 		throw error;
 	}
 }
