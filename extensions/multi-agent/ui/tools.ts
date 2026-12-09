@@ -50,7 +50,7 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 		const baseCwd = resolve(ctx.cwd ?? process.cwd(), ".");
 		// The three dispatch shapes share controls, but each needs its own effective task list.
 		const p = params as any;
-		const hasTask = !!p.task?.trim();
+		let hasTask = !!p.task?.trim();
 		const hasTasks = Array.isArray(p.tasks) && p.tasks.length > 0;
 		const hasChain = Array.isArray(p.chain) && p.chain.length > 0;
 		// 续跑：用户说"继续上面的任务、别从 0 开始"时，用上次 run 的会话标识 + 续跑提示词重新派发。
@@ -65,6 +65,8 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 			p.agent = resumed.agent;
 			p.resume = resumed.resume;
 			if (resumed.profile && !p.profile) p.profile = resumed.profile;
+			// 续跑刚把 task 填上：必须重算，否则后面按"没有 task"处理 → 一次空派发（实测：作业 1ms 完成、0 个 run）
+			hasTask = true;
 		}
 		const hasResume = !!p.resumeRun?.trim();
 		if ([hasTask, hasTasks, hasChain, hasResume].filter(Boolean).length !== 1) {
