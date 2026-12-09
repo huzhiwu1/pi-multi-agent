@@ -10,8 +10,7 @@ import type { AgentName, Board, ExtensionState, PrepOk, RunResult, TaskSpec } fr
 import { AdmissionError } from "./scheduler.js";
 import { createSettledRunner } from "./runner-settlement.js";
 import { applyResultPostProcess, attemptContext, settleAwaiting, writeSettledMeta } from "./orchestrator/result-post.js";
-import { runChain } from "./orchestrator/chain-branch.js";
-import { updateMeta } from "../store/runs.js";
+import { loadThreads, saveThreads, updateMeta } from "../store/runs.js";
 import {
 	AGENT_DIR,
 	BRIEF_INLINE_CHARS,
@@ -61,6 +60,22 @@ import { recoverTransportAndReport } from "./orchestrator/recovery.js";
 import { resolveDispatchIntent, type SandboxKey } from "../core/sandbox.js";
 import { findThreadCheckpoint, prepareCheckpointPrompts } from "../store/checkpoint.js";
 import { MAX_STEERING_MESSAGES, resolveSessionResume, runTaskSession } from "./session-loop.js";
+/** runBatch 的入参：三种派发形态 + 共用的信号/进度回调。 */
+type BatchOptions = {
+	task?: TaskSpec & DelegationPreflightOptions;
+	tasks?: (TaskSpec & DelegationPreflightOptions)[];
+	chain?: (TaskSpec & DelegationPreflightOptions)[];
+	baseCwd: string;
+	serialize?: boolean;
+	/** 顶层会话名：chain/tasks 的各步另有自己的登记名，这里额外登记别名 */
+	name?: string;
+	/** detach 的后台任务 id（写进每个 run 的 meta，供 /codex log job 聚合） */
+	jobId?: string;
+	signal?: AbortSignal;
+	onProgress?: (t: string) => void;
+	onStarted?: () => void;
+};
+
 export function createOrchestrator(
 	board: Board,
 	services?: Pick<
@@ -400,23 +415,12 @@ export function createOrchestrator(
 					onStarted?.();
 				}
 				const attemptArgs = {
+					// prettier-ignore
 					...attemptContext({
-						lease,
-						questions: !!questions,
-						repairing,
-						worktree: wt,
-						spec,
-						runCwd,
-						agent,
-						profileName: prof.name,
-						binPath: prof.profile.bin,
-						validation: validationContext,
-						roots: spec.roots,
-						sandboxMode,
-						onModelFallback: (reason: string) => {
-							modelFallback = reason;
-						},
-						reportOnly: repairing,
+						lease, questions: !!questions, repairing, worktree: wt, spec, runCwd, agent,
+						profileName: prof.name, binPath: prof.profile.bin, validation: validationContext,
+						roots: spec.roots, sandboxMode, reportOnly: repairing,
+						onModelFallback: (reason: string) => { modelFallback = reason; },
 					}),
 					trackAdmission: !!scheduler,
 					batchId,
@@ -504,8 +508,7 @@ export function createOrchestrator(
 				};
 			}
 		};
-		// Register the logical run across scheduler waits and transport attempts.
-		// The exec path can then accept a queued message without touching child stdin.
+		// 逻辑 run 要在准入等待与传输重试之间登记一次：exec 路径才能在不碰子进程 stdin 的情况下接收排队消息。
 		const res = await runTaskSession(spec.steer, {
 			run: p,
 			signal,
@@ -554,20 +557,7 @@ export function createOrchestrator(
 			{ bridgeEvents, costs, questions, memory },
 		);
 	};
-	const runBatch = async (opts: {
-		task?: TaskSpec & DelegationPreflightOptions;
-		tasks?: (TaskSpec & DelegationPreflightOptions)[];
-		chain?: (TaskSpec & DelegationPreflightOptions)[];
-		baseCwd: string;
-		serialize?: boolean;
-		/** 顶层会话名：chain/tasks 的各步另有自己的登记名，这里额外登记别名 */
-		name?: string;
-		/** detach 的后台任务 id（写进每个 run 的 meta，供 /codex log job 聚合） */
-		jobId?: string;
-		signal?: AbortSignal;
-		onProgress?: (t: string) => void;
-		onStarted?: () => void;
-	}): Promise<RunResult[]> => {
+	const runBatch = async (opts: BatchOptions): Promise<RunResult[]> => {
 		const { task, tasks, chain, baseCwd, name, jobId, signal, onProgress, serialize, onStarted } = opts;
 		const batchId = bridgeEvents ? randomUUID() : undefined;
 		const tagged = (sp: TaskSpec): TaskSpec => (jobId ? { ...sp, jobId } : sp);
@@ -586,14 +576,44 @@ export function createOrchestrator(
 			return results;
 		}
 		if (task) return [await spawnOne(tagged(task), baseCwd, signal, onProgress, onStarted, batchId)];
-		if (chain?.length)
-			return runChain({
-				chain,
-				name,
-				batchId,
-				baseCwd,
-				spawn: (sp) => spawnOne(tagged(sp), baseCwd, signal, onProgress, onStarted, batchId),
-			});
+		if (chain?.length) {
+			const out: RunResult[] = [];
+			let prev = "";
+			for (const [i, step] of chain.entries()) {
+				const dispatchIntent = resolveDispatchIntent(step.sandbox ?? chain[0].sandbox, Boolean(step.planOnly));
+				if (!dispatchIntent.ok) {
+					out.push(skipResult(step.name ?? `chain-${i + 1}`, dispatchIntent.error));
+					break;
+				}
+				const spec: TaskSpec = {
+					...step,
+					name: step.name ?? `chain-${i + 1}`,
+					task: step.task.replace(/\{previous\}/g, prev),
+					resume: i === 0 ? step.resume : out[i - 1]?.threadId,
+					cwd: step.cwd ?? chain[0].cwd,
+					sandbox: dispatchIntent.intent.sandbox,
+					planOnly: dispatchIntent.intent.planOnly,
+				};
+				const r = await spawnOne(tagged(spec), baseCwd, signal, onProgress, onStarted, batchId);
+				out.push(r);
+				prev = r.lastMessage || prev;
+				if (r.status !== "completed") break;
+			}
+			const last = out[out.length - 1];
+			if (name && last?.threadId) {
+				const registry = loadThreads();
+				const runs = registry[name]?.threadId === last.threadId ? registry[name].runs : 0;
+				registry[name] = {
+					threadId: last.threadId,
+					cwd: resolve(baseCwd, chain[0].cwd ?? "."),
+					sandbox: chain[0].sandbox ?? "workspace",
+					lastActiveAt: Date.now(),
+					runs: runs + 1,
+				};
+				saveThreads(registry);
+			}
+			return out;
+		}
 		const list = tasks ?? [];
 		const writers = list.filter((t) => (t.sandbox ?? "workspace") !== "read").length;
 		const useWorktree = !serialize && writers > 1 && isGitRepo(baseCwd);
