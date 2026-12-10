@@ -16,6 +16,8 @@ import { startDetachedJob } from "../run/detach-job.js";
 import { registerJobTool } from "./job-tool.js";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { ExtensionState, RunResult, TaskSpec } from "../core/types.js";
+import { Container, Markdown, Spacer, Text } from "@earendil-works/pi-tui";
+
 import { planDag } from "../run/dag.js";
 import { createOrchestrator } from "../run/orchestrator.js";
 import { HEAVY_HINTS, getMaxDelegations, MIN_TASK_CHARS, RUNS_DIR } from "../core/config.js";
@@ -45,6 +47,12 @@ export function registerTools(pi: ExtensionAPI, state: ExtensionState) {
 	pi.registerTool({
 		...delegateDefinition(),
 		execute: createDelegateExecutor(pi, state, runBatch),
+		renderCall(args, theme, _context) {
+			return delegateRenderCall(args, theme as any);
+		},
+		renderResult(result, renderOpts, theme, _context) {
+			return delegateRenderResult(result, renderOpts, theme as any);
+		},
 	});
 	registerJobTool(pi, state);
 	registerDiscussTools(pi, state, runBatch);
@@ -510,4 +518,106 @@ function delegateResult(
 		},
 		isError: state.questions ? questionJobStatus(results) === "failed" : results.every((r) => r.status !== "completed"),
 	};
+}
+
+/**
+ * 工具调用阶段的即时渲染：展示派什么 agent、用什么模型/传输、做什么。
+ *
+ * 与 Pi subagent 的 renderCall 对齐：用组件树（不是手拼字符串），
+ * 每次工具调用时框架会自动调它。当前只做单任务的简单展示，
+ * tasks/chain 多步骤的展示在 renderResult 里展开。
+ */
+function delegateRenderCall(args: Record<string, unknown>, theme: { fg: (c: string, t: string) => string; bold: (t: string) => string; dim: (t: string) => string }): Text {
+	const agentName = (args.agent as string) || (args.profile as string) || "codex";
+	const transport = (args.transport as string) || "auto";
+	const chainLen = (args.chain as unknown[])?.length;
+	const tasksLen = (args.tasks as unknown[])?.length;
+	const taskPreview = chainLen ? `chain (${chainLen} steps)` : tasksLen ? `parallel (${tasksLen} tasks)` : (args.task as string) || "...";
+	const preview = taskPreview.length > 60 ? `${taskPreview.slice(0, 60)}...` : taskPreview;
+
+	let text = theme.fg("toolTitle", theme.bold("delegate ")) + theme.fg("accent", agentName);
+	if (args.model) text += theme.fg("muted", ` · ${args.model}`);
+	if (args.effort) text += theme.fg("muted", ` · ${args.effort}`);
+	text += theme.fg("muted", ` · ${transport}`);
+	if (args.detach) text += theme.fg("warning", " · 后台");
+	if (args.sandbox && args.sandbox !== "workspace") text += theme.fg("muted", ` · ${args.sandbox}`);
+	text += `\n  ${theme.fg("dim", preview)}`;
+	return new Text(text, 0, 0);
+}
+
+/**
+ * 结果阶段的渲染：折叠时显示摘要 + 用量，展开时显示完整输出（对齐 Pi subagent）。
+ *
+ * 每个 run 的状态从 result.details 里取（单来源、不依赖外部状态），
+ * 每次 onUpdate 回调重建组件（不存在"上一帧残留"）。
+ */
+function delegateRenderResult(
+	result: { content: { type: string; text?: string }[]; details?: unknown },
+	{ expanded }: { expanded: boolean },
+	theme: { fg: (c: string, t: string) => string; bold: (t: string) => string; dim: (t: string) => string },
+): Text | Container {
+	const detail = result.details as { results?: { name?: string; status?: string; agent?: string; durationMs?: number; usage?: { input: number; output: number; cached?: number; turns?: number }; model?: string; lastMessage?: string; commands?: unknown[]; error?: string }[] } | undefined;
+	const runs = detail?.results ?? [];
+	if (!runs.length) {
+		const txt = result.content[0];
+		return new Text(txt?.type === "text" ? (txt.text ?? "(no output)") : "(no output)", 0, 0);
+	}
+
+	if (!expanded) {
+		// 折叠态：每行显示 图标 + agent名 + 状态 + 摘要一行 + 用量
+		let text = "";
+		for (const r of runs) {
+			const icon = r.status === "completed" ? theme.fg("success", "✓") : r.status === "awaiting" ? theme.fg("warning", "❓") : r.status === "running" ? theme.fg("warning", "⏳") : theme.fg("error", "✗");
+			const name = r.name || r.agent || "?";
+			const status = r.status || "?";
+			const summary = (r.lastMessage || r.error || "").split("\n")[0].slice(0, 60);
+			const dur = r.durationMs ? `${Math.round(r.durationMs / 1000)}s` : "";
+			const tok = r.usage ? `↑${formatRenderShort(r.usage.input)}↓${formatRenderShort(r.usage.output)}` : "";
+			text += `${icon} ${theme.fg("accent", name)} ${theme.fg("muted", `[${status}]`)}`;
+			if (dur) text += ` ${theme.fg("dim", dur)}`;
+			if (summary) text += `\n  ${theme.fg("dim", summary)}`;
+			if (tok) text += ` ${theme.fg("dim", tok)}`;
+			text += "\n";
+		}
+		text += theme.fg("muted", "Ctrl+O 展开完整输出");
+		return new Text(text, 0, 0);
+	}
+
+	// 展开态：完整 Container 组件树
+	const container = new Container();
+	for (const r of runs) {
+		const icon = r.status === "completed" ? "✓" : r.status === "awaiting" ? "❓" : r.status === "running" ? "⏳" : "✗";
+		container.addChild(new Text(`${icon} ${theme.fg("accent", theme.bold(r.name || r.agent || "?"))} ${theme.fg("muted", `[${r.status || "?"}]`)}`, 0, 0));
+
+		if (r.durationMs) container.addChild(new Text(theme.fg("dim", `耗时 ${Math.round(r.durationMs / 1000)}s`), 0, 0));
+
+		if (r.lastMessage) {
+			container.addChild(new Spacer(1));
+			container.addChild(new Text(theme.fg("muted", "─── 输出 ───"), 0, 0));
+			container.addChild(new Markdown(r.lastMessage.slice(0, 4000), 0, 0, {} as never));
+		}
+
+		if (r.error) {
+			container.addChild(new Spacer(1));
+			container.addChild(new Text(theme.fg("error", `错误: ${r.error.slice(0, 200)}`), 0, 0));
+		}
+
+		if (r.usage) {
+			container.addChild(new Spacer(1));
+			const u = r.usage;
+			container.addChild(new Text(theme.fg("dim", `↑${formatRenderShort(u.input)} ↓${formatRenderShort(u.output)} R${formatRenderShort(u.cached ?? 0)}${r.model ? ` · ${r.model}` : ""}${u.turns ? ` · ${u.turns} turns` : ""}`), 0, 0));
+		}
+
+		if (r.commands?.length) container.addChild(new Text(theme.fg("muted", `${r.commands.length} 条命令`), 0, 0));
+
+		container.addChild(new Spacer(1));
+	}
+	return container;
+}
+
+function formatRenderShort(n: number): string {
+	if (n < 1000) return String(n);
+	if (n < 10000) return `${(n / 1000).toFixed(1)}k`;
+	if (n < 1000000) return `${Math.round(n / 1000)}k`;
+	return `${(n / 1000000).toFixed(1)}M`;
 }
