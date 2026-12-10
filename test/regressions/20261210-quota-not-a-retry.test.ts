@@ -53,3 +53,19 @@ test("传输类失败仍然走通用文案（带最后一次原因）", () => {
 	assert.match(String(result.error), /已自动重试 2 次后放弃/);
 	assert.match(String(result.error), /connection reset/);
 });
+
+/**
+ * 第四次真机验证暴露的根因：`isTransportFailure` 里"lastMessage 为空就当传输失败"这条
+ * 排在额度判断之前，而额度被拒时 agent 一个字都没回 → 整条链把它当抖动，重试三次。
+ * 契约：额度失败无论长什么样（error 字段、空 lastMessage）都不是传输失败。
+ */
+test("额度失败不算传输失败（空 lastMessage 也不行）", async () => {
+	const { isTransportFailure, quotaFailureMessage } = await import("../../extensions/multi-agent/bridge/termination.js");
+	const emptyReply = failure({ lastMessage: "", error: "额度用尽（不是代码问题）", feedback: { quotaExhausted: true } });
+	assert.equal(isTransportFailure(emptyReply), false, "空 lastMessage 不能盖过额度分类");
+	const genericShape = failure({ lastMessage: "", error: undefined, feedback: { quotaExhausted: true } } as never);
+	assert.equal(isTransportFailure(genericShape), false);
+	// 反向：真正没回话的失败仍然算传输失败（否则断链就没人重试了）
+	assert.equal(isTransportFailure(failure({ lastMessage: "", error: "spawn codex ENOENT", feedback: {} } as never)), true);
+	assert.match(quotaFailureMessage(failure({ error: "usage limit ... try again at Dec 14th, 2026 12:06 AM." })), /换 agent\/账户/);
+});

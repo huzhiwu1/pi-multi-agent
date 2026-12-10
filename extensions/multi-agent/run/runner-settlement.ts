@@ -13,7 +13,7 @@ import type { RunnerHooks, RunnerLifecycle } from "../bridge/runner-hooks.js";
 import type { BridgeEvents } from "../bridge/bridge-events.js";
 import type { Questions } from "../ui/questions.js";
 import { createRunner } from "../bridge/runner.js";
-import { runError, runStatus } from "../bridge/termination.js";
+import { quotaFailureMessage, runError, runStatus } from "../bridge/termination.js";
 import { beat, readHeartbeat, refreshRunHeartbeat } from "../store/heartbeat.js";
 import { recordToolCheckpoint, updateCheckpoint } from "../store/checkpoint.js";
 import {
@@ -113,6 +113,14 @@ function finishRun(context: RunnerLifecycle, exit: AgentExit, log: (text: string
 	// 三条来源都要参与分类：上游事件、stderr 尾部、以及**本次 turn 的失败原因**
 	// （app-server 把真实原因放在 `turn.finished.reason` → `result.error`，stderr 里往往已被截断）。
 	result.feedback = failureFeedback([...context.upstreamErrors, exit.stderrTail, result.error ?? ""]);
+	// 额度失败要有一条像样的说明，不论后面重试几次：否则回执只剩 "failed" 或"重试 N 次后放弃"。
+	// 分类留痕：为"为什么又重试了"这类问题留下证据（此前连续三轮只能靠猜）。
+	try {
+		updateMeta(context.a.runDir, { feedback: result.feedback ?? null });
+	} catch {
+		/* 留痕失败不影响结算 */
+	}
+	if (result.feedback?.quotaExhausted && !["completed", "awaiting"].includes(result.status)) result.error = quotaFailureMessage(result);
 	if (attempt && !attempt.end(result)) {
 		result.bridgeError = "bridge persistence failed";
 		result.status = "failed";

@@ -60,6 +60,18 @@ export async function waitForTransportRetry(attempt: number, detail: string, sig
 	if (delay && !signal?.aborted) await new Promise<void>((resolveDelay) => setTimeout(resolveDelay, delay));
 }
 
+/**
+ * 额度失败的统一文案：说清"不是代码问题"、给出 provider 的恢复时间与原文尾部。
+ * 与重试次数无关——0 次重试时也要这么说，否则回执又退回只剩一句 "failed"。
+ */
+export function quotaFailureMessage(result: RunResult): string {
+	const detail = `${result.error ?? ""} ${result.lastMessage ?? ""}`.replace(/\s+/g, " ").trim();
+	const hit = detail.match(/try again at ([^.;]+)/i);
+	const at = hit ? Date.parse(hit[1].replace(/(\d+)(st|nd|rd|th)/gi, "$1")) : Number.NaN;
+	const reset = Number.isFinite(at) ? new Date(at).toLocaleString() : undefined;
+	return `额度用尽（不是代码问题）：请不要重试，换 agent/账户${reset ? `，或等 ${reset}` : "或等额度重置"}${detail ? `。原文：${detail.slice(-200)}` : ""}`;
+}
+
 export function applyTransportRetryNotice(result: RunResult, retries: number): RunResult {
 	const success = ["completed", "awaiting"].includes(result.status);
 	// 额度用尽与"网络抖了"在回执上必须长得不一样：前者换账户/等重置就行，后者才该怀疑环境。
@@ -140,6 +152,11 @@ export function runError(status: Status, args: SpawnArgs, exit: AgentExit): stri
 
 /** 传输层崩了（而不是 agent 给了明确结论）才值得重试；capped/aborted 重试没有意义 */
 export function isTransportFailure(r: RunResult): boolean {
+	// 额度用尽**不是传输问题**：它重试多少次都还是那句话。
+	// 这一条必须排在"lastMessage 为空就当传输失败"之前——实测额度拒绝时 agent 一个字都没回，
+	// 于是整条链把额度当成了抖动，重试三次（用户看到的"0 token + 4 秒 + 重试 3 次"就是这么来的）。
+	if (r.feedback?.quotaExhausted) return false;
+	if (/usage limit|quota (?:exhausted|exceeded)|purchase more credits|try again at [^.]{0,40}/i.test(r.error ?? "")) return false;
 	if (r.retryable === false && r.structured?.status === "blocked") return false;
 	if (/outside-whitelist|read-only-changed|blocked|brief.{0,30}(?:disagree|conflict)|需要.{0,12}决定/i.test(r.error ?? "")) return false;
 	if (r.status === "stalled" || r.status === "timeout") return true;
