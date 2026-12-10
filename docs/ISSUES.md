@@ -264,6 +264,12 @@ qoder（sdk daemon） | 12.1s · `warm:false` · `handshakeMs 410ms` | **11.0s**
 **正确做法**：把 runsDir 放进 `ExtensionState`，orchestrator 从 state 取根，而不是读模块常量。
 这是跨模块契约改动，单独一轮做。
 
+**已修（2026-12-10）**：`core/types.ts` 的 `ExtensionState` 增加 `runsDir`，装配根
+`app/state.ts` 用同一个值构造 questions 与 state；`run/orchestrator.ts` 的 runDir、
+thread checkpoint、跳过回执三处改用 `services.runsDir`（缺省回退模块常量，老调用点不受影响）。
+用例：`run/orchestrator-invariants.test.ts`「state.runsDir 决定 run 产物根」——
+断言 runDir 落在注入的根下且目录真实存在（修复前该断言必红）。
+
 ## 2026-12-09 · 火山 Ark coding plan + kimi-k3.1-pro：带 tools 就 400
 
 **现场**（`~/workspace/a-share-kronos-smc-trading` 会话 2026-12-09T17-33）：

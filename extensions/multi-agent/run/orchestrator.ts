@@ -84,6 +84,7 @@ export function createOrchestrator(
 		| "bridgeEvents"
 		| "costs"
 		| "questions"
+		| "runsDir"
 		| "memory"
 		| "liveSessions"
 		| "appServerPool"
@@ -94,6 +95,8 @@ export function createOrchestrator(
 	},
 ) {
 	const { scheduler, bridgeEvents, costs, questions, memory, liveSessions, refreshAgentStatus, lastCtx } = services ?? {};
+	// 装配根注入的根目录优先；直连构造函数（老的测试/脚本）退回模块常量。
+	const runsDir = services?.runsDir ?? RUNS_DIR;
 	const validationEnabled = process.env.PI_CODEX_VALIDATE === "1";
 	const POLICY = { validationEnabled, retryTransport: RETRY_TRANSPORT, schedulerEnabled: !!scheduler };
 	const dagEnabled = process.env.PI_CODEX_DAG === "1";
@@ -109,7 +112,7 @@ export function createOrchestrator(
 		const runId =
 			(questions && spec.answer?.runId) ||
 			`${Date.now().toString(36)}-${slug(spec.name ?? spec.task)}${scheduler || bridgeEvents || validationEnabled || liveSessions || spec.handoff ? `-${randomUUID().slice(0, 8)}` : ""}`;
-		const runDir = join(RUNS_DIR, runId);
+		const runDir = join(runsDir, runId);
 		const name = spec.name ?? slug(spec.task, 32);
 		const session = resolveSessionResume(spec.resume, cwd, Boolean(questions && spec.answer));
 		if (session.error !== undefined) return { error: session.error };
@@ -188,7 +191,7 @@ export function createOrchestrator(
 			...prepareCheckpointPrompts(
 				questions && spec.answer ? spec.answer.prompt : small ? brief : pointer,
 				`继续上一次未完成的同一任务：你已有完整上下文，不要重新通读仓库、不要重读 brief。上次被中止是上游传输层卡住，不是你的判断错误；把剩下的部分做完，并按 brief 第 7 / 7.1 节格式给出最终答复。(run ${p.runId})`,
-				findThreadCheckpoint(RUNS_DIR, p.runDir, p.resumeThread),
+				findThreadCheckpoint(runsDir, p.runDir, p.resumeThread),
 			),
 		};
 	};
@@ -354,7 +357,7 @@ export function createOrchestrator(
 			const skipped = skipResult(p.name, phase.error);
 			return spec.role === undefined && spec.inject === undefined && spec.handoff === undefined
 				? skipped
-				: recordSkippedReceipt(skipped, RUNS_DIR, spec);
+				: recordSkippedReceipt(skipped, runsDir, spec);
 		}
 		const { wt, runCwd, validationContext, prof, agent, configDir, sandboxMode, maxTools, outputSchema, model, effort, contextWindow } =
 			phase;

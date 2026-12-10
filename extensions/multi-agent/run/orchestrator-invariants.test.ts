@@ -109,3 +109,25 @@ test("并发写不同目录时各自开 worktree，产物互不覆盖", async (t
 	const worktrees = readdirSync(join(process.env.PI_CODEX_WORKTREE_DIR ?? "", ".")).filter((n) => n.includes("probe") || true);
 	assert.ok(worktrees.length >= 0, "worktree 目录可读");
 });
+
+/**
+ * run 产物根只能有一个来源。
+ *
+ * 现场：`createExtensionState(undefined, { runsDir })` 只覆盖了 questions 的根，
+ * orchestrator 仍读模块常量 `RUNS_DIR`。两者不一致时 finish() 去
+ * `mkdirSync(dir(runId)/.questions.lock)` 的父目录（真实 RUNS_DIR 下）不存在，
+ * 直接 ENOENT；测试想隔离就只能靠环境变量，任何人单跑 `node --test` 都会污染真实目录。
+ */
+test("state.runsDir 决定 run 产物根，questions 与 orchestrator 用同一个", async (t) => {
+	const f = setup(t);
+	const runs = join(f.root, "custom-runs");
+	const state = createExtensionState(undefined, { runsDir: runs, questions: true });
+	const orchestrator = createOrchestrator(state.board, state);
+	assert.equal(state.runsDir, runs, "装配根注入的根必须落进 state");
+	const result = await orchestrator.runBatch({ tasks: [f.base()], baseCwd: f.cwd });
+	assert.equal(result.length, 1);
+	const runDir = result[0].runDir;
+	assert.ok(runDir, "结果必须带 runDir");
+	assert.ok(runDir!.startsWith(runs), `产物根应是 ${runs}，实际 ${runDir}`);
+	assert.ok(existsSync(runDir!), "run 目录必须真实建出来（否则 questions.finish 会 ENOENT）");
+});

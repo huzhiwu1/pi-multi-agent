@@ -13,7 +13,7 @@ import { createRunnerSettlement } from "../run/runner-settlement.js";
 import { createScheduler } from "../run/scheduler.js";
 import { createBridgeEvents } from "../bridge/bridge-events.js";
 import { createCostLedger } from "../store/cost.js";
-import { getMaxParallel } from "../core/config.js";
+import { getMaxParallel, RUNS_DIR } from "../core/config.js";
 import { loadAgentsConfig } from "../core/agents-config.js";
 import { createSharedLeases, type SharedLeases } from "../run/leases.js";
 import { createRunRecovery } from "../store/runs.js";
@@ -22,7 +22,7 @@ import { createMemory } from "../store/memory.js";
 import { createCostMetrics } from "../store/metrics.js";
 
 /**
- * @param options.runsDir 覆盖 questions 的根目录：测试必须显式传入。
+ * @param options.runsDir 覆盖 run 产物根目录：测试必须显式传入。
  *   否则 fixture 会被写进真实的 ~/.pi/agent/codex-runs —— 实测堆积了几十个
  *   `Which option?` 假问题，出现在用户的待答列表里，点了还会报 cwd 不存在。
  */
@@ -30,15 +30,18 @@ export function createExtensionState(leaseService?: SharedLeases, options: { run
 	// 跨进程仓库锁默认关：它会让**同仓库的任务串行**，与"会话级并发"的目标直接冲突。
 	// 只有 agents.json 里显式 `"sharedLeases": true` 才启用。
 	const leases = loadAgentsConfig().sharedLeases === true ? (leaseService ?? createSharedLeases()) : undefined;
+	// questions 与 orchestrator 必须用同一个根：分开取会让 finish() 写到不存在的父目录。
+	const runsDir = options.runsDir ?? RUNS_DIR;
 	const state: ExtensionState & { runnerHooks: RunnerHooks } = {
 		runnerHooks: createRunnerSettlement(),
+		runsDir,
 		liveSessions: createLiveSessions(),
 		appServerPool: createAppServerPool(),
 		...(process.env.PI_CODEX_COST === "1" ? { metrics: createCostMetrics() } : {}),
 		...(process.env.PI_CODEX_MEMORY_V2 === "1" ? { memory: createMemory(readRepositoryFacts) } : {}),
 		...(leases ? { leases, runRecovery: createRunRecovery(undefined, undefined, leases, process.cwd()) } : {}),
 		delegations: 0,
-		questions: (options.questions ?? process.env.PI_CODEX_QUESTIONS === "1") ? createQuestions(options.runsDir) : undefined,
+		questions: (options.questions ?? process.env.PI_CODEX_QUESTIONS === "1") ? createQuestions(runsDir) : undefined,
 		costs: createCostLedger(),
 		scheduler:
 			process.env.PI_CODEX_SCHEDULER === "1" || leases ? createScheduler({ maxParallel: getMaxParallel(), leases }) : undefined,

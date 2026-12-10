@@ -423,3 +423,20 @@
 排错时无法从 spec 看出它到底能写什么。统一改成「顶层默认 + 逐步覆盖」，语义可预测。
 
 **下一步**：集群 D（runsDir 进 ExtensionState）、集群 C（沙箱 loopback 网络）、集群 E（cancel 137）。
+
+## 2026-12-10 runsDir 进 ExtensionState（集群 D）
+
+**意图**：修掉「测试单跑仍会写真实 runs 目录」的根因——questions 与 orchestrator 各取一处根。
+
+**改了什么**
+- `core/types.ts`：`ExtensionState.runsDir`（带为什么的解释）。
+- `app/state.ts`：`const runsDir = options.runsDir ?? RUNS_DIR`，questions 与 state 共用。
+- `run/orchestrator.ts`：runDir / thread checkpoint / 跳过回执三处改读 `services.runsDir`，
+  缺省回退模块常量（老调用点不必改）。
+
+**验证**
+- `pnpm run check:fast` 全绿；`verify-by-name` 失败 1 个，在已知集合。
+- 新用例 `orchestrator-invariants.test.ts`「state.runsDir 决定 run 产物根」：断言 runDir
+  落在注入根下且目录真实存在（修复前必红）。
+
+**下一步**：集群 C（沙箱 loopback 网络）、集群 E（cancel 137，先复现）。
