@@ -563,6 +563,7 @@ bash scripts/smoke.sh            # 真实加载冒烟
 | [`docs/TRACEABILITY.md`](docs/TRACEABILITY.md) | 目标 → SPEC → 代码 → 验证证据 对齐表 |
 | [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) | **为什么会报错/跑一半停住**：现象→根因→修法、诊断三步、配置建议 |
 | [`docs/QUALITY.md`](docs/QUALITY.md) | 代码/架构质量判据与反例 |
+| [`docs/ISSUE-WORKFLOW.md`](docs/ISSUE-WORKFLOW.md) | **问题处理标准流程**：分级 → 产品视角 → 研发视角（含全局视角清单）→ 测试计划 → 开发 → 四道闸 → 上线回滚 → 复盘 |
 | [`docs/PRODUCTION-CASES.md`](docs/PRODUCTION-CASES.md) | 20 个真实场景与高频问题 |
 | [`docs/specs/`](docs/specs) | 16 份规格（调用契约、会话、传输、单真源、handoff…） |
 | [`docs/DEVLOG.md`](docs/DEVLOG.md) | 按批次开发日志（含偏离与裁决） |

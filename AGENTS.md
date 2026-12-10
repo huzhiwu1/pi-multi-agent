@@ -191,6 +191,29 @@ test/regressions/<八位日期或 issue>-<一句话>.test.ts
 - **功能类任务**：仍然给 file/creates 白名单（避免顺手改无关代码）
 - 架构验收按 `docs/ARCH-MAP.md` 的**运行时依赖**判定；纯类型导入不算违规（类型契约可以跨层共享），单列为信息项
 
+## 问题处理标准流程（每个 issue 都走这条）
+
+完整版见 `docs/ISSUE-WORKFLOW.md`（含业界依据：Chromium triage / Google design doc / Rust RFC /
+"每个 bug 配回归用例" / Keep a Changelog / SRE 无责复盘 / 渐进式交付）。这里只放**必须照做的骨架**。
+
+| 阶段 | 产物（缺一即未完成） |
+|---|---|
+| 0 分级 | S1 阻断 / S2 高频错误结论 / S3 体验 / S4 建议；**S4 也要写明"不做"的理由** |
+| 1 产品视角 | 服务谁 / 默认值对没配置的人是否安全 / 代价谁承担 / 换环境是否成立 → 结论只能是「改 / 不改 / 降级为 opt-in」 |
+| 2 研发视角 | 复现证据（命令 + run id + 日志原文）、根因到 `文件:行`、**全局视角清单**（见下）、方案含备选与"不做什么" |
+| 3 测试计划 | 回归用例 `test/regressions/<日期>-<一句话>.test.ts` 断言契约；至少一条反例断言；写清验证命令与期望输出 |
+| 4 开发 | 先落用例（能红）再改代码；一个 issue 一个提交；提交信息写根因与改法 |
+| 5 验证 | `check:fast` → `verify-by-name`（新增失败必须 0）→ `smoke.sh` → CI 绿；**不许"我跑过"当证据** |
+| 6 上线与回滚 | 文档同步（README/TECHNICAL-DESIGN/DELEGATION-POLICY/TRACEABILITY 按需）+ DEVLOG + 开关/回滚一行 + 说明对已运行会话是否生效 |
+| 7 复盘 | 仅 S1/S2 或第三次复现的 S3：哪一环本可拦住、为什么没拦住、补了什么机制 |
+
+**全局视角清单（阶段 2 必答，逐条勾）**：三种派发形态（`task`/`tasks`/`chain`）·
+三条传输（`exec`/`sdk-codex`/`app-server` + qoder sdk）· 前台 vs `detach` · 有/无 worktree ·
+有/无 scheduler · 恢复与续跑 · 持久化契约（`meta.json`/`receipt.json`/`questions.json`/job 快照）·
+旧配置兼容。**改一处必须回答"这条路径在别处会不会同样错"，答案写进 DEVLOG。**
+
+禁止事项：没有用例的"顺手修"；把"以后再说"当结论；只在 CI 才红的闸门；改了用户可见行为却不改 README。
+
 ## 产品视角：这是给很多人用的工具，不是给一个人定制的
 
 每个功能改动、规则调整、默认值调整，**先回答下面四条**，答案写进 PR 描述 / 报告 / DEVLOG。

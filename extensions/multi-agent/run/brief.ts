@@ -143,6 +143,9 @@ export function buildBriefing(spec: TaskSpec, cwd: string, resumeThread?: string
 			"- 硬性禁止：改 `.git/`、`node_modules/`、`.env*` 与密钥文件；不 commit、不 push、不改 CI 配置、不新增依赖（除非目标必须）",
 			...(allowed.length ? [`- 本任务重点涉及（摘录已注入 brief，可作起点）：${allowed.join("、")}`] : []),
 			...(creates.length ? [`- 计划新建：${creates.join("、")}（实际按需要来，超出也允许，报告里说明即可）`] : []),
+			// 派发方声明了 roots 就代表"这些仓库外的根也允许写"。不写进 §3 时，agent 会因为
+			// "第 1 节要 /tmp 产物、第 3 节只有仓库内路径"直接停工（实测两轮各 30~60s 白跑）。
+			...(spec.roots?.length ? [`- 允许写到这些仓库外的根（产物/报表放这里，不必挪进仓库）：${spec.roots.join("、")}`] : []),
 			"- 报告里必须列出**实际改动**的每个文件（`changedFiles`），这是审计依据，不是许可清单",
 			"- 遇到歧义：停下并在报告里说明，不要猜",
 			constraints,

@@ -662,3 +662,32 @@ codex 任务照样起。结论：**措辞改不动长期会话的历史惯性**�
 
 **影响面 / 默认值 / 怎么关 / 跨环境**：只影响 `agent` 参数说明的措辞与已存在的默认逻辑；
 未配置 routing 的机器仍然"不填=codex"，逐字不变；关掉就删 `routing`；Windows/macOS 与账户数无关。
+
+## 2026-12-10 问题处理标准流程（SOP）落文档 + 本轮 issue 批（I-025/I-029/I-030）
+
+**用户要求**：issue 要有标准处理流程（产品视角 → 研发视角 → 测试验证 → 技术方案 → 开发日志 → 验证 → 上线），
+参考业界规范；并且每次修复要有全局视角；把流程写进 `AGENTS.md`。
+
+**新增 `docs/ISSUE-WORKFLOW.md`**（业界依据逐条对应：Chromium/Mozilla triage、Google design doc /
+Rust RFC、"每个 bug 配回归用例"、Keep a Changelog、SRE/AWS COE 无责复盘、渐进式交付、ITIL 事件与问题分离），
+含：S1–S4 分级、产品视角四问、研发视角 + **全局视角清单**、测试与验证计划、四道闸、上线与回滚、DoD 清单。
+`AGENTS.md` 里加了骨架表（缺一即未完成）+ 禁止事项，并链接到全文。
+
+**本轮 issue（`live-dm-research` 会话提交的六条）按新流程处理**
+
+| issue | 分级 | 产品裁决 | 处理 |
+|---|---|---|---|
+| I-025 回执报不存在的 worktree/patch | S2（让人误判"改动丢了"） | 改：路径不存在就不报 + 说明改动在主工作区 | `run/report.ts`；用例「I-025」 |
+| I-026 主仓与 worktree HEAD 错位 | S3 | 不改代码：止血靠流程（已在 local-ops）；回执带基线 commit 单列一批 | 记录裁决 |
+| I-027 logs-expert 写死账号 | 非本仓 | 不改：属于 skill 源 | 记录归属 |
+| I-028 detach orphan 零产出（第三次） | S2 | 改，但单列一批：需要编排层 `onResult` 回调才能逐任务落盘 | 记录落点 |
+| I-029 resumeRun 被配置校验挡住 | S2（挡住最省钱的一条路） | 改报错体验：agents.json 校验失败要带出处与处置 | `core/brief-lint.ts`；用例「I-029」 |
+| I-030 `roots` 不进 brief，仓外产物被拒写 | S2（纯报表类任务全卡） | 改：§3 明写允许写的仓库外根 | `run/brief.ts`；用例「I-030」 |
+
+**全局视角核对**：三条修复都在"brief/回执/预检"这三条共享路径上，所以同时检查了三种派发形态
+（`mergeDispatchStep` 共享默认值）与 detach（回执渲染同一函数）——I-030 走 `spec.roots`，
+`tasks`/`chain` 已由上一批的 `sharedDefaults` 传播；I-029 的报错在 `lintDelegateTasks`，
+三种形态共用。未覆盖：已生成的 brief 与已冻结的 schema 对在跑会话无效（已在条目里写明）。
+
+**验证**：`check:fast` 全绿；新增回归用例 3/3（`test/regressions/20261210-issues-025-029-030.test.ts`）；
+`verify-by-name` 失败 3 个全在已知集合；README 文档地图补 SOP 链接。

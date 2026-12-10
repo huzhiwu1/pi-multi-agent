@@ -68,3 +68,17 @@ test("buildBriefing 写入时间预算与验证容错规则（避免为跑不了
 	assert.match(brief, /禁止全仓扫描\/通读/);
 	assert.match(brief, /只跑验收标准里的命令/);
 });
+
+/**
+ * 派发方声明的 `roots` 必须出现在 brief 的约束节里。
+ *
+ * 现场（I-030，live-dm-research）：任务要求把报表写到 `/tmp/dm-qa-synonyms.csv`，
+ * 派发方传了 `roots:["/tmp"]`，但 brief §3 只写"仓库内任意文件"——agent 连续两轮停在
+ * 「第 1 节要交付 /tmp 文件，第 3 节只列仓库内路径」，白跑 30~60s × 2。
+ * "允许写"和"简报说允许写"是两套口径时，agent 只能按简报办事，所以必须写进 §3。
+ */
+test("roots 会写进 §3 约束，agent 不必再猜能不能写仓库外", () => {
+	const brief = buildBriefing({ task: "把报表写到 /tmp/report.csv", roots: ["/tmp"] } as any, "/tmp");
+	assert.match(brief, /允许写到这些仓库外的根/);
+	assert.match(brief, /\/tmp/);
+});

@@ -809,7 +809,12 @@ for f in $(find extensions -name '*.ts' ! -name '*.test.ts'); do [ -f "${f%.ts}.
   但实际这两个路径都不存在，改动是**直接写进主工作区**的（`git status` 里能看到 5 个文件）。
 - **影响**：按回执去找 patch 会以为改动丢了（我因此判断过一次"代码丢失"，白跑一轮）；也无法复用 patch 做 cherry-pick。
 - **建议**：要么单写任务也建 worktree，要么回执里如实写「改动已落在 cwd 主工作区」并给出 `git status` 摘要；不要给出不存在的 patch 路径。
-- **现状**：`open`（本轮改用 `git status` 直接在主仓核对）。
+- **现状**：`fixed`（2026-12-10）
+  - `run/report.ts` 的 evidence 只在路径**真实存在**时才写 `worktree` / `patch`；
+    worktree 被 prune 或补丁没生成时不再报悬空路径。
+  - 没用 worktree 但有改动时，明确写「改动直接落在主工作区（本轮未使用 worktree）」。
+  - 回归用例：`test/regressions/20261210-issues-025-029-030.test.ts`「I-025」。
+  - 未做：单写任务默认打 worktree 的取舍（会多一次建/合成本），保持"≥2 个写任务才默认 worktree"。
 
 ## I-026 并行写任务时，主仓与 worktree 的 HEAD 很容易错位
 
@@ -817,7 +822,10 @@ for f in $(find extensions -name '*.ts' ! -name '*.test.ts'); do [ -f "${f%.ts}.
 - **现象**：agent 在 worktree 里基于旧 commit 改，我在主仓 rebase/push，随后发现两边冲突（`LiveRoomPrivateChatWsHandleService` 三次冲突）；另外一次 `git fetch` 被中断直接导致 `.git/objects` 39 个 0 字节对象、HEAD 指向坏对象。
 - **影响**：返工 2 轮，并且差点丢改动（rescue 快照里文件也被截断）。
 - **建议**：派写任务前先 `git status` 确认干净、记录基线 commit；写任务期间主仓不做 rebase/fetch 等重写操作；给回执带上「基线 commit + 当前 HEAD」。
-- **现状**：`open`（已通过 local-ops skill 记录基线约定）。
+- **现状**：`open`（已通过 local-ops skill 记录基线约定）
+- **本轮裁决（2026-12-10）**：暂无代码修复。真正的止血是流程（派写任务前确认干净、期间主仓不 rebase/fetch），
+  这条已在 local-ops 记着。代码侧的"回执带基线 commit"收益只是排错方便，需要给 `PrepOk`/`meta` 加字段，
+  单列一批做，不挤进当前修复。
 
 ## I-027 logs-expert 里的跳板机/账号/key 全是写死的，本机不可直接用
 
@@ -829,6 +837,8 @@ for f in $(find extensions -name '*.ts' ! -name '*.test.ts'); do [ -f "${f%.ts}.
   （`zhiwu.hu@8.134.64.180:8642` + `~/.ssh/id_rsa_jumpbox` + `--kubeconfig /data/.kube/config`），已验证 `kpods/klogs` 可用。
 - **建议**：skill 安装时读一次本机环境（或提供 `logs configure`），不要写死他人账号；
   查不到日志时明确输出"连接失败/无权限"而不是空结果。
+- **本轮裁决（2026-12-10）**：不属于 pi-multi-agent 仓库，不在这里改；本机已打补丁并记录在
+  `~/.pi/agent/skills/local-ops/SKILL.md`。要根治应改 skill 源（`~/.agents/skills/logs-expert`）。
 - **现状**：`mitigated`（本机已打补丁 + 记录在 `~/.pi/agent/skills/local-ops/SKILL.md`）
 
 ## I-028 detach 作业在 owner Pi 退出时"零产出"（I-024 第三次复现）
@@ -842,6 +852,9 @@ for f in $(find extensions -name '*.ts' ! -name '*.test.ts'); do [ -f "${f%.ts}.
   `/tmp` 这类非 git 目录要在 `cwd` 指向仓库 + `roots:["/tmp"]`，否则直接拒派。
 - **建议**：job 落盘"wip 快照"（每完成一个任务就写 patch/文件清单），orphan 时至少能捞回已完成部分。
 - **现状**：`open`（第三次复现，仍未修）
+- **本轮裁决（2026-12-10）**：值得修，但不塞进这批。落点已明确：`run/detach-job.ts` 已有
+  `persistJobSnapshot`（job 开始写一次、终态写一次），缺的是**每个任务 settle 后增量落盘**——
+  需要编排层暴露 per-result 回调（`onResult`），改动跨 orchestrator/detach-job 两个模块，单列一批。
 
 ## I-029 `resumeRun` 传不进去：routing.enforce 校验报"期望已知配置键，实际 true"
 
@@ -852,9 +865,11 @@ for f in $(find extensions -name '*.ts' ! -name '*.test.ts'); do [ -f "${f%.ts}.
 - **影响**：`resume`（续跑同一线程，最省钱的一条路）走不通，只能新开任务重付整段前缀；多轮迭代成本直接翻倍。
 - **绕过**：改用无 `resumeRun` 的新任务，把上一轮结论写进 brief。
 - **建议**：校验器对 `routing` 接受 boolean 或对象；失败时回显完整校验上下文而不是单行字符串。
-- **现状**：`open`
-
-## I-030 仓外输出（/tmp）被拒写，`roots` 参数没进 brief
+- **现状**：`fixed`（2026-12-10）
+  - 校验器早已认 `enforce`（`config.schema.json` 已加 `boolean`），本次修的是**报错体验**：
+    `core/brief-lint.ts` 在 agents.json 校验失败时，回显「agents.json 校验失败：<细节>。
+    修好 <路径> 才能派发（/agent profile list 可看当前值）」。
+  - 回归用例：同一文件「I-029」。
 
 - **现象**：任务要求"输出到 /tmp/dm-qa-synonyms.csv"，agent 连续两轮停在
   「brief 第 1 节要求交付两个 /tmp 文件，第 3 节仅列出仓库内路径，按本次指令仅触碰第 3 节所列路径」。
@@ -862,4 +877,6 @@ for f in $(find extensions -name '*.ts' ! -name '*.test.ts'); do [ -f "${f%.ts}.
 - **影响**：纯数据/报表类任务（产物本来就不该进仓库）被卡住，两轮各 30~60s + 整段前缀。
 - **绕过**：把产物改写到仓库内已被 `.gitignore` 的目录（`coze/tests/_local/`），并把路径同时放进 `creates`，一次通过。
 - **建议**：`roots` 声明应直接进 brief §3 白名单并在回执里回显"本次允许写的根"；否则"允许写"和"简报允许写"两套口径必然打架。
-- **现状**：`open`
+- **现状**：`fixed`（2026-12-10）——`run/brief.ts` §3 新增「允许写到这些仓库外的根：…」，
+  `roots` 与 `files`/`creates` 一起写进简报；回归用例同上文件「I-030」。
+  注意：**已经在跑的会话**里旧 brief 已生成，改动只对新派发生效。

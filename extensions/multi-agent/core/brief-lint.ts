@@ -9,7 +9,7 @@ import { accessSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { checkAgentsConfig, resolveBriefLimits, type BriefLimits } from "./agents-config.js";
-import { DEFAULT_BRIEF_LIMITS, MAX_CONTEXT_CHARS, MAX_EXCERPT_FILES, MAX_EXCERPT_LINES, MAX_TASK_CHARS } from "./config.js";
+import { AGENTS_FILE, DEFAULT_BRIEF_LIMITS, MAX_CONTEXT_CHARS, MAX_EXCERPT_FILES, MAX_EXCERPT_LINES, MAX_TASK_CHARS } from "./config.js";
 import { isGitRepo } from "./shell.js";
 import { collectFacts } from "./facts.js";
 import type { TaskSpec } from "./types.js";
@@ -217,7 +217,13 @@ export function lintDelegationBrief(
 
 export function lintDelegateTasks(specs: readonly (TaskSpec & DelegationPreflightOptions)[], baseCwd: string, chainCwd?: string) {
 	const { config, errors, warnings } = checkAgentsConfig();
-	if (errors.length) return { errors, warnings };
+	// 只回显单行"某键不合法"时，调用方看到的是一次莫名其妙的派发失败（实测：用户以为
+	// resumeRun 坏了，其实是他自己 agents.json 里多了一个键）。这里把出处和处置写全。
+	if (errors.length)
+		return {
+			errors: [`agents.json 校验失败：${errors.join("；")}。修好 ${AGENTS_FILE} 才能派发（/agent profile list 可看当前值）`],
+			warnings,
+		};
 	const limits = resolveBriefLimits(config);
 	for (const spec of specs) {
 		const result = lintDelegationBrief({ ...spec, cwd: spec.cwd ?? chainCwd }, baseCwd, limits);

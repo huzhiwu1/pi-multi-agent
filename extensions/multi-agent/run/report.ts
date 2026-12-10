@@ -3,6 +3,7 @@
  * 这里可读取 store 校验过的产物，core 仍只负责报告契约。
  * UI 从这里转发，后台完成流程因此无需加载 UI 层。
  */
+import { existsSync } from "node:fs";
 import type { ReportEnvelope, ReportRenderOptions, ReportRenderResult, RunResult, Status } from "../core/types.js";
 import { MAX_INLINE_REPORT_CHARS, MIN_REPORT_CHARS, OUTPUT_CHARS } from "../core/config.js";
 import { clip, weightOf } from "../core/shell.js";
@@ -151,11 +152,18 @@ function reportWarnings(result: RunResult, envelope: ReportEnvelope, source: Ret
 }
 
 function renderEvidence(result: RunResult, envelope: ReportEnvelope, budget: number): string {
+	// worktree 会被 prune 掉；报一个不存在的目录等于告诉人"改动丢了"（实测因此白跑一轮）。
+	const worktreeExists = Boolean(result.worktree && existsSync(result.worktree));
 	const evidence = [
 		result.structured?.tests ? `验证：${result.structured.tests}` : "",
 		result.structured?.changedFiles?.length ? `改动：${result.structured.changedFiles.map((file) => file.path).join(", ")}` : "",
-		result.worktree ? `worktree ${result.worktree}` : "",
-		result.patchPath ? `patch ${result.patchPath}` : "",
+		// 只报磁盘上真实存在的路径：worktree 会被 prune、patch 可能没生成，
+		// 报一个不存在的路径会让人以为"改动丢了"（实测因此白跑一轮）。
+		worktreeExists ? `worktree ${result.worktree}` : "",
+		result.patchPath && existsSync(result.patchPath) ? `patch ${result.patchPath}` : "",
+		// 没用 worktree 时改动直接落在主工作区，必须说出来，否则回执看起来像"没有产物"。
+		// 路径不存在时按"没有 worktree"处理：回执必须能回答"改动到底在哪"。
+		!worktreeExists && (result.structured?.changedFiles?.length ?? 0) > 0 ? "改动直接落在主工作区（本轮未使用 worktree）" : "",
 		result.patchStat ?? "",
 	]
 		.filter(Boolean)
