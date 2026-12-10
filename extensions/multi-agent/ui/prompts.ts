@@ -13,7 +13,9 @@ export function registerPrompts(pi: ExtensionAPI, _state: ExtensionState) {
 					[
 						// 写成"优先 / 默认"，不写成"未指定时"：已经在跑的会话里工具 schema 是会话开始时冻结的，
 						// 旧处理器不会读这个配置，所以它必须能独立驱动模型显式传 agent。
-						routing.prefer ? `优先用 ${routing.prefer}` : "",
+						routing.prefer
+							? `优先用 ${routing.prefer}${routing.enforce ? `（enforce：显式指定其它 agent 会被改写成 ${routing.prefer}，除非传 force:true）` : ""}`
+							: "",
 						routing.rotate?.length ? `未指定 profile 时在 ${routing.rotate.join(" / ")} 中挑最近用得最少的账户` : "",
 						routing.note ? `备注：${routing.note}` : "",
 					]

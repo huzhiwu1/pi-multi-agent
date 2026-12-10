@@ -52,6 +52,10 @@
 | `prefer` | 未指定 `agent` 时用哪个 CLI | `codex`（历史行为，逐字节不变） |
 | `rotate` | 未指定 `profile` 时，在本 agent 名下这些账户里挑"最近用得最少"的 | 不轮转，用 `defaults` |
 | `note` | 原样注入选路小节，标明是用户设定 | 无 |
+| `enforce` | 显式传了别的 agent 也改写成 `prefer`（回执注明），`force:true` 可绕过 | `false` |
+
+`enforce` 是为"长期会话惯性"准备的：实测一个跑了 10 小时的会话里，提示词已写明「优先用 qoder」，
+模型仍在两轮里显式传 `agent:"codex"`——措辞改不动历史惯性，只能给一个确定性开关。
 
 实现：`core/routing.ts`（`resolveAgent` / `nextProfile`，纯函数、有单测）；
 接线在 `ui/tools.ts`（默认值 + 同批内分摊）与 `ui/prompts.ts`（每轮注入，下一条派发生效）。

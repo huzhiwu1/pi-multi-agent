@@ -17,12 +17,31 @@ export interface RoutingConfig {
 	rotate?: string[];
 	/** 给用户自己看的备注，会原样注入选路小节（可选） */
 	note?: string;
+	/**
+	 * true：显式指定了别的 agent 也改成 `prefer`（派发时改写，并在回执里说明）。
+	 * 为什么需要它：模型有很强的"沿用前几轮"惯性——实测一个跑了 10 小时的会话里，
+	 * 即便提示词已经写着「优先用 qoder」，它仍连续 4 次显式传 `agent:"codex"`。
+	 * 只靠措辞改不动长期会话的惯性，所以给一个确定性的开关，由用户决定要不要强制。
+	 * 逃生舱：调用方传 `force: true` 时不再改写。
+	 */
+	enforce?: boolean;
 }
 
 /** 显式请求优先；否则用户配置的 prefer；再否则 codex（历史默认）。 */
 export function resolveAgent(requested: string | undefined, routing?: RoutingConfig): AgentName {
-	if (requested === "qoder" || requested === "codex") return requested;
-	return routing?.prefer === "qoder" || routing?.prefer === "codex" ? routing.prefer : "codex";
+	const preferred = routing?.prefer === "qoder" || routing?.prefer === "codex" ? routing.prefer : undefined;
+	if (requested === "qoder" || requested === "codex") {
+		// enforce：连显式请求也改（用户为了用完某个订阅额度时用）；force 由调用方在边界处理。
+		if (routing?.enforce && preferred && requested !== preferred) return preferred;
+		return requested;
+	}
+	return preferred ?? "codex";
+}
+
+/** 改写是否发生（用于在回执里如实说明"配置覆盖了你的选择"）。 */
+export function agentOverride(requested: string | undefined, routing?: RoutingConfig): AgentName | undefined {
+	if (!routing?.enforce || !routing.prefer) return undefined;
+	return requested === "qoder" || requested === "codex" ? (requested === routing.prefer ? undefined : routing.prefer) : undefined;
 }
 
 /**

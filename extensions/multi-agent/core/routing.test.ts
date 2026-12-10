@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { nextProfile, resolveAgent } from "./routing.js";
+import { agentOverride, nextProfile, resolveAgent } from "./routing.js";
 
 /**
  * 选路的用户配置：要确定、可预测，且**不配置时行为不变**。
@@ -24,4 +24,25 @@ test("profile 轮转：挑用量最少的；并列按配置顺序；不配置返
 	assert.equal(nextProfile(rotate, { "qoder-fe": 2, "qoder-be": 2, "qoder-agent": 2 }), "qoder-fe", "全并列时保持配置顺序");
 	assert.equal(nextProfile(undefined, { "qoder-fe": 9 }), undefined, "不配置就不轮转");
 	assert.equal(nextProfile([]), undefined);
+});
+
+/**
+ * enforce：连显式请求也改。
+ *
+ * 现场（live-dm-research，跑了约 10 小时）：提示词已经写着「优先用 qoder」，模型仍在
+ * 03:56、04:04 连续显式传 `agent:"codex"`——长期会话的惯性改不动。用户为此开了
+ * `routing.enforce`，并要有逃生舱（`force:true`）与回执说明。
+ */
+test("enforce=true 时，显式 codex 会被改成 prefer，并记录改写", () => {
+	const routing = { prefer: "qoder" as const, enforce: true };
+	assert.equal(resolveAgent("codex", routing), "qoder");
+	assert.equal(resolveAgent("qoder", routing), "qoder");
+	assert.equal(agentOverride("codex", routing), "qoder", "改写要能被上层如实报告");
+	assert.equal(agentOverride("qoder", routing), undefined, "没有改写就不要提示");
+});
+
+test("enforce 缺省时尊重显式选择（不配置就没有行为变化）", () => {
+	assert.equal(resolveAgent("codex", { prefer: "qoder" }), "codex");
+	assert.equal(agentOverride("codex", { prefer: "qoder" }), undefined);
+	assert.equal(agentOverride(undefined, { prefer: "qoder", enforce: true }), undefined, "没显式指定就不算改写");
 });

@@ -588,3 +588,23 @@ qoder 3 个账户：用 profile 指定账户，并行批次请分账户…` —�
 用户点头就派、说「自己做」就自己做、同一任务不反复提议。
 
 **验证**：`check:fast` 全绿；`routing.test` 5/5、`prompts.test` 6/6；`verify-by-name` 无新增失败。
+
+## 2026-12-10 routing.enforce：长期会话的惯性只能靠确定性改写
+
+**现场**：`live-dm-research` 会话（连续跑了约 10 小时）在 03:45 那轮已经拿到新提示词
+（含「优先用 qoder」与「主动提议」），03:56 与 04:04 仍连续显式传 `agent:"codex"`，三个
+codex 任务照样起。结论：**措辞改不动长期会话的历史惯性**，只能给确定性开关。
+
+**改了什么**
+- `core/routing.ts`：`routing.enforce`（显式指定别的 agent 也改写成 `prefer`）+ `agentOverride()`
+  供回执如实说明；`force:true` 是逃生舱。
+- `ui/tools.ts`：按 `enforce` 解析真正派发的 agent；被改写时在结果里追加一行
+  「本机配置 routing.enforce=true 把 agent codex 改成 qoder（要强制原选择请传 force:true）」。
+- `ui/prompts.ts`：把 enforce 语义原样写进「本机配置」行（不含糊其辞）。
+- `types.ts` / `config.schema.json`：字段与校验；本机 agents.json 已开启 `enforce: true`。
+- 测试：`routing.test` 增加 2 条（enforce 改写 + 缺省尊重显式选择）。
+
+**验证**：真实 agents.json 校验 `errors []`；`resolveAgent("codex", routing)` → `qoder`；
+`check:fast` 全绿；`verify-by-name` 无新增失败。
+
+**注意**：正在跑的那 3 个 codex 作业不受影响（已经派出去了），下一轮派发起生效。

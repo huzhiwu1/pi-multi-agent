@@ -818,3 +818,38 @@ for f in $(find extensions -name '*.ts' ! -name '*.test.ts'); do [ -f "${f%.ts}.
 - **影响**：返工 2 轮，并且差点丢改动（rescue 快照里文件也被截断）。
 - **建议**：派写任务前先 `git status` 确认干净、记录基线 commit；写任务期间主仓不做 rebase/fetch 等重写操作；给回执带上「基线 commit + 当前 HEAD」。
 - **现状**：`open`（已通过 local-ops skill 记录基线约定）。
+
+## I-027 logs-expert 里的跳板机/账号/key 全是写死的，本机不可直接用
+
+- **上下文**：`~/.local/bin/logs` → `~/.agents/skills/logs-expert/scripts/logs`，脚本头部写死
+  `JUMPBOX_HOST=8.134.87.128`、`PORT=20056`、`USER=weilong.zhao`、`SSH_KEY=~/.ssh/id_rsa`。
+- **现象**：本机没有 `~/.ssh/id_rsa`（也没有那个账号的 key），`logs kresolve/klogs/kgrep` 全部静默返回空，
+  退出码看不出来是"没权限"还是"没日志"，排查一次要几十分钟。
+- **绕过**：把 4 个变量改成 `${LOGS_*:-默认}`，并用 `~/.local/bin/logs` 包装器注入本机可用账号
+  （`zhiwu.hu@8.134.64.180:8642` + `~/.ssh/id_rsa_jumpbox` + `--kubeconfig /data/.kube/config`），已验证 `kpods/klogs` 可用。
+- **建议**：skill 安装时读一次本机环境（或提供 `logs configure`），不要写死他人账号；
+  查不到日志时明确输出"连接失败/无权限"而不是空结果。
+- **现状**：`mitigated`（本机已打补丁 + 记录在 `~/.pi/agent/skills/local-ops/SKILL.md`）
+
+## I-028 detach 作业在 owner Pi 退出时"零产出"（I-024 第三次复现）
+
+- **上下文**：`delegate({detach:true, tasks:[3 个并行任务]})`，跑 447s 后 `codex_job` 报
+  `orphaned · failed · owner Pi 进程(3152)已退出，作业中断；无终态结果`。
+- **关键差别**：这次是**三个任务同时零产出**（`↑0k ↓0`），并非"跑到一半"。
+  检查主仓与 worktree：后端 `includeDeleted` 未改、前端未改、`/tmp/dm-qa-synonyms.csv` 不存在 —— 全部丢失。
+- **影响**：多任务打包成一个 detach job 时，一次宿主退出=全部作废；重派还要重付整段前缀。
+- **绕过**：改成**一个任务一个 detach job**（本次 3 个独立 job），至少失败面收敛到单个任务；
+  `/tmp` 这类非 git 目录要在 `cwd` 指向仓库 + `roots:["/tmp"]`，否则直接拒派。
+- **建议**：job 落盘"wip 快照"（每完成一个任务就写 patch/文件清单），orphan 时至少能捞回已完成部分。
+- **现状**：`open`（第三次复现，仍未修）
+
+## I-029 `resumeRun` 传不进去：routing.enforce 校验报"期望已知配置键，实际 true"
+
+- **现象**：`delegate({agent:"codex", resumeRun:"mxh1963o-…", task:"…"})` 直接失败，输出只有一行
+  `routing.enforce: 期望已知配置键，实际 true`，没有任何任务回执。
+- **推断**：`agents.json`/配置里 `routing.enforce` 是布尔 `true`，而参数校验器把 `routing` 当成"只允许已知 key 的对象"，
+  于是把合法的布尔值判成非法 —— 校验器与配置 schema 不一致。
+- **影响**：`resume`（续跑同一线程，最省钱的一条路）走不通，只能新开任务重付整段前缀；多轮迭代成本直接翻倍。
+- **绕过**：改用无 `resumeRun` 的新任务，把上一轮结论写进 brief。
+- **建议**：校验器对 `routing` 接受 boolean 或对象；失败时回显完整校验上下文而不是单行字符串。
+- **现状**：`open`

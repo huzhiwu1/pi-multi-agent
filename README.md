@@ -233,7 +233,8 @@ codex（codex · gpt-6.2-sol · effort low）；默认 qoder→qoder-fe、codex�
   "routing": {
     "prefer": "qoder",
     "rotate": ["qoder-be", "qoder-agent", "qoder-fe"],
-    "note": "三个 qoder 账户额度想用起来"
+    "note": "三个 qoder 账户额度想用起来",
+    "enforce": true
   }
 }
 ```
@@ -243,6 +244,7 @@ codex（codex · gpt-6.2-sol · effort low）；默认 qoder→qoder-fe、codex�
 | `prefer` | 调用方没写 `agent` 时用哪个 CLI | `codex`（历史行为） |
 | `rotate` | 调用方没写 `profile` 时，在这些账户里挑**最近用得最少**的（按各 run 的 `meta.json` 统计）；只在本 agent 名下的账户间轮转 | 不轮转，用 `defaults` |
 | `note` | 原样注入"本机配置"一行，说明你为什么这么设 | 无 |
+| `enforce` | 连**显式指定**的其它 agent 也改写成 `prefer`（派发时改写，回执里会写明"配置把 codex 改成了 qoder"）；调用方传 `force: true` 可绕过 | `false`（尊重显式选择） |
 
 配置会以"用户设定"的身份进入每轮提示词（不是扩展的推荐），下一条派发即生效，不用重启会话。
 撤销就把这段删掉。

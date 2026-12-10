@@ -32,7 +32,7 @@ import { duplicateRunWarning } from "../core/dispatch-guard.js";
 import { resolveDispatchIntent, resolveTaskDispatch, sandboxFor } from "../core/sandbox.js";
 import { withPlanFirst } from "../core/chain-plan.js";
 import { mergeDispatchStep } from "../core/dispatch-defaults.js";
-import { nextProfile, resolveAgent } from "../core/routing.js";
+import { agentOverride, nextProfile, resolveAgent } from "../core/routing.js";
 import { loadAgentsConfig } from "../core/agents-config.js";
 import { profileUsage } from "../store/recent-runs.js";
 import { registerAnswerTool, registerAskUserTool } from "./questions.js";
@@ -69,7 +69,10 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 		// 与历史行为一致；配置了就按配置执行，不靠提示词碰运气。见 core/routing.ts。
 		const cfg = loadAgentsConfig();
 		const routing = cfg.routing;
-		const agent = resolveAgent(p.agent, routing);
+		// force:true 是逃生舱：用户/调用方显式要求"这轮就是要用某个 agent"时不被配置改写。
+		const effectiveRouting = p.force ? { ...routing, enforce: false } : routing;
+		const agent = resolveAgent(p.agent, effectiveRouting);
+		const overridden = p.force ? undefined : agentOverride(p.agent, routing);
 		// 轮转只在本 agent 名下进行：配置里写的是 qoder 账户时，不能因为默认 agent 是 codex
 		// 就把 codex 派发挂到 qoder profile 上（那会直接报 profile 不存在或跑错账户）。
 		const rotateCandidates = (routing?.rotate ?? []).filter((name) => cfg.profiles?.[name]?.agent === agent);
@@ -106,7 +109,7 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 		}
 		const topIntent = resolveDispatchIntent(p.sandbox, Boolean(p.plan));
 		if (!topIntent.ok) return { ...refuse(topIntent.error), isError: true };
-		const base = delegateTaskDefaults({ ...p, sandbox: topIntent.intent.sandbox, plan: topIntent.intent.planOnly });
+		const base = delegateTaskDefaults({ ...p, sandbox: topIntent.intent.sandbox, plan: topIntent.intent.planOnly }, agent);
 		const taskSpec = hasTask
 			? {
 					...base,
@@ -184,6 +187,9 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 			normalizedChain?.[0]?.cwd,
 		);
 		if (errors.length) return { ...refuse(errors.join("\n")), isError: true };
+		// 配置改写必须在结果里说出来：否则用户会以为是自己选错了 agent。
+		if (overridden)
+			warnings.push(`本机配置 routing.enforce=true 把 agent ${String(p.agent)} 改成 ${overridden}（要强制原选择请传 force:true）`);
 		const withWarnings = <Result extends { content: readonly { type: string }[] }>(result: Result) =>
 			warnings.length
 				? { ...result, content: [...result.content, { type: "text" as const, text: warnings.join("\n") }] as Result["content"] }
@@ -331,7 +337,7 @@ function checkDelegationGuards(p: any, state: ExtensionState, hasTask: boolean) 
 /** 只在调用方显式给了 model/effort 时校验：profile 级配置是用户自己设的，改由选择框（有探测）把关 */
 function modelEffortGuard(p: any): string | undefined {
 	if (!p.model && !p.effort) return undefined;
-	const picked = pickProfile(p.profile ?? resolveAgent(p.agent, loadAgentsConfig().routing));
+	const picked = pickProfile(p.profile ?? resolveAgent(p.agent, p.force ? { enforce: false } : loadAgentsConfig().routing));
 	if (picked.error) return undefined; // 路径错误交给后面的既有检查报
 	const provider = PROVIDERS.find((entry) => entry.agent === (picked.profile.agent ?? "codex"));
 	if (!provider) return undefined;
@@ -362,7 +368,7 @@ function rememberRejectedModels(results: RunResult[]): void {
 	}
 }
 
-function delegateTaskDefaults(p: any) {
+function delegateTaskDefaults(p: any, agent: ReturnType<typeof resolveAgent>) {
 	return {
 		...preflightOptions(p),
 		acceptance: p.acceptance,
@@ -381,7 +387,7 @@ function delegateTaskDefaults(p: any) {
 		worktree: p.worktree,
 		structured: p.structured,
 		maxTools: p.maxTools,
-		agent: resolveAgent(p.agent, loadAgentsConfig().routing),
+		agent,
 		verify: p.verify,
 		binPath: p.binPath,
 		profile: p.profile,
