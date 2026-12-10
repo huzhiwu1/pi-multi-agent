@@ -32,7 +32,7 @@ import { duplicateRunWarning } from "../core/dispatch-guard.js";
 import { resolveDispatchIntent, resolveTaskDispatch, sandboxFor } from "../core/sandbox.js";
 import { withPlanFirst } from "../core/chain-plan.js";
 import { mergeDispatchStep } from "../core/dispatch-defaults.js";
-import { agentOverride, nextProfile, resolveAgent } from "../core/routing.js";
+import { agentOverride, nextProfile, preferMismatchNote, resolveAgent } from "../core/routing.js";
 import { loadAgentsConfig } from "../core/agents-config.js";
 import { profileUsage } from "../store/recent-runs.js";
 import { registerAnswerTool, registerAskUserTool } from "./questions.js";
@@ -190,6 +190,9 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 		// 配置改写必须在结果里说出来：否则用户会以为是自己选错了 agent。
 		if (overridden)
 			warnings.push(`本机配置 routing.enforce=true 把 agent ${String(p.agent)} 改成 ${overridden}（要强制原选择请传 force:true）`);
+		// 没按用户配置走时补一句提示：工具结果每轮新鲜，能绕过"schema 冻结 + 历史惯性"。
+		const mismatch = p.force ? undefined : preferMismatchNote(agent, routing);
+		if (mismatch) warnings.push(mismatch);
 		const withWarnings = <Result extends { content: readonly { type: string }[] }>(result: Result) =>
 			warnings.length
 				? { ...result, content: [...result.content, { type: "text" as const, text: warnings.join("\n") }] as Result["content"] }

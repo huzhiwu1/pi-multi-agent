@@ -608,3 +608,25 @@ codex 任务照样起。结论：**措辞改不动长期会话的历史惯性**�
 `check:fast` 全绿；`verify-by-name` 无新增失败。
 
 **注意**：正在跑的那 3 个 codex 作业不受影响（已经派出去了），下一轮派发起生效。
+
+## 2026-12-10 偏见修正：schema 里的 "codex (default)" + 派发结果带配置提示
+
+**用户反馈**：「你的改动一点作用都没有」——查了现场，是对的：
+- 会话的系统提示词最后更新在 03:45（含「优先用 qoder」），之后的 03:56 / 04:04 / 04:17 / 04:19
+  四次派发仍显式传 `agent:"codex"`；
+- 用户随后删掉了 `routing.enforce`，于是**代码层没有任何路径会改写 agent**——`prefer` 只对"没传 agent"生效。
+
+**两处根因**
+1. 工具 schema 的 `agent` 描述写着 `codex (default)`——这是模型每轮都看得到的**硬编码偏见**，
+   而且会话开始时冻结，改文案也进不去。
+2. 提示词在长会话里被历史惯性压过，且没有"事后反馈"通道。
+
+**改了什么**
+- `ui/delegate-schema.ts`：`agent` 描述改为中性（"不填时按 agents.json 的 routing.prefer，缺省 codex"）。
+- `core/routing.ts`：新增 `preferMismatchNote()`；`ui/tools.ts` 在没按配置派发时把
+  「本轮实际用了 codex，配置偏好是 qoder，要按配置走请传 agent:"qoder"」写进派发结果。
+  **工具结果每轮新鲜**，这是唯一不强制、又能到达长期会话的位置。
+- 测试：`routing.test` 增加 1 条（含"符合配置就不啰嗦/没配置别提/enforce 时不重复"三条反向断言）。
+
+**验证**：`check:fast` 全绿；`routing.test` 5/5；`verify-by-name` 无新增失败。
+**注意**：已在跑的会话读不到 schema 改动（冻结），但下一轮派发的**结果提示**能读到。

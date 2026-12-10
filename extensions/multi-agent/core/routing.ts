@@ -38,6 +38,19 @@ export function resolveAgent(requested: string | undefined, routing?: RoutingCon
 	return preferred ?? "codex";
 }
 
+/**
+ * 「本轮没按用户配置走」的提示文案（不阻断派发）。
+ *
+ * 为什么需要它：工具 schema 在会话开始时冻结、提示词在同一条长会话里也会被历史惯性压过——
+ * 实测用户配了 `prefer: qoder`，模型仍连续四次显式传 `agent:"codex"`。
+ * **工具结果是每轮都新鲜的**，所以把"你这次没按配置走、怎么按配置走"放在结果里，
+ * 是唯一既不强制、又能真正到达模型的位置。
+ */
+export function preferMismatchNote(actual: AgentName, routing?: RoutingConfig): string | undefined {
+	if (!routing?.prefer || routing.enforce || actual === routing.prefer) return undefined;
+	return `本机配置 routing.prefer=${routing.prefer}，本轮实际用了 ${actual}；要按配置走请传 agent:"${routing.prefer}"（或让用户开启 routing.enforce）。`;
+}
+
 /** 改写是否发生（用于在回执里如实说明"配置覆盖了你的选择"）。 */
 export function agentOverride(requested: string | undefined, routing?: RoutingConfig): AgentName | undefined {
 	if (!routing?.enforce || !routing.prefer) return undefined;

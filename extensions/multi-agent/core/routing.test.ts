@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agentOverride, nextProfile, resolveAgent } from "./routing.js";
+import { agentOverride, nextProfile, preferMismatchNote, resolveAgent } from "./routing.js";
 
 /**
  * 选路的用户配置：要确定、可预测，且**不配置时行为不变**。
@@ -14,6 +14,15 @@ test("agent：显式请求 > 用户偏好 > codex 默认", () => {
 	assert.equal(resolveAgent(undefined), "codex", "不配置时行为必须与以前一致");
 	assert.equal(resolveAgent("nonsense", { prefer: "qoder" }), "qoder", "非法值不当作请求");
 	assert.equal(resolveAgent(undefined, { prefer: "nonsense" as never }), "codex", "配置写坏就退回默认，不抛异常");
+});
+
+test("没按用户配置走时给一句可执行的提示（不阻断派发）", () => {
+	const note = preferMismatchNote("codex", { prefer: "qoder" });
+	assert.match(String(note), /routing\.prefer=qoder/);
+	assert.match(String(note), /agent:"qoder"/, "要给出照做的方式");
+	assert.equal(preferMismatchNote("qoder", { prefer: "qoder" }), undefined, "符合配置就不啰嗦");
+	assert.equal(preferMismatchNote("codex", undefined), undefined, "没配置就别提");
+	assert.equal(preferMismatchNote("codex", { prefer: "qoder", enforce: true }), undefined, "enforce 时由改写负责，不需要提示");
 });
 
 test("profile 轮转：挑用量最少的；并列按配置顺序；不配置返回 undefined", () => {

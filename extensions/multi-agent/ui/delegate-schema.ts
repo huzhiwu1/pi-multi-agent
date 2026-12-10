@@ -207,7 +207,7 @@ export function delegateDefinition() {
 			agent: Type.Optional(
 				Type.String({
 					description:
-						"codex (default) | qoder — 按活选，不填默认 codex。选路规则见 system prompt 的「用哪个 agent」：qoder 适合大范围搜索/摘要、并行小任务、要第二个模型的独立意见；codex 适合多文件重构与严格结构化回执",
+						"codex | qoder — 用哪个由你和本机配置决定。不填时按 agents.json 的 routing.prefer（缺省 codex）；选路事实见 system prompt 的「用哪个 agent / 哪个账户」",
 				}),
 			),
 			binPath: Type.Optional(

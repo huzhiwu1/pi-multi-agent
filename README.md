@@ -247,6 +247,9 @@ codex（codex · gpt-6.2-sol · effort low）；默认 qoder→qoder-fe、codex�
 | `enforce` | 连**显式指定**的其它 agent 也改写成 `prefer`（派发时改写，回执里会写明"配置把 codex 改成了 qoder"）；调用方传 `force: true` 可绕过 | `false`（尊重显式选择） |
 
 配置会以"用户设定"的身份进入每轮提示词（不是扩展的推荐），下一条派发即生效，不用重启会话。
+没开 `enforce` 时若模型仍显式指定了别的 agent，**派发结果里会带一行提示**（"本轮实际用了 codex，
+要按配置走请传 agent:\"qoder\""）——工具结果是每轮新鲜的，这条能到达模型，而会话开始时冻结的
+工具描述不能。
 撤销就把这段删掉。
 
 ## 配置
