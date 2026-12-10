@@ -4,3 +4,4 @@ node_modules/
 pnpm-workspace.yaml
 /report-attempt-*.md
 /validation.json
+.pi/

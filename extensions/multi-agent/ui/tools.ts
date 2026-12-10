@@ -37,9 +37,8 @@ import { mergeDispatchStep } from "../core/dispatch-defaults.js";
 import { agentOverride, nextProfile, preferMismatchNote, preferRescue, resolveAgent } from "../core/routing.js";
 import { registerAskUserTool } from "./questions.js";
 import { registerAnswerTool } from "./answer-tool.js";
-import { delegateRenderCall as delegationRenderCall, delegateRenderResult as delegationRenderResult } from "./delegate-render.js";
+import { delegateRenderCall as delegationRenderCall } from "./delegate-render.js";
 const renderCall = delegationRenderCall as any;
-const renderResult = delegationRenderResult as any;
 import { registerAnswerShortcut } from "./answer-ui.js";
 import { createAnswerLauncher } from "./answer-launcher.js";
 import { registerDiscussTools } from "./discuss-decide.js";
@@ -49,7 +48,6 @@ export function registerTools(pi: ExtensionAPI, state: ExtensionState) {
 		...delegateDefinition(),
 		execute: createDelegateExecutor(pi, state, runBatch),
 		renderCall,
-		renderResult,
 	});
 	registerJobTool(pi, state);
 	registerDiscussTools(pi, state, runBatch);
