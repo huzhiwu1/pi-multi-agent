@@ -176,6 +176,9 @@ export function buildBriefing(spec: TaskSpec, cwd: string, resumeThread?: string
 			"",
 			"## 6 文件（指针 + 摘录）",
 			"以下是派发时的快照，可能已过期；**动手前请用 read 确认最新内容**，不要直接基于摘录改。",
+			// 有些 CLI（qoder / Claude Code 系）对 cwd 之外的 Read 需要人工审批，非交互下直接拒绝。
+			// 这类条目已经内联在下面，agent 不该再去打开原路径——否则整轮白跑。
+			"- 若某条目位于工作目录之外，而你的 CLI 打不开它（需要审批 / 被拒绝）：**直接用这里的摘录**，不要重试打开原路径，也不要把「读不到」当成理由停工。",
 			files.length ? files.join("\n\n") : "（未指定文件；按目标自行定位，先 grep 再读）",
 			"",
 			spec.respondWith ? "## 7 报告格式（本次由调用方覆盖，优先于通用契约）" : "## 7 报告格式（必须严格遵守）",

@@ -165,12 +165,17 @@ export function createOrchestrator(
 		} catch {
 			/* 落盘失败仍可派发：退化为 inline */
 		}
-		/* Short briefs can travel inline even if their disk copy could not be written. */ const small =
-			brief.length <= BRIEF_INLINE_CHARS && spec.inlineBriefing !== false;
+		// qoder（Claude Code 系）对 **cwd 之外**的 Read 需要人工审批，非交互派发没有审批界面 →
+		// 连我们自己写的 `codex-runs/<run>/briefing.md` 都读不到（实测两轮空转）。
+		// 所以 qoder 一律内联；codex 仍按体积决定（大 brief 走指针，省 argv 与 token）。
+		const canReadOutsideCwd = agent !== "qoder";
+		const small = spec.inlineBriefing !== false && (brief.length <= BRIEF_INLINE_CHARS || !canReadOutsideCwd);
 		const pointer =
 			resolveInjection(spec.inject).prompt !== "full"
 				? `Read the delegation brief at ${briefPath} and follow it exactly. (run ${p.runId})`
-				: `Read the delegation brief at ${briefPath} and follow it exactly. Only touch paths listed under section 3. Report in the section 7 / 7.1 format at the end. If the brief and the repository disagree, trust the repository and say so. (run ${p.runId})`;
+				: // 不再写"只碰第 3 节列出的路径"：第 3 节现在是**拒绝表**（仓库内任意可改），
+					// 旧措辞会让 agent 把"未列出"当成"不许改"而停工（实测同一晚两次）。
+					`Read the delegation brief at ${briefPath} and follow it exactly. Section 3 lists only forbidden paths, not the allowed ones: you may modify any file inside the repository except those. Report in the section 7 / 7.1 format at the end. If the brief and the repository disagree, trust the repository and say so. (run ${p.runId})`;
 		return {
 			promptHash,
 			...prepareCheckpointPrompts(

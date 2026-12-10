@@ -1196,3 +1196,19 @@ README 文档地图与 TECHNICAL-DESIGN 都指向该文件。
 代价接近零。等第二种生态出现同类事故再谈。
 
 **验证**：`test-count.test` 3/3；`check:fast` 全绿；`verify-by-name` 无新增失败。
+
+## 2026-12-10 qoder 读不到 cwd 外文件（S2，两轮空转 60 credits）
+
+**根因两层**：① qoder（Claude Code 系）对 cwd 之外的 Read 需要人工审批，非交互派发没有审批界面 → 硬拒；
+连我们自己写的 `codex-runs/<run>/briefing.md` 都读不到（brief 超 6000 字符时我们只传路径）。
+② 指针文案还写着「Only touch paths listed under section 3」——第 3 节早改成**拒绝表**了，
+这句会让 agent 把"未列出"当成"不许改"，是同一晚两次停工的另一半原因。
+
+**修复**
+- `run/orchestrator.ts`：读不到 cwd 外文件的 agent 一律内联 brief；指针文案改为
+  "第 3 节只列禁止路径，仓库内其它文件都可改"。
+- `run/brief.ts` §6：仓库外条目「读不到就用摘录，不许因此停工」。
+- `core/brief-lint.ts`：派发前对「qoder + cwd 外绝对路径」给警告。
+- 回归用例 `test/regressions/20261210-qoder-brief-path.test.ts`（含 codex 反向断言）。
+
+**验证**：`check:fast` 全绿；回归 2/2；`verify-by-name` 无新增失败；brief 基线指纹更新（有意变更）。

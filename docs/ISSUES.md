@@ -791,7 +791,11 @@ for f in $(find extensions -name '*.ts' ! -name '*.test.ts'); do [ -f "${f%.ts}.
 - **现状**：`mitigated`（`python3 -c "import zipfile"`）。
 - **建议**：环境镜像补 `unzip`，或在工具说明里写清用 python 兜底。
 
-## I-024 detach 作业在 owner Pi 进程退出后变 orphaned，且无终态报告
+## I-024 detach 作业在 owner Pi 进程退出后变 orphaned，且无终态报告（已由 I-028 修复覆盖）
+
+> 2026-12-10：本条的根因（"结果只在终态写盘"）已随 I-028 的逐任务落盘修掉——
+> 快照现在每完成一个任务就写一条摘要，孤立作业加载时先还原已完成项，再补一条中断说明。
+> 保留本条用于回溯现场。
 
 - **现象**：`delegate({detach:true, tasks:[...]})` 跑约 4 分钟后，`codex_job` 显示
   `orphaned · failed · 摘要：owner Pi 进程(230542)已退出，作业中断；无终态结果（重启或强杀导致）`，
@@ -947,7 +951,14 @@ for f in $(find extensions -name '*.ts' ! -name '*.test.ts'); do [ -f "${f%.ts}.
 - 或由工具自动把仓库外 brief 复制到 cwd 下的临时路径（如 `.pi-tmp/`）再注入；
 - 文档里按 agent 分别说明"brief 放哪"。
 
-**当前状态**：`open`（规避：brief 落到仓库内 `.pi-tmp/` 再引用）
+**当前状态**：`fixed`（2026-12-10）
+- `run/orchestrator.ts`：读不到 cwd 外文件的 agent（qoder 系）**一律内联 brief**；codex 仍按体积决定。
+- `run/brief.ts` §6 增加一句：「位于工作目录之外的条目若你的 CLI 打不开，**直接用这里的摘录**，
+  不要重试打开原路径，也不要把"读不到"当成理由停工」。
+- `core/brief-lint.ts`：派发前对「qoder + cwd 外绝对路径」给出警告（codex 不提示，避免噪音）。
+- 顺带修掉旧指针文案里的「Only touch paths listed under section 3」——第 3 节早就是**拒绝表**，
+  这句会让 agent 把"未列出"当成"不许改"（同一晚两次停工的另一半原因）。
+- 回归用例：`test/regressions/20261210-qoder-brief-path.test.ts`（brief 说明 + 派发前警告，含 codex 反向断言）。
 
 ## 2026-12-10 · 额度用尽被折叠成"已自动重试 3 次后放弃"，从回执看不出来
 

@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { checkAgentsConfig, resolveBriefLimits, type BriefLimits } from "./agents-config.js";
 import { AGENTS_FILE, DEFAULT_BRIEF_LIMITS, MAX_CONTEXT_CHARS, MAX_EXCERPT_FILES, MAX_EXCERPT_LINES, MAX_TASK_CHARS } from "./config.js";
 import { isGitRepo } from "./shell.js";
@@ -185,6 +185,15 @@ export function lintDelegationBrief(
 		}
 	}
 
+	// qoder（Claude Code 系）读不到 cwd 之外的文件：提前说清，别等它跑完才在 report 尾部发现。
+	const outside = (spec.files ?? []).filter(
+		(entry) => isAbsolute(stripRange(entry)) && !resolve(stripRange(entry)).startsWith(cwd + sep),
+	);
+	if (outside.length && spec.agent === "qoder")
+		warnings.push({
+			field: "files",
+			message: `这些路径在工作目录之外（${outside.slice(0, 3).join("、")}）：qoder 对 cwd 外文件需要审批、非交互会被拒。已按摘录内联进 brief，但 brief 正文也传不过去时应改用仓库内路径（例如 .pi-tmp/）。`,
+		});
 	if (spec.verify?.trim()) {
 		// 临时目录会被系统清理（实测一次会话内 3 次）：venv 一没，agent 要么回落系统解释器、
 		// 要么直接 exit 127，于是"验证"结论全是假的。这里只警告——有人确实只能这么写。

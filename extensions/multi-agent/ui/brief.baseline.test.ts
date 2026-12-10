@@ -22,7 +22,8 @@ import { buildBriefing, compileBriefing } from "./brief.js";
 // 2026-12-10 变更：第 7.1 节的分叉指令改为「先自己查 → 向 Pi 追问（会立刻续跑）→ 才留给人」，
 // 并明确"信息不全不等于任务失败"。这是有意的契约变更，指纹随之更新。
 // 2026-12-10 二次变更：§3 增加「跨仓库/镜像同步属于批次收尾，不是单任务义务」（ISSUES 2026-12-10 条目）。
-const BASELINE_SHA256 = "2e72c7eb3af622bd4ec2edd016b22028b519a7a4fbf8b7a8ebe57155448561f2";
+// 2026-12-10 三次变更：§6 增加「仓库外条目已内联，读不到就用摘录、不许因此停工」（qoder 审批限制）。
+const BASELINE_SHA256 = "12a2610d55ccc242db9ffa214867b593ca28529b29990f96159db6b07e794dbc";
 
 function git(cwd: string, args: string[]) {
 	execFileSync("git", args, {
