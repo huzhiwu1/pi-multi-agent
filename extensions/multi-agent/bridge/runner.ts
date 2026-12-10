@@ -169,7 +169,9 @@ function onLine(context: RunContext, line: string, kill: () => void): void {
 	writeRunEvent(context, line);
 	const { a, result } = context;
 	const update = a.agent === "qoder" ? parseQoderStream(line, result) : parseCodexStream(line, result, a.reportOnly);
-	if (a.trackAdmission && update.upstreamError) context.upstreamErrors.push(update.upstreamError);
+	// 上游错误**始终**收集：额度/限流分类要用它决定"要不要重试"，
+	// 而重试策略与调度器开关无关（实测：两个开关都关时，额度失败照样重试三次）。
+	if (update.upstreamError) context.upstreamErrors.push(update.upstreamError);
 	result.threadId = update.threadId;
 	result.usage = update.usage;
 	context.turnDone ||= update.turnDone;

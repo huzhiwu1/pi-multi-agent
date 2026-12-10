@@ -108,7 +108,9 @@ function finishRun(context: RunnerLifecycle, exit: AgentExit, log: (text: string
 	const specificReason = result.error !== undefined;
 	if (!["completed", "awaiting"].includes(result.status) && !specificReason && (!questions || !result.error))
 		result.error = runError(result.status, a, exit);
-	if (a.trackAdmission) result.feedback = failureFeedback([...context.upstreamErrors, exit.stderrTail]);
+	// feedback 里只有分类结果（额度/限流/传输），没有成本：无论调不调度都要算，
+	// 否则 `quotaExhausted` 永远是 undefined，重试策略就看不到额度。
+	result.feedback = failureFeedback([...context.upstreamErrors, exit.stderrTail]);
 	if (attempt && !attempt.end(result)) {
 		result.bridgeError = "bridge persistence failed";
 		result.status = "failed";
