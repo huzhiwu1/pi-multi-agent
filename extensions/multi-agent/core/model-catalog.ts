@@ -111,6 +111,26 @@ export function catalogKey(agent: string, configDir?: string): string {
  * 取能力快照：命中缓存就不起子进程；版本号变了自动重探（CLI 升级后模型线通常跟着变）。
  * `resolve` 只在未命中时调用——两个探测都要付一次进程启动，别在命中路径上白跑。
  */
+
+/**
+ * Bailian (百炼 Token Plan / Model Studio) 的本地模型元数据：
+ * ~/.codex/model-catalog.local.json。用户在 Bailian 文档指导下手动配置后，
+ * codex -m <model> 才能切换。我们的模型选择框也要能从这里读。
+ *
+ * 为什么不是唯一来源：当用户没用 Bailian 时，这个文件不存在（或为空），
+ * 所以排在 cache.json 与 config.toml 之后，只做补充。
+ */
+function readLocalModels(): string[] {
+	try {
+		const raw = readFileSync(join(homedir(), ".codex", "model-catalog.local.json"), "utf8");
+		const data = JSON.parse(raw);
+		if (!data || !Array.isArray(data.models)) return [];
+		return data.models.map((m: { slug?: string }) => m.slug).filter(Boolean) as string[];
+	} catch {
+		return [];
+	}
+}
+
 export function catalogFor(key: string, bin: string, resolve: () => Partial<ModelCatalog>, env?: NodeJS.ProcessEnv): ModelCatalog {
 	const version = cliVersion(bin, env);
 	const cache = readCache();
@@ -119,7 +139,11 @@ export function catalogFor(key: string, bin: string, resolve: () => Partial<Mode
 	let live: Partial<ModelCatalog> | undefined;
 	const discover = () => (live ??= resolve());
 	// **空结果不进缓存**：探测偶发失败（超时/未登录）被缓存住，会让选择框整整一个版本都空着
-	const models = hit?.models?.length ? hit.models : (discover().models ?? []);
+	const localModels = readLocalModels();
+	const discovered = (hit?.models?.length ? hit.models : (discover().models ?? [])).slice();
+	// Bailian 的本地模型元数据不覆盖 cache/CLI 探测结果，只追加两者都没有的
+	for (const lm of localModels) if (!discovered.includes(lm)) discovered.push(lm);
+	const models = discovered;
 	const efforts = hit?.efforts?.length ? hit.efforts : (discover().efforts ?? []);
 	// 逐字段合并：某一项这次没探到时保留缓存里的另一项，不整条覆盖（也绝不写入空值）
 	const merged = { models: models.length ? models : (hit?.models ?? []), efforts: efforts.length ? efforts : (hit?.efforts ?? []) };

@@ -42,7 +42,7 @@ test("组长身份不匹配时拒绝发信号（迟到的 kill(-pgid) 会误杀�
  * 就是终端自己那一组——用户看到"终端被关掉"，不可恢复。这条护栏比"能不能清理干净"更优先：
  * 残留子进程会随管道关闭自行退出，误杀别的组不会自己恢复。
  */
-test("pgid 等于本进程组时直接拒绝（即使组长身份对得上）", () => {
+test("pgid 等于本进程组时直接拒绝（即使组长身份对得上）", { skip: process.platform !== "linux" }, () => {
 	const pgrp = (() => {
 		const stat = readFileSync("/proc/self/stat", "utf8");
 		const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
