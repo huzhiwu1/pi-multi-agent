@@ -853,3 +853,13 @@ for f in $(find extensions -name '*.ts' ! -name '*.test.ts'); do [ -f "${f%.ts}.
 - **绕过**：改用无 `resumeRun` 的新任务，把上一轮结论写进 brief。
 - **建议**：校验器对 `routing` 接受 boolean 或对象；失败时回显完整校验上下文而不是单行字符串。
 - **现状**：`open`
+
+## I-030 仓外输出（/tmp）被拒写，`roots` 参数没进 brief
+
+- **现象**：任务要求"输出到 /tmp/dm-qa-synonyms.csv"，agent 连续两轮停在
+  「brief 第 1 节要求交付两个 /tmp 文件，第 3 节仅列出仓库内路径，按本次指令仅触碰第 3 节所列路径」。
+  中间试过 `cwd` 指向仓库 + `roots:["/tmp"]`、也试过 `allowNonGit`，仍然拒绝。
+- **影响**：纯数据/报表类任务（产物本来就不该进仓库）被卡住，两轮各 30~60s + 整段前缀。
+- **绕过**：把产物改写到仓库内已被 `.gitignore` 的目录（`coze/tests/_local/`），并把路径同时放进 `creates`，一次通过。
+- **建议**：`roots` 声明应直接进 brief §3 白名单并在回执里回显"本次允许写的根"；否则"允许写"和"简报允许写"两套口径必然打架。
+- **现状**：`open`

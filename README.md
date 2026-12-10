@@ -241,7 +241,7 @@ codex（codex · gpt-6.2-sol · effort low）；默认 qoder→qoder-fe、codex�
 
 | 字段 | 作用 | 不设时 |
 |---|---|---|
-| `prefer` | 调用方没写 `agent` 时用哪个 CLI | `codex`（历史行为） |
+| `prefer` | 调用方没写 `agent` 时用哪个 CLI；**会写进工具参数说明**（"不填时默认 qoder"），模型不必再猜 | `codex`（历史行为） |
 | `rotate` | 调用方没写 `profile` 时，在这些账户里挑**最近用得最少**的（按各 run 的 `meta.json` 统计）；只在本 agent 名下的账户间轮转 | 不轮转，用 `defaults` |
 | `note` | 原样注入"本机配置"一行，说明你为什么这么设 | 无 |
 | `enforce` | 连**显式指定**的其它 agent 也改写成 `prefer`（派发时改写，回执里会写明"配置把 codex 改成了 qoder"）；调用方传 `force: true` 可绕过 | `false`（尊重显式选择） |

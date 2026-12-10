@@ -10,6 +10,7 @@ import { Type } from "typebox";
 // Union[Literal] 展开成 anyOf + const、Tuple 展开成数组式 items（Draft-04）——
 // 火山 Ark 的 kimi-k3.1-pro 实测对两者都返回 400（no-tools 成功、带 tools 必败）。
 import { formatProfileHint, loadAgentsConfig } from "../core/agents-config.js";
+import { resolveAgent } from "../core/routing.js";
 import { MAX_STEERING_MESSAGES } from "../run/session-loop.js";
 import { DEFAULT_TIMEOUT_SEC, MAX_CONTEXT_CHARS, MAX_TASK_CHARS, OUTPUT_CHARS, QODER_MAX_TOOLS } from "../core/config.js";
 import type { DelegationPreflightOptions } from "../core/brief-lint.js";
@@ -95,6 +96,14 @@ export function preflightOptions(params: DelegateDispatchOptions): DelegateDispa
 			return value === undefined ? [] : [[key, value]];
 		}),
 	);
+}
+/** 本机配置里"不填 agent 时用谁"。配置读不到就按历史默认 codex。 */
+function defaultAgentHint(): string {
+	try {
+		return resolveAgent(undefined, loadAgentsConfig().routing);
+	} catch {
+		return "codex";
+	}
 }
 export function delegateDefinition() {
 	const profiles = profileHint();
@@ -204,10 +213,11 @@ export function delegateDefinition() {
 			name: Type.Optional(Type.String({ description: "Thread name for the registry (enables later `resume`)" })),
 			resume: Type.Optional(Type.String({ description: "Thread name or thread_id to continue" })),
 			cwd: Type.Optional(Type.String({ description: "Working directory (defaults to the session cwd)" })),
+			// 默认值取自本机配置（routing.prefer），写进 description：模型每轮看到的都是
+			// "这台机器不填就是谁"，而不是固定的 codex。省得它为了"稳妥"每次显式补上 codex。
 			agent: Type.Optional(
 				Type.String({
-					description:
-						"codex | qoder — 用哪个由你和本机配置决定。不填时按 agents.json 的 routing.prefer（缺省 codex）；选路事实见 system prompt 的「用哪个 agent / 哪个账户」",
+					description: `codex | qoder — 用哪个由任务和本机配置决定。不填时默认 ${defaultAgentHint()}（来自 agents.json 的 routing.prefer）；选路事实见 system prompt 的「用哪个 agent / 哪个账户」`,
 				}),
 			),
 			binPath: Type.Optional(

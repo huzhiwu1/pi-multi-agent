@@ -643,3 +643,22 @@ codex 任务照样起。结论：**措辞改不动长期会话的历史惯性**�
 
 **回顾本轮的自我检查**：`routing` 段默认不配置 = 行为与以前逐字节一致；`enforce` 默认关；
 提示词不写具体模型名与实测经验（`prompts.test.ts` 有反向断言）；这就是这条规则的具体执行。
+
+## 2026-12-10 默认值本身要如实反映配置（agent 参数说明）
+
+**用户指出的真问题**：既然本机配置是 qoder，工具参数的默认值就不该继续宣称 `codex (default)`；
+另外问"这条提示进 AGENTS.md 了吗"——之前没有（只进了 prompts 与派发结果），已补。
+
+**改了什么**
+- `ui/delegate-schema.ts`：`agent` 参数说明里的默认值改为**运行时从配置读**：
+  `不填时默认 ${resolveAgent(undefined, routing)}（来自 agents.json 的 routing.prefer）`。
+  这就是"工具不填 = qoder"能成立的前提：模型看到的是这台机器的事实，不是写死的 codex。
+- 新增 `ui/delegate-schema.test.ts`（此前该文件无同名测试）：配置 prefer=qoder → 说明里必须是 qoder；
+  未配置 → 必须是 codex（不改既有行为）。
+- 本机 `~/.pi/agent/AGENTS.md`：派单硬约束里加一条——`agent` 不填走 `routing.prefer`（本机 qoder）
+  与 `rotate`（按用量最少分摊）；要 codex 才显式写并说明理由。
+
+**验证**：`check:fast` 全绿；新用例 2/2；`verify-by-name` 无新增失败。
+
+**影响面 / 默认值 / 怎么关 / 跨环境**：只影响 `agent` 参数说明的措辞与已存在的默认逻辑；
+未配置 routing 的机器仍然"不填=codex"，逐字不变；关掉就删 `routing`；Windows/macOS 与账户数无关。
