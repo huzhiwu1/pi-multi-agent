@@ -90,6 +90,8 @@ export interface AgentsConfig {
 	profiles?: Record<string, AgentProfile>;
 	/** 每个 agent 的默认 profile 名 */
 	defaults?: Partial<Record<AgentName, string>>;
+	/** 用户设定的选路策略（不指定 agent/profile 时怎么选）；不设则沿用历史默认。见 core/routing.ts */
+	routing?: { prefer?: AgentName; rotate?: string[]; note?: string };
 	/** 每个 agent 的默认模型档位（/agent model 写入；优先级：任务 > profile > 这里 > 环境变量 > CLI 自身配置） */
 	models?: Partial<Record<AgentName, ModelChoice>>;
 	/** 兼容旧字段（/agent bin 写这里） */

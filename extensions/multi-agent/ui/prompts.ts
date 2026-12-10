@@ -1,8 +1,27 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { ExtensionState } from "../core/types.js";
+import { loadAgentsConfig } from "../core/agents-config.js";
 
 export function registerPrompts(pi: ExtensionAPI, _state: ExtensionState) {
 	pi.on("before_agent_start", async (event) => {
+		// 用户配置的选路策略（agents.json 的 routing）：这是**用户设定**，不是本扩展的推荐，
+		// 所以原样转述并标明出处——模型照它执行即可，不必每轮猜"该不该多用另一个账户"。
+		const routing = loadAgentsConfig().routing;
+		const routingRule = routing
+			? [
+					"- 本机配置（用户在 agents.json 里设的，不是本扩展的推荐）：",
+					[
+						// 写成"优先 / 默认"，不写成"未指定时"：已经在跑的会话里工具 schema 是会话开始时冻结的，
+						// 旧处理器不会读这个配置，所以它必须能独立驱动模型显式传 agent。
+						routing.prefer ? `优先用 ${routing.prefer}` : "",
+						routing.rotate?.length ? `未指定 profile 时在 ${routing.rotate.join(" / ")} 中挑最近用得最少的账户` : "",
+						routing.note ? `备注：${routing.note}` : "",
+					]
+						.filter(Boolean)
+						.join("；"),
+					"这是用户为了用完订阅额度设的策略，按它执行；确实需要另一个 agent 才做得好时可以例外，但要在回执里说明原因。",
+				]
+			: [];
 		// Pi 会按 section 名自动加 XML 包裹，这里不要再手写一层（实测会变成双层嵌套）。
 		// 判据只写这一处：全局 AGENTS.md 不再重复派单规则，避免两套说法互相稀释。
 		event.systemPromptOptions.sections["codex-delegation"] = [
@@ -20,6 +39,12 @@ export function registerPrompts(pi: ExtensionAPI, _state: ExtensionState) {
 			"- 用哪个、要不要并行时分给不同账户，按当前任务需要自己判断；这一节不含推荐。",
 			"- 用户点名了模型/账户就照用，不要自行替换。",
 			"- 失败即换：同一条传输或同一个账户连续失败 2 次就换另一个，并在回执里说明原因，不要在同一 profile 上连试。",
+			...routingRule,
+			"",
+			"## 主动提议（不用等用户开口）",
+			"用户没提「用多 agent」不代表不想用。任务一旦跨过上面的判据（多文件/多仓库/多端同时改、要跑好几轮验证、明显超过 2 分钟），**先给一句话**再动手：",
+			"- 「这活适合派给 `<agent>`（默认 `<profile>`），要我派吗？」——一句话即可，不要长篇解释；用户点头就派，明确说「自己做」就自己做。",
+			"- 反过来：用户已经说了「自己做/别派」，就不要再提议；同一个任务不要反复提议。",
 			"",
 			"## 什么时候自己做",
 			"- 单文件小改、一次 grep/read 能答、纯问答、要快速试一个假设；",

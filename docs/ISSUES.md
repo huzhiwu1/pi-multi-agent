@@ -801,3 +801,20 @@ for f in $(find extensions -name '*.ts' ! -name '*.test.ts'); do [ -f "${f%.ts}.
 3. 真出现终端消失，先按上表取证（`uptime` / swap / `shutdown-trace.log` 三样），再判断是谁的问题。
 
 **当前状态**：`mitigated`（证据链已固定；根治仍在宿主侧 `.wslconfig` 与内存压力，见 I-008）
+
+## I-025 单写任务不打 worktree，但回执仍报 worktree/changes.patch 路径（文件其实直写主仓）
+
+- **上下文**：`delegate({agent:"codex", tasks:[一个写任务]})`，cwd 指向业务仓库 `xqd-all-admin-front`。
+- **现象**：回执末尾写 `worktree /home/administrator/.pi/agent/codex-worktrees/mxgz4mdq-dm-fe-impl2-2a7862b1`、`patch .../changes.patch`；
+  但实际这两个路径都不存在，改动是**直接写进主工作区**的（`git status` 里能看到 5 个文件）。
+- **影响**：按回执去找 patch 会以为改动丢了（我因此判断过一次"代码丢失"，白跑一轮）；也无法复用 patch 做 cherry-pick。
+- **建议**：要么单写任务也建 worktree，要么回执里如实写「改动已落在 cwd 主工作区」并给出 `git status` 摘要；不要给出不存在的 patch 路径。
+- **现状**：`open`（本轮改用 `git status` 直接在主仓核对）。
+
+## I-026 并行写任务时，主仓与 worktree 的 HEAD 很容易错位
+
+- **上下文**：同一业务仓同时跑「只读侦察」「写实现」「我自己在主仓提交」。
+- **现象**：agent 在 worktree 里基于旧 commit 改，我在主仓 rebase/push，随后发现两边冲突（`LiveRoomPrivateChatWsHandleService` 三次冲突）；另外一次 `git fetch` 被中断直接导致 `.git/objects` 39 个 0 字节对象、HEAD 指向坏对象。
+- **影响**：返工 2 轮，并且差点丢改动（rescue 快照里文件也被截断）。
+- **建议**：派写任务前先 `git status` 确认干净、记录基线 commit；写任务期间主仓不做 rebase/fetch 等重写操作；给回执带上「基线 commit + 当前 HEAD」。
+- **现状**：`open`（已通过 local-ops skill 记录基线约定）。

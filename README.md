@@ -224,6 +224,29 @@ codex（codex · gpt-6.2-sol · effort low）；默认 qoder→qoder-fe、codex�
 
 用户点名了模型/账户就照用；同一条传输或账户连续失败两次就换另一个，并在回执里说明原因。
 
+#### 想让某个 agent / 某几个账户用得多：写在 `agents.json`
+
+提示词只陈述事实、不给推荐——"我有三个 qoder 账户，想把额度用起来"这类**运营目标**由配置表达：
+
+```json
+{
+  "routing": {
+    "prefer": "qoder",
+    "rotate": ["qoder-be", "qoder-agent", "qoder-fe"],
+    "note": "三个 qoder 账户额度想用起来"
+  }
+}
+```
+
+| 字段 | 作用 | 不设时 |
+|---|---|---|
+| `prefer` | 调用方没写 `agent` 时用哪个 CLI | `codex`（历史行为） |
+| `rotate` | 调用方没写 `profile` 时，在这些账户里挑**最近用得最少**的（按各 run 的 `meta.json` 统计）；只在本 agent 名下的账户间轮转 | 不轮转，用 `defaults` |
+| `note` | 原样注入"本机配置"一行，说明你为什么这么设 | 无 |
+
+配置会以"用户设定"的身份进入每轮提示词（不是扩展的推荐），下一条派发即生效，不用重启会话。
+撤销就把这段删掉。
+
 ## 配置
 
 配置在 `~/.pi/agent/agents.json`。用 `permissions.roots` 声明额外可写根，每项须为绝对路径。有额外根的写任务走 exec，回执记录 `transportFallback`。用 `permissions.protected` 添加受保护模式，用 `permissions.protectedAllow` 为结构化写入审计配置逐路径例外。配置细节见 [SPEC-007](docs/specs/SPEC-007-permissions.md)。

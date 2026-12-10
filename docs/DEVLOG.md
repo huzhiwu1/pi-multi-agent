@@ -563,3 +563,28 @@ qoder 3 个账户：用 profile 指定账户，并行批次请分账户…` —�
 
 **验证**：`check:fast` 全绿；`agents-config.test` 3/3、`prompts.test` 5/5、`recent-runs.test` 1/1；
 `verify-by-name` 无新增失败。本机清单实际输出只剩四个字段与默认映射。
+
+## 2026-12-10 用户策略配置 routing + 主动提议规则
+
+**两个问题**
+1. 用户有三个 qoder 账户、想把额度用起来，但会话里一直派 codex。
+2. 用户不说「用多 agent」，Pi 就不会自己想到要派。
+
+**① 选路策略做成配置**（`agents.json` 的 `routing`）
+- `core/routing.ts`：`resolveAgent`（显式 > prefer > codex）、`nextProfile`（挑最近用得最少，台账来自
+  各 run 的 `meta.json`）；纯函数，`core/routing.test.ts` 5 条。
+- `ui/tools.ts`：默认 agent 走 `resolveAgent`；未指定 profile 且配了 `rotate` 时按批分摊
+  （同一批内也会递增，避免并行 3 个任务全给同一账户）；**轮转只在本 agent 名下的账户间进行**
+  （否则配置写 qoder 账户会把 codex 派发挂错 profile）。
+- `ui/prompts.ts`：每轮把配置以「用户设定」身份注入（明确标注不是扩展推荐），下一条派发生效——
+  已经在跑的会话也能吃到（工具 schema 冻结，提示词不冻结）。
+- `types.ts` + `config.schema.json`：新增字段并有校验。
+- 本机 `~/.pi/agent/agents.json` 已写入 `prefer: qoder` + `rotate: [qoder-be, qoder-agent, qoder-fe]`；
+  校验结果 errors/warnings 均为空。
+
+**② 主动提议**：`live-dm-research` 里 02:18–02:43 连续 5 轮跨三仓库的任务全自己干，直到用户提醒。
+根因是注入文案只写「命中判据就派」，而用户全局 `AGENTS.md` 有更强硬的「能自己做就别派」。
+新增「## 主动提议（不用等用户开口）」：跨过判据先给一句话「这活适合派给 X，要我派吗」，
+用户点头就派、说「自己做」就自己做、同一任务不反复提议。
+
+**验证**：`check:fast` 全绿；`routing.test` 5/5、`prompts.test` 6/6；`verify-by-name` 无新增失败。

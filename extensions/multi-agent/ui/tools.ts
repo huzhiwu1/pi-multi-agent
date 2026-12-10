@@ -13,7 +13,7 @@ import { questionJobStatus } from "./questions.js";
 import { startDetachedJob } from "../run/detach-job.js";
 import { registerJobTool } from "./job-tool.js";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import type { AgentName, ExtensionState, RunResult, TaskSpec } from "../core/types.js";
+import type { ExtensionState, RunResult, TaskSpec } from "../core/types.js";
 import { planDag } from "../run/dag.js";
 import { createOrchestrator } from "../run/orchestrator.js";
 import { HEAVY_HINTS, getMaxDelegations, MIN_TASK_CHARS, RUNS_DIR } from "../core/config.js";
@@ -32,6 +32,9 @@ import { duplicateRunWarning } from "../core/dispatch-guard.js";
 import { resolveDispatchIntent, resolveTaskDispatch, sandboxFor } from "../core/sandbox.js";
 import { withPlanFirst } from "../core/chain-plan.js";
 import { mergeDispatchStep } from "../core/dispatch-defaults.js";
+import { nextProfile, resolveAgent } from "../core/routing.js";
+import { loadAgentsConfig } from "../core/agents-config.js";
+import { profileUsage } from "../store/recent-runs.js";
 import { registerAnswerTool, registerAskUserTool } from "./questions.js";
 import { registerAnswerShortcut } from "./answer-ui.js";
 export function registerTools(pi: ExtensionAPI, state: ExtensionState) {
@@ -62,6 +65,14 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 		// 派发形态共享同一批控制字段），TypeBox 只能推出宽类型；这里的字段访问在
 		// `lintDelegateTasks` 与各分支里各自再校验一次，属于 schema 边界内的取值，不是绕过类型。
 		const p = params as any;
+		// 用户配置的选路策略（agents.json 的 routing）：不配置时 resolveAgent 仍返回 codex，
+		// 与历史行为一致；配置了就按配置执行，不靠提示词碰运气。见 core/routing.ts。
+		const cfg = loadAgentsConfig();
+		const routing = cfg.routing;
+		const agent = resolveAgent(p.agent, routing);
+		// 轮转只在本 agent 名下进行：配置里写的是 qoder 账户时，不能因为默认 agent 是 codex
+		// 就把 codex 派发挂到 qoder profile 上（那会直接报 profile 不存在或跑错账户）。
+		const rotateCandidates = (routing?.rotate ?? []).filter((name) => cfg.profiles?.[name]?.agent === agent);
 		let hasTask = !!p.task?.trim();
 		const hasTasks = Array.isArray(p.tasks) && p.tasks.length > 0;
 		const hasChain = Array.isArray(p.chain) && p.chain.length > 0;
@@ -135,6 +146,21 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 		const invalidChainStep = chain?.find((result) => !result.ok);
 		if (invalidChainStep && !invalidChainStep.ok) return { ...refuse(invalidChainStep.error), isError: true };
 		const normalizedChain = chain?.map((result: any) => result.spec);
+		// 未指定 agent 的步骤跟随用户配置；未指定 profile 且配了 rotate 时，按"最近用得最少"分摊。
+		// 分摊在同一批内也生效：否则一次并行 3 个任务会全给同一个账户。
+		const assigned: Record<string, number> = rotateCandidates.length ? profileUsage() : {};
+		const takeProfile = (): string | undefined => {
+			if (!rotateCandidates.length) return undefined;
+			const picked = nextProfile(rotateCandidates, assigned);
+			if (picked) assigned[picked] = (assigned[picked] ?? 0) + 1;
+			return picked;
+		};
+		for (const spec of [taskSpec, ...(normalizedTasks ?? []), ...(normalizedChain ?? [])]) {
+			const target = spec as { agent?: string; profile?: string } | undefined;
+			if (!target) continue;
+			if (target.agent === undefined) target.agent = agent;
+			if (!target.profile) target.profile = takeProfile() ?? target.profile;
+		}
 		const graph = planDag(
 			normalizedTasks ?? [],
 			process.env.PI_CODEX_DAG === "1",
@@ -184,7 +210,7 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 			onProgress: onUpdate
 				? (t: string) =>
 						onUpdate({
-							content: [{ type: "text", text: `${p.agent === "qoder" ? "qoder" : "codex"}: ${t.slice(0, 300)}` }],
+							content: [{ type: "text", text: `${agent}: ${t.slice(0, 300)}` }],
 							details: {},
 						})
 				: undefined,
@@ -196,7 +222,7 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 					pi,
 					state,
 					opts: p,
-					agent: (p.agent === "qoder" ? "qoder" : "codex") as AgentName,
+					agent,
 					startedAt,
 					hasTask,
 					hasTasks,
@@ -220,7 +246,7 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 						pi,
 						state,
 						opts: { ...p, detach: true },
-						agent: (p.agent === "qoder" ? "qoder" : "codex") as AgentName,
+						agent,
 						startedAt,
 						hasTask,
 						hasTasks,
@@ -305,7 +331,7 @@ function checkDelegationGuards(p: any, state: ExtensionState, hasTask: boolean) 
 /** 只在调用方显式给了 model/effort 时校验：profile 级配置是用户自己设的，改由选择框（有探测）把关 */
 function modelEffortGuard(p: any): string | undefined {
 	if (!p.model && !p.effort) return undefined;
-	const picked = pickProfile(p.profile ?? (p.agent === "qoder" ? "qoder" : "codex"));
+	const picked = pickProfile(p.profile ?? resolveAgent(p.agent, loadAgentsConfig().routing));
 	if (picked.error) return undefined; // 路径错误交给后面的既有检查报
 	const provider = PROVIDERS.find((entry) => entry.agent === (picked.profile.agent ?? "codex"));
 	if (!provider) return undefined;
@@ -355,7 +381,7 @@ function delegateTaskDefaults(p: any) {
 		worktree: p.worktree,
 		structured: p.structured,
 		maxTools: p.maxTools,
-		agent: (p.agent === "qoder" ? "qoder" : "codex") as AgentName,
+		agent: resolveAgent(p.agent, loadAgentsConfig().routing),
 		verify: p.verify,
 		binPath: p.binPath,
 		profile: p.profile,

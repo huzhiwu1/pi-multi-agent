@@ -78,3 +78,20 @@ test("选路判据只写一次（避免与 schema description 打架）", async 
 	const section = await readSection();
 	assert.equal((section.match(/## 用哪个 agent/g) ?? []).length, 1);
 });
+
+/**
+ * 主动提议：用户没提"用多 agent"时也要把话说到。
+ *
+ * 现场（`live-dm-research` 会话 2026-12-10 02:18–02:43）：连着 5 轮「看项目 / 查文档 / 改工作流 / 修凭证」，
+ * 任务横跨后端、前端、coze 工作流三个仓库，Pi 全程自己干；直到用户说「你怎么没有使用多agent开发」
+ * 才在下一轮派了 3 个任务。根因是注入文案只写「命中判据就派」，没写「要主动提议」——
+ * 而用户自己的 AGENTS.md 里有一条强得多的「能自己做就别派」，两边叠加，默认就变成自己硬啃。
+ */
+test("要求跨过判据时主动提议派发，而不是默默自己干", async () => {
+	const section = await readSection();
+	assert.match(section, /## 主动提议/, "缺主动提议小节");
+	assert.match(section, /用户没提「用多 agent」不代表不想用/);
+	assert.match(section, /这活适合派给/, "必须给出可以直接说的一句话");
+	assert.match(section, /用户点头就派|明确说"自己做"就自己做|自己做就自己做/, "要写清用户否决时怎么办");
+	assert.match(section, /不要反复提议/, "不允许反复纠缠");
+});

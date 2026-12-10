@@ -5,9 +5,24 @@
 			"type": "object",
 			"additionalProperties": false,
 			"properties": {
-				"roots": { "type": "array", "items": { "type": "non-empty string" } },
-				"protected": { "type": "array", "items": { "type": "non-empty string" } },
-				"protectedAllow": { "type": "array", "items": { "type": "non-empty string" } }
+				"roots": {
+					"type": "array",
+					"items": {
+						"type": "non-empty string"
+					}
+				},
+				"protected": {
+					"type": "array",
+					"items": {
+						"type": "non-empty string"
+					}
+				},
+				"protectedAllow": {
+					"type": "array",
+					"items": {
+						"type": "non-empty string"
+					}
+				}
 			}
 		},
 		"profiles": {
@@ -133,6 +148,25 @@
 		"sharedLeases": {
 			"type": "boolean",
 			"description": "跨进程仓库锁（会让同仓库任务串行）。默认关。"
+		},
+		"routing": {
+			"type": "object",
+			"additionalProperties": false,
+			"properties": {
+				"prefer": {
+					"type": "string",
+					"enum": ["codex", "qoder"]
+				},
+				"rotate": {
+					"type": "array",
+					"items": {
+						"type": "non-empty string"
+					}
+				},
+				"note": {
+					"type": "string"
+				}
+			}
 		}
 	},
 	"additionalProperties": false
