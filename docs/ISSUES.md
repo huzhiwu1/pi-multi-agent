@@ -1669,3 +1669,67 @@ report-repair-2/report.md  开头：【结论】1) 「AI待回复」与「AI待�
   在回执里逐条核对"声明 vs 实际调用"（类似 roots 的越界判定）。
 
 **当前状态**：`open`（规避：写操作全部由主 agent 执行；agent 只做草稿/只读，并在回执里要求列出所有外部调用）
+
+---
+
+## I-043 · agent 能修 bug 但不能部署，导致它的 E2E 结论永远打折扣
+
+**上下文（2026-12-10，`mxhhvwdz-5y8` 后台 E2E）**
+- agent 在 dev1 上逐条打接口，发现 `POST /param/save` 单键保存必失败（`DM_PARAM_INVALID: LIVE_DM_AGENT_RECOGNITION_PROMPT`），
+  定位根因、写好修复、编译通过 —— 但任务约束是「不部署」。
+- 结果：它自己验证的所有流程跑的都是**旧包**；报告里必须写「dev1 部署版本落后于仓库，后台参数保存整体不可用」。
+  我作为主 agent 只能再发一次版（#209）才能确认修复有效。
+
+**期望行为**
+- `delegate({ allowDeploy: { jenkins: "sl-xqd-biz-user-live-course-all", env: "dev1", services: ["admin"] } })`：
+  允许 agent 在验证后自己发一次 dev 环境构建，然后继续回归；生产/灰度仍然要人工点头。
+
+**当前状态**：`open`（规避：agent 修完 → 我复核 → 我发版 → 我再跑回归，多一轮往返）
+
+---
+
+## I-044 · 外部平台的"测试数据清理"没有写权限，只能留脏数据
+
+**上下文（同日，同上 agent）**
+- 它测「知识库来源」时按正常流程 `source/save` 新增了第 4 个来源（真实飞书表），
+  但系统**没有删除来源的接口**，而 `dbq` 对 agent 是只读，所以它只能把这条脏数据留在 `xqd_live_ai_dm_qa_source` 里，写进"遗留"。
+- 我事后手工 `UPDATE ... is_deleted_` 清理。
+
+**期望行为**
+- `delegate({ dbWrites: ["xqd_live_ai_dm_%"] })`：受控写（仅指定表前缀、仅 dev1、写前打日志），
+  让 agent 能自己清理测试数据；或者要求被修的系统必须提供删除/停用接口（这条是产品侧要求）。
+
+**当前状态**：`open`（规避：E2E 前先由主 agent 准备可变数据，agent 只读验证）
+
+---
+
+## I-045 · 跨仓库并行缺一次性的"全量验证"入口
+
+**上下文（同日，同时改 4 个仓库）**
+- 后端 `xqd-biz-user-live-course`（dev-jdk17 + feature 双分支 cherry-pick）、
+  前端 `xqd-all-admin-front`、研究仓 `live-dm-research`（文档）、`pi-multi-agent`（ISSUES）。
+- 每次收尾我要跑 5+ 条命令：mvn 编译 ×2 分支、pnpm build、git push ×2、jenkins 触发 + 轮询、文档 commit。
+  没有一条命令能"验证全部"，且 cherry-pick 冲突要手工解（今天解了 3 次）。
+
+**期望行为**
+- 一个 `verify-all` 概念：给定 repos[] + branchPairs[]，自动做「编译/构建 → 推远端 → 同步 feature 分支 → 触发 dev 部署 → 等结果」。
+- 或者 `delegate({ tasks:[...], chain:[...] })` 支持"同一仓库多分支同步"的内建步骤。
+
+**当前状态**：`open`（规避：自己写一段 shell 跑固定顺序，仍要人盯 cherry-pick 冲突）
+
+---
+
+## I-046 · 需要「页面句柄」能力：让 agent 直接操作已登录的浏览器页面
+
+**上下文（同日，Coze 改造 + 后台 E2E 都靠它）**
+- 我手工做了 `~/.coze/dev1-cookie.txt` + `scripts/cdp-eval.js`（CDP → 页面内 fetch）。
+- 好用的地方：**完全复用登录态**，agent 可以像人一样调后台/平台接口，不需要知道 token 机制。
+- 不好用的地方：需要我自己准备脚手架；页面被关闭后要 reopen；agent 不知道有哪些页面可选（要我写 URL 片段）。
+
+**期望行为（能力清单，按价值排序）**
+1. `delegate({ session: "browser", pageMatch: "edu-admin.dev1" })` → 自动注入「在页面里执行 fetch」的能力
+2. 内置 `cdp_eval` 工具给外部 agent：入参 `{pageMatch, expression}`，主 agent 不用手写脚手架脚本
+3. run 结束时自动回收它打开的标签页（现在会残留十几个 tab）
+4. 敏感凭证（cookie）自动注入、agent 不可读原文（现在它是从文件读的）
+
+**当前状态**：`open`（规避：手工 cookie + 脚手架脚本 + brief 里写清 pageMatch）
