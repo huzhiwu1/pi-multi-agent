@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 /**
- * 快速闸门：类型 + lint + 注释 + README，不跑测试。
+ * 快速闸门：类型 + lint + 注释 + README + 格式，不跑测试。
  *
- * 为什么单独要有它：全量测试跑一遍 ~37s，而改一行注释/文案时真正会红的只有这四个闸门。
+ * 为什么单独要有它：全量测试跑一遍 ~37s，而改一行注释/文案时真正会红的只有这几个闸门。
  * 提交前用 `pnpm run check:fast`，改动逻辑或状态机时再跑 `node scripts/verify-by-name.mjs`。
  * 两条都必须能在 CI 上复现——CI 用的是全量那条。
+ *
+ * 格式检查必须在这里：它曾经只在 `pnpm run verify` 里，本地快速闸门绿、推上去 CI 红
+ * （实测一次：5 个文件只有排版不合规）。本地能提前发现的红灯不该留给 CI。
  */
 import { spawnSync } from "node:child_process";
 
@@ -14,6 +17,7 @@ const steps = [
 	["lint（只报错）", ["./node_modules/.bin/eslint", "extensions", "--quiet"]],
 	["注释守门", ["node", "scripts/check-comments.mjs"]],
 	["README 守门", ["node", "scripts/check-readme.mjs"]],
+	["格式检查", ["./node_modules/.bin/prettier", "--check", "."]],
 ];
 
 let failed = 0;

@@ -109,12 +109,13 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 		// 批量/多步形态的顶层默认值（cwd、files、creates、acceptance、context、verify…）必须落到
 		// 每一步：丢掉 cwd 时预检会退回 session cwd 解析 files，整批被判「文件不存在」。
 		const tasks = hasTasks
-			? (p.tasks as TaskSpec[]).map((task) =>
-					resolveTaskDispatch(
-						mergeDispatchStep(p, task as unknown as Record<string, unknown>, p.role),
-						p.sandbox,
-						Boolean(p.plan),
-					) as ReturnType<typeof resolveTaskDispatch>,
+			? (p.tasks as TaskSpec[]).map(
+					(task) =>
+						resolveTaskDispatch(
+							mergeDispatchStep(p, task as unknown as Record<string, unknown>, p.role),
+							p.sandbox,
+							Boolean(p.plan),
+						) as ReturnType<typeof resolveTaskDispatch>,
 				)
 			: undefined;
 		// Reject an invalid dispatch intent before collecting filesystem diagnostics.
@@ -122,12 +123,13 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 		if (invalidTask && !invalidTask.ok) return { ...refuse(invalidTask.error), isError: true };
 		const normalizedTasks = tasks?.map((result: any) => result.spec);
 		const chain = hasChain
-			? withPlanFirst(p.chain, { name: p.name, planFirst: Boolean(p.planFirst) }).map((step: TaskSpec & { plan?: boolean }) =>
-					resolveTaskDispatch(
-						mergeDispatchStep(p, step as unknown as Record<string, unknown>, p.role),
-						p.sandbox,
-						Boolean(p.plan),
-					) as ReturnType<typeof resolveTaskDispatch>,
+			? withPlanFirst(p.chain, { name: p.name, planFirst: Boolean(p.planFirst) }).map(
+					(step: TaskSpec & { plan?: boolean }) =>
+						resolveTaskDispatch(
+							mergeDispatchStep(p, step as unknown as Record<string, unknown>, p.role),
+							p.sandbox,
+							Boolean(p.plan),
+						) as ReturnType<typeof resolveTaskDispatch>,
 				)
 			: undefined;
 		const invalidChainStep = chain?.find((result) => !result.ok);

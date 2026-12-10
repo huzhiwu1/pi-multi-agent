@@ -94,10 +94,6 @@ export function sharedDefaults(params: Record<string, unknown>): BatchDefaults {
 }
 
 /** 顶层默认值 < 步骤字段；role 只在调用方显式给了时注入（工具级 role 对整批生效）。 */
-export function mergeDispatchStep(
-	params: Record<string, unknown>,
-	step: Record<string, unknown>,
-	role?: string,
-): Record<string, unknown> {
+export function mergeDispatchStep(params: Record<string, unknown>, step: Record<string, unknown>, role?: string): Record<string, unknown> {
 	return { ...sharedDefaults(params), ...step, ...(role === undefined ? {} : { role }) };
 }

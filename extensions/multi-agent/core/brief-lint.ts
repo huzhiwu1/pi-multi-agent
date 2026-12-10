@@ -120,8 +120,13 @@ export function lintDelegationBrief(
 			const raw = range?.[1] ?? entry;
 			const fromSession = resolve(baseCwd, raw);
 			const hint =
-				fromSession !== path && existsSync(fromSession) ? `；该路径在 session cwd 下存在（${fromSession}），检查 cwd 与 files 是否用了不同基准` : "";
-			errors.push({ field: `files[${index}]`, message: `${entry} 不存在或不可读（按 cwd 解析为 ${path}${hint}），请修正路径或移除此项` });
+				fromSession !== path && existsSync(fromSession)
+					? `；该路径在 session cwd 下存在（${fromSession}），检查 cwd 与 files 是否用了不同基准`
+					: "";
+			errors.push({
+				field: `files[${index}]`,
+				message: `${entry} 不存在或不可读（按 cwd 解析为 ${path}${hint}），请修正路径或移除此项`,
+			});
 		}
 	}
 

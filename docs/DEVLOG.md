@@ -440,3 +440,13 @@
   落在注入根下且目录真实存在（修复前必红）。
 
 **下一步**：集群 C（沙箱 loopback 网络）、集群 E（cancel 137，先复现）。
+
+## 2026-12-10 格式闸门前移（本地快速闸门 ≈ CI）
+
+**现场**：`fix(dispatch)` 推上去 CI 红在 `format:check`（5 个文件排版不合规），
+而本地 `pnpm run check:fast` 全绿——因为格式检查只在 `pnpm run verify` 里。
+本地能提前发现的红灯不该留给 CI。
+
+**改了什么**：`scripts/quick-check.mjs` 增加 `prettier --check .`，并对 5 个文件跑了 `--write`。
+
+**验证**：`pnpm run check:fast` 五项全绿；`verify-by-name` 失败 1 个（已知集合）。
