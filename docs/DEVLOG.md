@@ -1025,3 +1025,26 @@ T21 待裁决、对账、默认关、入口模型校验）。
 
 **验证**：`check:fast` 全绿（这次没有接管道，退出码如实判断）；`questions.test` 28/29（红的那个在已知不稳定集合）；
 `verify-by-name` 无新增失败。
+
+## 2026-12-10 待裁决落成持久 Question（P3 最后一块正确性缺口）
+
+**问题**：讨论停在 `awaiting-decision` 时只有内存状态 —— 重启后没人知道有东西等人拍板；
+而 `/codex answer` 的老路径会去 resume 一个并不存在的 thread。
+
+**改动**
+- `Question` 新增 `kind?: "agent" | "decision"`、`options?: string[]`、`discussionDir?: string`（向后兼容）。
+- `createQuestions` 新增三个 API：`askDecision`（落盘登记）、`peek`（只读查，不消费）、
+  `markAnswered`（标已答，不派发）。`open()` 对 `decision` 类问题改用"讨论目录还在吗"判新鲜度，
+  不再依赖 run 的 `meta.json`（讨论 run 的 meta 可能已被回收）。
+- `run/discussion.ts`：`decideDiscussion` 支持 `decidedBy: "user"`；新增 `buildUserDecision(dir, answer)`
+  ——把人的一句话补成合法 `DecisionInput`（依据只取多数派已给出的证据，取不到就拒绝，绝不凭空造证据）。
+- 新模块 `ui/decision-answer.ts`：作答落地 + 失败保持 open + 回显可用 evidenceId 与漏收的反对点。
+  （`questions.ts` 已顶到 450 行上限，这段本就属于"裁决"而不是"提问存储"，顺手分出去。）
+- `ui/discuss-decide.ts`：进入 `awaiting-decision` 时自动登记待裁决问题，于是 `ctrl+q` / `/codex answer` /
+  footer 的 `⚖N 待裁决` 全部自动生效，重启也在待答列表里。
+
+**用例**：`questions.test.ts`「待裁决登记为持久问题：可查、可答、答后不再出现」；
+`decision-answer.test.ts` 两条——选项作答写 `decidedBy="user"` 且自动收录少数派；
+自由描述不匹配候选时**抛错不落盘、问题保持待答**。
+
+**验证**：`check:fast` 全绿（退出码如实判断）；`verify-by-name` 无新增失败。

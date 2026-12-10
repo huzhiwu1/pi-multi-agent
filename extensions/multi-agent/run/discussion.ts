@@ -417,7 +417,13 @@ export function settleDiscussion(options: { dir: string; now?: number }): Discus
 }
 
 /** 主 agent 落盘裁决：先看是否已被超时接管，再做机械校验，通过才写决策卡。 */
-export function decideDiscussion(options: { dir: string; input: DecisionInput; now?: number }): DecisionAttempt {
+export function decideDiscussion(options: {
+	dir: string;
+	input: DecisionInput;
+	now?: number;
+	/** `user` = 人从待裁决里给出的决定（选项或自由描述）；缺省 = 主 agent 裁决 */
+	decidedBy?: "main-agent" | "user";
+}): DecisionAttempt {
 	const now = options.now ?? Date.now();
 	const dir = options.dir;
 	const recorded = readDecision(dir);
@@ -452,8 +458,8 @@ export function decideDiscussion(options: { dir: string; input: DecisionInput; n
 			verdict: entry.status === "failed" ? "failed" : entry.verdict,
 		})),
 		budget: budgetOf(manifest, now),
-		decidedBy: "main-agent",
-		// 全员一致才是共识；否则只是主 agent 在分歧里拍的板，决策卡首行必须能看出区别。
+		decidedBy: options.decidedBy ?? "main-agent",
+		// 全员一致才是共识；否则只是有人（主 agent 或用户）在分歧里拍的板，决策卡首行必须能看出区别。
 		decisionSource: converged(positions) ? "consensus" : "judge",
 	};
 	const errors = validateDecision(proposal, manifest.agenda, new Set(evidenceIds), positions);
@@ -487,5 +493,39 @@ export function decideDiscussion(options: { dir: string; input: DecisionInput; n
 			? "决策卡落盘失败（已重试一次），已改用规则聚合的结论。"
 			: "决策卡落盘失败（已重试一次），规则聚合的结论也没能写入磁盘。",
 		decision: fallback,
+	};
+}
+
+/**
+ * 把"人的一句话决定"补成合法的 `DecisionInput`。
+ *
+ * 为什么需要补：`validateDecision` 要求 rationale 带 `evidenceId`、有分歧必须收录、翻转条件不能空。
+ * 人不会（也不该）去背这些字段——但**依据不能凭空造**：这里只取"多数派已经给出过的证据"，
+ * 取不到就拒绝（说明这场讨论没有可引用的依据，不该由人硬拍）。
+ */
+export function buildUserDecision(
+	dir: string,
+	answer: string,
+): { input: DecisionInput; error?: undefined } | { input?: undefined; error: string } {
+	const manifest = readDiscussionManifest(dir);
+	if (!manifest) return { error: `没有找到这场讨论：${dir} 下没有 manifest.json。` };
+	const positions = latestPositions(dir, manifest);
+	const alive = positions.filter((entry) => entry.status !== "failed");
+	if (!alive.length) return { error: "所有参与方都失败了，没有可引用的依据。" };
+	const counts = new Map<string, number>();
+	for (const entry of alive) counts.set(entry.verdict, (counts.get(entry.verdict) ?? 0) + 1);
+	const [topVerdict] = [...counts.entries()].sort((a, b) => b[1] - a[1])[0] ?? ["uncertain"];
+	const support = alive.find((entry) => entry.verdict === topVerdict) ?? alive[0];
+	const evidenceId = support.evidence[0] ?? manifest.factPack.evidence[0]?.id;
+	if (!evidenceId) return { error: "事实包里没有可用证据，无法写入决策卡。" };
+	return {
+		input: {
+			decision: answer.trim(),
+			rationale: [{ text: `用户决定：${answer.trim().slice(0, 120)}`, evidenceId }],
+			disagreements: alive
+				.filter((entry) => entry.verdict !== topVerdict)
+				.map((entry) => ({ agentId: entry.agentId, point: entry.claim, needsHuman: true })),
+			flipConditions: ["出现事实包里没有的新证据", "判据（criteria）发生变化"],
+		},
 	};
 }

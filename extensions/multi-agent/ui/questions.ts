@@ -6,6 +6,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { AgentName, ExtensionState, RunResult, SpawnArgs, TaskSpec } from "../core/types.js";
 import { KEEP_DAYS, RUNS_DIR } from "../core/config.js";
 import { lintDelegateTasks } from "../core/brief-lint.js";
+import { answerDecisionQuestion } from "./decision-answer.js";
 import { accepted } from "../run/validation.js";
 import { parseAgentReport } from "./report.js";
 
@@ -21,6 +22,12 @@ export interface Question {
 	expiresAt: number;
 	revision: number;
 	state: "open" | "answered" | "cancelled";
+	/** `decision` = 讨论待裁决（不续跑 agent，作答直接写决策卡）；缺省 = 外部 agent 的提问 */
+	kind?: "agent" | "decision";
+	/** 待裁决的候选项；作答界面用它做选择器，并自动追加「其他（自己描述）」 */
+	options?: string[];
+	/** 讨论目录：裁决落盘要知道写哪个 discussion/ */
+	discussionDir?: string;
 	/** 取消时间：回收测试 fixture / 失效工作目录时写入，便于排查"问题为什么消失" */
 	cancelledAt?: number;
 	notifiedAt?: number;
@@ -65,7 +72,15 @@ function createQuestionStore(root: string) {
 			.flatMap((entry) => load(entry.name).questions);
 	};
 	const current = (q: Question) => {
-		const m = meta(q.runId);
+		// 待裁决不续跑 agent，也没有 thread/meta 参与判定：它的"还新鲜吗"只看讨论本身，
+		// 用 meta 去判会把它从待答列表里误删（讨论 run 的 meta 可能已被回收）。
+		if (q.kind === "decision") return existsSync(q.discussionDir ? join(q.discussionDir, "manifest.json") : path(q.runId));
+		let m: Record<string, any>;
+		try {
+			m = meta(q.runId);
+		} catch {
+			return false;
+		}
 		// A stale question must not resume a thread after a newer revision or run transition.
 		return m.status === "awaiting" && m.questionRevision === q.revision && m.threadId === q.threadId;
 	};
@@ -292,7 +307,78 @@ export function createQuestions(root = process.env.PI_CODEX_RUNS_DIR ?? RUNS_DIR
 			.filter(Boolean)
 			.join("\n");
 	}
-	return { finish, consume, open, listing, claimNotifications, renderNotification, recover: () => recoverQuestions(root), settleDag };
+	/**
+	 * 登记一条「待裁决」：它必须落盘（而不是只存在内存里），否则重启后没人知道有东西等人拍板。
+	 * 与 agent 提问共用同一个 questions.json：`/codex answer`、ctrl+q、footer 计数因此自动生效。
+	 */
+	function askDecision(input: { runId: string; question: string; options: string[]; discussionDir: string; context?: string }): Question {
+		// 讨论目录可能比 run 目录先就位（例如从磁盘恢复的讨论），这里补一次 mkdir：
+		// locked() 会在这个目录下建 .questions.lock，父目录不存在就直接 ENOENT。
+		mkdirSync(dir(input.runId), { recursive: true });
+		return locked(input.runId, () => {
+			const file = load(input.runId);
+			for (const previous of file.questions) if (previous.state === "open") previous.state = "cancelled";
+			const revision = (file.questions.at(-1)?.revision ?? 0) + 1;
+			const question: Question = {
+				questionId: `d-${createHash("sha256").update(`${input.runId}:${revision}:${input.question}`).digest("hex").slice(0, 20)}`,
+				runId: input.runId,
+				threadId: "",
+				agent: "codex",
+				kind: "decision",
+				options: input.options,
+				discussionDir: input.discussionDir,
+				question: input.question,
+				context: input.context ?? "",
+				nextStep: "选一个候选，或用「其他（自己描述）」写下你的决定",
+				createdAt: Date.now(),
+				expiresAt: Date.now() + KEEP_DAYS * 86400_000,
+				revision,
+				state: "open",
+				resumeSpec: { task: "（讨论待裁决）", cwd: input.discussionDir },
+			};
+			file.questions.push(question);
+			atomic(path(input.runId), file);
+			return question;
+		});
+	}
+
+	/** 只读查一条问题（不消费）：answerQuestion 用它判断"这是待裁决还是 agent 提问"。 */
+	function peek(ref: string): Question | undefined {
+		const key = ref.trim();
+		return all().find((question) => question.questionId === key && question.state === "open");
+	}
+
+	/** 把一条问题标成已答（不派发）：待裁决走这条，决策卡由调用方落盘。 */
+	function markAnswered(ref: string, answer: string): Question | undefined {
+		const key = ref.trim();
+		const hit = all().find((question) => question.questionId === key && question.state === "open");
+		if (!hit) return undefined;
+		locked(hit.runId, () => {
+			const file = load(hit.runId);
+			const target = file.questions.find((question) => question.questionId === hit.questionId);
+			if (target && target.state === "open") {
+				target.state = "answered";
+				target.answer = answer;
+				target.answeredAt = Date.now();
+				atomic(path(target.runId), file);
+			}
+		});
+		return hit;
+	}
+
+	return {
+		finish,
+		consume,
+		open,
+		listing,
+		claimNotifications,
+		renderNotification,
+		recover: () => recoverQuestions(root),
+		settleDag,
+		askDecision,
+		peek,
+		markAnswered,
+	};
 }
 export type Questions = ReturnType<typeof createQuestions>;
 
@@ -312,6 +398,9 @@ export async function answerQuestion(
 	launch: (spec: TaskSpec, cwd: string) => Promise<RunResult>,
 ): Promise<RunResult> {
 	questions.recover();
+	// 待裁决不派发 agent：人的回答直接写决策卡（decidedBy=user），校验不过则保持 open。
+	const pending = questions.peek(ref);
+	if (pending?.kind === "decision") return answerDecisionQuestion(questions, pending, answer);
 	const spec = questions.consume(ref, answer, undefined, (candidate) => lintDelegateTasks([candidate], cwd).errors);
 	const result = await launch(spec, cwd);
 	const job = spec.jobId ? state.jobs.get(spec.jobId) : undefined;

@@ -136,12 +136,33 @@ function dispatchPosition(
 	};
 }
 
+/**
+ * 进入待裁决就登记一条 Question：重启后它还在待答列表里，用户可以用 ctrl+q / /codex answer 作答，
+ * 作答会直接写决策卡（decidedBy=user），不必等主 agent 回来。
+ */
+function registerDecisionQuestion(state: ExtensionState, run: DiscussionRun): void {
+	if (run.manifest.state !== "awaiting-decision" || !state.questions?.askDecision) return;
+	try {
+		state.questions.askDecision({
+			runId: run.runId,
+			question: run.manifest.agenda.problem,
+			options: run.manifest.agenda.options,
+			discussionDir: run.dir,
+			context: run.digest ?? "",
+		});
+	} catch {
+		/* 登记失败不影响讨论本身：主 agent 仍可用 discuss_decide 裁决 */
+	}
+}
+
 /** 工具返回给主 agent 的文字：待裁决时给 L1 纪要 + 判据 + 证据清单 + 裁决入口，绝不给完整转录。 */
 function renderDiscussionRun(run: DiscussionRun): string {
 	const head = `讨论 ${run.runId}（${run.dir}）`;
 	if (run.decision) return [head, `状态：${run.manifest.state}`, projectDecision(run.decision)].join("\n");
 	if (run.aborted)
 		return `${head} 在第 ${run.manifest.round} 轮被中断，已到货的立场都已落盘。续跑：discuss({ resume_run_id: "${run.runId}" })，已完成的立场不会重新派发。`;
+	if (run.manifest.state === "blocked")
+		return `${head} 状态 blocked：${run.manifest.blockedReason ?? "讨论无法继续"}。立场已不可信，这场讨论不产出决策卡；要继续请重开一场。`;
 	const evidence = run.manifest.factPack.evidence.map((entry) => `${entry.id}=${entry.ref}`).join("、");
 	return [
 		head,
@@ -201,6 +222,7 @@ export function registerDiscussTools(
 					dispatch: dispatchPosition(runBatch, config, ctx.cwd ?? process.cwd(), signal),
 					signal,
 				});
+				registerDecisionQuestion(state, resumed);
 				return {
 					content: [{ type: "text" as const, text: renderDiscussionRun(resumed) }],
 					details: { runId: resumed.runId, state: resumed.manifest.state },
@@ -244,6 +266,7 @@ export function registerDiscussTools(
 				dispatch: dispatchPosition(runBatch, config, ctx.cwd ?? process.cwd(), signal),
 				signal,
 			});
+			registerDecisionQuestion(state, run);
 			return {
 				content: [{ type: "text" as const, text: renderDiscussionRun(run) }],
 				details: { runId: run.runId, state: run.manifest.state },

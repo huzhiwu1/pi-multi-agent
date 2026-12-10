@@ -749,3 +749,43 @@ test("partial + 完整 blocker 进 awaiting；partial 无 blocker 仍失败", (t
 	withoutBlocker.questions.finish(withoutBlocker.result, withoutBlocker.args);
 	assert.equal(withoutBlocker.result.status, "completed", "没说清卡点就不该打扰人");
 });
+
+/**
+ * 待裁决必须落成**持久**问题，且作答要真的写决策卡。
+ *
+ * 现场：讨论停在 awaiting-decision 时，如果只有内存状态，重启后没人知道有东西等人拍板；
+ * 而作答若走"续跑 agent"的老路径，就会去 resume 一个并不存在的线程。
+ * 这条用例锁三件事：登记后出现在 open 列表、能按 ref 查到、作答后状态变 answered 且不再 open。
+ */
+test("待裁决登记为持久问题：可查、可答、答后不再出现在待答列表", async (t) => {
+	flags(t, { PI_CODEX_QUESTIONS: "1" });
+	const { createQuestions } = await import("./questions.js");
+	const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+	const { tmpdir } = await import("node:os");
+	const { join } = await import("node:path");
+	const discussionDir = mkdtempSync(join(tmpdir(), "discuss-question-"));
+	mkdirSync(discussionDir, { recursive: true });
+	// 讨论目录里必须有 manifest：待裁决的"还新鲜吗"按它判（没有 manifest 说明讨论已被回收）
+	writeFileSync(join(discussionDir, "manifest.json"), JSON.stringify({ runId: "run-decide-1" }));
+	t.after(() => rmSync(discussionDir, { recursive: true, force: true }));
+	const questions = createQuestions();
+	const registered = questions.askDecision({
+		runId: "run-decide-1",
+		question: "侧边栏等待回复要不要引入状态机？",
+		options: ["引入状态机", "沿用轮询+超时"],
+		discussionDir,
+		context: "纪要",
+	});
+	assert.equal(registered.kind, "decision");
+	assert.equal(registered.state, "open");
+	assert.deepEqual(registered.options, ["引入状态机", "沿用轮询+超时"]);
+	assert.ok(
+		questions.open().some((entry) => entry.questionId === registered.questionId),
+		"必须出现在待答列表（footer 的 ?N 与 /codex answer 都靠它）",
+	);
+	const peeked = questions.peek(registered.questionId);
+	assert.equal(peeked?.kind, "decision", "answerQuestion 靠 peek 区分待裁决与 agent 提问");
+	questions.markAnswered(registered.questionId, "引入状态机");
+	assert.equal(questions.peek(registered.questionId), undefined, "答过的不该再被 peek 到");
+	assert.ok(!questions.open().some((entry) => entry.questionId === registered.questionId));
+});

@@ -58,7 +58,7 @@ export interface Decision {
 	flipConditions: string[];
 	participants: { agentId: string; model?: string; verdict: Verdict | "failed" }[];
 	budget: { rounds: number; dispatches: number; durationMs: number; tokens?: number };
-	decidedBy: "main-agent" | "rule-based";
+	decidedBy: "main-agent" | "user" | "rule-based";
 	decisionSource: "consensus" | "judge" | "degraded" | "rule-based";
 }
 
