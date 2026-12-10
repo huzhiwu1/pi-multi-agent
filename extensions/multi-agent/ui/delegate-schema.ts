@@ -211,7 +211,12 @@ export function delegateDefinition() {
 			name: Type.Optional(Type.String({ description: "Thread name for the registry (enables later `resume`)" })),
 			resume: Type.Optional(Type.String({ description: "Thread name or thread_id to continue" })),
 			cwd: Type.Optional(Type.String({ description: "Working directory (defaults to the session cwd)" })),
-			agent: Type.Optional(Type.String({ description: "codex (default) | qoder — 用哪个外部 agent CLI 干活" })),
+			agent: Type.Optional(
+				Type.String({
+					description:
+						"codex (default) | qoder — 按活选，不填默认 codex。选路规则见 system prompt 的「用哪个 agent」：qoder 适合大范围搜索/摘要、并行小任务、要第二个模型的独立意见；codex 适合多文件重构与严格结构化回执",
+				}),
+			),
 			binPath: Type.Optional(
 				Type.String({ description: "显式指定 CLI 路径（不确定在哪时先 bash 探测，再传进来；也可用 /agent bin 存成默认）" }),
 			),

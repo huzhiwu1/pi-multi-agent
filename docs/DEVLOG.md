@@ -486,3 +486,25 @@
 `docs/ISSUES.md`（测试存量缺口登记，含复现命令与优先级）。
 
 **验证**：`pnpm run check:fast` 全绿；此前四次 push 的 CI 已绿（最后一次 59s success）。
+
+## 2026-12-10 codex / qoder 选路规则（用户反馈：一天没派过 qoder）
+
+**根因**：注入文案里只有一句「`agent:"codex"` 或 `agent:"qoder"`」，没有任何"什么时候用哪个"的判据；
+schema 写的是 `codex (default)`；`<codex-delegation>` 整个 section 都是 codex 命名。
+模型按"能省事就按默认"选，三个 qoder 账户的订阅额度一直空转。
+
+**改了什么**
+- `ui/prompts.ts` 新增「## 用哪个 agent（默认 codex，但按活选）」：codex 用于多文件重构/严格 JSON 回执/
+  长工具链；qoder 用于大范围搜索摘要（1M 上下文）、并行小任务、第二模型独立意见、codex 额度紧张；
+  明确 qoder 不适合严格格式与 >40 次工具调用；用户点名优先；失败即换、不连试三次。
+- `ui/delegate-schema.ts`：`agent` 参数说明从「codex (default) | qoder」改为按活选 + 指向选路小节。
+- `README.md`：新增「7. 用哪个 agent（codex / qoder）」对照表。
+- `ui/prompts.test.ts`：两条断言（选路判据存在且只写一次）——措辞丢了会红。
+
+**验证**：`check:fast` 全绿；`prompts.test` 5/5；`verify-by-name` 无新增失败。
+
+**顺带**：`reapStale` 用例在全量并发下红过一次、单跑两次绿、全量复跑绿 → 登记进 `test-baseline.json`
+（附判定：连续两次全量都红就按真 bug 处理）。
+
+**新记录**：`docs/ISSUES.md`「跑全量测试期间终端整个退出」——按 `uptime`/swap/`shutdown-trace.log`
+三样取证，判定是实例级重启（I-008 同类），并写了我的行为修正（只跑单文件用例、不在用户终端里连跑重活）。

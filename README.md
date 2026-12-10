@@ -189,6 +189,36 @@ delegate({
 - `task` 超过 2000 字符会被拒，但**不会让你重写**：全文自动落到 `<tmp>/pi-agent-task/task-<hash>.md`，
   错误信息直接给出 `files:["<该路径>"]` 的写法。
 
+### 7. 用哪个 agent：codex 还是 qoder
+
+`agent` 不填默认 `codex`，但**两个都该用起来**——按活的性质选，不要一律 codex：
+
+| 活的性质 | 选 | 为什么 |
+|---|---|---|
+| 多文件重构、跨模块契约改动、报告必须过严格 JSON schema、长工具链 | `codex` | 工具链与结构化回执更稳 |
+| 大范围搜索 / 通读摘要 | `qoder`（`qoder-fe` 是 1M 上下文） | 便宜且窗口大 |
+| 并行批次里边界清楚的小任务（一两个文件） | `qoder` | 订阅额度，不烧 ChatGPT 额度 |
+| 要第二个模型的独立意见（同题各跑一次比对） | 两个都派 | 同源模型看不到自己的盲区 |
+| 报告格式要求严格的实现任务 | `codex` | 实测 DeepSeek-V4-Pro 会把 JSON 写成散文，重报 3 次仍失败 |
+
+账户/模型用 `profile` 选（`/agent profile` 看本机清单）；qoder 首次失败（未登录、额度、daemon 起不来）
+就换 `codex` 并说明，不要在同一 profile 上连试三次。
+
+### 7. 用哪个 agent（codex / qoder）
+
+`agent` 参数决定用哪个 CLI，`profile` 决定用哪个账户/模型（`/agent profile` 看清单）。
+
+| 场景 | 建议 | 理由 |
+|---|---|---|
+| 多文件重构、跨模块契约改动 | `codex` | 长工具链与代码改写更强 |
+| 报告必须过严格 JSON schema | `codex` | qoder 的 DeepSeek-V4-Pro 实测会把 JSON 写成散文 |
+| 大范围搜索 / 通读摘要 | `qoder` | qoder-fe 有 1M 上下文，读完整仓库不用切片 |
+| 并行的一批独立小任务 | `qoder` | 走订阅额度，不烧 ChatGPT 额度 |
+| 要第二个模型的独立意见 | codex + qoder 各跑一次 | 同源模型看不到自己的盲区 |
+
+不填 `agent` 时默认 `codex`；用户点名了模型/账户就照用。qoder 首次失败（未登录、额度、daemon 起不来）
+直接换 codex 并说明，不要在同一 profile 上连试三次。
+
 ## 配置
 
 配置在 `~/.pi/agent/agents.json`。用 `permissions.roots` 声明额外可写根，每项须为绝对路径。有额外根的写任务走 exec，回执记录 `transportFallback`。用 `permissions.protected` 添加受保护模式，用 `permissions.protectedAllow` 为结构化写入审计配置逐路径例外。配置细节见 [SPEC-007](docs/specs/SPEC-007-permissions.md)。

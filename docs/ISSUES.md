@@ -762,3 +762,42 @@ for f in $(find extensions -name '*.ts' ! -name '*.test.ts'); do [ -f "${f%.ts}.
 - **现象**：解压用户给的 zip 时 `unzip: command not found`。
 - **现状**：`mitigated`（`python3 -c "import zipfile"`）。
 - **建议**：环境镜像补 `unzip`，或在工具说明里写清用 python 兜底。
+
+## I-024 detach 作业在 owner Pi 进程退出后变 orphaned，且无终态报告
+
+- **现象**：`delegate({detach:true, tasks:[...]})` 跑约 4 分钟后，`codex_job` 显示
+  `orphaned · failed · 摘要：owner Pi 进程(230542)已退出，作业中断；无终态结果（重启或强杀导致）`，
+  同时 `⚠ 报告产物缺失或核验失败，无法提供可恢复引用`。两个并行任务一个字节的产出都没有留下。
+- **影响**：只要宿主会话重启（或 Pi 被强杀），后台作业整体作废；只能原样重派——多花一次完整前缀 + 探索成本，
+  而且失败原因看起来像"任务自己失败"，容易误判成 brief 有问题。
+- **现状**：`open`（本次重派一次即恢复）。
+- **建议**：① 作业独立于 Pi 生命周期（脱离 owner 进程组）或定义明确的重启后 resume 语义；
+  ② orphaned 时保留已收到的部分输出路径，并区分"未开始/跑到一半/已出报告"三态。
+
+## 2026-12-10 · 跑全量测试期间终端整个退出（I-008 同类，第二次可复现签名）
+
+**现场**：本地连续跑两次 `node scripts/verify-by-name.mjs`（内含 `pnpm test` 全量+真实子进程夹具），
+随后用户的终端整个消失。
+
+**取证（重启后立即采）**
+
+| 证据 | 值 | 说明 |
+|---|---|---|
+| `uptime -p` | `up 2 minutes` | 整个实例重启过，不是进程被杀 |
+| `free -m` | swap `0/16384` | swap 计数归零 = 新实例 |
+| `~/.pi/agent/last-exit.json` | `clean:false` | 上一个 Pi 没有走完关闭流程 |
+| `~/.pi/agent/shutdown-trace.log` | 最后写入 10:17 | 重启发生在 10:53:33，我们自己的关闭流程**没跑** |
+| `dmesg` | 只有本次开机的 WSL 警告，无 oom-kill | 死掉那次开机的内核日志不保留，OOM 无法证伪 |
+
+**判断**：与 I-008 同一签名（实例级重启，不是我们发的信号）。裸 `kill(-pgid)` 在仓库里已无残留，
+`cancel`/清理路径都走 `signalProcessGroupVerified`。
+
+**我的责任面**：全量测试会同时起 tsc + 数十个 node 子进程 + 真实 `codex app-server` 夹具，
+短时间内跑两次会给宿主内存加压；如果宿主因此回收 WSL，我这边是诱因。
+
+**行为修正（写进习惯）**
+1. 只跑**受影响的单文件用例**（`node --test <编译产物>`），全量一次放在推送前；
+2. 不在用户正在用的终端里连跑重活；需要多轮验证时先 `detach` 或分批；
+3. 真出现终端消失，先按上表取证（`uptime` / swap / `shutdown-trace.log` 三样），再判断是谁的问题。
+
+**当前状态**：`mitigated`（证据链已固定；根治仍在宿主侧 `.wslconfig` 与内存压力，见 I-008）
