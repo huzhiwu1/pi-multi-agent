@@ -950,3 +950,62 @@ brief 指向 `docs/specs/SPEC-DISCUSS.md`，constraints 明确"不改 orchestrat
 
 **验证**：`check:fast` 五项全绿；讨论相关用例 26/26（含 T6 幂等、T6b 半截行、T7 恢复、T14/T15 超时聚合、
 T21 待裁决、对账、默认关、入口模型校验）。
+
+## 2026-12-10 P3 外派收尾（qoder-agent 回执）：对账口径统一，待裁决 Question 仍未做
+
+**意图**：按 brief 交付 P3（编排 + 持久化 + 裁决入口，默认关），验收 T3/T6/T7/T21 加两道闸。
+
+**改了什么**（相对 f4e68ba 提交的中间态快照）：
+
+- `run/discussion.ts`：`dispatches` 改为记"有结果的派发"——结果行先落盘，计数紧随其后。
+  原因：SPEC §4.1 要求 `dispatches == 成功条目 + 失败条目`，而原先"先记账再派发"会在被中断的轮里
+  留下有计数、无结果的派发（T7 续跑后是 6 对 4）。上一条记录里"T22 已实现并通过"只覆盖了没有中断的情况。
+- 接手磁盘状态时对账：计数多于结果 → `blocked`（不产出决策卡、不再派发、也不能裁决）；结果多于计数
+  （结果已写、计数未写之间被杀）→ 以结果为准补齐。`discuss_decide` 落盘前同样先对账。
+- 续跑"待裁决"的讨论不再重置 `awaitingSince`：时限从第一次进入待裁决算起；停机期间已经过时限的，
+  续跑时立即由规则聚合接管。
+- `settleDiscussion` 的返回值改成按 `settled` 区分的联合，接管时带回落盘后的 manifest。
+
+**测试口径变化（不是迁就实现）**：T7 的 `dispatches` 断言由 6 改为 4。旧口径把"被中断、没有结果"的派发
+也算进预算，与 SPEC §4.1 的对账等式矛盾；新口径下 T7 续跑后磁盘上 4 行、计数 4。
+
+**偏离与裁决**：
+
+- brief 与仓库不一致：run 进行中（14:18 的 f4e68ba）SPEC 把「待裁决 Question + T22/T23」划进了 P3。
+  本轮按"以仓库为准"补了 T22；**T23/T24 没有做**——它要改既有提问通道（`ui/questions.ts` 已 433 行，
+  Question 与 run 的 `meta.json`、thread 续跑绑在一起，而讨论的待裁决没有 thread 可续），需要单独设计，
+  不适合在超时的 run 末尾赶工。已在 TRACEABILITY 登记为未实现。
+- 真实 `runBatch` 派发路径（假 CLI 跑通 2 轮）没有端到端验证：用例全部用注入的假派发。
+- `judging → awaiting`（缺关键事实时转人工）没有实现。
+- 对账只覆盖"接手 / 续跑"和"裁决"两个入口；超时后的规则聚合不先对账，它按磁盘上现存的立场聚合，
+  并在决策卡上标明是规则聚合。
+
+**验证**：`pnpm run check:fast` 通过；讨论相关三个测试文件 20/20（`run/discussion.test.ts` 14、
+`store/discussion-files.test.ts` 3、`ui/discuss-decide.test.ts` 3）。最后一轮改动之后全量
+`verify-by-name` 没有重跑（命令被拒绝执行），需要主会话补跑。
+
+**下一步**：补跑全量 `verify-by-name`；单独派一个 run 做待裁决 Question（T23/T24 与状态栏提示），再做 P4 面板。
+
+## 2026-12-10 P4：页脚与面板去重（用户提的 UI 分工）
+
+**现场**：同一件事两处出现——顶部 `agents 1 个在跑`，底部 `▶ 1 个任务在跑 · qoder-agent · 常驻 ·
+可插话 · 热启动`；底部还挤掉了"待答/待裁决"这类真正要人处理的信息。
+
+**定下的分工**：面板回答「谁在干活 / 讨论到哪一步」，页脚只回答「要不要你出手」。
+
+**改动**
+- `core/types.ts`：`BoardRow.warm`（热启动命中）、`BoardState.discussions`（讨论进度，结构类型，
+  不让 core 依赖 run）。
+- `ui/board.ts`：能力符号化 `⌁常驻 ⇄可插话 ⚡热启动 ○一次性`（能插话的只有 app-server 与
+  qoder daemon，其他传输写 ⇄ 就是骗人）；底部一行图例；讨论块（缩进两级，待裁决 `⚖`、未决 `!`、
+  裁决后收成一行）；空态判断改为"没有任务**也没有**讨论"才清空。
+- `ui/agent-status.ts`：删掉 `labels`/`background` 组合与只为旧页脚服务的 `compactLabel`，
+  页脚 = `attentionFooter()`（待答 / 待裁决 / 未登录 / 冷却），**无事则清空**。
+- 用例：board +2（能力符号含反向断言"exec 不许标 ⇄"、讨论块两态）、agent-status +2
+  （运行中但无需人出手 → 页脚必须空；待裁决必须出现且带操作入口）。
+
+**验证**：`check:fast` 全绿；`board.test` 8/8、`agent-status.test` 7/7、讨论相关 26/26；
+`verify-by-name` 无新增失败。
+
+**遗留**：`/codex discuss <run>` 全屏面板（P4 的第二半）尚未做；「待裁决」已能进页脚，
+但点击后的**选项式选择器**要等 Question 增加 `kind`/`options` 字段后才完整。

@@ -686,6 +686,13 @@ questions 与 orchestrator 共用）。业务层不再直接读模块常量 `RUN
 `questions.finish()` 会往不存在的父目录写 `.questions.lock`（实测 ENOENT），
 测试也没法靠传参隔离。
 
+**讨论（discuss）的持久化**在 `<runsDir>/<runId>/discussion/`（契约见 `docs/specs/SPEC-DISCUSS.md` §6/§9）。
+`manifest.json` 记议程、事实包、参与方、当前轮与状态（原子写）；每轮一份 `r<n>.jsonl`，每个参与方每轮
+恰好追加一行立场，失败也占一行（`status:"failed"` + 原因），幂等键是 `(round, agentId)`，半截行不算数。
+`decision.json` 是决策卡（原子写），**先写决策卡、再改 manifest 状态**：两步之间被杀时以决策卡为准。
+对账：`manifest.dispatches` 等于各轮 jsonl 的行数，计数在结果行之后写入；接手时发现"计数多于结果"
+（只可能是结果文件损坏或丢失）判 `blocked`，不产出决策卡。
+
 【部分】下图展示目标预算。已写出的文件和台账形式见 §3。
 
 ```mermaid

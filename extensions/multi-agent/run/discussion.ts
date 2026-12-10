@@ -5,7 +5,8 @@
  * （生产环境在 ui/discuss-decide.ts 里接 runBatch，用例里换成假函数）。本模块只管顺序与不变量：
  * - 每条立场到货即落盘（store/discussion-files.ts），不等同一轮的其他方；
  * - 恢复时按 `(round, agentId)` 跳过已到货的立场，已完成的轮不再派发；
- * - 任何出口都有 decision：主 agent 裁决、裁决超时后的规则聚合、存活不足时的降级结论。
+ * - 对账：manifest.dispatches 恒等于磁盘上的立场条数（失败也算），计数多于结果说明结果已丢失，判 blocked；
+ * - 除对账不平外，任何出口都有 decision：主 agent 裁决、裁决超时后的规则聚合、存活不足时的降级结论。
  * 判据全部来自 core/discussion.ts 的纯函数；契约见 docs/specs/SPEC-DISCUSS.md §4/§5.0/§6/§9。
  */
 import { randomUUID } from "node:crypto";
@@ -195,6 +196,27 @@ function budgetOf(manifest: DiscussionManifest, now: number): Decision["budget"]
 	return { rounds: manifest.round, dispatches: manifest.dispatches, durationMs: now - manifest.createdAt };
 }
 
+function recordedPositions(dir: string, manifest: DiscussionManifest): number {
+	let total = 0;
+	for (let round = 1; round <= manifest.round; round += 1) total += readRoundPositions(dir, round).length;
+	return total;
+}
+
+type DispatchReconciliation = { manifest: DiscussionManifest } | { blocked: string };
+
+/**
+ * 对账（SPEC §4.1 / T22）：manifest.dispatches 必须等于各轮 jsonl 的立场条数。
+ * 计数在结果行之后写入，所以两步之间被杀只会留下"结果多于计数"——磁盘上的结果才是真相，补齐计数即可；
+ * "计数多于结果"无法由正常写入产生，只可能是结果文件损坏或丢失：这时的立场不可信，判 blocked 而不是接着讨论。
+ */
+function reconcileDispatches(dir: string, manifest: DiscussionManifest): DispatchReconciliation {
+	const recorded = recordedPositions(dir, manifest);
+	if (recorded >= manifest.dispatches) return { manifest: { ...manifest, dispatches: recorded } };
+	return {
+		blocked: `对账不平：manifest 记了 ${manifest.dispatches} 次有结果的派发，磁盘上只有 ${recorded} 条立场。`,
+	};
+}
+
 async function collectPosition(
 	dispatch: DiscussionDispatch,
 	request: PositionRequest,
@@ -245,10 +267,10 @@ const defaultSetDeadline = (callback: () => void, delayMs: number) => setTimeout
  */
 function armDecisionDeadline(
 	dir: string,
-	decideDeadlineSec: number,
+	delayMs: number,
 	setDeadline: (callback: () => void, delayMs: number) => unknown = defaultSetDeadline,
 ): void {
-	setDeadline(() => settleDiscussion({ dir }), decideDeadlineSec * 1000);
+	setDeadline(() => settleDiscussion({ dir }), delayMs);
 }
 
 export async function runDiscussion(options: RunDiscussionOptions): Promise<DiscussionRun> {
@@ -306,14 +328,34 @@ async function executeDiscussion(options: DiscussionOptions & { source: Discussi
 	// 决策卡已存在就直接返回，不重跑（SPEC §6 规则 3）。
 	const recorded = readDecision(dir);
 	if (recorded) return { runId: manifest.runId, dir, manifest, decision: recorded, aborted: false };
+	// 对账只在从磁盘接手时做：上一个进程可能停在"结果已写、计数未写"之间，也可能结果文件已经损坏。
+	const reconciled = reconcileDispatches(dir, manifest);
+	if ("blocked" in reconciled) {
+		manifest = { ...manifest, state: "blocked", blockedReason: reconciled.blocked, awaitingSince: undefined };
+		writeDiscussionManifest(dir, manifest);
+		return { runId: manifest.runId, dir, manifest, aborted: false };
+	}
+	if (reconciled.manifest.dispatches !== manifest.dispatches) save({ dispatches: reconciled.manifest.dispatches });
+	if (manifest.state === "awaiting-decision" && manifest.awaitingSince !== undefined) {
+		// 续跑不重置 awaitingSince：时限从第一次进入待裁决算起，反复续跑不能把规则聚合往后推。
+		const deadlineMs = manifest.awaitingSince + manifest.limits.decideDeadlineSec * 1000;
+		const settled = settleDiscussion({ dir });
+		if (settled.settled) return { runId: manifest.runId, dir, manifest: settled.manifest, decision: settled.decision, aborted: false };
+		armDecisionDeadline(dir, deadlineMs - Date.now(), options.setDeadline);
+		return {
+			runId: manifest.runId,
+			dir,
+			manifest,
+			digest: projectDigest(latestPositions(dir, manifest), manifest.agenda),
+			aborted: false,
+		};
+	}
 	const evidenceIds = new Set(manifest.factPack.evidence.map((entry) => entry.id));
 	for (;;) {
 		const round = manifest.round;
 		save({ state: roundState(round) });
 		const arrived = readRoundPositions(dir, round);
 		const outstanding = manifest.participants.filter((participant) => !arrived.some((entry) => entry.agentId === participant.profile));
-		// 派发次数先记账再派发：中途被杀时，已经花掉的派发也要留在预算里。
-		save({ dispatches: manifest.dispatches + outstanding.length });
 		const peers = round > 1 ? orderPositions(readRoundPositions(dir, round - 1), manifest.participants) : [];
 		await Promise.all(
 			outstanding.map(async (participant) => {
@@ -323,7 +365,9 @@ async function executeDiscussion(options: DiscussionOptions & { source: Discussi
 					evidenceIds,
 				);
 				if (options.signal?.aborted) return;
+				// 先写结果行、再记计数（对账顺序）：被取消的派发没有结果，两样都不留，续跑时重新派发。
 				appendPosition(dir, round, position);
+				save({ dispatches: manifest.dispatches + 1 });
 			}),
 		);
 		if (options.signal?.aborted) return { runId: manifest.runId, dir, manifest, aborted: true };
@@ -347,20 +391,18 @@ async function executeDiscussion(options: DiscussionOptions & { source: Discussi
 			return { runId: manifest.runId, dir, manifest, decision, aborted: false };
 		}
 		save({ state: "awaiting-decision", awaitingSince: Date.now() });
-		armDecisionDeadline(dir, manifest.limits.decideDeadlineSec, options.setDeadline);
+		armDecisionDeadline(dir, manifest.limits.decideDeadlineSec * 1000, options.setDeadline);
 		return { runId: manifest.runId, dir, manifest, digest: projectDigest(positions, manifest.agenda), aborted: false };
 	}
 }
 
-export interface DiscussionSettleResult {
-	settled: boolean;
-	reason: "already-decided" | "not-awaiting" | "deadline-not-reached" | "settled";
-	decision?: Decision;
-}
+/** 没接管时带"为什么"（footer 与工具回显都要能说清当前处于哪种情况）；接管时带上落盘后的 manifest 与决策卡。 */
+export type DiscussionSettleResult =
+	| { settled: false; reason: "already-decided" | "not-awaiting" | "deadline-not-reached"; decision?: Decision }
+	| { settled: true; reason: "settled"; decision: Decision; manifest: DiscussionManifest };
 
 /**
  * 超时接管：待裁决超过时限就由规则聚合落盘决策卡。`now` 由调用方给出，用例不必真的等待。
- * 返回"为什么没接管"而不是布尔值：footer 与工具回显都要能说清当前处于哪种情况。
  */
 export function settleDiscussion(options: { dir: string; now?: number }): DiscussionSettleResult {
 	const now = options.now ?? Date.now();
@@ -371,8 +413,7 @@ export function settleDiscussion(options: { dir: string; now?: number }): Discus
 		return { settled: false, reason: "not-awaiting" };
 	if (now - manifest.awaitingSince < manifest.limits.decideDeadlineSec * 1000) return { settled: false, reason: "deadline-not-reached" };
 	const decision = aggregateByRule(latestPositions(options.dir, manifest), manifest.agenda, budgetOf(manifest, now));
-	writeDecisionCard(options.dir, manifest, decision, "decided");
-	return { settled: true, reason: "settled", decision };
+	return { settled: true, reason: "settled", decision, manifest: writeDecisionCard(options.dir, manifest, decision, "decided") };
 }
 
 /** 主 agent 落盘裁决：先看是否已被超时接管，再做机械校验，通过才写决策卡。 */
@@ -391,6 +432,9 @@ export function decideDiscussion(options: { dir: string; input: DecisionInput; n
 		};
 	const manifest = readDiscussionManifest(dir);
 	if (!manifest) return { ok: false, error: `没有找到这场讨论：${dir} 下没有 manifest.json。` };
+	// 裁决依据的是磁盘上的立场：账不平时立场可能已经丢失，这时写下的决策卡不能信。
+	const reconciled = reconcileDispatches(dir, manifest);
+	if ("blocked" in reconciled) return { ok: false, error: `${reconciled.blocked} 不能裁决。` };
 	if (manifest.state !== "awaiting-decision" || manifest.awaitingSince === undefined)
 		return { ok: false, error: `讨论还没到裁决阶段（当前状态 ${manifest.state}）。` };
 	if (now - manifest.awaitingSince >= manifest.limits.decideDeadlineSec * 1000) {

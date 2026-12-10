@@ -32,7 +32,7 @@ export interface DiscussionManifest {
 	state: DiscussionState;
 	createdAt: number;
 	updatedAt: number;
-	/** 实际发起的派发次数（含失败的），进决策卡的 budget。 */
+	/** 有结果的派发次数（成功与失败都算），必须等于各轮 jsonl 的行数（SPEC §4.1 对账）；进决策卡的 budget。 */
 	dispatches: number;
 	/** 进入 awaiting-decision 的时刻（ms）：裁决时限从这里起算；不在该状态时没有这个字段。 */
 	awaitingSince?: number;

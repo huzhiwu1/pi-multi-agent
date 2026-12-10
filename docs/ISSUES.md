@@ -919,3 +919,83 @@ for f in $(find extensions -name '*.ts' ! -name '*.test.ts'); do [ -f "${f%.ts}.
 - **现状**：`fixed`（2026-12-10）——`run/brief.ts` §3 新增「允许写到这些仓库外的根：…」，
   `roots` 与 `files`/`creates` 一起写进简报；回归用例同上文件「I-030」。
   注意：**已经在跑的会话**里旧 brief 已生成，改动只对新派发生效。
+
+## 2026-12-10 · qoder 读不到工作目录之外的文件，`files` 指向 /tmp 的 brief 直接废掉整轮
+
+**现场**（`~/projects/qlchat-wxwork-tool`，job `mxh5xqds-1mf`，两轮均 `blocked`）：
+
+因为 `task` 有 2000 字符上限，我把详细 brief 放在 `/tmp/p1-brief.md`，并用
+`files: ["/tmp/p1-brief.md"]` 引用（codex 上这条路走通过很多次）。换成 qoder 后：
+
+```
+任务没有开始：读取委托简报 .../briefing.md 的请求被自动拒绝，原因是本会话没有审批界面
+... 简报文件在工作目录之外，本会话读取它需要审批，但本会话没有审批界面
+```
+
+**两轮都因此空转**（52s + 35s，共约 60 credits），代码一行没改。注意它连
+**工具自己生成的 `codex-runs/<run>/briefing.md`** 都读不到 —— 那个文件也在 cwd 之外。
+
+**根因**：qoder（Claude Code 系）对 cwd 之外路径的 Read 需要人工审批，而非交互式委派
+没有审批界面，于是硬拒。codex 的沙箱没有这个限制，所以同一份 brief 换了 agent 就失效。
+
+**影响**：`files` 参数"支持绝对路径（含仓库外文件）"这条能力**是 agent 相关的**，
+不是通用的。派发方按 codex 的习惯写 brief，换 qoder 就会全废，且报错藏在 report 尾部，
+要读到才知道。
+
+**建议**：
+- 派发时若发现 `files` 含 cwd 之外的绝对路径且 `agent` 是 qoder 系，**提前告警**；
+- 或由工具自动把仓库外 brief 复制到 cwd 下的临时路径（如 `.pi-tmp/`）再注入；
+- 文档里按 agent 分别说明"brief 放哪"。
+
+**当前状态**：`open`（规避：brief 落到仓库内 `.pi-tmp/` 再引用）
+
+## 2026-12-10 · 额度用尽被折叠成"已自动重试 3 次后放弃"，从回执看不出来
+
+**现场**（job `mxh5r24v-7jn`）：
+
+```
+[chain-1] ✗ failed · 4.3s · codex ↑0k(cached 0k 0%) ↓0
+摘要：已自动重试 3 次后放弃
+```
+
+4.3 秒、0 token、0 命令 —— 回执里**没有任何线索**说明为什么失败。
+翻 `codex-runs/<run>/events.jsonl` 才看到真正原因：
+
+```
+{"kind":"turn.finished","status":"failed","reason":"You've hit your usage limit.
+ Upgrade to Pro ... or try again at 2:17 PM."}
+```
+
+**根因**：失败分类把"额度用尽"和"传输抖动"归到同一个 `已自动重试` 桶，且 `reason`
+没有冒泡到回执。
+
+**影响**：「0 token + 4 秒失败」与真实代码问题在回执上长得一样。我会先怀疑 brief、
+怀疑环境，实际只是要换 agent。且自动重试 3 次对额度类是纯浪费。
+
+**建议**：把 provider 返回的 `reason` 原文（或至少分类：`quota` / `auth` / `transport`）
+放进回执摘要；识别到 quota 时不要重试，直接建议切 agent/账户。
+
+**当前状态**：`open`
+
+## 2026-12-10 · 同一晚第 2 次因「task 正文提到的文件不在 files」被停工
+
+**现场**（`mxh6gu7i-3v`，第 2 步）：
+
+```
+本轮未修改文件。输入框阻塞收尾需要同步更新仓库规定的技术总览，`plan_sel` 去重的实际写入点在
+`diag.py`，两者均未列入第 3 节的具体路径。
+```
+
+第 1 步也因同类原因停：`width>=2` 会破坏既有用例（那条是**真发现**，不算工具问题）。
+但第 2 步的 `diag.py`、`docs/侧栏自动处理-技术架构与实现.md` 纯粹是我漏列。
+
+这是同一天内同一失败模式的**第三次**（前两次见本文件同日的 chain 白名单条目）。
+agent 每次停工都发生在**开工后**，说明校验时机在写入时而不是派发时。
+
+**建议**（按性价比排序）：
+1. **派发时**扫描 `task` 正文里的路径（含 `xxx.py` / `docs/xxx.md` 这类裸名），
+   与 `files`+`creates` 比对，缺的当场提示并给出补全建议；
+2. 对 chain 做跨步累积白名单（第 N 步继承第 N-1 步）；
+3. 支持"只读探测"预检：先用 sandbox=read 跑一步，让它报告"我预计要改哪些文件"，再据此组白名单。
+
+**当前状态**：`open`

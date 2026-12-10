@@ -186,8 +186,8 @@ test("T7 杀进程后恢复：已完成的轮不重跑，只补派未完成的�
 	);
 	assert.equal(readFileSync(join(resumed.dir, "r1.jsonl"), "utf8"), firstRoundBefore, "第 1 轮的立场原样保留");
 	assert.equal(resumed.manifest.state, "awaiting-decision");
-	// 被中断那一轮的两次派发真实发生过（也花了钱），续跑时又派了两次：预算记的是实际派发次数。
-	assert.equal(resumed.manifest.dispatches, 6);
+	// 被中断那一轮的两次派发没有留下结果，不计入 dispatches：它必须恒等于磁盘上的立场条数（SPEC §4.1 对账）。
+	assert.equal(resumed.manifest.dispatches, 4);
 });
 
 test("恢复时决策卡已存在：直接返回，不再派发", async (t) => {
@@ -304,6 +304,61 @@ test("对账：发起多少次派发，磁盘上就有多少条立场（失败�
 			`第 ${round} 轮每一方都恰有一条立场`,
 		);
 	assert.equal(run.manifest.state, "awaiting-decision");
+});
+
+test("T22 对账：派发计数多于磁盘上的立场时判 blocked，续跑不再派发，也不能裁决", async (t) => {
+	const { runsDir, run } = await awaitingDecision(t);
+	const manifest = readDiscussionManifest(run.dir);
+	if (!manifest) assert.fail("讨论落盘后应该有 manifest");
+	writeDiscussionManifest(run.dir, { ...manifest, dispatches: manifest.dispatches + 3 });
+	const again = recordingDispatch(async (request) => position(request.participant.profile, request.round));
+	const resumed = await resumeDiscussion({ runsDir, resumeRunId: run.runId, dispatch: again.dispatch });
+	assert.equal(resumed.manifest.state, "blocked");
+	assert.match(resumed.manifest.blockedReason ?? "", /记了 5 次.*只有 2 条/);
+	assert.equal(again.calls.length, 0, "账不平就不许再派发");
+	assert.equal(resumed.decision, undefined, "立场不可信时不产出决策卡");
+	assert.equal(readDiscussionManifest(run.dir)?.state, "blocked");
+	assert.match(decideDiscussion({ dir: run.dir, input: validInput }).error ?? "", /对账不平.*不能裁决/);
+});
+
+test("对账：结果行已落盘但计数还没写（两步之间被杀）→ 以磁盘结果为准补齐计数，不误判 blocked", async (t) => {
+	const { runsDir, run } = await awaitingDecision(t);
+	const manifest = readDiscussionManifest(run.dir);
+	if (!manifest) assert.fail("讨论落盘后应该有 manifest");
+	writeDiscussionManifest(run.dir, { ...manifest, dispatches: 1 });
+	const resumed = await resumeDiscussion({
+		runsDir,
+		resumeRunId: run.runId,
+		dispatch: async () => assert.fail("待裁决的讨论续跑不应派发"),
+	});
+	assert.equal(resumed.manifest.state, "awaiting-decision");
+	assert.equal(resumed.manifest.dispatches, 2);
+	assert.equal(readDiscussionManifest(run.dir)?.dispatches, 2, "补齐后的计数写回磁盘");
+});
+
+test("续跑待裁决的讨论：时限从第一次进入待裁决算起；停机期间已过时限则立即由规则聚合接管", async (t) => {
+	const { runsDir, run } = await awaitingDecision(t);
+	const since = run.manifest.awaitingSince ?? 0;
+	let armedMs = -1;
+	const resumed = await resumeDiscussion({
+		runsDir,
+		resumeRunId: run.runId,
+		dispatch: async () => assert.fail("待裁决的讨论续跑不应派发"),
+		setDeadline: (_callback, delayMs) => {
+			armedMs = delayMs;
+		},
+	});
+	assert.equal(resumed.manifest.state, "awaiting-decision");
+	assert.equal(resumed.manifest.awaitingSince, since, "续跑不重置计时起点");
+	assert.ok(armedMs > 590_000 && armedMs <= 600_000, `武装的应是剩余时限（接近 600 秒），实际 ${armedMs}`);
+	writeDiscussionManifest(resumed.dir, { ...resumed.manifest, awaitingSince: since - 600_000 });
+	const restarted = await resumeDiscussion({
+		runsDir,
+		resumeRunId: run.runId,
+		dispatch: async () => assert.fail("已过时限的讨论续跑不应派发"),
+	});
+	assert.equal(restarted.manifest.state, "decided");
+	assert.equal(restarted.decision?.decidedBy, "rule-based");
 });
 
 test("立场解析：取报告里最后一个带 claim 的 JSON 对象，忽略代码示例与残缺片段", () => {
