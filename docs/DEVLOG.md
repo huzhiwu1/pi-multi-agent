@@ -1291,3 +1291,27 @@ probeCodexQuota → plan=plus · 5h: 65% left (resets 12/10 19:30) · weekly: 0%
 **顺带修一个真 bug**：`failureFeedback` 的额度正则只认 OpenAI 的措辞（`usage limit`），
 而 qoder 说的是 `quota exceeded: used …` / `Weekly quota included` → qoder 的额度失败会被当成普通失败，
 照旧重试三次。正则已扩到两家措辞，并加反向断言（普通测试失败不能被当成额度问题）。
+
+## 2026-12-10 额度判据改为"有出处"，并在派发前用结构化数据拒派
+
+**用户要求**：额度耗尽应该是代码/`/status`/接口里有明确定义的，不能靠猜。
+
+**事实核对**
+- codex app-server 有 `account/rateLimits/read`（`/status` 显示的就是它）：结构化字段
+  `primary/secondary.usedPercent`、`resets_at`、`credits`。实测本机 = `plan=plus, 5h 65% left, weekly 0% left`。
+- 上游 Pi 自己登记了**终止性限流清单**：`~/workspace/pi/packages/ai/src/utils/retry.ts:8-27`
+  （`GoUsageLimitError` / `FreeUsageLimitError` / `insufficient_quota` / `quota exceeded` /
+  `subscription_sharing_usage_limit_exceeded` …）。这份就是"代码里有明确定义"的那份，我们**照抄**。
+- qoder 的 `/usage` 只在交互式可用（非交互被拒），`status --output json` 无额度字段。
+
+**改动**
+- 新 `core/quota-signal.ts`：判据集中一处，文件头写明三层来源与引用；`isQuotaExhaustedText()` 供
+  `scheduler.failureFeedback` 与 `isTransportFailure` 共用（消除两处措辞表漂移）。
+- `bridge/quota-probe.isExhausted()`：**结构化判定**（任一窗口 usedPercent≥100，或 credits 明确无额度），
+  并给出恢复时间。
+- `ui/tools.ts`：派发前先探一次（5 分钟缓存）；已用尽就**直接拒派**并写清原因——
+  省掉整轮 0 token 失败，也不再产生"重试 3 次"的噪音。
+- 删掉我上一轮自创的 `try again at` 兜底：它会把普通限流误判成额度用尽（测试里保留了这条反向断言）。
+
+**验证**：`quota-signal.test` 2 条（正例来自上游清单+实测原文，反例含 `429 too many requests`）、
+`quota-probe.test` 5 条（解析/异常/失败不抛/缓存/结构化判定）；`check:fast` 全绿；`verify-by-name` 无新增失败。

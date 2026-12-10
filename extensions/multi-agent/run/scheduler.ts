@@ -28,6 +28,8 @@ export function retryAfterMs(value: unknown, now = Date.now()): number | undefin
 	const ms = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(String(value)) - now;
 	return Number.isFinite(ms) ? Math.max(0, ms) : undefined;
 }
+import { isQuotaExhaustedText } from "../core/quota-signal.js";
+
 /** Only explicit upstream evidence affects admission; an empty answer alone does not. */
 export function failureFeedback(value: unknown): Feedback {
 	const text = typeof value === "string" ? value : (JSON.stringify(value) ?? "");
@@ -44,12 +46,8 @@ export function failureFeedback(value: unknown): Feedback {
 			/ECONNRESET|ECONNREFUSED|EPIPE|ETIMEDOUT|fetch failed|connection (?:reset|closed)|stream disconnected|transport error/i.test(
 				text,
 			),
-		// qoder 的措辞与 OpenAI 不同（实测二进制里有 `quota exceeded: used …`、`Weekly quota included`），
-		// 只认 OpenAI 的话额度失败在 qoder 上会被当成"普通失败"，于是照旧重试三次。
-		quotaExhausted:
-			/insufficient_quota|quota (?:exhausted|exceeded)|usage limit|credits? (?:exhausted|depleted)|weekly quota|resource package|try again at|purchase more credits|upgrade to pro|hit your (?:usage|rate) limit/i.test(
-				text,
-			),
+		// 判据集中在 core/quota-signal.ts：以上游 Pi 登记的终止性清单为主，附实测措辞（文件头有引用）。
+		quotaExhausted: isQuotaExhaustedText(text),
 		retryAfterMs: retryAfterMs(retry),
 	};
 }

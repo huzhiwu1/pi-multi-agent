@@ -151,12 +151,15 @@ export function runError(status: Status, args: SpawnArgs, exit: AgentExit): stri
 }
 
 /** 传输层崩了（而不是 agent 给了明确结论）才值得重试；capped/aborted 重试没有意义 */
+import { isQuotaExhaustedText } from "../core/quota-signal.js";
+
 export function isTransportFailure(r: RunResult): boolean {
 	// 额度用尽**不是传输问题**：它重试多少次都还是那句话。
 	// 这一条必须排在"lastMessage 为空就当传输失败"之前——实测额度拒绝时 agent 一个字都没回，
 	// 于是整条链把额度当成了抖动，重试三次（用户看到的"0 token + 4 秒 + 重试 3 次"就是这么来的）。
 	if (r.feedback?.quotaExhausted) return false;
-	if (/usage limit|quota (?:exhausted|exceeded)|purchase more credits|try again at [^.]{0,40}/i.test(r.error ?? "")) return false;
+	// 文本兜底也走同一份判据（core/quota-signal.ts），避免两处措辞表漂移。
+	if (isQuotaExhaustedText(r.error) || isQuotaExhaustedText(r.lastMessage)) return false;
 	if (r.retryable === false && r.structured?.status === "blocked") return false;
 	if (/outside-whitelist|read-only-changed|blocked|brief.{0,30}(?:disagree|conflict)|需要.{0,12}决定/i.test(r.error ?? "")) return false;
 	if (r.status === "stalled" || r.status === "timeout") return true;

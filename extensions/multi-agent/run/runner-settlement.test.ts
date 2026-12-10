@@ -26,8 +26,10 @@ test("分类要算上 turn.finished 的 reason（stderr 被截断时也能识别
 	const { failureFeedback } = await import("./scheduler.js");
 	const stderrTail =
 		"it. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 14th, 2026 12:06 AM.";
+	// 判据收敛到 core/quota-signal.ts 后，"尾部截断文本"不再是识别依据（`try again at` 已移出清单：
+	// 带这句的也可能只是普通限流提示）。真正可靠的是 result.error 里的完整原文 → 见下一行。
 	const truncated = failureFeedback(stderrTail);
-	assert.equal(truncated.quotaExhausted, true, "截断后靠尾部措辞也要能认出来");
+	assert.equal(truncated.quotaExhausted, false, "只靠截断尾部不再判定（避免把普通限流当额度用尽）");
 	const full = failureFeedback("You’ve hit your usage limit. Upgrade to Pro … try again at Dec 14th, 2026 12:06 AM.");
 	assert.equal(full.quotaExhausted, true);
 });

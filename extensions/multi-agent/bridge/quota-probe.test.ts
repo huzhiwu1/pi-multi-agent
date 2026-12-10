@@ -47,3 +47,22 @@ test("探测缓存：同 key 命中不重复起进程，且不会无限增长", 
 	assert.equal(first, undefined);
 	assert.equal(second, undefined, "第二次命中缓存（失败也缓存，避免每次命令都起一次进程）");
 });
+
+/**
+ * 结构化判定：/status 那两行数据里任一窗口 100% 已用，就是"没额度了"。
+ * 这比任何措辞匹配都可靠——它是 provider 自己报的数。
+ */
+test("结构化判定：任一窗口 100% 已用 → 用尽，并给出恢复时间", async () => {
+	const { isExhausted } = await import("./quota-probe.js");
+	const snapshot = {
+		planType: "plus",
+		primary: { usedPercent: 35, resetsAt: 1_796_902_233_000 },
+		secondary: { usedPercent: 100, resetsAt: 1_797_177_997_000 },
+	};
+	const verdict = isExhausted(snapshot);
+	assert.equal(verdict?.exhausted, true);
+	assert.match(String(verdict?.reason), /weekly 额度已用尽/);
+	assert.match(String(verdict?.reason), /恢复/);
+	assert.equal(isExhausted({ primary: { usedPercent: 35 } })?.exhausted, false, "还有余量不该拦");
+	assert.equal(isExhausted(undefined), undefined, "查不到就不判定");
+});

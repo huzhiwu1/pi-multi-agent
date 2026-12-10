@@ -72,6 +72,27 @@ export function describeWindow(label: string, window: RateLimitWindow | undefine
 	return `${label}: ${parts.join(" ")}`;
 }
 
+/**
+ * 用**结构化快照**判定"该账户是否已无额度"——这是 `/status` 看到的那两行数据的直接判断，
+ * 不依赖任何措辞。任一窗口 usedPercent >= 100，或明说没有 credits 且余额为 0，即判定用尽。
+ */
+export function isExhausted(snapshot: QuotaSnapshot | undefined): { exhausted: boolean; reason: string } | undefined {
+	if (!snapshot) return undefined;
+	const windows: [string, RateLimitWindow | undefined][] = [
+		["5h", snapshot.primary],
+		["weekly", snapshot.secondary],
+	];
+	for (const [label, window] of windows) {
+		if (window?.usedPercent !== undefined && window.usedPercent >= 100) {
+			const reset = window.resetsAt ? `，${new Date(window.resetsAt).toLocaleString()} 恢复` : "";
+			return { exhausted: true, reason: `${label} 额度已用尽（${window.usedPercent}% 已用${reset}）` };
+		}
+	}
+	if (snapshot.credits?.unlimited === false && snapshot.credits.hasCredits === false)
+		return { exhausted: true, reason: "credits 已用尽（rateLimits 报告无可用额度）" };
+	return { exhausted: false, reason: "" };
+}
+
 export async function probeCodexQuota(options: {
 	bin: string;
 	cwd?: string;

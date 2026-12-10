@@ -8,6 +8,7 @@ import { modelCatalogRefusal } from "../core/model-guard.js";
 import { parallelBudget } from "../core/memory-guard.js";
 import { markModelUnavailable } from "../core/model-catalog.js";
 import { availableProfiles, markQuotaExhausted, parseResetAt } from "../core/quota-cooldown.js";
+import { isExhausted, probeCodexQuotaCached } from "../bridge/quota-probe.js";
 import { loadAgentsConfig, pickProfile } from "../core/agents-config.js";
 import { PROVIDERS } from "../core/providers.js";
 import { questionJobStatus } from "./questions.js";
@@ -248,6 +249,33 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 			);
 		}
 		const detail = p.detail ?? (p.maxOutputChars === undefined ? "brief" : "full");
+		// codex 的额度可以直接查（app-server 的 account/rateLimits/read，与 /status 同源）：
+		// 已用尽就先拒派——省掉整轮 0 token 失败，也不再产生"重试 3 次"的噪音。
+		// 判据是**结构化数据**（窗口 usedPercent / credits），不是措辞猜测。
+		if (agent === "codex") {
+			const profileName = (p.profile as string | undefined) ?? pickProfile("codex", cfg).name;
+			const profile = cfg.profiles?.[profileName];
+			const snapshot = profile
+				? await probeCodexQuotaCached({
+						bin: profile.bin ?? "codex",
+						...(profile.configDir ? { configDir: profile.configDir } : {}),
+					})
+				: undefined;
+			const verdict = isExhausted(snapshot);
+			if (verdict?.exhausted) {
+				markQuotaExhausted(profileName, { reason: verdict.reason });
+				return {
+					content: [
+						{
+							type: "text" as const,
+							text: `没有派发：${profileName} 的额度已用尽。\n${verdict.reason}\n换账户（profile）或换 agent（qoder），或等它恢复。`,
+						},
+					],
+					details: { skipped: "quota-exhausted", profile: profileName, reason: verdict.reason },
+				};
+			}
+		}
+
 		// 长任务不该占住前台：用户实测"多 agent 一跑就没法和主 agent 交流"。
 		// 判据（未显式指定 detach 时）：多任务/多步链/planFirst/超时预算 > 3 分钟。
 		// 想前台等待就显式传 detach:false。
