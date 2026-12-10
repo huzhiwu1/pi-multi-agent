@@ -12,6 +12,8 @@ import { resolve } from "node:path";
 
 import { parseAgentReport } from "../core/report.js";
 import { sandboxNetworkHint } from "../core/sandbox-diagnosis.js";
+import { describeCountDrop, detectCountDrop, parseTestCount } from "../core/test-count.js";
+import { readVerifyBaseline, saveVerifyBaseline } from "../store/verify-baseline.js";
 
 // 合成结果的构造器下沉到 core（`core/report-result.ts`）：core/store 也要用它们，
 // 但两层都不许反向依赖 run。这里保留再导出，既有调用点无需改动。
@@ -133,6 +135,25 @@ function reportWarnings(result: RunResult, envelope: ReportEnvelope, source: Ret
 function renderEvidence(result: RunResult, envelope: ReportEnvelope, budget: number): string {
 	// worktree 会被 prune 掉；报一个不存在的目录等于告诉人"改动丢了"（实测因此白跑一轮）。
 	const worktreeExists = Boolean(result.worktree && existsSync(result.worktree));
+	// 用例数塌陷：失败数看不出"有 69 个用例根本没跑"（模块导入失败不报错，只是总数变少）。
+	const countText = [result.structured?.tests ?? "", ...(result.messages ?? []), result.lastMessage ?? ""].join("\n");
+	const currentCount = parseTestCount(countText);
+	const verifyCommand = result.commands.find((entry) => /test|pytest|unittest|vitest|jest|mocha/i.test(entry.command))?.command;
+	let countDropHint = "";
+	if (currentCount) {
+		const baseline = result.runDir ? readVerifyBaseline(process.cwd()) : undefined;
+		// 命令变了就不比（换测试目标不是塌陷），避免"我这次只跑一个文件"被误报。
+		if (!baseline || !baseline.command || baseline.command === verifyCommand) {
+			const drop = detectCountDrop(baseline?.count, currentCount);
+			if (drop) countDropHint = describeCountDrop(drop);
+			if (result.runDir)
+				saveVerifyBaseline(process.cwd(), {
+					count: currentCount,
+					at: Date.now(),
+					...(verifyCommand ? { command: verifyCommand } : {}),
+				});
+		}
+	}
 	// 沙箱拒网会成片报"Operation not permitted"，看着像 25 个回归——先给一句可操作提示。
 	const sandboxHint = sandboxNetworkHint(
 		[...(result.messages ?? []), result.lastMessage ?? "", String((result as { error?: string }).error ?? "")].join("\n"),
@@ -149,6 +170,7 @@ function renderEvidence(result: RunResult, envelope: ReportEnvelope, budget: num
 		!worktreeExists && (result.structured?.changedFiles?.length ?? 0) > 0 ? "改动直接落在主工作区（本轮未使用 worktree）" : "",
 		result.patchStat ?? "",
 		sandboxHint ?? "",
+		countDropHint,
 	]
 		.filter(Boolean)
 		.join("\n");

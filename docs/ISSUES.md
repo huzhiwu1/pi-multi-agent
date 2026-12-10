@@ -1099,9 +1099,14 @@ FAILED (errors=1, skipped=4)          ← 唯一失败是 Windows-only 的 test_
 - 已做（建议 1）：`core/brief-lint.ts` 在 `verify` 出现 `/tmp` 或 `/var/tmp` 时给**警告**
   （不硬拦，确实有人只能这么写），文案说明"清理后结论会失真、用例数会悄悄变少"。
   用例：`core/brief-lint.test.ts`「verify 依赖 /tmp 时给出警告」。
-- 未做（建议 2/3，都需要新契约）：持久 verify 环境（`~/.cache/pi-verify-venv`）与
-  **用例数塌陷检测**（对比上一次 `Ran N tests`，数量显著下降时回执标黄）。
-  后者价值最高（用例变少比失败更危险），单列一批。
+- 已做（建议 3，2026-12-10）：**用例数塌陷检测**——`core/test-count.ts`（纯函数：解析
+  `Ran N tests` / `Tests: N total` / `N passing`，判定"≥5% 且 ≥3 条"才提示）+
+  `store/verify-baseline.json` 按仓库记上一次数量（跨会话可比）。
+  回执证据区在下降时附一句"通常不是删了测试，而是依赖缺失导致模块在导入期失败"。
+  用例：`core/test-count.test.ts` 三条（解析/阈值/原因文案）。
+- 未做（建议 2）：持久 verify 环境（`~/.cache/pi-verify-venv`）。**裁决：不做**——
+  它只覆盖 Python 一类生态，却要在派发链里维护"按 requirements 装依赖"的生命周期；
+  而塌陷检测 + /tmp 警告已经能让人当场看出问题。等出现第二种生态的同类事故再谈。
 
 ## 2026-12-10 · 项目「双仓库提交」规则被逐轮部分同步放大成半同步状态
 
