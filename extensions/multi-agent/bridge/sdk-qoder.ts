@@ -46,6 +46,11 @@ export interface QoderSdkLike {
 			forkSession?: boolean;
 			env?: Record<string, string | undefined>;
 			mcpServers?: MountedMcpServers;
+			/**
+			 * MCP 工具的审批策略。非交互会话**没有审批面**，不显式 always_allow 就等于"自动拒绝"——
+			 * 实测：`submit_report` 与 `chrome-devtools` 的工具全被拒（"this session has no approval surface"）。
+			 */
+			mcpToolPolicies?: Record<string, { name: string; permission_policy: "always_allow" | "always_ask" | "always_deny" }[]>;
 			strictMcpConfig?: boolean;
 			extraArgs?: Record<string, string | null>;
 			allowedTools?: string[];
@@ -420,6 +425,15 @@ export function qoderAttemptOptions(
 	};
 	return {
 		profile: options.profileName ?? agent,
+		// 非交互派发没有审批面：显式 always_allow，否则工具调用被自动拒绝（实测 submit_report 就这样丢了）。
+		// 通配 `*` 表示该 server 的全部工具；需要收紧时改这里即可（单一位置）。
+		...(Object.keys(mcpServers).length
+			? {
+					mcpToolPolicies: Object.fromEntries(
+						Object.keys(mcpServers).map((name) => [name, [{ name: "*", permission_policy: "always_allow" as const }]]),
+					),
+				}
+			: {}),
 		pathToQoderCLIExecutable: executable,
 		...(options.resume ? { resume: options.resume } : {}),
 		...(options.forkFrom ? { fork: true } : {}),

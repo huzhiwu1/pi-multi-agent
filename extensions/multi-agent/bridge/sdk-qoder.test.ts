@@ -82,3 +82,29 @@ test("空闲超过阈值的 daemon 槽位被回收并 shutdown", async (t) => {
 	await mod.shutdownAll().catch(() => undefined);
 	rmSync(dir, { recursive: true, force: true });
 });
+
+/**
+ * 回归：非交互派发必须给 MCP 工具显式放行。
+ *
+ * 现场（2026-12-10 真机）：qoder 会话里 `submit_report` 与 `chrome-devtools` 的工具全被拒——
+ * "this call requires approval, but this session has no approval surface"。
+ * 委派会话本来就没有审批面，所以"不显式 allow"等于"自动拒绝"，报告通道与浏览器能力一起失效。
+ */
+test("qoder 派发时为每个 MCP server 写入 always_allow 策略", async () => {
+	const { qoderAttemptOptions } = await import("./sdk-qoder.js");
+	const options = qoderAttemptOptions(
+		{
+			profileName: "qoder-be",
+			runDir: "/tmp/does-not-matter",
+			mountedMcp: { servers: { "chrome-devtools": { command: "/bin/true", args: [] } } },
+		} as never,
+		"qoder",
+		"/bin/qoderclicn",
+	);
+	assert.ok(options.mcpServers?.["chrome-devtools"], "浏览器 server 必须在场");
+	const policies = (options as { mcpToolPolicies?: Record<string, { name: string; permission_policy: string }[]> }).mcpToolPolicies;
+	assert.ok(
+		policies?.["chrome-devtools"]?.every((p) => p.permission_policy === "always_allow"),
+		"工具要显式放行",
+	);
+});
