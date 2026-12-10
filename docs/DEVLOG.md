@@ -1111,3 +1111,23 @@ T21 待裁决、对账、默认关、入口模型校验）。
 `ui/brief.test.ts`（全局一致动作不是单任务义务）；brief 基线指纹随之更新（有意的契约变更）。
 
 **验证**：`check:fast` 全绿；`verify-by-name` 无新增失败。
+
+## 2026-12-10 流程偏离与纠正（用户指出：没按 AGENTS.md 的方式修 issue）
+
+**偏离**（我在上一条提交里犯的）：
+1. **回归用例放错位置**：AGENTS.md 要求线上 bug 的回归用例放 `test/regressions/<日期>-<一句话>.test.ts`，
+   我却写进了 colocated 测试（`brief-lint.test.ts`、`ui/brief.test.ts`）。
+2. **三个 issue + 两个功能混在一个提交**：AGENTS.md 要求"一个 issue 一个提交"，
+   混在一起后无法单独回滚，也无法从历史看出哪个改动服务哪条 issue。
+3. **用例依赖本机环境**：断言里用 `/tmp/wvenv/bin/python`（这台机器上**真的存在**，另一个会话建的），
+   于是本地绿、CI 红——恰好踩在 AGENTS.md「断言要脱离环境」这条上。CI 报的正是这条。
+
+**纠正**：
+- 回归用例搬到 `test/regressions/20261210-verify-tmp-venv-warning.test.ts` 与
+  `20261210-global-sync-not-per-task.test.ts`，并**去掉环境依赖**（用 `bash -c 'echo /tmp/...'`
+  验证"路径里出现 /tmp"这个纯文本条件，不依赖某台机器上 venv 是否存在）。
+- 加了反向断言：持久路径（`~/.cache/...`）不该触发警告——否则警告退化成噪音。
+- colocated 测试里的重复用例删除，避免两处断言漂移。
+
+**教训（写进习惯）**：写断言前先问"这段在 CI 的空机器上成立吗"；
+凡是"我本机能跑"的命令，都不该出现在断言里，只能出现在被 mock 或被包装的命令里。

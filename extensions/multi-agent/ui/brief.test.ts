@@ -97,17 +97,3 @@ test("brief 要求：先自己查 → 再向 Pi 追问（会立刻续跑）→ �
 	assert.match(brief, /不要因为信息不全就直接判定任务失败/);
 	assert.match(brief, /产品取舍 \/ 外部凭据 \/ 删数据/, "哪些才该留给人");
 });
-
-/**
- * 「改 A 就同步镜像 B」不能靠每轮任务局部维护。
- *
- * 现场（qlchat-wxwork-tool）：agent 第 5 次因"仓库要求同步公司镜像"停工；主 agent 为它扩白名单。
- * 累积结果是镜像落后主项目 11 个版本、混着两次为旧结构做的适配——既不能编译也不能 diff。
- * 根因是把仓库级不变式交给每个战术任务去局部满足。
- */
-test("brief 说明：跨仓库/镜像同步属于批次收尾，不是单任务义务", () => {
-	const brief = buildBriefing({ task: "改点东西" } as never, "/tmp");
-	assert.match(brief, /跨仓库\/镜像同步、版本登记、全量格式化/);
-	assert.match(brief, /本轮\*\*不要\*\*做/, "要给 agent 明确的「可以不做」");
-	assert.match(brief, /半同步/, "要说明为什么（局部同步只会得到半同步）");
-});
