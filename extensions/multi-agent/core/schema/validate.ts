@@ -53,7 +53,11 @@ export function validateConfig(value: unknown, schema: ConfigSchema = configSche
 			if (rule.properties && Object.hasOwn(rule.properties, key)) visit(entry, rule.properties[key], childPath);
 			else if (typeof rule.additionalProperties === "object") visit(entry, rule.additionalProperties, childPath);
 			else if (rule.additionalProperties === false) {
-				(path ? errors : warnings).push(`${childPath}: 期望已知配置键，实际 ${JSON.stringify(entry)}`);
+				// 顶层未知键只警告不拦（前向兼容）：常见成因不是用户写错，而是**扩展升级后新增了配置项，
+				// 而在跑的会话仍拿着旧 schema**（实测 `questions`、`reportTool` 都这样吓过人一跳）。
+				(path ? errors : warnings).push(
+					`${childPath}: 本会话的配置 schema 不认识这个键（值 ${JSON.stringify(entry)}）。可能是扩展版本较新：重启会话即生效；若确认是笔误请删掉它。`,
+				);
 			}
 		}
 	};

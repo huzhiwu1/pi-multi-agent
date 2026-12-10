@@ -5,6 +5,7 @@
  */
 import { applyInjection, resolveInjection, type ResolvedInjection } from "../prompt/injection.js";
 import { compileDelegationPrompt } from "../prompt/compile.js";
+import { loadAgentsConfig } from "../core/agents-config.js";
 import type { LoadedRole } from "../prompt/role-loader.js";
 import { snapshotCompiledPrompt } from "../prompt/snapshot.js";
 import type { PromptLayer } from "../prompt/types.js";
@@ -86,6 +87,14 @@ export function excerpt(path: string, from: number | undefined, to: number | und
 	return `### ${path}:${range}\n\`\`\`\n${body}${more}\n\`\`\``;
 }
 
+/** 这次派发是否挂了报告工具：挂上时 brief 必须让它走工具，否则模型会在正文里回 JSON（实测如此）。 */
+function reportToolActive(agent: string): boolean {
+	if (agent !== "qoder") return false;
+	const env = process.env.PI_REPORT_MCP;
+	if (env === "0") return false;
+	return loadAgentsConfig().reportTool ?? true;
+}
+
 export function buildBriefing(spec: TaskSpec, cwd: string, resumeThread?: string, worktree?: string, memoryContext?: string): string {
 	const creates = (spec.creates ?? []).map((f) => f.replace(/:\d+(?:-\d+)?$/, ""));
 	const allowed = [...(spec.files ?? []).map((f) => f.replace(/:\d+(?:-\d+)?$/, "")), ...creates];
@@ -129,6 +138,8 @@ export function buildBriefing(spec: TaskSpec, cwd: string, resumeThread?: string
 				"",
 			].join("\n")
 		: "";
+	// 这次派发是否挂了报告工具：挂上时 brief 必须让它走工具，否则模型会在正文里回 JSON（实测如此）。
+	const usesReportTool = reportToolActive(spec.agent ?? "codex");
 	const sections = {
 		task: [`# 任务（Pi 委派给 ${spec.agent === "qoder" ? "qoder" : "codex"}）`, "", "## 1 目标", spec.task.trim(), ""],
 		planPolicy: planRules ? [planRules] : [],
@@ -192,7 +203,13 @@ export function buildBriefing(spec: TaskSpec, cwd: string, resumeThread?: string
 						"- 验证：命令 + 关键输出（失败也要贴）",
 						"- 风险/遗留：没做完的、需要 Pi 决定的",
 					]),
-			...(!spec.respondWith && STRUCTURED
+			...(!spec.respondWith && STRUCTURED && usesReportTool
+				? [
+						// 挂了 submit_report 却还让它在正文里输出 JSON，模型会二选一（实测选了正文）。
+						'\n## 7.1 报告提交（唯一通道）\n- 你的最终报告**必须通过 `submit_report` 工具提交**：参数就是第 7 节的字段（status/summary/report/changedFiles/tests/blocker/nextStep/firstError/evidence/commands），字段缺一不可。\n- 提交成功后，最终答复只写一句话结论（例如「已完成：…」），**不要再输出 JSON 正文**（重复输出会被判格式冲突）。\n- `blocker` / `nextStep` 没有内容就写空字符串 `""`，不要写 null。',
+					]
+				: []),
+			...(!spec.respondWith && STRUCTURED && !usesReportTool
 				? [
 						'\n## 7.1 最终答复的机器契约（Pi 靠它省一次往返，务必遵守）\n- 最终答复**必须是一个 JSON 对象**（codex 侧另有 `--output-schema` 兜底，两者要求相同），字段：\n  `status`(completed|partial|blocked) / `summary`(1~3 句) / `report`(按第 7 节四段格式的完整报告) / `changedFiles`(数组) / `tests`(命令+输出) / `blocker` / `nextStep`\n- 如果产出本身是**文件**（文档/长报告/大段代码），`report` 只写 3~5 行摘要 + 文件路径，**不要把全文复制进 report**（输出 token 翻倍，而且生成期间的静默会被看门狗误判成卡住）\n- 遇到不确定的地方按这个顺序：① **先自己查**（仓库、证据、brief 里的指针）——多数"不清楚"查一下就有答案；② 查不到、但**Pi 一定知道**的（任务边界、验收口径、改哪一层、要不要动某个文件、允许写哪些路径/需要什么权限）：把它写成**一条具体疑问句**放进 `blocker`，`nextStep` 写"得到答复后我继续做 X"，并标 `status:"blocked"`——**这不是失败，Pi 会立刻回答并 resume 同一会话续跑，你的上下文不丢**；③ 只有"产品取舍 / 外部凭据 / 删数据"这类**必须由人决定**的，才留给 Pi 去问用户。**不要因为信息不全就直接判定任务失败**（`status:"failed"` 是最费时的一种收尾）\n- **第 7.1 节优先于正文里其它格式说法**：任务若写"只回复一行"，那一行放进 `summary`，外面仍然必须是 JSON（不要在 JSON 外包代码块、不要附加解释）',
 					]

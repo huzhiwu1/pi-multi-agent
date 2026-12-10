@@ -1446,3 +1446,23 @@ $ cat ~/.pi/agent/quota-cooldown.json → codex 冷却至 2026-12-14 00:06
 - 用例：`report-mcp.test.ts` 新增"默认开、env=0 可关"；挂载规则三条仍绿。
 
 **验证**：`check:fast` 全绿；`verify-by-name` 无新增失败。
+
+## 2026-12-10 真机验证报告通道：挂上了，但模型没用（三个修复）
+
+**第一次真跑**（只读任务，qoder）：`<runDir>/report-mcp.mjs` **生成了**（4884 字节），
+但 `report.json` **不存在**——模型没调 `submit_report`，而是照 brief 里的老要求把 JSON 写在正文，
+还带了 `blocker: null` / `firstError: null`（被 schema 判不合格），于是走了返工。
+
+**三个根因，都修了**
+1. **brief 没让它用工具**：§7.1 还写着"最终答复必须是一个 JSON 对象"。挂上工具后这就是两条互相矛盾的指令，
+   模型选了老的那条。→ §7.1 改成「必须通过 `submit_report` 提交；最终答复只写一句话」。
+2. **null 表示"没有"被当成格式错误**：模型习惯 `blocker: null`。→ MCP server 在提交前把 null 归一成
+   `""`/`[]`/`null`(firstError)，少一轮返工。
+3. **配置 schema 前向兼容**：`questions`、`reportTool` 这类"扩展新增键、会话里还是旧 schema"的情况
+   原来只报一句「期望已知配置键」，读起来像用户写错了。→ 改为「本会话的 schema 不认识这个键（可能扩展较新）：
+   重启会话即生效；确认是笔误请删掉」。
+
+**顺带发现**：`codex_job` 在 running 时 `runDirs` 是空的（快照只在结束时填），
+用户看不到"这次跑的目录是哪个"——记入待办，不在这批改。
+
+**验证**：`check:fast` 全绿；`verify-by-name` 无新增失败；用例同步（brief §7.1 两种形态、schema 提示措辞）。

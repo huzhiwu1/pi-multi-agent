@@ -36,6 +36,15 @@ const REPORT_DIR = process.env.PI_REPORT_DIR || process.cwd();
 
 function issueOf(payload) {
 	if (!payload || typeof payload !== "object" || Array.isArray(payload)) return "入参必须是对象";
+	// 模型常用 null 表示"没有内容"（实测 blocker/firstError 都写成 null）。这类 null 不算缺字段：
+	// 下面按类型把 null 归一成空串/空数组/空对象，而不是让它返工一轮。
+	for (const key of SCHEMA.required || []) {
+		if (!(key in payload)) continue;
+		if (payload[key] !== null) continue;
+		// firstError 的 schema 本身就允许 null（anyOf），其余按类型归一。
+		if (key === "firstError") continue;
+		payload[key] = key === "changedFiles" || key === "evidence" || key === "commands" ? [] : "";
+	}
 	const missing = (SCHEMA.required || []).filter((key) => !(key in payload));
 	if (missing.length) return "缺少字段：" + missing.join(", ");
 	const status = payload.status;

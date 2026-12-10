@@ -25,7 +25,7 @@ test("buildBriefing includes all seven sections, machine contract, file range an
 			"/worktree",
 		);
 		for (let i = 1; i <= 7; i++) assert.match(brief, new RegExp(`## ${i} `));
-		assert.match(brief, /## 7\.1 最终答复的机器契约/);
+		assert.match(brief, /## 7\.1 (最终答复的机器契约|报告提交（唯一通道）)/);
 		assert.match(brief, /`changedFiles`.*`tests`.*`blocker`.*`nextStep`/);
 		assert.match(brief, /## 4\.1 你在隔离 worktree 里/);
 		assert.match(brief, /工作副本：`\/worktree`/);
