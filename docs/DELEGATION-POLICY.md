@@ -64,6 +64,12 @@
 接线在 `ui/tools.ts`（默认值 + 同批内分摊）与 `ui/prompts.ts`（每轮注入，下一条派发生效）。
 `rotate` 只在本 agent 名下的账户间轮转——配置里写的是 qoder 账户时，不会把 codex 派发挂到 qoder profile 上。
 
+## 等待语义：不要自己睡（2026-12-10）
+
+长任务一律 `detach: true` + `wakeOn: "done"`：完成时扩展用 `pi.sendMessage({ triggerTurn })` **主动唤醒**主会话。
+主 agent **不要** `bash sleep` / 轮询 `codex_job`——睡过头白等，睡不够多查；两种都把等待成本算在自己头上。
+自动转后台（多任务/多步链/planFirst/timeoutSec>180）时 `wakeOn` 默认就是 `done`。
+
 ## 主动提议（2026-12-10 新增）
 
 现场（`live-dm-research`，02:18–02:43）：连着 5 轮任务横跨后端/前端/coze 工作流三个仓库，

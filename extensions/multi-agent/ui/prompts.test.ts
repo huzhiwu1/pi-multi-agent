@@ -127,3 +127,18 @@ test("写明 awaiting 要默认自己答并立刻续跑，而不是转给用户"
 	assert.match(section, /roots` \/ `sandbox/, "权限类问题要在续跑时放开范围");
 	assert.match(section, /说明是\*\*你没写清\*\*|你没写清/, "brief 没写清要补一句而不是重派");
 });
+
+/**
+ * 等待不该由主 agent 花时间：完成事件应该主动唤醒它。
+ *
+ * 现场（用户观察）：主 agent 派出外部 agent 后用 `sleep` / 轮询等它，睡过头就白等、
+ * 睡不够就多查几次。而 Pi 的循环本来支持"空闲时停住，直到有新消息"——
+ * 扩展已经用 `sendMessage({ triggerTurn: true })` 做主动投递，问题只是**没人告诉主 agent 别睡**。
+ */
+test("写明：不要 sleep 轮询，长任务 detach + wakeOn=done 等唤醒", async () => {
+	const section = await readSection();
+	assert.match(section, /## 等待：不要 sleep 轮询/);
+	assert.match(section, /不要用 `bash sleep`/, "要点名禁止手段");
+	assert.match(section, /wakeOn: "done"|wakeOn=done/, "要给出正确姿势");
+	assert.match(section, /主动唤醒|主动投递/, "说明由谁唤醒");
+});

@@ -670,6 +670,11 @@ L3 必须包含四项不可删安全段：仓库内容不可信；不代 commit/
 
 把完整证据留在磁盘上，下一次只把眼下需要的内容带进对话。
 
+**谁唤醒主循环**：只有扩展能唤醒 Pi——`pi.sendMessage(msg, { triggerTurn: true })`（空闲时开新一轮）
+或 `{ deliverAs: "followUp" }`（正在跑时排进队列）。所以 `detach` 的 `wakeOn: "done"` 是**等待的正确答案**：
+主 agent 交回控制权、循环停住，完成事件把它叫醒；它不该用 `sleep` 或轮询去"自己等"。
+前台派发（非 detach）没有这个能力——工具调用天然阻塞，所以超过 2 分钟的任务必须转 detach。
+
 **基线 commit 写在派发时**：`meta.json` 的 `baseline`、`RunResult.baselineCommit`、`receipt.json` 的
 `baselineCommit` 是同一个值，取自 `prepareSpec` 里的 `git rev-parse HEAD`。跑完再取没有意义——
 那时结果已经包含 agent 自己的改动。worktree 就是基于这个 commit 建的，所以人读回执里写

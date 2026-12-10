@@ -254,7 +254,10 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 					await startDetachedJob({
 						pi,
 						state,
-						opts: { ...p, detach: true },
+						// 自动转后台的任务 = 主 agent 本来要空等（>3 分钟）：完成就该**主动唤醒**，
+						// 而不是让结果躺在 nextTurn 里等用户下一次说话。
+						// 实测代价对比：空等 10 分钟 vs 多 1 次请求唤醒——后者永远更划算。
+						opts: { ...p, detach: true, wakeOn: p.wakeOn ?? "done" },
 						agent,
 						startedAt,
 						hasTask,

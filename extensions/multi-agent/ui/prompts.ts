@@ -120,8 +120,14 @@ export function registerPrompts(pi: ExtensionAPI, _state: ExtensionState) {
 			"目标 agent 还在跑时只能 `steer`（单向投递），回答要等它下一次收工。",
 			"",
 
+			"## 等待：不要 sleep 轮询，交回控制权等唤醒",
+			'- 派发长任务一律 `detach: true` + `wakeOn: "done"`：完成时扩展会**主动投递**一条消息并唤醒本会话（空闲时触发新一轮，忙时排队）。',
+			"- **不要用 `bash sleep` / 轮询 `codex_job` 等它**：那是把等待成本算在自己头上，而且睡过头就白等；睡不够就多查几次。交回控制权，让完成事件来叫你。",
+			"- 只能在同一轮里等（前台）：那就接受它阻塞——所以超过 2 分钟的任务都该 detach，别在前台等。",
+			"- 想在等待期间干别的：正是 detach 的用途；只有确实需要「现在就确认一眼」时才用一次 `codex_job`（不要连续查）。",
+			"",
 			"## 运行期事实",
-			"- 长任务（>2 分钟）一律 `detach: true`，用 `codex_job` 查进度，不要 tail 日志；`/codex jobs` 可看全部。",
+			'- 长任务（>2 分钟）一律 `detach: true` + `wakeOn: "done"`：完成会主动唤醒，不需要轮询；`/codex jobs` 可随时看列表。',
 			"- 回传：大报告落在 `~/.pi/agent/codex-runs/<run>/report.md`，用 `read` 按行取需要的段，不要让对方重发全文。",
 		].join("\n");
 	});
