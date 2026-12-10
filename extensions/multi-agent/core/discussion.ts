@@ -74,7 +74,10 @@ export const LIMITS = {
 	maxFlipConditions: 3,
 } as const;
 
-/** 说得出"我要什么"的空话：判无效，不放它进决策卡（与报告契约同一判据）。 */
+/** 裁决时限的默认值（SPEC §5.0）：Pi 超过这么久没落盘裁决，就由规则聚合接任。 */
+export const DEFAULT_DECIDE_DEADLINE_SEC = 600;
+
+/** 说得出"我要什么"的空话：判无效，不放它进决策卡（与报告契约同一判据）。。 */
 const EMPTY_CONCLUSIONS = [/各有利弊/, /综合考虑/, /进一步评估/, /视情况而定/, /建议再观察/, /都可以/];
 
 // 默认上限是 max(4) 而不是 default(2)：2 是"默认值"，4 是"允许的上限"，两者不能混用。
@@ -171,6 +174,11 @@ function minority(positions: readonly Position[]): Position[] {
 	for (const entry of alive) counts.set(entry.verdict, (counts.get(entry.verdict) ?? 0) + 1);
 	const [majorityVerdict] = [...counts.entries()].sort((a, b) => b[1] - a[1])[0] ?? ["uncertain" as Verdict];
 	return alive.filter((entry) => entry.verdict !== majorityVerdict);
+}
+
+/** 少数派的完整立场。导出它只为一个用处：裁决被拒时回显"漏收了谁的反对点"（T20）。 */
+export function dissentingPositions(positions: readonly Position[]): Position[] {
+	return minority(positions);
 }
 
 /**

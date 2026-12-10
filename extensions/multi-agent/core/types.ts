@@ -83,6 +83,18 @@ export interface ProfileModel {
 	maxParallel?: number;
 }
 
+/** 多 agent 讨论（discuss 入口）的开关与上限，契约见 docs/specs/SPEC-DISCUSS.md §11。 */
+export interface DiscussConfig {
+	/** 默认关：显式 true 才开放 discuss 入口；不配置 = 不会有任何讨论派发。 */
+	enabled?: boolean;
+	/** 参与方上限（默认 4，硬上限 6） */
+	maxParticipants?: number;
+	/** 轮数（默认 2，上限 3） */
+	rounds?: number;
+	/** Pi 多久不裁决就由规则聚合接任（秒，默认 600） */
+	decideDeadlineSec?: number;
+}
+
 export interface AgentsConfig {
 	permissions?: PermissionsConfig;
 	/** 跨进程仓库锁开关（默认关；开启后同仓库任务串行、且不启用连接池）。 */
@@ -97,6 +109,7 @@ export interface AgentsConfig {
 	/** 兼容旧字段（/agent bin 写这里） */
 	codex?: { bin?: string };
 	qoder?: { bin?: string };
+	discuss?: DiscussConfig;
 }
 
 export interface ModelChoice {

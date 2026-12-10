@@ -67,6 +67,23 @@ stateDiagram-v2
 
 状态与终态都要落盘（与回执同规则：**任何终态都必须有话说**）。
 
+## 4.1 对账契约（新功能必须继承，不许例外）
+
+讨论和派发同一套账：**每一次"发起"都必须在磁盘上留下一条对应的"结果"**，失败也算结果。
+这条不是建议，是验收项（`docs/TECHNICAL-DESIGN.md` §3.4 的横切契约 + `AGENTS.md` 的 DoD）。
+
+| 发起 | 对应结果（必须存在） | 缺失时 |
+|---|---|---|
+| 一轮讨论（第 n 轮） | `discussion/r<n>.jsonl` 里**每个参与方一条**（含 `status:"failed"`） | 该轮判未完成，不许进下一轮 |
+| 某个参与方的派发 | 该方一条立场（成功）或 `{status:"failed", reason}` | manifest 的 `dispatches` 与 jsonl 行数**必须相等**，不等即 `blocked` |
+| 进入「待裁决」 | 一条 **Question**（`kind:"decision"`，带 `options`，可答、可超时、可取消） | 不许只存在内存状态：进程一重启就没人知道有东西等人决定 |
+| 裁决（Pi 或人） | `decision.json`（原子写）+ 回执里的 `decisionSource/decidedBy` | 缺则 `blocked`，并在 footer 常驻「待裁决」 |
+| 讨论终态 | 回执（五态）里必带讨论摘要与 `discussion` 目录指针 | 违反 SPEC-001 的 call/receipt 成对契约 |
+
+**反例（真实发生过）**：派发侧曾出现"作业失败但没有结果"，UI 上就成了"没人跑却一直在收尾"。
+讨论最容易重演同一个坑——所以这里把它写成**计数对账**：`dispatches == 成功条目 + 失败条目`，
+不等就是 bug，不是"部分完成"。
+
 ## 5. 契约
 
 ### 5.0 裁判 = 主 agent（必选，唯一决策者）
@@ -130,7 +147,7 @@ stateDiagram-v2
 | `flipConditions[]` | ≤3 条：出现什么新事实会推翻该结论 |
 | `participants` | 参与方 + 每方最终 `verdict` + 一致性比例 |
 | `budget` | 实际花费：轮数、派发次数、耗时、token |
-| `decidedBy` | 谁拍的板：`main-agent`（Pi 调 decide）或 `rule-based`（超时/未裁决时的规则聚合） |
+| `decidedBy` | 谁拍的板：`main-agent`（Pi 调 decide）/ `user`（人从选项或自由描述作答）/ `rule-based`（超时未裁决） |
 | `decisionSource` | `consensus`（全员一致且依据全合法）/ `judge`（Pi 裁决）/ `degraded`（存活方不足）/ `rule-based` |
 
 **判据**：主 agent 只读决策卡就能决定是否采纳；需要细节才 `/codex log <run>` 读 L0 转录。
@@ -244,6 +261,33 @@ R2/2 ⏱1m12s · 一致 2/3 · 预算 62%
 - `/codex discuss <run-id>`：面板（每方 claim/risks、证据指向 `path:line`、逐轮 diff）
 - `awaiting` 时复用现有 `?N 待答 · ctrl+q`
 
+## 10.1 「待裁决」的交互：选项 + 自由描述
+
+待裁决**复用现有提问通道**（`ui/questions.ts` 的 Question + `ctrl+q` / `/codex answer`），
+不新造一套 UI。理由：那条通道已经有持久化、超时、取消、footer 计数与作答入口。
+
+Question 增加两个可选字段（向后兼容，旧问题没有它们）：
+
+| 字段 | 语义 |
+|---|---|
+| `kind?: "agent" \| "decision"` | `decision` = 讨论待裁决；`agent`（缺省）= 外部 agent 的提问 |
+| `options?: string[]` | 候选项；有值时作答界面变成**选择器**，并且**永远追加一项「其他（自己描述）」** |
+
+交互形态：
+
+```
+⚖ 待裁决：侧边栏等待回复要不要引入状态机？
+  1) 引入状态机   2) 沿用轮询+超时   3) no-decision   4) 其他（自己描述）
+```
+
+- 选 1~3 直接成为 `decision`（`decidedBy="user"`）；
+- 选 4 进入自由输入，回答原样作为 `decision`（不匹配候选时由 `validateDecision` 判"无法执行"，
+  回显候选并允许再选一次）；
+- 不答也会超时 → 规则聚合接管（`decidedBy="rule-based"`），所以"没人拍板"不会让讨论永久挂着。
+
+**为什么必须有选项**：只给自由描述时，用户要重新读一遍讨论才能写出决定；
+给选项则"看一眼就能点"，这也是讨论产物（agenda.options）本该发挥的作用。
+
 ## 11. 开关与默认值（产品视角）
 
 | 项 | 默认 | 说明 |
@@ -282,6 +326,9 @@ R2/2 ⏱1m12s · 一致 2/3 · 预算 62%
 | T19 | `discuss_decide` 给"各有利弊"式结论 → 拒绝；给 `no-decision` 但无 `flipConditions` → 拒绝 | 纯函数 |
 | T20 | 存在少数派反对但 `disagreements` 为空 → 拒绝并回显未收录的反对点 | 纯函数 |
 | T21 | Pi 未裁决时状态是 `awaiting-decision`（footer 有提示），不是"完成"也不是"失败" | 状态机 |
+| T22 | 对账：`manifest.dispatches` 必须等于 `r<n>.jsonl` 的行数（含 failed）；不等判 `blocked` | 存储 + 编排 |
+| T23 | 待裁决必须落成 Question（`kind:"decision"` + `options`），重启后仍在待答列表 | 存储 |
+| T24 | 从选项作答 → `decidedBy="user"`；选「其他」并自由描述 → 原样作为 decision，非法时回显候选 | 纯函数 + 入口 |
 
 ## 13. 里程碑
 
@@ -289,8 +336,8 @@ R2/2 ⏱1m12s · 一致 2/3 · 预算 62%
 |---|---|---|
 | **P1** | 本 SPEC 定稿 | 评审通过，契约不再改 |
 | P2 | `core/discussion.ts`（纯函数：收敛判定、投影、**裁决校验与规则聚合**、参与者同模型拒绝）+ T1/T2/T4/T5/T8/T9/T12/T13/T14/T16/T18/T19/T20 | 用例全绿，无 IO |
-| P3 | `run/discussion.ts`（编排 + 持久化 + 恢复）+ `ui/discuss-decide`（校验与落盘）+ T3/T6/T7/T15/T17/T21 | 假 CLI 跑通 2 轮；Pi 不裁决也有结论；杀进程恢复不重跑 |
-| P4 | TUI widget + `/codex discuss` + T10/T11 | 面板能看逐轮立场；未开启时拒绝可操作 |
+| P3 | `run/discussion.ts`（编排 + 持久化 + 恢复）+ `ui/discuss-decide`（校验与落盘）+ 待裁决 Question + T3/T6/T7/T15/T17/T21/T22/T23 | 假 CLI 跑通 2 轮；Pi 不裁决也有结论；杀进程恢复不重跑；对账相等 |
+| P4 | TUI widget（含选项式待裁决）+ `/codex discuss` + T10/T11/T24 | 面板能看逐轮立场；待裁决可点选也可自由描述 |
 | P5 | README / TECHNICAL-DESIGN / TROUBLESHOOTING / DEVLOG + 默认关的开关 | 四道闸 + CI 绿 |
 
 ## 14. 取舍（已全部定稿 2026-12-10）

@@ -170,6 +170,25 @@
 					"type": "boolean"
 				}
 			}
+		},
+		"discuss": {
+			"type": "object",
+			"additionalProperties": false,
+			"description": "多 agent 讨论。默认关：enabled 不为 true 时 discuss 入口直接拒绝。",
+			"properties": {
+				"enabled": {
+					"type": "boolean"
+				},
+				"maxParticipants": {
+					"type": "positive integer"
+				},
+				"rounds": {
+					"type": "positive integer"
+				},
+				"decideDeadlineSec": {
+					"type": "positive integer"
+				}
+			}
 		}
 	},
 	"additionalProperties": false

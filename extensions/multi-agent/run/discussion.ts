@@ -1,0 +1,405 @@
+/**
+ * 讨论的编排：按轮并行派发、逐条立场落盘、杀进程后恢复、降级与裁决落盘。
+ *
+ * 边界：这里不启动进程，也不知道 CLI 怎么用——"怎么向一个参与方要一份立场"由调用方注入 `dispatch`
+ * （生产环境在 ui/discuss-decide.ts 里接 runBatch，用例里换成假函数）。本模块只管顺序与不变量：
+ * - 每条立场到货即落盘（store/discussion-files.ts），不等同一轮的其他方；
+ * - 恢复时按 `(round, agentId)` 跳过已到货的立场，已完成的轮不再派发；
+ * - 任何出口都有 decision：主 agent 裁决、裁决超时后的规则聚合、存活不足时的降级结论。
+ * 判据全部来自 core/discussion.ts 的纯函数；契约见 docs/specs/SPEC-DISCUSS.md §4/§5.0/§6/§9。
+ */
+import { randomUUID } from "node:crypto";
+import {
+	DEFAULT_DECIDE_DEADLINE_SEC,
+	LIMITS,
+	aggregateByRule,
+	converged,
+	dissentingPositions,
+	projectDigest,
+	shouldStop,
+	validateDecision,
+	validatePosition,
+	type Decision,
+	type DiscussAgenda,
+	type EvidenceRef,
+	type Lens,
+	type Participant,
+	type Position,
+} from "../core/discussion.js";
+import {
+	DISCUSSION_SCHEMA_VERSION,
+	appendPosition,
+	discussionDir,
+	readDecision,
+	readDiscussionManifest,
+	readRoundPositions,
+	writeDecision,
+	writeDiscussionManifest,
+	type DiscussionManifest,
+	type DiscussionState,
+} from "../store/discussion-files.js";
+
+export interface PositionRequest {
+	participant: Participant;
+	round: number;
+	agenda: DiscussAgenda;
+	factPack: EvidenceRef[];
+	/** 第 2 轮起带上其他方上一轮的立场：参与方只通过结构化立场交换信息，不读彼此的转录。 */
+	peers: Position[];
+}
+export type DiscussionDispatch = (request: PositionRequest) => Promise<Position>;
+
+export interface RunDiscussionOptions {
+	runsDir: string;
+	agenda: DiscussAgenda;
+	/** 已经通过 validateParticipants 的参与方（模型两两不同、lens 两两不同）。 */
+	participants: Participant[];
+	evidence: EvidenceRef[];
+	dispatch: DiscussionDispatch;
+	/** 恢复已有讨论：给出 runId 则读它的 manifest 续跑，不重跑已到货的立场。 */
+	resumeRunId?: string;
+	limits?: { maxRounds?: number; decideDeadlineSec?: number };
+	signal?: AbortSignal;
+	/** 裁决时限的计时器。生产环境是 setTimeout；用例注入假的，避免真的等 600 秒。 */
+	setDeadline?: (callback: () => void, delayMs: number) => unknown;
+}
+
+export interface DiscussionRun {
+	runId: string;
+	dir: string;
+	manifest: DiscussionManifest;
+	decision?: Decision;
+	/** L1 纪要：只在进入待裁决时给出，是主 agent 做判断要读的全部内容。 */
+	digest?: string;
+	/** 调用方取消（磁盘效果等同于进程被杀）：本轮已到货但未落盘的立场被丢弃，状态停在当前轮。 */
+	aborted: boolean;
+}
+
+/** 主 agent 提交的裁决内容；participants / budget / decidedBy 由系统填写，主 agent 不能自报。 */
+export type DecisionInput = Pick<Decision, "decision" | "rationale" | "disagreements" | "flipConditions">;
+
+export interface DecisionAttempt {
+	ok: boolean;
+	/** 没落盘时一定有人话原因（与回执同一规则：任何终态都有话说）。 */
+	error?: string;
+	/** 机械校验的逐条违规（validateDecision 的原文）。 */
+	errors?: string[];
+	/** 被拒绝时回显：这份事实包里实际可用的证据编号。 */
+	evidenceIds?: string[];
+	/** 被拒绝时回显：存在反对、但裁决的 disagreements 没有收录的参与方及其反对点。 */
+	missingMinority?: { agentId: string; point: string }[];
+	decision?: Decision;
+}
+
+const LENS_LABELS: Record<Lens, string> = {
+	reviewer: "挑错——找出方案里站不住的地方",
+	implementer: "落地——成本、工期与可行性",
+	risk: "风险——并发、回滚、迁移",
+	"user-advocate": "使用方——体验与习惯",
+};
+
+/** 给参与方的立场提示词：只陈述议程、证据与输出格式，不写任何一方"应该"得出什么结论。 */
+export function buildPositionPrompt(request: PositionRequest): string {
+	const { agenda, round } = request;
+	const questions = agenda.mustAnswer.map((question, index) => `q${index + 1}. ${question}`).join("\n");
+	const evidence = request.factPack
+		.map((entry) => `- ${entry.id}：${entry.ref}${entry.excerpt ? `（${entry.excerpt}）` : ""}`)
+		.join("\n");
+	const peers = request.peers
+		.map(
+			(entry) =>
+				`- ${entry.agentId}（第 ${entry.round} 轮）：${
+					entry.status === "failed" ? `失败（${entry.reason ?? "无原因"}）` : `${entry.verdict}，主张「${entry.claim}」，依据 ${entry.evidence.join(",")}`
+				}`,
+		)
+		.join("\n");
+	return [
+		`你是一场多 agent 讨论的参与方，现在是第 ${round} 轮。你的视角：${LENS_LABELS[request.participant.lens]}。`,
+		`要讨论的问题：${agenda.problem}`,
+		`可选项：${agenda.options.join("｜")}`,
+		`判据：${agenda.criteria.join("；")}`,
+		`事实包（立场只能引用这里的证据编号）：\n${evidence}`,
+		`必答项（answered 的 qid 用下面的编号，必须全部回答）：\n${questions}`,
+		round > 1 ? `其他方上一轮的立场：\n${peers}` : "",
+		round > 1 ? "如果你改变了上一轮的立场，必须加上 changedFrom:{verdict:上一轮的 verdict,why:原因,newEvidence:事实包里的新证据编号}。" : "",
+		"只输出下面这一个 JSON 对象，不要输出其他文字：",
+		'{"claim":"某个可选项的原文，或 reject-all","evidence":["e1"],"risks":["一句话风险"],"verdict":"agree|disagree|uncertain","confidence":0.0到1.0,"answered":[{"qid":"q1","answer":"…"}]}',
+		"verdict 表示你是否支持采纳自己 claim 指向的选项；risks 最多 3 条。",
+	]
+		.filter(Boolean)
+		.join("\n\n");
+}
+
+function jsonObjectAt(text: string, start: number): string | undefined {
+	let depth = 0;
+	let inString = false;
+	for (let index = start; index < text.length; index++) {
+		const character = text[index];
+		if (inString) {
+			if (character === "\\") index++;
+			else if (character === '"') inString = false;
+			continue;
+		}
+		if (character === '"') inString = true;
+		else if (character === "{") depth++;
+		else if (character === "}" && --depth === 0) return text.slice(start, index + 1);
+	}
+	return undefined;
+}
+
+/**
+ * 从参与方的报告文本里取出立场 JSON，取**最后一个**带 claim 的对象（结论通常在报告末尾）。
+ * 这里只认得出 claim 字段；其余字段是否齐全由 validatePosition 在落盘前判定。
+ */
+export function parsePositionReport(text: string): Position | undefined {
+	let found: Position | undefined;
+	for (let start = text.indexOf("{"); start !== -1; start = text.indexOf("{", start + 1)) {
+		const candidate = jsonObjectAt(text, start);
+		if (candidate === undefined) continue;
+		try {
+			const value: unknown = JSON.parse(candidate);
+			// 类型系统表达不了"JSON.parse 的结果里有字符串 claim"这个运行时判断，所以在判断之后才收窄类型。
+			if (typeof value === "object" && value !== null && typeof (value as { claim?: unknown }).claim === "string")
+				found = value as Position;
+		} catch {
+			/* 花括号片段不是 JSON（比如报告里的代码示例）：跳过 */
+		}
+	}
+	return found;
+}
+
+function roundState(round: number): DiscussionState {
+	// 轮数上限是 3（LIMITS.rounds.hardMax），所以不需要第 4 轮的状态。
+	if (round === 1) return "round1";
+	if (round === 2) return "round2";
+	return "round3";
+}
+
+/** 按参与方顺序而不是到货顺序排列：恢复后重读 jsonl 时，结论不能取决于谁先回来。 */
+function orderPositions(positions: Position[], participants: Participant[]): Position[] {
+	const rank = new Map(participants.map((participant, index) => [participant.profile, index]));
+	return [...positions].sort((left, right) => rank.get(left.agentId)! - rank.get(right.agentId)!);
+}
+
+function latestPositions(dir: string, manifest: DiscussionManifest): Position[] {
+	return orderPositions(readRoundPositions(dir, manifest.round), manifest.participants);
+}
+
+function budgetOf(manifest: DiscussionManifest, now: number): Decision["budget"] {
+	return { rounds: manifest.round, dispatches: manifest.dispatches, durationMs: now - manifest.createdAt };
+}
+
+async function collectPosition(
+	dispatch: DiscussionDispatch,
+	request: PositionRequest,
+	evidenceIds: ReadonlySet<string>,
+): Promise<Position> {
+	const failed = (reason: string): Position => ({
+		agentId: request.participant.profile,
+		round: request.round,
+		claim: "",
+		evidence: [],
+		risks: [],
+		verdict: "uncertain",
+		confidence: 0,
+		answered: [],
+		status: "failed",
+		reason,
+	});
+	try {
+		const position = await dispatch(request);
+		// 派发结果是外部 agent 的输出（从报告文本解析而来），是不可信输入：落盘前过一遍立场校验。
+		const errors = validatePosition(position, request.agenda, evidenceIds);
+		return errors.length ? failed(errors.join("；")) : { ...position, agentId: request.participant.profile, round: request.round };
+	} catch (error) {
+		// 单方失败不阻塞其他人：记成 failed 立场，由收敛判定与规则聚合决定这场讨论怎么收场。
+		return failed(error instanceof Error ? error.message : String(error));
+	}
+}
+
+/** 决策卡先落盘、manifest 后改状态：两步之间被杀时"已有 decision.json"就是唯一真相，恢复方先读它。 */
+function writeDecisionCard(
+	dir: string,
+	manifest: DiscussionManifest,
+	decision: Decision,
+	state: "decided" | "blocked",
+	blockedReason?: string,
+): DiscussionManifest {
+	writeDecision(dir, decision);
+	const settled: DiscussionManifest = { ...manifest, state, updatedAt: Date.now(), awaitingSince: undefined, blockedReason };
+	writeDiscussionManifest(dir, settled);
+	return settled;
+}
+
+const defaultSetDeadline = (callback: () => void, delayMs: number) => setTimeout(callback, delayMs).unref();
+
+/**
+ * 到达待裁决后武装时限计时器。计时器不阻止进程退出：Pi 可能带着一场"待裁决"的讨论被关掉，
+ * 那种情况由下次 resume 重新武装，而不是让一个后台定时器把进程吊住。
+ */
+function armDecisionDeadline(
+	dir: string,
+	decideDeadlineSec: number,
+	setDeadline: (callback: () => void, delayMs: number) => unknown = defaultSetDeadline,
+): void {
+	setDeadline(() => settleDiscussion({ dir }), decideDeadlineSec * 1000);
+}
+
+export async function runDiscussion(options: RunDiscussionOptions): Promise<DiscussionRun> {
+	const maxRounds = Math.min(Math.max(options.limits?.maxRounds ?? LIMITS.rounds.default, 1), LIMITS.rounds.hardMax);
+	// 时限必须是有限正数：配置成 0 或非数字时 setTimeout 会立刻触发，等于"一到裁决阶段就被规则聚合接管"。
+	const requestedDeadline = options.limits?.decideDeadlineSec;
+	const decideDeadlineSec =
+		requestedDeadline !== undefined && Number.isFinite(requestedDeadline) && requestedDeadline > 0
+			? requestedDeadline
+			: DEFAULT_DECIDE_DEADLINE_SEC;
+	const dirOf = (runId: string) => discussionDir(options.runsDir, runId);
+	let manifest: DiscussionManifest;
+	if (options.resumeRunId) {
+		const existing = readDiscussionManifest(dirOf(options.resumeRunId));
+		if (!existing) throw new Error(`找不到讨论 ${options.resumeRunId}：没有 manifest.json`);
+		manifest = existing;
+	} else {
+		const now = Date.now();
+		manifest = {
+			schemaVersion: DISCUSSION_SCHEMA_VERSION,
+			runId: randomUUID().slice(0, 8),
+			agenda: options.agenda,
+			factPack: { evidence: options.evidence },
+			participants: options.participants,
+			limits: { maxRounds, decideDeadlineSec },
+			round: 1,
+			state: "prepared",
+			createdAt: now,
+			updatedAt: now,
+			dispatches: 0,
+		};
+	}
+	const dir = dirOf(manifest.runId);
+	const save = (patch: Partial<DiscussionManifest>): void => {
+		manifest = { ...manifest, ...patch, updatedAt: Date.now() };
+		writeDiscussionManifest(dir, manifest);
+	};
+	// 先落 manifest 再派发：派发中途被杀时，磁盘上已经有"这场讨论进行到哪一轮"的记录可供恢复。
+	if (!options.resumeRunId) save({});
+	// 决策卡已存在就直接返回，不重跑（SPEC §6 规则 3）。
+	const recorded = readDecision(dir);
+	if (recorded) return { runId: manifest.runId, dir, manifest, decision: recorded, aborted: false };
+	const evidenceIds = new Set(manifest.factPack.evidence.map((entry) => entry.id));
+	for (;;) {
+		const round = manifest.round;
+		save({ state: roundState(round) });
+		const arrived = readRoundPositions(dir, round);
+		const outstanding = manifest.participants.filter((participant) => !arrived.some((entry) => entry.agentId === participant.profile));
+		// 派发次数先记账再派发：中途被杀时，已经花掉的派发也要留在预算里。
+		save({ dispatches: manifest.dispatches + outstanding.length });
+		const peers = round > 1 ? orderPositions(readRoundPositions(dir, round - 1), manifest.participants) : [];
+		await Promise.all(
+			outstanding.map(async (participant) => {
+				const position = await collectPosition(
+					options.dispatch,
+					{ participant, round, agenda: manifest.agenda, factPack: manifest.factPack.evidence, peers },
+					evidenceIds,
+				);
+				if (options.signal?.aborted) return;
+				appendPosition(dir, round, position);
+			}),
+		);
+		if (options.signal?.aborted) return { runId: manifest.runId, dir, manifest, aborted: true };
+		const positions = orderPositions(readRoundPositions(dir, round), manifest.participants);
+		const stop = shouldStop(round, positions, manifest.limits.maxRounds);
+		if (stop.reason === "continue") {
+			save({ round: round + 1 });
+			continue;
+		}
+		if (stop.reason === "degraded") {
+			// 存活方不足：结论直接由规则聚合给出并标"非共识"；全员失败则是 blocked，但同样留下一张决策卡。
+			const everyoneFailed = positions.every((entry) => entry.status === "failed");
+			const decision = aggregateByRule(positions, manifest.agenda, budgetOf(manifest, Date.now()));
+			manifest = writeDecisionCard(dir, manifest, decision, everyoneFailed ? "blocked" : "decided", everyoneFailed ? "所有参与方都失败了" : undefined);
+			return { runId: manifest.runId, dir, manifest, decision, aborted: false };
+		}
+		save({ state: "awaiting-decision", awaitingSince: Date.now() });
+		armDecisionDeadline(dir, manifest.limits.decideDeadlineSec, options.setDeadline);
+		return { runId: manifest.runId, dir, manifest, digest: projectDigest(positions, manifest.agenda), aborted: false };
+	}
+}
+
+export interface DiscussionSettleResult {
+	settled: boolean;
+	reason: "already-decided" | "not-awaiting" | "deadline-not-reached" | "settled";
+	decision?: Decision;
+}
+
+/**
+ * 超时接管：待裁决超过时限就由规则聚合落盘决策卡。`now` 由调用方给出，用例不必真的等待。
+ * 返回"为什么没接管"而不是布尔值：footer 与工具回显都要能说清当前处于哪种情况。
+ */
+export function settleDiscussion(options: { dir: string; now?: number }): DiscussionSettleResult {
+	const now = options.now ?? Date.now();
+	const recorded = readDecision(options.dir);
+	if (recorded) return { settled: false, reason: "already-decided", decision: recorded };
+	const manifest = readDiscussionManifest(options.dir);
+	if (!manifest || manifest.state !== "awaiting-decision" || manifest.awaitingSince === undefined)
+		return { settled: false, reason: "not-awaiting" };
+	if (now - manifest.awaitingSince < manifest.limits.decideDeadlineSec * 1000) return { settled: false, reason: "deadline-not-reached" };
+	const decision = aggregateByRule(latestPositions(options.dir, manifest), manifest.agenda, budgetOf(manifest, now));
+	writeDecisionCard(options.dir, manifest, decision, "decided");
+	return { settled: true, reason: "settled", decision };
+}
+
+/** 主 agent 落盘裁决：先看是否已被超时接管，再做机械校验，通过才写决策卡。 */
+export function decideDiscussion(options: { dir: string; input: DecisionInput; now?: number }): DecisionAttempt {
+	const now = options.now ?? Date.now();
+	const dir = options.dir;
+	const recorded = readDecision(dir);
+	if (recorded) return { ok: false, error: "这场讨论已经有决策卡，不能重复裁决。", decision: recorded };
+	const manifest = readDiscussionManifest(dir);
+	if (!manifest) return { ok: false, error: `没有找到这场讨论：${dir} 下没有 manifest.json。` };
+	if (manifest.state !== "awaiting-decision" || manifest.awaitingSince === undefined)
+		return { ok: false, error: `讨论还没到裁决阶段（当前状态 ${manifest.state}）。` };
+	if (now - manifest.awaitingSince >= manifest.limits.decideDeadlineSec * 1000) {
+		const settled = settleDiscussion({ dir, now });
+		return { ok: false, error: "裁决已超时：规则聚合已经接任，以下是它给出的结论。", decision: settled.decision };
+	}
+	const positions = latestPositions(dir, manifest);
+	const evidenceIds = [...new Set(manifest.factPack.evidence.map((entry) => entry.id))];
+	const models = new Map(manifest.participants.map((participant) => [participant.profile, participant.model]));
+	const proposal: Decision = {
+		...options.input,
+		participants: positions.map((entry) => ({
+			agentId: entry.agentId,
+			model: models.get(entry.agentId),
+			verdict: entry.status === "failed" ? "failed" : entry.verdict,
+		})),
+		budget: budgetOf(manifest, now),
+		decidedBy: "main-agent",
+		// 全员一致才是共识；否则只是主 agent 在分歧里拍的板，决策卡首行必须能看出区别。
+		decisionSource: converged(positions) ? "consensus" : "judge",
+	};
+	const errors = validateDecision(proposal, manifest.agenda, new Set(evidenceIds), positions);
+	if (errors.length)
+		return {
+			ok: false,
+			errors,
+			evidenceIds,
+			missingMinority: dissentingPositions(positions).map((entry) => ({ agentId: entry.agentId, point: entry.claim })),
+		};
+	const writeCard = (card: Decision) => {
+		try {
+			manifest = writeDecisionCard(dir, manifest, card, "decided");
+			return true;
+		} catch {
+			return false;
+		}
+	};
+	// 落盘失败重试一次；再失败就改写规则聚合的结论（SPEC §9）：宁可给一张"规则判的"卡，也不留一场没有决策卡的讨论。
+	if (writeCard(proposal) || writeCard(proposal)) return { ok: true, decision: proposal };
+	const fallback = aggregateByRule(positions, manifest.agenda, budgetOf(manifest, now));
+	const persisted = writeCard(fallback);
+	return {
+		ok: false,
+		error: persisted ? "决策卡落盘失败（已重试一次），已改用规则聚合的结论。" : "决策卡落盘失败（已重试一次），规则聚合的结论也没能写入磁盘。",
+		decision: fallback,
+	};
+}

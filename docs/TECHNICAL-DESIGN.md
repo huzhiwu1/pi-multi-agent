@@ -112,6 +112,11 @@ flowchart LR
 
 **契约**（层与层只通过这些说话）：
 
+- **对账（call ↔ result 成对）**：每一次"发起"都必须在磁盘上留下一条对应的结果，**失败也算结果**。
+  现有落点：`receipt.json`（派发）、`questions.json`（提问必须有可答对象）、`codex-jobs/<job>.json`
+  （作业逐任务快照）、`discussion/r<n>.jsonl`（讨论每个参与方每轮一条）。
+  **新功能必须回答**：它的发起动作在磁盘上的对应结果是什么？缺结果时判什么状态？
+  计数对账（`dispatches == 成功条目 + 失败条目`）是硬判据，不是"部分完成"。
 - **回执**：五态 `done|blocked|failed|stalled|cancelled` + `artifacts/checks/commands/reason/next`（SPEC-001）
 - **事件**：`AgentEvent` 归一化，未知类型记 `unknown` 不静默丢（SPEC-010）
 - **能力**：`capabilities.json`（版本 + 支持的 flag + SDK 版本），探测不到就不传（SPEC-004）
