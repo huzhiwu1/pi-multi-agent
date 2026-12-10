@@ -56,6 +56,25 @@ function landOversizedTask(task: string): string {
 	return path;
 }
 
+/** 文件是否已被 git 跟踪（区分"真的已存在"与"上次残留"）。git 不可用时按"已跟踪"处理，宁可保守。 */
+function isTrackedByGit(path: string): boolean {
+	try {
+		const dir = dirname(path);
+		// 不在 git 仓库里时**保守判"已存在"**：没有版本控制就没有"残留 vs 既有"的区分依据，
+		// 这时候放过覆盖比拦住更危险。
+		const inside = spawnSync("git", ["rev-parse", "--is-inside-work-tree"], { cwd: dir, encoding: "utf8", timeout: 4000 });
+		if (inside.status !== 0) return true;
+		const out = spawnSync("git", ["ls-files", "--error-unmatch", "--", relative(dir, path) || path], {
+			cwd: dir,
+			encoding: "utf8",
+			timeout: 4000,
+		});
+		return out.status === 0;
+	} catch {
+		return true;
+	}
+}
+
 /** 向上找最近的 `.git`，返回该仓库根（没有则 undefined）。用于判断"证据是否在另一个仓库"。 */
 function gitRootOf(start: string): string | undefined {
 	let current = start;
@@ -206,7 +225,16 @@ export function lintDelegationBrief(
 		const path = resolve(cwd, entry);
 		try {
 			if (existingParent(path) === path) {
-				errors.push({ field, message: `${entry} 已存在于工作区，改用 files 或换路径` });
+				// 「已存在」有两种完全不同的成因，混在一起报错会把人/模型都引向错误结论：
+				// ① 版本库里的文件（真的已存在）→ 硬拒：往既有文件上叠加内容通常是搞错了对象；
+				// ② **未跟踪**的残留（上次 run 的产物、被 kill 的半成品）→ 只警告并如实说明，
+				//    因为最常见的场景就是"重派同一个任务"，硬拒会把它变成死循环（实测：连拒 3 次）。
+				if (isTrackedByGit(path)) errors.push({ field, message: `${entry} 已在版本库里（真的已存在），改用 files 或换路径` });
+				else
+					warnings.push({
+						field,
+						message: `${entry} 已存在但**未纳入版本控制**（多半是上次 run 的残留/半成品）：会被本次覆盖。要保留就先用 files 引用或换个路径。`,
+					});
 				continue;
 			}
 			const parent = existingParent(dirname(path));
