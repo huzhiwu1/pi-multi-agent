@@ -129,6 +129,12 @@ MCP 只维护 `~/.pi/agent/mcp.json`，各 CLI 配置里生成带 `pi-multi-agen
 2. **事实层不起进程**：只记事实，不 spawn
 3. **策略层是纯函数**：同一输入必得同一输出（可单测、可快照）
 4. **接入层不写业务磁盘**：命令只调编排层 API
+5. **core 只放契约与纯逻辑**：需要读心跳/写回执/合成 RunResult 这类活，都下沉到 `store` 或
+   `core/report-result.ts`。2026-12-10 的反向依赖就是这么清掉的——`core/reconcile-runs.ts`
+   为了"补一条回执"必须 import store 与 run，于是 core 依赖了上层；把文件搬到 `store/` 后
+   `ARCH-MAP` 回到 **0 反向依赖 / 0 环**。
+6. **run 不 import ui**：需要重画 footer 这类 UI 动作，走装配根注入的回调（`state.refreshAgentStatus`），
+   不直接 import `ui/agent-status`。
 
 ## 4. 一次派发的生命周期
 

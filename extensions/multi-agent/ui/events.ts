@@ -5,7 +5,7 @@ import { reapWorktreesQuietly } from "../core/worktree-reap.js";
 import { pruneRuns } from "../store/runs.js";
 import { refreshAgentRunStatus, registerAgentStatus } from "./agent-status.js";
 import { describeInterrupted, describeUncleanExit, markSessionEnd, markSessionStart } from "../core/session-marker.js";
-import { closeInterruptedRuns, reconcileQuietly } from "../core/reconcile-runs.js";
+import { closeInterruptedRuns, reconcileQuietly } from "../store/reconcile-runs.js";
 import { markInterrupted } from "../core/active-runs.js";
 import { readLastExitMarker } from "../core/session-marker.js";
 import { appendFileSync } from "node:fs";

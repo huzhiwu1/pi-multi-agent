@@ -3,7 +3,7 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { identityAlive, processStart } from "../core/sys.js";
 import type { Job } from "../core/types.js";
-import { syntheticFailure } from "../run/report.js";
+import { syntheticFailure } from "../core/report-result.js";
 
 /** 把快照里的摘要还原成可展示的结果条目（只保留指针，不含报告正文）。 */
 function revivedResult(entry: SnapshotResult): Job["results"][number] {

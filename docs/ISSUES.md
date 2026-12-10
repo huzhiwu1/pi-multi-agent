@@ -712,7 +712,14 @@ job 确实被取消了（随后 `codex_job` 显示 `failed / stalled`），但**
    - `reconcile-runs` 的落盘动作改为由调用方注入（装配根给 store 函数），`core` 只留类型；
    - `detach-job` 的 `refreshAgentRunStatus` 改为依赖注入（`services.refreshAgentStatus` 已经在 state 里）。
 
-**当前状态**：`open`（文档已回填，代码待拆）
+**当前状态**：`fixed`（2026-12-10）
+- `syntheticFailure` / `skipResult` 下沉到 `core/report-result.ts`，`run/report.ts` 只再导出——
+  `core/reconcile-runs` 与 `store/job-snapshots` 不再依赖 `run`。
+- `core/reconcile-runs.ts` → **`store/reconcile-runs.ts`**：它是"读心跳 + 写回执"的持久化修复，
+  本来就属于事实层；移动后 `core` 不再 import store。
+- `run/detach-job.ts` 去掉 `ui/agent-status` 依赖，改用装配根注入的 `state.refreshAgentStatus`。
+- 验证：`node scripts/arch-map.mjs` → **128 文件 / 0 反向依赖 / 0 目录环**；`reconcile-runs.test.ts`（移动后）与
+  `job-snapshots.test.ts` 全绿。
 
 ## 2026-12-10 · 一文件一测试的存量缺口：54 个源文件没有同名 `.test.ts`
 

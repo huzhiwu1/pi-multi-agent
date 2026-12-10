@@ -1,6 +1,10 @@
 /**
  * 未结账的 run 收尾（reconcile）：产物还在、回执没写。
  *
+ * 为什么在 store 层：它做的是"读心跳 + 写回执"这类**持久化修复**，只依赖磁盘格式，
+ * 不参与编排；放在 core 时为了写回执必须反向 import store 与 run（ARCH-MAP 里的三条反向依赖）。
+ * 移动后 core 保持"只有契约与纯逻辑"，store 可以自由使用 core。
+ *
  * 场景：Pi 被 kill -9 / 终端消失 / WSL 重启时，写回执的代码在我们的消费循环里，
  * 循环一死，run 目录就停在"有产物、没 receipt.json"——`/codex runs` 看不到结论，
  * 回收器也无法判定这个 worktree 能不能删（判据要求 run 有终态回执）。
@@ -16,11 +20,11 @@
  */
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { RUNS_DIR } from "./config.js";
-import { processAlive } from "./sys.js";
-import { readHeartbeat } from "../store/heartbeat.js";
-import { buildReceipt, writeReceipt } from "../store/receipt.js";
-import { syntheticFailure } from "../run/report.js";
+import { RUNS_DIR } from "../core/config.js";
+import { processAlive } from "../core/sys.js";
+import { readHeartbeat } from "./heartbeat.js";
+import { buildReceipt, writeReceipt } from "./receipt.js";
+import { syntheticFailure } from "../core/report-result.js";
 
 /**
  * 退出路径专用：对自己登记过、已写 `interrupted.json` 的 run **立刻**补回执。

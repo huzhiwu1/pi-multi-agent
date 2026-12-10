@@ -4,7 +4,7 @@
  * UI 从这里转发，后台完成流程因此无需加载 UI 层。
  */
 import { existsSync } from "node:fs";
-import type { ReportEnvelope, ReportRenderOptions, ReportRenderResult, RunResult, Status } from "../core/types.js";
+import type { ReportEnvelope, ReportRenderOptions, ReportRenderResult, RunResult } from "../core/types.js";
 import { MAX_INLINE_REPORT_CHARS, MIN_REPORT_CHARS, OUTPUT_CHARS } from "../core/config.js";
 import { clip, weightOf } from "../core/shell.js";
 import { readReportArtifact, readVerifiedArtifact } from "../store/runs.js";
@@ -12,32 +12,10 @@ import { resolve } from "node:path";
 
 import { parseAgentReport } from "../core/report.js";
 
-/**
- * 合成一条"失败结果"：用于**进程级异常**（作业 runner 抛错、owner 进程消失）这类
- * 根本没机会产出结果的场景。调用与回复必须成对——没有它，作业会以"失败但没有结果"落盘，
- * UI 上就表现为"没人跑、却一直显示在收尾"。
- */
-export function syntheticFailure(name: string, error: string): RunResult {
-	const base = skipResult(name, error);
-	return { ...base, status: "failed" as Status };
-}
+// 合成结果的构造器下沉到 core（`core/report-result.ts`）：core/store 也要用它们，
+// 但两层都不许反向依赖 run。这里保留再导出，既有调用点无需改动。
+export { skipResult, syntheticFailure } from "../core/report-result.js";
 
-export function skipResult(name: string, error: string): RunResult {
-	return {
-		id: "n/a",
-		name,
-		status: "skipped" as Status,
-		exitCode: null,
-		durationMs: 0,
-		usage: { input: 0, cached: 0, output: 0, reasoning: 0 },
-		commands: [],
-		messages: [],
-		lastMessage: "",
-		error,
-		runDir: "",
-		truncated: false,
-	};
-}
 export async function pool<T, R>(items: T[], limit: number, fn: (item: T, i: number) => Promise<R>): Promise<R[]> {
 	const out: R[] = new Array(items.length);
 	let idx = 0;

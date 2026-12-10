@@ -23,7 +23,7 @@
 
 | 命令命名空间 | **三个顶层入口**，子命令保持原有处理逻辑 | SPEC-001 | PLAN 命令命名空间 | `ui/command-router.ts`、`ui/commands.ts` | ✅ 已接线 | `command-router.test.ts`、`setup.test.ts`、`metrics.test.ts` |
 
-| G10 | **架构边界**：依赖单向、装配根独立、可扩展 | — | R1/R2 | `app/state.ts`、`core/{report,steering,sys}.ts`、`run/brief.ts`、`run/runner-settlement.ts` | 🔨 曾达 0/0；2026-12-10 重跑 ARCH-MAP 实测 **反向依赖 4、目录环 9**（`core/reconcile-runs`→store+run、`run/detach-job`→ui、`store/job-snapshots`→run） | `node scripts/arch-map.mjs` 输出；拆解计划见 `docs/ISSUES.md`「架构地图与代码漂移」 |
+| G10 | **架构边界**：依赖单向、装配根独立、可扩展 | — | R1/R2 | `app/state.ts`、`core/report-result.ts`、`store/reconcile-runs.ts`、`run/detach-job.ts` | ✅ 2026-12-10 重跑 `ARCH-MAP`：**128 文件 / 0 反向依赖 / 0 目录环**（拆掉 `core→{store,run}`、`store→run`、`run→ui` 四条） | `node scripts/arch-map.mjs` 输出；`store/reconcile-runs.test.ts`、`job-snapshots.test.ts` 仍全绿 |
 
 ## B. 每轮都要回答的三个问题
 

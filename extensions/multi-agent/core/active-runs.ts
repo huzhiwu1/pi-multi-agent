@@ -41,7 +41,7 @@ export function activeRuns(): ActiveRun[] {
 
 /**
  * 退出时给每个还在跑的 run 写 `<runDir>/interrupted.json`。
- * 与 `core/reconcile-runs.ts` 配合：没走到这里（被 kill -9）就靠"心跳 pid 已死 + 陈旧"补，
+ * 与 `store/reconcile-runs.ts` 配合：没走到这里（被 kill -9）就靠"心跳 pid 已死 + 陈旧"补，
  * 两个来源都指向同一条回执口径（failed + 未结账原因）。
  */
 export function markInterrupted(now = Date.now()): ActiveRun[] {

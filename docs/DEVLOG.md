@@ -741,3 +741,31 @@ owner Pi 被强杀时终态永远到不了 → 快照里没有任何结果 → �
 （新增 onResult 契约一条）；`verify-by-name` 失败 1 个在已知集合。
 
 **回滚**：revert 本次提交即可；已写出的快照多一个 `results` 字段，旧版本忽略它。
+
+## 2026-12-10 架构债第一批：四条反向依赖清零（128 文件 / 0 / 0）
+
+**目标（用户口径）**：架构合理、模块合理、可扩展、方便修问题，并要有全局视角。
+
+**做了什么**
+1. `core/report-result.ts`（新）：`skipResult` / `syntheticFailure` 下沉——它们只有数据、没有 IO，
+   但历史上被 run 层持有，导致 `core` 与 `store` 为了拿一条失败结果反向依赖 `run/report`。
+   `run/report.ts` 改为再导出，既有调用点零改动。
+2. `core/reconcile-runs.ts` → **`store/reconcile-runs.ts`**（含测试一起移动）：它是"读心跳 + 写回执"
+   的持久化修复，本来就该在事实层；放在 core 时为了写回执必须 import store 与 run。
+3. `run/detach-job.ts` 去掉 `ui/agent-status` 依赖，改用装配根注入的 `state.refreshAgentStatus`
+   （run 不 import ui）。
+4. `core/active-runs.ts` 的注释路径同步更新。
+
+**全局视角核对**：`store/reconcile-runs` 只依赖 `core/{config,sys,report-result}` + 同层
+`heartbeat`/`receipt`，不引入新环；`ui/events.ts` 的引用同步改到 store 路径；
+移动后的用例（22 条）与 `job-snapshots`（18 条）全绿。
+
+**验证**：`node scripts/arch-map.mjs` → **128 文件 / 0 处反向依赖 / 0 个目录环**（此前 4 / 9）；
+`check:fast` 全绿；`verify-by-name` 无新增失败（`memory` 那条在全量并发下红过一次、单跑与复跑均绿，
+按规则登记进 baseline 并写明判定口径）。
+
+**文档同步**：`TECHNICAL-DESIGN` §3.2 事实层补 `store/reconcile-runs.ts`、§3.5 边界约束新增两条
+（core 只放契约与纯逻辑；run 不 import ui）；`ARCH-MAP` 重生成；`TRACEABILITY` G10 回填 ✅ 0/0；
+`ISSUES`「架构地图与代码漂移」→ `fixed`，附四条边的拆法。
+
+**回滚**：revert 本次提交即可；文件移动与再导出都是机械改动，无状态迁移。
