@@ -10,6 +10,7 @@
 		"detached question notification uses existing wakeOn=fail, idle=true path",
 		"detached question notification uses existing wakeOn=never, idle=false path",
 		"detached question notification uses existing wakeOn=never, idle=true path",
+		"event log rotates instead of stopping (oversized-final)",
 		"executable mtime or size change reruns version and help probes",
 		"failed re-probe after cache invalidation skips non-dependent argv validation",
 		"fake CLI run writes stage heartbeats and a tool checkpoint",
