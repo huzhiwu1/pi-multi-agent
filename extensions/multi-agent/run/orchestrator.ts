@@ -494,7 +494,8 @@ export function createOrchestrator(
 					nativeInventory,
 					promptHash: phase.promptHash,
 				});
-				if (repairBaseline && !repairBaseline.error) checkRepairWorkspace(result, runCwd, repairBaseline);
+				if (repairBaseline && !repairBaseline.error)
+					checkRepairWorkspace(result, runCwd, repairBaseline, { readOnly: (spec.sandbox ?? "workspace") === "read" });
 				if (validationContext && !writeValidation({ ...result, runDir: p.runDir }, attemptCount, kind)) scheduler?.stop();
 				scheduler?.observe(quotaGroup, result, result.feedback);
 				return result;

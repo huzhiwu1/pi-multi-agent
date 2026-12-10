@@ -1478,3 +1478,26 @@ $ cat ~/.pi/agent/quota-cooldown.json → codex 冷却至 2026-12-14 00:06
 
 **顺带**：这轮之前的三件事都已收口并 CI 绿——报告通道（`reportTool` 默认开、brief 指向工具、null 归一）、
 `wakeOn` 只剩 done/never、preferRescue 抽成纯函数。
+
+## 2026-12-10 报告通道真机验证：通过（report.json 真的出现）
+
+派了一个只读小任务（qoder-fe，16s，4.2 credits）：
+
+| 检查点 | 结果 |
+|---|---|
+| `report-mcp.mjs` 生成 | ✅ |
+| `report.json` 出现 | ✅ 字段齐全（status/summary/report/changedFiles/tests/blocker/nextStep/firstError/evidence/commands） |
+| 内容质量 | ✅ summary 准确概括了 PI-INTEGRATION 的主旨 |
+| 返工 | 有一次 `report-repair-1/`（模型先输出散文），说明回落路径仍在工作 |
+
+**顺带抓到两个真 bug（已修）**
+1. **schema 被模块缓存钉住**：`import … with { type: "json" }` 会被 jiti 按路径缓存，
+   于是 `questions`/`reportTool` 这类新增键在 `/reload` 后仍被报"未知键"（用户以为配错了）。
+   → 改成运行时 `readFileSync + JSON.parse`，编译产物里没有 json 时退回静态 import。
+   用例：`validate.test.ts`「schema 直接从磁盘读取」。
+2. **只读 run 被并发外部改动判死**：这次任务跑着的时候我在同一仓库提交了代码，
+   修复轮的 `checkRepairWorkspace` 看到工作区变了 → 把已完成的任务判成
+   `failed · Format repair changed the workspace`。只读任务物理上写不了盘，这条检查对它没意义。
+   → 只读 run 跳过该检查（与 `validateReport` 的 read-only 并发豁免同口径）。用例：`validation.test.ts`。
+
+**验证**：`check:fast` 全绿；`verify-by-name` 无新增失败（连续两次，个别子进程用例在满负载下偶发）。

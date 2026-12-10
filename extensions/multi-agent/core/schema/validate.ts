@@ -1,5 +1,23 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import staticSchema from "./config.schema.json" with { type: "json" };
 import { validatePermissions, type PermissionsConfig } from "../permissions.js";
-import configSchema from "./config.schema.json" with { type: "json" };
+// 为什么用 readFileSync 而不是 `import ... with { type: "json" }`：
+// JSON import 会被 jiti/打包器的模块缓存按路径缓存住，**扩展升级后 `/reload` 仍读到旧 schema**——
+// 实测两次：新增的 `questions` / `reportTool` 被当成"未知键"，用户以为是自己配错了。
+// 读文件 + JSON.parse 每次进程启动都是最新内容，代价可忽略（一次 3KB 读）。
+function loadSchema(): ConfigSchema {
+	const path = join(dirname(fileURLToPath(import.meta.url)), "config.schema.json");
+	try {
+		// 运行时从磁盘读：扩展升级后 `/reload` 就能拿到新键（模块缓存不会钉住它）。
+		return JSON.parse(readFileSync(path, "utf8")) as ConfigSchema;
+	} catch {
+		// 测试产物只编译 .ts、不带 .json：这种情况下退回静态 import（构建期已解析）。
+		return staticSchema as ConfigSchema;
+	}
+}
+const configSchema = loadSchema();
 
 export interface ConfigSchema {
 	type?: string;

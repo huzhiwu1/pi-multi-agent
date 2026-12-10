@@ -242,3 +242,34 @@ test("缺 tests 视为未跑验证并通过；tests 类型错仍然拒绝", (t) 
 	assert.equal(validateReport(JSON.stringify(noTests), context).validation.ok, true);
 	assert.equal(validateReport(JSON.stringify({ ...report, tests: 4 }), context).validation.ok, false);
 });
+
+/**
+ * 回归：只读 run 的修复轮不能因为"并发外部改动"被判失败。
+ *
+ * 现场（2026-12-10 真机）：一个只读的 qoder 分析任务跑着的时候，我在同一个仓库提交了代码；
+ * 修复轮结束后 `checkRepairWorkspace` 看到工作区变了（其实是我改的），于是把**已经成功**的任务判成
+ * `failed · Format repair changed the workspace`。只读任务物理上写不了盘，这条检查对它没有意义——
+ * 与 `validateReport` 里 read-only 的 "concurrent-change" 豁免同一口径。
+ */
+test("只读 run 跳过修复轮的工作区变化检查；写 run 仍然判失败", async (t) => {
+	const { checkRepairWorkspace, captureWorkspace } = await import("./validation.js");
+	const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
+	const { tmpdir } = await import("node:os");
+	const { join } = await import("node:path");
+	const { spawnSync } = await import("node:child_process");
+	const dir = mkdtempSync(join(tmpdir(), "repair-ws-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	spawnSync("git", ["init", "-q"], { cwd: dir });
+	spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "--allow-empty", "-qm", "base"], { cwd: dir });
+	const baseline = captureWorkspace(dir);
+	writeFileSync(join(dir, "concurrent.txt"), "别人改的\n"); // 模拟并发外部改动
+	const result = () => ({ status: "completed", validation: { ok: true, errors: [] as { code: string }[], repairable: false } }) as never;
+
+	const readOnly = result();
+	checkRepairWorkspace(readOnly, dir, baseline, { readOnly: true });
+	assert.equal((readOnly as { status: string }).status, "completed", "只读 run 不该因此判失败");
+
+	const writable = result();
+	checkRepairWorkspace(writable, dir, baseline, {});
+	assert.equal((writable as { status: string }).status, "failed", "写 run 仍按原口径判失败");
+});

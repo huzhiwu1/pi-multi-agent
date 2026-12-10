@@ -284,7 +284,16 @@ export function readFinalMessage(result: RunResult, path: string, context?: Vali
  * 这类改动不能算通过，否则 verify 会在一个已经变形的基线上跑，结论不可信。
  * base drift 同理：HEAD 变了就意味着这一轮的验证对象已经不是当初那份代码。
  */
-export function checkRepairWorkspace(result: RunResult, cwd: string, baseline: WorkspaceSnapshot): void {
+export function checkRepairWorkspace(
+	result: RunResult,
+	cwd: string,
+	baseline: WorkspaceSnapshot,
+	options: { readOnly?: boolean } = {},
+): void {
+	// 只读 run 的修复轮**物理上写不了盘**：此时工作区变化只可能是并发外部改动
+	// （实测：任务跑着的时候我自己在同一个仓库提交了代码 → 任务明明成功了却被判 failed）。
+	// 与 `validateReport` 里 read-only 的 "concurrent-change" 豁免同一条口径。
+	if (options.readOnly) return;
 	const after = captureWorkspace(cwd);
 	if (!after.error && !baseline.error && after.head === baseline.head && !changedSince(baseline, after).length) return;
 	result.validation?.errors.push({ code: "repair-changed-workspace", message: "Format repair changed the workspace" });
