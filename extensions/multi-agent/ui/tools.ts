@@ -263,7 +263,11 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 				: undefined;
 			const verdict = isExhausted(snapshot);
 			if (verdict?.exhausted) {
-				markQuotaExhausted(profileName, { reason: verdict.reason });
+				markQuotaExhausted(profileName, {
+					reason: verdict.reason,
+					// 用 provider 的恢复时间；没有就退回默认 30 分钟。
+					...(verdict.resetsAt ? { retryAfterMs: Math.max(0, verdict.resetsAt - Date.now()) } : {}),
+				});
 				return {
 					content: [
 						{

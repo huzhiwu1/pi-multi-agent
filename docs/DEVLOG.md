@@ -1315,3 +1315,14 @@ probeCodexQuota → plan=plus · 5h: 65% left (resets 12/10 19:30) · weekly: 0%
 
 **验证**：`quota-signal.test` 2 条（正例来自上游清单+实测原文，反例含 `429 too many requests`）、
 `quota-probe.test` 5 条（解析/异常/失败不抛/缓存/结构化判定）；`check:fast` 全绿；`verify-by-name` 无新增失败。
+
+## 2026-12-10 额度认闸门：真机验证通过（第五次）
+
+reload 后实测：
+- `delegate({agent:"codex"})` → **立即**返回「没有派发：codex 的额度已用尽。weekly 额度已用尽（100% 已用，
+  12/14/2026 12:06:38 AM 恢复）。换账户（profile）或换 agent（qoder），或等它恢复。」——没有跑一轮、没有重试。
+- `delegate({})`（不指定 agent）→ 落 `qoder`，`status=completed`，结论 `OK`。
+
+**顺带修掉一个刚暴露的时间 bug**：拒派时写冷却表用的是默认 30 分钟（`2026-12-10 17:16`），
+而 provider 说的是 12/14。`isExhausted` 现在把 `resetsAt` 一起带出来，冷却到期时间用它——
+"冷却提前结束继续撞墙"这个坑就此关掉。用例已加断言。

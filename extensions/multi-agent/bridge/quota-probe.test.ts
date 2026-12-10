@@ -63,6 +63,7 @@ test("结构化判定：任一窗口 100% 已用 → 用尽，并给出恢复时
 	assert.equal(verdict?.exhausted, true);
 	assert.match(String(verdict?.reason), /weekly 额度已用尽/);
 	assert.match(String(verdict?.reason), /恢复/);
+	assert.equal(verdict?.resetsAt, 1_797_177_997_000, "要带出恢复时间：冷却到期时间用它，而不是默认 30 分钟");
 	assert.equal(isExhausted({ primary: { usedPercent: 35 } })?.exhausted, false, "还有余量不该拦");
 	assert.equal(isExhausted(undefined), undefined, "查不到就不判定");
 });
