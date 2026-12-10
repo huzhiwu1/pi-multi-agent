@@ -100,6 +100,9 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 	let ticker: ReturnType<typeof setInterval> | undefined;
 
 	const render = (ctx: any) => {
+		// 异步路径（detach 完成、ticker）可能拿到过期的 ctx 或 undefined：
+		// 宁可这一帧不画，也不要拿旧 ctx 去写别人的状态栏（Pi 没有 getContext，我们只有事件里存的快照）。
+		if (!ctx || typeof ctx?.ui?.setStatus !== "function") return;
 		// 只数「状态是 running 且进程还活着」的：状态是文件里写死的，Pi 被 kill -9 后会永远停在 running
 		// 内存里的作业是启动那一刻的快照：如果磁盘上早已终态（或别的进程判成孤立），
 		// 就不能继续报"在跑/在收尾"——footer 相信证据，不相信记忆。
