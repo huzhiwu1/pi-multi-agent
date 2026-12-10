@@ -8,8 +8,9 @@
 **目标**：让多个 agent 就**同一个问题、同一份事实**给出立场，按固定议程收敛出一个可执行结论；
 全过程有界（轮数/时间/预算）、可持久化、单方失败不阻塞，主上下文只收**决策卡**。
 
-**裁判是必选件，不是可选项**：讨论可以有分歧、可以提前结束、可以降级，但**任何一条路径都必须由裁判
-给出明确的 `decision`**（包含显式的 `no-decision`）。"讨论完了没人拍板"是设计上的失败态，不是正常终态。
+**裁判是必选件，不是可选项，而且裁判就是主 agent（Pi 自己）**：参与方（外部 agent）只负责给立场，
+`decision` 只能由 Pi 落盘（`decide` 工具）。讨论可以有分歧、可以提前结束、可以降级，但**任何一条路径
+都必须有明确的 `decision`**（包含显式的 `no-decision`）——"讨论完了没人拍板"是设计上的失败态。
 
 **非目标**（明确不做，避免范围蔓延）：
 - 不做自由聊天 / 无议程的多轮对话（发散与成本失控的来源）
@@ -37,7 +38,7 @@
 | **议程 agenda** | `problem` / `options` / `criteria` / `mustAnswer` | 主 agent 写定，讨论中不可改（要改就重开） |
 | **立场 position** | 五字段结构化回答（见 §5） | 每个参与者每轮一份 |
 | **轮次 round** | R1 独立 →（如有分歧）R2 交叉 → 法官裁决 | 编排层 `run/discussion.ts` |
-| **裁判 judge** | **必选**。独立 profile，是唯一有权产出 `decision` 的角色 | 不参战、不引入新事实、不给"各有利弊"式的空结论 |
+| **裁判（主 agent）** | **必选**。**Pi 自己**是唯一有权写 `decision` 的角色 | 不参战、不引入新事实、不给"各有利弊"式空结论 |
 | **决策卡 decision** | 结论 + 证据 + 未决分歧 + 翻转条件 | 唯一进入主上下文的东西 |
 
 角色差异只体现为 **lens**（事实相同、视角不同）：`reviewer`（挑刺）/ `implementer`（成本与可行性）/
@@ -52,7 +53,9 @@ stateDiagram-v2
   round1 --> judging: 全员 verdict 一致 且 无新证据
   round1 --> round2: 存在分歧 且 轮数未满
   round2 --> judging: 达轮数上限 或 已收敛
-  judging --> decided: 裁判给出唯一结论（必选步骤，唯一出口）
+  judging --> awaiting-decision: 交给主 agent 裁决（Pi 调 decide 工具）
+  awaiting-decision --> decided: Pi 落盘 decision（唯一出口）
+  awaiting-decision --> decided: 超时 → 规则聚合接任（decidedBy=rule-based）
   judging --> awaiting: 缺关键事实，必须问人
   round1 --> degraded: 存活参与方 < quorum(2)
   round2 --> degraded: 同上
@@ -66,28 +69,42 @@ stateDiagram-v2
 
 ## 5. 契约
 
-### 5.0 裁判（必选，唯一决策者）
+### 5.0 裁判 = 主 agent（必选，唯一决策者）
 
-**职责**：读 L1 纪要（不是 L0 全文），按 `agenda.criteria` 裁决，产出决策卡。参与方只能"建议"，
-`decision` 只能由裁判写。
+**为什么是 Pi 而不是再派一个"裁判 agent"**（用户决定，附理由复核）：
 
-**输入裁剪（防止被长篇带偏）**：只给 `agenda` + `factPack` 的证据清单 + L1 纪要（每方 claim/risks/
-最终 verdict）。**不给**完整转录，也不给各方的 confidence 数值（避免被"自信度"牵着走）。
+| 维度 | Pi 当裁判 | 另派裁判 agent |
+|---|---|---|
+| 上下文完整度 | **最好**：它写过议程、读过仓库、知道用户到底要什么 | 只看到我们喂给它的摘要 |
+| 成本 | 0 次派发（一次主会话输出） | +1 次派发 + 前缀 |
+| 速度 | 不用等一轮冷启动 | 多一个 RTT |
+| 偏袒风险 | 议程是它写的，可能护自己的方案 | 中立，但可能不懂背景 |
 
-**裁决规则**（写进裁判 prompt，且可被用例检验）：
+取舍已定：**要上下文完整度**。偏袒风险用"机械校验"压住（不是靠提示词）：
 
-| 情形 | 必需行为 |
+**裁决入口**：讨论跑完后工具结果返回 **L1 纪要 + 判据 + 证据清单**，并明确要求 Pi 调用
+`discuss_decide({ runId, decision, rationale, disagreements, flipConditions })` 落盘。
+`decision` 只能由这个工具写；扩展侧做机械校验，不通过就**拒绝落盘并回显可用的 `evidenceId` 清单**。
+
+**机械校验（纯函数，用例可验）**
+
+| 规则 | 违反时 |
 |---|---|
-| 全员一致 | 仍然逐条验收据；只要有一条依据在 factPack 里找不到，结论降级为 `no-decision` 并写明 |
-| 多数 vs 少数 | 不机械从众：必须说明"少数方的哪条风险被采纳/被驳回，为什么" |
-| 分歧涉及 `criteria` 的硬约束 | 硬约束优先于多数票；冲突时结论只能是"不满足判据"，不许和稀泥 |
-| 存活方 < quorum（降级） | 允许给结论，但首行必须标「单方结论，非共识」，且 `decisionSource="degraded"` |
-| 证据不足以判定 | 允许 `no-decision`，但必须给出"还缺哪一条事实"（转 `awaiting`）或"必须由人定的岔路" |
+| `rationale` 每条必须带 `factPack` 里存在的 `evidenceId` | 拒绝，回显可用 id |
+| `decision` 必须是某个 `option` 或 `no-decision` | 拒绝，回显候选 |
+| 含"各有利弊/进一步评估/综合考虑"等空话 | 拒绝（与报告契约同一判据） |
+| 选了某 option 但与 `criteria` 硬约束冲突 | 拒绝，要求写明"违反哪条判据"或改判 `no-decision` |
+| 存在少数派反对时，`disagreements` 必须列出（≤3） | 拒绝，回显未收录的反对点 |
+| `no-decision` 时必须给 `flipConditions`（还缺什么事实/需人定什么） | 拒绝 |
 
-**禁止输出**：`综合来看各有利弊`、`建议进一步评估` 这类无法执行的结论；出现即判该次裁决无效，重试一次。
+**Pi 不裁决怎么办**（会话被打断、用户走开）：
+- 讨论停在 `awaiting-decision`，footer 显示 `⚖ 待裁决 · /codex discuss decide`（不静默、不消失）；
+- 超过 `decideDeadlineSec`（默认 600s）或用户显式 `/codex discuss settle <run>` → **规则聚合接任裁判**
+  （多数 verdict + 硬约束检查），`decidedBy="rule-based"`。
+- 所以"没有裁判"这种状态在设计上不存在：要么 Pi 判，要么规则判。
 
-**裁判失败/不可用**：由**规则聚合**接任（多数 verdict + 硬约束检查），`decidedBy="rule-based"`。
-规则聚合也是裁判的一种，所以"没有裁判"这种状态不存在。
+**裁判输入裁剪**：Pi 拿到的是 L1（≤800 token）+ 判据 + 证据清单，**不是**完整转录——
+主上下文只该为"做判断"付费，不该为"读聊天记录"付费。
 
 ### 5.1 立场（每个参与者每轮一条，JSON）
 
@@ -113,8 +130,8 @@ stateDiagram-v2
 | `flipConditions[]` | ≤3 条：出现什么新事实会推翻该结论 |
 | `participants` | 参与方 + 每方最终 `verdict` + 一致性比例 |
 | `budget` | 实际花费：轮数、派发次数、耗时、token |
-| `decidedBy` | 谁拍的板：裁判 profile 名 或 `rule-based`（裁判不可用时的规则聚合） |
-| `decisionSource` | `consensus`（全员一致）/ `judge`（裁判裁决）/ `degraded`（存活方不足）/ `rule-based` |
+| `decidedBy` | 谁拍的板：`main-agent`（Pi 调 decide）或 `rule-based`（超时/未裁决时的规则聚合） |
+| `decisionSource` | `consensus`（全员一致且依据全合法）/ `judge`（Pi 裁决）/ `degraded`（存活方不足）/ `rule-based` |
 
 **判据**：主 agent 只读决策卡就能决定是否采纳；需要细节才 `/codex log <run>` 读 L0 转录。
 缺少任一必填字段 → 判 `blocked`（与报告契约同思路，不许"看起来像结论"）。
@@ -181,8 +198,9 @@ L1 由纯函数生成（`core/discussion.ts: projectDigest`），不调用模型
 | 提前停止（R1 即全员一致） | 常见路径只花 N 次 |
 | 法官用便宜 profile | 裁决成本 ≈ 1 次小派发 |
 
-成本模型：`派发次数 = N × R + 1`（法官）。N=2, R=2 → **5 次**；N=3, R=2 → **7 次**。
-耗时估算（本机实测基线：冷启动 ~30s/次、热复用 ~16s/次）：2 方 2 轮 ≈ **2~3 分钟**。
+成本模型：`派发次数 = N × R`（裁判是主 agent，不派发）。N=2, R=2 → **4 次**；N=3, R=2 → **6 次**；
+裁决只花一次主会话输出 + 一次 `discuss_decide`。
+耗时估算（本机实测基线：冷启动 ~30s/次、热复用 ~16s/次）：2 方 2 轮 ≈ **1.5~2.5 分钟**
 
 ## 9. 容错矩阵
 
@@ -190,8 +208,9 @@ L1 由纯函数生成（`core/discussion.ts: projectDigest`），不调用模型
 |---|---|---|
 | 单方超时/失败 | 其余继续；该方记 failed | 决策卡里 `participants` 标该方 `failed` |
 | 存活方 < 2（quorum） | 转 `degraded`：用存活方结论 | 决策卡首行标「单方结论，非共识」 |
-| 裁判失败 | 换账户重试 1 次；仍失败 → **规则聚合接任裁判**（不是"没有结论"） | 决策卡 `decidedBy="rule-based"`，首行标「规则聚合」 |
-| 裁判给出空结论（各有利弊类） | 判无效，重试 1 次；再犯 → 规则聚合 | 决策卡标「裁决无效，规则聚合」 |
+| Pi 未裁决（打断/走开） | 停在 `awaiting-decision`，footer 常驻提示；超时 → 规则聚合 | 决策卡 `decidedBy="rule-based"`，首行标「规则聚合」 |
+| Pi 裁决不合法（空话 / 证据越界 / 漏列反对） | `discuss_decide` 拒绝并回显可用 id 与未收录反对点 | 讨论保持 `awaiting-decision`，不静默吞掉 |
+| `discuss_decide` 落盘失败 | 重试一次；再失败 → 规则聚合 | 回执标注「决策落盘失败，已规则聚合」 |
 | 全员失败 / 超预算 | `blocked` + 原因 + 已完成部分指针 | 回执失败但**有话说**，不空 |
 | 缺关键事实 | 转 `awaiting`，用现有提问通道 | footer `?N 待答 · ctrl+q` |
 | 越界引用证据 | 该立场判无效，法官注明 | 不污染结论 |
@@ -222,9 +241,10 @@ R2/2 ⏱1m12s · 一致 2/3 · 预算 62%
 |---|---|---|
 | `agents.json` → `discuss.enabled` | `false` | 不配置 = 完全不可用，零行为变化 |
 | `rounds` | 2（上限 3） | 第 3 轮起信息增量趋近 0 |
-| `participants` | 2（上限 3） | 成本 ×N |
-| 法官 | 独立 profile | 与参与方不同族时优先 |
-| 同族校验 | 拒绝 | 至少一个不同族 profile，否则回声室 |
+| `participants` | **2（上限 3）** | 成本 ×N |
+| **参与者必须不同模型** | **入口拒绝** | 同模型/同族两个账户结论高度趋同，讨论等于自问自答；必须 `profile.model` 不同（不是仅 profile 名不同） |
+| 裁判 | **主 agent（Pi）** | 不额外派发；落盘走 `discuss_decide`，机械校验不过即拒绝 |
+| TUI | **常驻 widget** | 讨论期间一直可见，`decided` 后收成一行 |
 
 ## 12. 测试计划（先写用例，后写实现）
 
@@ -244,16 +264,21 @@ R2/2 ⏱1m12s · 一致 2/3 · 预算 62%
 | T12 | 全员一致但某方 evidenceId 不在 factPack → 决策卡降级为 `no-decision` 并引出错的那条 | 纯函数（裁判规则） |
 | T13 | 多数投票与 `criteria` 硬约束冲突 → 结论必须判"不满足判据"，不许和稀泥 | 纯函数 |
 | T14 | 裁判输出"各有利弊"类空结论 → 判无效；重试仍空 → 规则聚合接管 | 纯函数 + 编排 |
-| T15 | 裁判不可用 → 决策卡仍有 `decision`，`decidedBy="rule-based"` | 编排（假 CLI 注入失败） |
+| T15 | Pi 未裁决且超时 → 规则聚合仍产出 `decision`，`decidedBy="rule-based"` | 编排 |
 | T16 | 任何终态都必须有 `decision` 字段（含 `no-decision`），缺则 `blocked` | 纯函数 |
+| T17 | 两个参与者模型相同 → 入口拒绝，报错说明"同模型讨论会自问自答" | 入口 |
+| T18 | `discuss_decide` 传入不存在的 evidenceId → 拒绝并回显可用清单 | 纯函数（裁决校验） |
+| T19 | `discuss_decide` 给"各有利弊"式结论 → 拒绝；给 `no-decision` 但无 `flipConditions` → 拒绝 | 纯函数 |
+| T20 | 存在少数派反对但 `disagreements` 为空 → 拒绝并回显未收录的反对点 | 纯函数 |
+| T21 | Pi 未裁决时状态是 `awaiting-decision`（footer 有提示），不是"完成"也不是"失败" | 状态机 |
 
 ## 13. 里程碑
 
 | 阶段 | 交付 | 验收 |
 |---|---|---|
 | **P1** | 本 SPEC 定稿 | 评审通过，契约不再改 |
-| P2 | `core/discussion.ts`（纯函数：收敛判定、投影、**裁判规则与规则聚合**、决策卡校验）+ T1/T2/T4/T5/T8/T9/T12/T13/T14/T16 | 用例全绿，无 IO |
-| P3 | `run/discussion.ts`（编排 + 裁判调用与 fallback + 持久化 + 恢复）+ T3/T6/T7/T15 | 假 CLI 跑通 2 轮；裁判失败仍有结论；杀进程恢复不重跑 |
+| P2 | `core/discussion.ts`（纯函数：收敛判定、投影、**裁决校验与规则聚合**、参与者同模型拒绝）+ T1/T2/T4/T5/T8/T9/T12/T13/T14/T16/T18/T19/T20 | 用例全绿，无 IO |
+| P3 | `run/discussion.ts`（编排 + 持久化 + 恢复）+ `ui/discuss-decide`（校验与落盘）+ T3/T6/T7/T15/T17/T21 | 假 CLI 跑通 2 轮；Pi 不裁决也有结论；杀进程恢复不重跑 |
 | P4 | TUI widget + `/codex discuss` + T10/T11 | 面板能看逐轮立场；未开启时拒绝可操作 |
 | P5 | README / TECHNICAL-DESIGN / TROUBLESHOOTING / DEVLOG + 默认关的开关 | 四道闸 + CI 绿 |
 
