@@ -1,5 +1,5 @@
 {
-	"_comment": "这些是 codex 桥里已知不稳定的用例（真实 spawn 进程 + 定时器）。判定标准是「失败用例名在这个集合里」，不是失败数量——同一份代码连跑两次会出现 7 或 8 个失败。 heartbeat 用例同理：全量并发跑（并行 tsc + 其它套件）时 5s 级定时器会抢不到 CPU，单跑必过。 reapStale 那条同样是真实子进程 + 定时器：全量并发跑时曾红一次，单跑两次与全量复跑均绿。它若连续两次全量都红，按真 bug 处理，不许留在集合里。 memory 那条同样是真实子进程 + 定时器：一次全量红、单跑与复跑均绿；连续两次全量都红按真 bug 处理。",
+	"_comment": "这些是 codex 桥里已知不稳定的用例（真实 spawn 进程 + 定时器）。判定标准是「失败用例名在这个集合里」，不是失败数量——同一份代码连跑两次会出现 7 或 8 个失败。 heartbeat 用例同理：全量并发跑（并行 tsc + 其它套件）时 5s 级定时器会抢不到 CPU，单跑必过。 reapStale 那条同样是真实子进程 + 定时器：全量并发跑时曾红一次，单跑两次与全量复跑均绿。它若连续两次全量都红，按真 bug 处理，不许留在集合里。 memory 那条同样是真实子进程 + 定时器：一次全量红、单跑与复跑均绿；连续两次全量都红按真 bug 处理。 termination.test 里'format repair rejects non-command tools'同样是真实子进程用例：全量并发下红过一次，单跑 6/6 绿；连续两次全量都红才按真 bug 处理。",
 	"knownFlaky": [
 		"transport retry retains first attempt cost in final result and durable receipt",
 		"feature switches default off and state factories never share accounting",
@@ -22,6 +22,7 @@
 		"pooled app-server receipts distinguish a cold connection from a reused connection",
 		"reapStale 只回收主人已退出的池进程，不碰别的 Pi",
 		"executable mtime or size change reruns version and help probes",
-		"orchestrator records final run evidence and injects memory only when state enables it"
+		"orchestrator records final run evidence and injects memory only when state enables it",
+		"format repair rejects non-command tools as well"
 	]
 }
