@@ -662,8 +662,12 @@ test("待答列表按等待时间排序，最久的在最前", (t) => {
 	);
 });
 
-/** 快捷键与命令共用同一段交互：注册了就必须能触发，且开关关闭时不注册。 */
-test("ctrl+q 在开关打开时注册、关闭时不注册", (t) => {
+/**
+ * 快捷键与命令共用同一段交互：注册了就必须能触发，且开关关闭时不注册。
+ * 注册**两个键**：`ctrl+q` 在很多终端/tmux 里是 XON 流控（0x11），按键到不了 Pi——
+ * 用户按了"没反应"而页脚还写着 ctrl+q（实测反馈）。`alt+q` 走 ESC 序列，终端不拦。
+ */
+test("回答快捷键在开关打开时注册 alt+q 与 ctrl+q，关闭时不注册", (t) => {
 	flags(t, { PI_CODEX_QUESTIONS: "1" });
 	const state = createExtensionState();
 	const shortcuts: { key: string; description: string }[] = [];
@@ -672,8 +676,11 @@ test("ctrl+q 在开关打开时注册、关闭时不注册", (t) => {
 		state,
 		async () => skipResult("unused", ""),
 	);
-	assert.equal(shortcuts.length, 1);
-	assert.equal(shortcuts[0].key, "ctrl+q");
+	assert.deepEqual(
+		shortcuts.map((s) => s.key),
+		["alt+q", "ctrl+q"],
+		"两个键都要注册；缺 alt+q 就等于在多数终端里没有快捷键",
+	);
 
 	flags(t, { PI_CODEX_QUESTIONS: "0" });
 	const off: unknown[] = [];

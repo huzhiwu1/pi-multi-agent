@@ -77,7 +77,15 @@ export async function answerInteractive(
 	);
 }
 
-/** 快捷键入口：codex 用 shift+< 回问题，这里给 ctrl+q——字母键在终端里不会被 shell 吃掉。 */
+/**
+ * 快捷键入口。**注册两个键**，因为 `ctrl+q` 在很多终端/tmux 里是 XON 流控（0x11），
+ * 按键根本到不了 Pi —— 用户按了"没反应"，而页脚还写着 ctrl+q（实测反馈）。
+ * `alt+q` 走 ESC 序列，终端不会拦；两个都注册，谁先到算谁。
+ */
+/** 页脚提示用的主键：选终端不会吃掉的 `alt+q`（ctrl+q 在很多终端是 XON 流控）。 */
+export const ANSWER_SHORTCUT_HINT = "alt+q";
+export const ANSWER_SHORTCUTS = ["alt+q", "ctrl+q"] as const;
+
 export function registerAnswerShortcut(
 	pi: ExtensionAPI,
 	state: ExtensionState,
@@ -85,18 +93,23 @@ export function registerAnswerShortcut(
 ) {
 	const questions = state.questions;
 	if (!questions) return;
-	pi.registerShortcut("ctrl+q", {
-		description: "回答外部 agent 的提问（有 awaiting 时）",
-		handler: async (ctx) => {
-			state.lastCtx = ctx;
-			state.uiCtx = ctx;
-			try {
-				await answerInteractive(questions, state, ctx, launch);
-			} catch (error) {
-				ctx.ui.notify(String(error), "warning");
-			}
-		},
-	});
+	const handler = async (ctx: ExtensionContext) => {
+		state.lastCtx = ctx;
+		state.uiCtx = ctx;
+		try {
+			await answerInteractive(questions, state, ctx, launch);
+		} catch (error) {
+			// 静默失败最糟：用户按了键、什么也没发生，只会以为功能坏了。
+			ctx.ui.notify(`回答失败：${error instanceof Error ? error.message : String(error)}`, "warning");
+		}
+	};
+	for (const key of ANSWER_SHORTCUTS) {
+		try {
+			pi.registerShortcut(key, { description: "回答外部 agent 的提问（有 awaiting 时）", handler });
+		} catch {
+			/* 某个键被别的扩展占了不影响另一个 */
+		}
+	}
 }
 
 export function registerAnswerCommand(

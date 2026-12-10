@@ -14,7 +14,11 @@ test("footer 在无事发生时保持空——不摆永远不变的配置行", (
 });
 
 test("待回答 / 未登录 / 冷却 三类需要注意的状态都会被显示", () => {
-	assert.equal(attentionFooter(state({ questions: { open: () => [1, 2] } as never }), {} as never, cfg), "?2 待答 · ctrl+q");
+	// 提示 alt+q：ctrl+q 在多数终端里是 XON 流控，按键根本到不了 Pi（实测"按了没反应"）。
+	assert.equal(
+		attentionFooter(state({ questions: { open: () => [1, 2] } as never }), {} as never, cfg),
+		"?2 待答 · alt+q 或 /codex answer",
+	);
 	assert.match(
 		attentionFooter(state(), {} as never, { profiles: { codex: { agent: "codex", loginSkipped: true } } } as never)!,
 		/未登录/,
@@ -117,5 +121,7 @@ test("讨论待裁决出现在页脚（决定整场讨论能否收尾）", async
 	} as never;
 	const footer = attentionFooter(state);
 	assert.match(String(footer), /⚖1 待裁决/);
-	assert.match(String(footer), /ctrl\+q/, "要给出操作入口");
+	// 入口提示改成 alt+q：ctrl+q 在多数终端是 XON 流控，按键到不了 Pi（实测按了没反应）。
+	assert.match(String(footer), /alt\+q/, "要给出终端里真能按到的入口");
+	assert.match(String(footer), /\/codex answer/, "没有快捷键习惯的人走命令");
 });

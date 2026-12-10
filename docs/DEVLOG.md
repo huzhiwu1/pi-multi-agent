@@ -1466,3 +1466,15 @@ $ cat ~/.pi/agent/quota-cooldown.json → codex 冷却至 2026-12-14 00:06
 用户看不到"这次跑的目录是哪个"——记入待办，不在这批改。
 
 **验证**：`check:fast` 全绿；`verify-by-name` 无新增失败；用例同步（brief §7.1 两种形态、schema 提示措辞）。
+
+## 2026-12-10 「?1 待答 · ctrl+q 按了没反应」
+
+**诊断**：待答问题本身是合法的（`threadId` 在、run 状态 `awaiting`），`/codex answer` 能列出它
+→ 注册与队列都没问题，问题在**按键没到 Pi**：`ctrl+q` 是 XON 流控（0x11），多数终端/tmux 会吞掉。
+
+**修法**：注册 `alt+q`（ESC 序列，终端不拦）+ 保留 `ctrl+q`；页脚提示改成
+`?N 待答 · alt+q 或 /codex answer`；处理器抛错时显式 notify（静默失败是"按了没反应"的最大来源）。
+用例：两个键都注册 + 页脚给两个入口。
+
+**顺带**：这轮之前的三件事都已收口并 CI 绿——报告通道（`reportTool` 默认开、brief 指向工具、null 归一）、
+`wakeOn` 只剩 done/never、preferRescue 抽成纯函数。
