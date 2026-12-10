@@ -11,6 +11,7 @@ import {
 	saveAgentsConfig,
 } from "../core/agents-config.js";
 import { profileUsage } from "../store/recent-runs.js";
+import { describeCooldown } from "../core/quota-cooldown.js";
 import { join, resolve } from "node:path";
 import { registerCleanupCommand } from "./cleanup-command.js";
 import { registerParallelCommand } from "./parallel-command.js";
@@ -98,10 +99,12 @@ export function registerAgentCommands(router: CommandRegistrar, state: Extension
 				const names = Object.keys(profiles);
 				// 使用次数只给用户看：让人一眼知道哪个账户在挨打（模型侧不看这个，避免任何倾向）。
 				const used = profileUsage();
+				const coolingOf = (name: string) => describeCooldown(name);
 				const rows = names.length
 					? names.map((n) => {
 							const pf = profiles[n];
 							const star = cfg.defaults?.[pf.agent] === n ? " ★" : "";
+							const cooling = coolingOf(n);
 							// 账户名必须显示：qoder-agent 这种名字判断不出是谁的账户，写错 PAT 就是拿别人的额度跑
 							const who =
 								pf.label ??
@@ -116,6 +119,8 @@ export function registerAgentCommands(router: CommandRegistrar, state: Extension
 								pf.model ? `model=${pf.model}` : "",
 								pf.effort ? `effort=${pf.effort}` : "",
 								used[n] ? `近24h=${used[n]} 次` : "",
+								// 额度冷却要能一眼看出（否则用户会以为"这个账户为什么死活选不中"）
+								cooling ? `⏳${String(cooling).replace(`${n}（`, "")}`.replace(/）$/, "") : "",
 								(pf as { contextWindow?: number }).contextWindow
 									? `ctx=${(pf as { contextWindow?: number }).contextWindow}`
 									: "",

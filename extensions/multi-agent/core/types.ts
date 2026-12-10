@@ -365,6 +365,8 @@ export interface RunResult extends RunAudit {
 	baselineCommit?: string;
 	/** 哪个外部 agent 干的活 */
 	agent?: AgentName;
+	/** 实际使用的账户（profile）名：额度冷却、审计、排错都按它定位 */
+	profile?: string;
 	/** qoder 的计费单位（credits） */
 	credits?: number;
 	/** 结构化最终答复（agent → Pi 的契约；解析失败则 undefined，退回散文） */

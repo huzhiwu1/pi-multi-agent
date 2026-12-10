@@ -13,6 +13,7 @@ import { basename, join } from "node:path";
 import { jobSnapshotWriteFailures, loadJobSnapshots } from "../store/job-snapshots.js";
 import { orderAndLimitJobSnapshots, resolveJobQuery } from "../store/job-query.js";
 import { summarize } from "./report.js";
+import { describeRunHealth, inspectRunHealth } from "../store/job-health.js";
 
 export function registerJobTool(pi: ExtensionAPI, state: ExtensionState) {
 	pi.registerTool({
@@ -74,10 +75,13 @@ export function registerJobTool(pi: ExtensionAPI, state: ExtensionState) {
 					details: { jobId: want, status: "unknown" } as { jobId: string; status: string },
 				};
 			const done = job.status !== "running";
+			// 跑着的作业要回答"它到底还活着吗"：brief 0 字节 = 确定死；events 无增长 = 只提示。
+			const runDir = job.runDirs?.[0] ?? (join(RUNS_DIR, job.id), undefined);
+			const health = !done && runDir ? inspectRunHealth(runDir, Date.now(), job.startedAt) : undefined;
 			const text = [
 				`${found?.matchedBy === "run" ? "（按 run 目录匹配）" : ""}job ${job.id} · ${job.status} · ${((Date.now() - job.startedAt) / 1000).toFixed(0)}s · ${job.label}`,
 				job.runDirs?.length ? `runs: ${job.runDirs.join(" ")}` : "",
-				done ? "" : "（还在跑；完成后会自动唤醒 Pi，或用本次调用再查）",
+				done ? "" : health ? describeRunHealth(health) : "（还在跑；完成后会自动唤醒 Pi）",
 				done ? summarize(job.results) : "",
 			]
 				.filter(Boolean)

@@ -35,7 +35,7 @@ import { readSteeringHistory, recordSkippedReceipt, writeHandoff } from "../stor
 import { readLedger } from "../store/ledger.js";
 import { buildBriefing, compileBriefing } from "./brief.js";
 import { resolveDelegationRole, type LoadedRole } from "../prompt/role-loader.js";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import { checkAgentsConfig, pickProfile, resolveModelSpec } from "../core/agents-config.js";
 import { withModelFixHint } from "../core/model-guard.js";
 import { readNativeInventory } from "../core/native-inventory.js";
@@ -159,9 +159,13 @@ export function createOrchestrator(
 						),
 					);
 		const briefPath = join(p.runDir, "briefing.md");
+		let briefOnDisk = false;
 		try {
 			mkdirSync(p.runDir, { recursive: true });
-			if (!spec.answer || !questions) writeFileSync(briefPath, brief);
+			if (!spec.answer || !questions) {
+				writeFileSync(briefPath, brief);
+				briefOnDisk = statSync(briefPath).size > 0;
+			}
 		} catch {
 			/* 落盘失败仍可派发：退化为 inline */
 		}
@@ -169,7 +173,8 @@ export function createOrchestrator(
 		// 连我们自己写的 `codex-runs/<run>/briefing.md` 都读不到（实测两轮空转）。
 		// 所以 qoder 一律内联；codex 仍按体积决定（大 brief 走指针，省 argv 与 token）。
 		const canReadOutsideCwd = agent !== "qoder";
-		const small = spec.inlineBriefing !== false && (brief.length <= BRIEF_INLINE_CHARS || !canReadOutsideCwd);
+		// 写盘后发现 0 字节（磁盘满/权限）也退回 inline：没有可读的 brief 时指针等于死路。
+		const small = spec.inlineBriefing !== false && (brief.length <= BRIEF_INLINE_CHARS || !canReadOutsideCwd || !briefOnDisk);
 		const pointer =
 			resolveInjection(spec.inject).prompt !== "full"
 				? `Read the delegation brief at ${briefPath} and follow it exactly. (run ${p.runId})`
@@ -343,6 +348,12 @@ export function createOrchestrator(
 		if ("error" in p) return skipResult(spec.name ?? "run", p.error);
 		const steeringHistory = spec.answer ? readSteeringHistory(p.runDir) : undefined;
 		const phase = prepareSpawnPhase(spec, p, config.permissions);
+		// 空 brief 等于让 agent 在黑暗里跑：宁可当场失败，也不留一个 0 字节的目录骗人
+		// （实测那种 run 会一直显示 running，事后只能靠 ps 才看得出它早就没了）。
+		if ("agent" in phase && !phase.prompt.trim() && !(questions && spec.answer)) {
+			const skipped = skipResult(p.name, "brief 为空：拒绝派发（检查 task / acceptance / files 是否都为空）");
+			return recordSkippedReceipt(skipped, runsDir, spec);
+		}
 		if (!("agent" in phase)) {
 			const skipped = skipResult(p.name, phase.error);
 			return spec.role === undefined && spec.inject === undefined && spec.handoff === undefined
@@ -541,6 +552,8 @@ export function createOrchestrator(
 			},
 		});
 		if (p.baseline) res.baselineCommit ??= p.baseline;
+		// 结果对象也带上账户名：额度冷却要按"真正用过的账户"记，回执之外的消费方也读得到。
+		res.profile ??= prof.name;
 		writeSettledMeta(p.runDir, res, injected, phase.handoffId, p.baseline);
 		if (modelFallback) res.modelFallback ??= modelFallback;
 		/* The caller needs the receipt on disk when it receives the final result. */ return finalizeSpawnPhase(

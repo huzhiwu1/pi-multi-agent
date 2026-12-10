@@ -7,6 +7,7 @@ import { lintDelegateTasks } from "../core/brief-lint.js";
 import { modelCatalogRefusal } from "../core/model-guard.js";
 import { parallelBudget } from "../core/memory-guard.js";
 import { markModelUnavailable } from "../core/model-catalog.js";
+import { availableProfiles, markQuotaExhausted } from "../core/quota-cooldown.js";
 import { loadAgentsConfig, pickProfile } from "../core/agents-config.js";
 import { PROVIDERS } from "../core/providers.js";
 import { questionJobStatus } from "./questions.js";
@@ -75,7 +76,10 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 		const overridden = p.force ? undefined : agentOverride(p.agent, routing);
 		// 轮转只在本 agent 名下进行：配置里写的是 qoder 账户时，不能因为默认 agent 是 codex
 		// 就把 codex 派发挂到 qoder profile 上（那会直接报 profile 不存在或跑错账户）。
-		const rotateCandidates = (routing?.rotate ?? []).filter((name) => cfg.profiles?.[name]?.agent === agent);
+		const rotateAll = (routing?.rotate ?? []).filter((name) => cfg.profiles?.[name]?.agent === agent);
+		// 额度冷却中的账户先跳过；全在冷却就照原列表选（不能让"全部冷却"变成"派不出去"）。
+		const warmed = availableProfiles(rotateAll);
+		const rotateCandidates = warmed.length ? warmed : rotateAll;
 		let hasTask = !!p.task?.trim();
 		const hasTasks = Array.isArray(p.tasks) && p.tasks.length > 0;
 		const hasChain = Array.isArray(p.chain) && p.chain.length > 0;
@@ -295,6 +299,7 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 		}
 		const results = (await runBatch(opts)).map((result) => (detail === "full" ? result : recordSkippedReceipt(result, RUNS_DIR)));
 		rememberRejectedModels(results);
+		rememberQuota(results);
 		pruneRuns(pruneWorktrees);
 		return withWarnings(delegateResult(results, state, { detail, maxOutputChars: p.maxOutputChars }, guardNote, serialize));
 	};
@@ -360,6 +365,17 @@ function modelEffortGuard(p: any): string | undefined {
  * 把"服务器拒了这个模型"记进本地能力缓存：账号套餐导致的拒绝只会在运行时暴露，
  * CLI 的模型列表里它照样在。记下来，下次 /agent model 的候选就不再摆它。
  */
+function rememberQuota(results: RunResult[]): void {
+	for (const result of results) {
+		if (!result.feedback?.quotaExhausted) continue;
+		const profile = result.profile ?? pickProfile(result.agent ?? "codex").name;
+		if (!profile) continue;
+		// 冷却期优先用 provider 给的 retryAfterMs（有就说明它知道什么时候恢复），否则用默认 30 分钟。
+		const retryAfterMs = result.feedback.retryAfterMs;
+		markQuotaExhausted(profile, { ...(retryAfterMs ? { retryAfterMs } : {}), reason: result.error ?? result.lastMessage ?? undefined });
+	}
+}
+
 function rememberRejectedModels(results: RunResult[]): void {
 	for (const result of results) {
 		const text = `${result.lastMessage ?? ""} ${(result.messages ?? []).join(" ") ?? ""}`;

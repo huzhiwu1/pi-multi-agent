@@ -1228,3 +1228,20 @@ README 文档地图与 TECHNICAL-DESIGN 都指向该文件。
 
 **顺带裁决**（同一条目里 agent 提的三个建议）：「只读探测预检」**不做**——每次派发翻倍，
 而拒绝表已经消除"漏列就停工"的惩罚；真出现新案例再谈。
+
+## 2026-12-10 方案 C：job 健康诊断 + 额度冷却（用户决策）
+
+**C 的两半**
+1. **启动即死可判定**：`store/job-health.ts` 分两级——`briefing.md` 0 字节/缺失 = 确定死；
+   `events.jsonl` 0 字节且已过 60s、或 300s 无增长 = 只提示（长思考任务 events 本来稀疏，
+   误判代价不对称）。`codex_job` 直接把提示接在 `running` 后面，不必人工 `ps`。
+2. **不遮骗**：brief 写盘后 `statSync` 为 0 → 退回内联；brief 为空直接拒派，不留 0 字节目录。
+
+**额度用尽的"换账户"**（用户追问，之前只做了不重试 + 写清原因）
+- `core/quota-cooldown.ts`：按账户记冷却（默认 30 分钟，`PI_QUOTA_COOLDOWN_MIN` 可调；
+  provider 给了 `retryAfterMs` 就用它的）；**只延长不缩短**（并发两个任务同时报额度时取远者）。
+- `ui/tools.ts`：`routing.rotate` 选账户时跳过冷却中的；**全在冷却时仍照原列表选**——
+  否则"全部冷却"会变成"派不出去"，这个坑调度器那边踩过。
+- `RunResult.profile` 记录实际账户；`/agent profile list` 显示 `⏳额度冷却至 HH:MM`。
+
+**验证**：`check:fast` 全绿；`job-health.test` 4/4、`quota-cooldown.test` 2/2；`verify-by-name` 无新增失败。
