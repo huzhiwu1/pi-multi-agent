@@ -1,5 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { pickProfile, readCliDefaultModel, resolveModelSpec } from "../core/agents-config.js";
+import { previewQuestion } from "../core/question-owner.js";
 import { processAlive } from "../run/leases.js";
 import { AGENT_DIR, CODEX_EFFORT, CODEX_MODEL, QODER_EFFORT, QODER_MODEL } from "../core/config.js";
 import { readJobSnapshotStatus } from "../store/job-snapshots.js";
@@ -53,15 +54,20 @@ export function describeRunTarget(
  * 三条都没有 → 清空。宁可空着，也不要摆一排永远不变的字。
  */
 export function attentionFooter(state: ExtensionState, _env: NodeJS.ProcessEnv = process.env, cfg?: AgentsConfig): string | undefined {
-	const pending = state.questions?.open?.().length ?? 0;
+	// 只有"该人回答"的才进页脚（`owner==="user"`）；其余归 Pi 自己答——
+	// 把只读核对类问题推给人，等于让用户当传话筒（实测抱怨）。
+	const openQuestions = state.questions?.open?.() ?? [];
+	const mine = openQuestions.filter((q) => (q.owner ?? "pi") === "user");
+	const pending = mine.length;
 	const picked = pickProfile("codex", cfg);
 	const skipped = (picked.profile as { loginSkipped?: boolean } | undefined)?.loginSkipped === true;
 	const cooling = (state.scheduler as { cooling?: () => number } | undefined)?.cooling?.() ?? 0;
 	const awaiting = [...(state.discussions?.values() ?? [])].filter((entry) => entry.state === "awaiting-decision").length;
 	const parts = [
-		// 带上操作入口：只有「?1 待回答」时用户还得回想命令怎么敲。
+		// 带上操作入口与**问题预览**：只有计数的话，人根本不知道在问什么（要像思考块那样能看见内容）。
 		// 提示 alt+q：ctrl+q 在很多终端/tmux 里是 XON 流控，按键到不了 Pi（实测"按了没反应"）。
-		pending ? `?${pending} 待答 · alt+q 或 /codex answer` : "",
+		pending ? `?${pending} 待你回答 · alt+q 或 /codex answer` : "",
+		pending && mine[0] ? `↳ ${previewQuestion(mine[0].question)}` : "",
 		// 讨论在等人拍板：这条必须出现在页脚（它决定整场讨论能否收尾），
 		// 但"谁在跑/用什么传输"不再写这里——那是 agents 面板的职责。
 		awaiting ? `⚖${awaiting} 待裁决 · alt+q 或 /codex answer` : "",

@@ -56,7 +56,7 @@ export async function answerInteractive(
 	questions: Questions,
 	state: ExtensionState,
 	ctx: ExtensionContext,
-	launch: (spec: TaskSpec, cwd: string) => Promise<RunResult>,
+	launch: (spec: TaskSpec, cwd: string) => Promise<RunResult | { kind: "detached"; jobId: string }>,
 ): Promise<void> {
 	questions.recover();
 	const target = await pickOpenQuestion(questions, ctx);
@@ -69,11 +69,19 @@ export async function answerInteractive(
 	const answered = await answerQuestion(questions, state, target.questionId, typed.trim(), ctx.cwd ?? process.cwd(), launch);
 	// 答完立刻重绘：待答数、board 行的「等回答」标记都要跟着变。
 	state.refreshAgentStatus?.(ctx);
+	if ("kind" in answered && answered.kind === "detached") {
+		// 后台继续：不阻塞 UI，完成时由 detach-job 主动唤醒。
+		ctx.ui.notify(`已答复，后台继续：job ${answered.jobId}（完成会通知你）`, "info");
+		return;
+	}
+	// 走到这里的 `answered` 一定是 RunResult（上面已经把 detached 分支 return 掉了），
+	// 但 TS 认不出这个收窄（联合里的 "kind" 只在一边），这里显式收窄一次。
+	const settled = answered as RunResult;
 	ctx.ui.notify(
-		answered.status === "awaiting"
-			? `已答复，${answered.id} 再次提问：${answered.structured?.blocker ?? ""}`
-			: `${answered.id}: ${answered.status}`,
-		answered.status === "failed" ? "error" : "info",
+		settled.status === "awaiting"
+			? `已答复，${settled.id} 再次提问：${settled.structured?.blocker ?? ""}`
+			: `${settled.id}: ${settled.status}`,
+		settled.status === "failed" ? "error" : "info",
 	);
 }
 
@@ -89,7 +97,7 @@ export const ANSWER_SHORTCUTS = ["alt+q", "ctrl+q"] as const;
 export function registerAnswerShortcut(
 	pi: ExtensionAPI,
 	state: ExtensionState,
-	launch: (spec: TaskSpec, cwd: string) => Promise<RunResult>,
+	launch: (spec: TaskSpec, cwd: string) => Promise<RunResult | { kind: "detached"; jobId: string }>,
 ) {
 	const questions = state.questions;
 	if (!questions) return;
@@ -115,7 +123,7 @@ export function registerAnswerShortcut(
 export function registerAnswerCommand(
 	router: CommandRegistrar,
 	state: ExtensionState,
-	launch: (spec: TaskSpec, cwd: string) => Promise<RunResult>,
+	launch: (spec: TaskSpec, cwd: string) => Promise<RunResult | { kind: "detached"; jobId: string }>,
 ) {
 	const questions = state.questions;
 	if (!questions) return;
@@ -127,7 +135,11 @@ export function registerAnswerCommand(
 			try {
 				const match = (args ?? "").trim().match(/^(\S+)\s+([\s\S]+)$/);
 				if (!match) return answerInteractive(questions, state, ctx, launch);
-				const result = await answerQuestion(questions, state, match[1], match[2], ctx.cwd ?? process.cwd(), launch);
+				const answered = await answerQuestion(questions, state, match[1], match[2], ctx.cwd ?? process.cwd(), launch);
+				if ("kind" in answered && answered.kind === "detached")
+					return ctx.ui.notify(`已答复，后台继续：job ${answered.jobId}（完成会通知你）`, "info");
+				// 上面已 return 掉 detached 分支；TS 认不出联合收窄，这里显式收窄一次。
+				const result = answered as RunResult;
 				const notice = questions.claimNotifications([result]);
 				ctx.ui.notify(
 					notice || `${result.id}: ${result.status}\n${result.error ?? result.structured?.summary ?? ""}`,

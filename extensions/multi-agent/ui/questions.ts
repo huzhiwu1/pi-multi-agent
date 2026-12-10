@@ -6,6 +6,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { AgentName, ExtensionState, RunResult, SpawnArgs, TaskSpec } from "../core/types.js";
 import { KEEP_DAYS, RUNS_DIR } from "../core/config.js";
 import { lintDelegateTasks } from "../core/brief-lint.js";
+import { classifyQuestionOwner } from "../core/question-owner.js";
 import { answerDecisionQuestion } from "./decision-answer.js";
 import { accepted } from "../run/validation.js";
 import { parseAgentReport } from "./report.js";
@@ -24,6 +25,11 @@ export interface Question {
 	state: "open" | "answered" | "cancelled";
 	/** `decision` = 讨论待裁决（不续跑 agent，作答直接写决策卡）；缺省 = 外部 agent 的提问 */
 	kind?: "agent" | "decision";
+	/**
+	 * 这条提问该由谁回答：`pi`（默认——它能查仓库/跑只读命令，不必让人当传话筒）或 `user`（产品取舍/凭据/删数据）。
+	 * 见 `core/question-owner.ts`。决定它会出现在"待你回答"还是"我处理中"。
+	 */
+	owner?: "pi" | "user";
 	/** 待裁决的候选项；作答界面用它做选择器，并自动追加「其他（自己描述）」 */
 	options?: string[];
 	/** 讨论目录：裁决落盘要知道写哪个 discussion/ */
@@ -214,6 +220,7 @@ export function createQuestions(root = process.env.PI_CODEX_RUNS_DIR ?? RUNS_DIR
 					expiresAt: Date.now() + KEEP_DAYS * 86400_000,
 					revision,
 					state: "open",
+					owner: classifyQuestionOwner(report.blocker),
 					resumeSpec: { ...(args.questionTask ?? { task: "继续原任务", cwd: args.cwd }), answer: undefined },
 					worktree: args.questionWorktree,
 				};
@@ -325,6 +332,7 @@ export function createQuestions(root = process.env.PI_CODEX_RUNS_DIR ?? RUNS_DIR
 				threadId: "",
 				agent: "codex",
 				kind: "decision",
+				owner: "user",
 				options: input.options,
 				discussionDir: input.discussionDir,
 				question: input.question,
@@ -389,20 +397,27 @@ export type Questions = ReturnType<typeof createQuestions>;
  * 否则 /codex answer 与 codex_answer 会出现两套不同的丢失/重放行为。
  * 与 agent 无关：codex / qoder 的结果都经过同一 `launch`，qoder 的 SDK 也支持 resume。
  */
+/** 答复的两种终局：同步拿到结果，或"已提交到后台作业"（job id）。 */
+export type AnswerOutcome = { kind: "result"; result: RunResult } | { kind: "detached"; jobId: string };
+
 export async function answerQuestion(
 	questions: Questions,
 	state: ExtensionState,
 	ref: string,
 	answer: string,
 	cwd: string,
-	launch: (spec: TaskSpec, cwd: string) => Promise<RunResult>,
-): Promise<RunResult> {
+	launch: (spec: TaskSpec, cwd: string) => Promise<RunResult | { kind: "detached"; jobId: string }>,
+): Promise<RunResult | { kind: "detached"; jobId: string }> {
 	questions.recover();
 	// 待裁决不派发 agent：人的回答直接写决策卡（decidedBy=user），校验不过则保持 open。
 	const pending = questions.peek(ref);
 	if (pending?.kind === "decision") return answerDecisionQuestion(questions, pending, answer);
 	const spec = questions.consume(ref, answer, undefined, (candidate) => lintDelegateTasks([candidate], cwd).errors);
-	const result = await launch(spec, cwd);
+	const outcome = await launch(spec, cwd);
+	// 后台答复：作业状态由 detach-job 维护，这里不再回写（避免两处各写一半）。
+	if ("kind" in outcome && outcome.kind === "detached") return outcome;
+	// 同上：联合收窄 TS 认不出，显式收窄。
+	const result = outcome as RunResult;
 	const job = spec.jobId ? state.jobs.get(spec.jobId) : undefined;
 	if (job) {
 		job.results = job.results.map((r) => (r.id === result.id ? result : r));
@@ -410,45 +425,6 @@ export async function answerQuestion(
 		job.finishedAt = Date.now();
 	}
 	return result;
-}
-
-/**
- * codex_answer 工具：给主 agent 一条自己能走的回答通道。
- *
- * 为什么要有它：awaiting 原本只暴露为 `/codex answer` 斜杠命令，而那只有人能敲。
- * 主 agent 看到 blocker 也只能建议用户去答——与「先自己答，答不了再问用户」相反。
- */
-export function registerAnswerTool(pi: ExtensionAPI, state: ExtensionState, launch: (spec: TaskSpec, cwd: string) => Promise<RunResult>) {
-	const questions = state.questions;
-	if (!questions) return;
-	pi.registerTool({
-		name: "codex_answer",
-		label: "Answer a waiting external agent",
-		description:
-			"Answer a question from an external agent that stopped in `awaiting`, then resume its session with your answer (works for codex and qoder). Get the question id from codex_job or a receipt. Answer it yourself when the repo or the user's instructions already determine it; ask the user only for decisions that are theirs.",
-		promptSnippet: "Answer an awaiting external agent and resume its session",
-		promptGuidelines: [
-			"Use codex_answer for questions you can settle from the repo or the current request; ask the user when the decision is a product tradeoff, destructive change, or external constraint.",
-			"Use codex_answer with the question id from codex_job; the answer is delivered verbatim to the waiting agent, so state the decision, not the reasoning.",
-		],
-		parameters: Type.Object({
-			question_id: Type.String({ description: "Question id or run id (from codex_job / receipt)" }),
-			answer: Type.String({ description: "The decision, delivered verbatim to the waiting agent" }),
-		}),
-		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-			const result = await answerQuestion(questions, state, params.question_id, params.answer, ctx.cwd ?? process.cwd(), launch);
-			const notice = questions.claimNotifications([result]);
-			return {
-				content: [
-					{
-						type: "text" as const,
-						text: notice || `${result.id}: ${result.status}\n${result.error ?? result.structured?.summary ?? ""}`,
-					},
-				],
-				details: { status: result.status },
-			};
-		},
-	});
 }
 
 /**

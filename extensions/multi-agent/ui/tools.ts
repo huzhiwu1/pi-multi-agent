@@ -35,8 +35,10 @@ import { resolveDispatchIntent, resolveTaskDispatch, sandboxFor } from "../core/
 import { withPlanFirst } from "../core/chain-plan.js";
 import { mergeDispatchStep } from "../core/dispatch-defaults.js";
 import { agentOverride, nextProfile, preferMismatchNote, preferRescue, resolveAgent } from "../core/routing.js";
-import { registerAnswerTool, registerAskUserTool } from "./questions.js";
+import { registerAskUserTool } from "./questions.js";
+import { registerAnswerTool } from "./answer-tool.js";
 import { registerAnswerShortcut } from "./answer-ui.js";
+import { createAnswerLauncher } from "./answer-launcher.js";
 import { registerDiscussTools } from "./discuss-decide.js";
 export function registerTools(pi: ExtensionAPI, state: ExtensionState) {
 	const { runBatch, spawnOne } = createOrchestrator(state.board, state);
@@ -46,12 +48,17 @@ export function registerTools(pi: ExtensionAPI, state: ExtensionState) {
 	});
 	registerJobTool(pi, state);
 	registerDiscussTools(pi, state, runBatch);
-	// awaiting 的回答通道：主 agent 能自己答，不必只能建议用户敲 /codex answer。
-	registerAnswerTool(pi, state, (spec, cwd) => spawnOne(spec, cwd, undefined, undefined, () => state.delegations++));
+	// awaiting 的回答通道：**也走后台**（续跑可能几分钟，不能把主 agent 锁住）。
+	const answerLaunch = createAnswerLauncher({
+		pi,
+		state,
+		spawnOne: (spec, cwd) => spawnOne(spec, cwd, undefined, undefined, () => state.delegations++),
+	});
+	registerAnswerTool(pi, state, answerLaunch);
 	// 答不了的问题要能直接问人：没有它，主 agent 只能把问题贴进回复里干等。
 	registerAskUserTool(pi, state);
 	// ctrl+q：codex 用 shift+< 回问题，这里给一个不会被 shell 吃掉的字母快捷键。
-	registerAnswerShortcut(pi, state, (spec, cwd) => spawnOne(spec, cwd, undefined, undefined, () => state.delegations++));
+	registerAnswerShortcut(pi, state, answerLaunch);
 }
 const refuse = (text: string) => ({
 	content: [{ type: "text" as const, text }],

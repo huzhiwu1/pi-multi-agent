@@ -15,10 +15,22 @@ test("footer 在无事发生时保持空——不摆永远不变的配置行", (
 
 test("待回答 / 未登录 / 冷却 三类需要注意的状态都会被显示", () => {
 	// 提示 alt+q：ctrl+q 在多数终端里是 XON 流控，按键根本到不了 Pi（实测"按了没反应"）。
-	assert.equal(
-		attentionFooter(state({ questions: { open: () => [1, 2] } as never }), {} as never, cfg),
-		"?2 待答 · alt+q 或 /codex answer",
+	// 措辞/范围变更（2026-12-10）：只统计"该人回答"的（owner=user），并给出**问题预览**，
+	// 否则人只看到计数、不知道在问什么（要像思考块那样能看见内容）。
+	const open = [
+		{ owner: "user", question: "要不要删掉这三个历史 run？" },
+		{ owner: "user", question: "生产发布时间选哪个" },
+	];
+	const footer = attentionFooter(state({ questions: { open: () => open } as never }), {} as never, cfg);
+	assert.match(String(footer), /\?2 待你回答/);
+	assert.match(String(footer), /↳ 要不要删掉这三个历史 run/, "要显示第一条提问的内容");
+	// 归 Pi 的问题不进页脚（它自己答，不该打扰人）
+	const mine = attentionFooter(
+		state({ questions: { open: () => [{ owner: "pi", question: "请 Pi 核对提交 7768dc4" }] } as never }),
+		{} as never,
+		cfg,
 	);
+	assert.equal(mine, undefined);
 	assert.match(
 		attentionFooter(state(), {} as never, { profiles: { codex: { agent: "codex", loginSkipped: true } } } as never)!,
 		/未登录/,
