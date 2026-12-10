@@ -22,7 +22,9 @@ export const shouldRetryTransport = (result: RunResult, signal: AbortSignal | un
 		isTransportFailure(result) &&
 		!signal?.aborted &&
 		!result.bridgeError &&
-		(!policy.validationEnabled || (!result.validation?.ok && !result.feedback?.quotaExhausted)) &&
+		// 额度用尽与开关无关：重试只是把同一句 "usage limit" 再说三遍（实测 0 token、4 秒、3 次）。
+		!result.feedback?.quotaExhausted &&
+		(!policy.validationEnabled || !result.validation?.ok) &&
 		(!policy.schedulerEnabled || (result.feedback?.transport && !result.feedback.quotaExhausted))
 	);
 

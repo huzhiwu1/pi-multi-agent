@@ -1212,3 +1212,19 @@ README 文档地图与 TECHNICAL-DESIGN 都指向该文件。
 - 回归用例 `test/regressions/20261210-qoder-brief-path.test.ts`（含 codex 反向断言）。
 
 **验证**：`check:fast` 全绿；回归 2/2；`verify-by-name` 无新增失败；brief 基线指纹更新（有意变更）。
+
+## 2026-12-10 额度用尽不再重试 + 回执说清原因（S2）
+
+**现场**：`failed · 4.3s · ↑0k ↓0 · 摘要：已自动重试 3 次后放弃`。真实原因在 events.jsonl：
+`You've hit your usage limit ... try again at 2:17 PM`。于是"0 token + 4 秒失败"与真实代码问题
+在回执上长得一样，用户先怀疑 brief 与环境，实际只要换账户。
+
+**改动**
+- `policies.ts`：`quotaExhausted` 时**任何策略都不重试**（原来只在开验收/调度器时挡）。
+- `termination.ts`：额度类说明改为「额度用尽（不是代码问题）：重试 N 次无意义，请换 agent/账户或等重置。
+  原文：<tail 160>」；传输类保留「最后一次原因」，不再只有一句"已自动重试"。
+- 回归用例 `test/regressions/20261210-quota-not-a-retry.test.ts`：三种策略都不重试 / 原文保留 /
+  传输类不受影响（反向断言）。
+
+**顺带裁决**（同一条目里 agent 提的三个建议）：「只读探测预检」**不做**——每次派发翻倍，
+而拒绝表已经消除"漏列就停工"的惩罚；真出现新案例再谈。
