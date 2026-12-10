@@ -210,24 +210,29 @@ export function validateReport(
 	};
 	const error = (code: string, message: string) => validation.errors.push({ code, message });
 	let report: AgentReport | undefined;
+	const start = text.indexOf("{");
+	const end = text.lastIndexOf("}");
+	const candidate = start >= 0 && end > start ? text.slice(start, end + 1) : text;
 	try {
-		// 模型常在 JSON 前后带一句话（qoder 实测："I'll start by reading the brief.{...}"）。
-		// 只剥前后缀、不归一化字段：tests:4 这类类型错误必须仍然被校验抓到。
-		const start = text.indexOf("{");
-		const end = text.lastIndexOf("}");
-		const candidate = start >= 0 && end > start ? text.slice(start, end + 1) : text;
 		const parsed = JSON.parse(candidate);
 		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("expected an object");
 		report = parseAgentReport(candidate);
-		// 只补 `tests` 这一个字段：qoder 实测经常漏（它的报告里会说"未运行验证"但
-		// 不写空串），而"没跑验证"与"没写这个字段"语义等价。
-		// **不要顺手补别的**：blocker/nextStep 缺省会影响 DAG 的父失败传播判定
-		// （实测补全部默认值让 4 条 dag/validation 用例红）。
 		const fields = { ...(parsed as Record<string, unknown>) };
 		if (!Object.hasOwn(fields, "tests")) fields.tests = "";
 		validateReportFields(fields, error);
-	} catch {
-		error("invalid-json", "最终答复须为一个合法 JSON 对象");
+	} catch (e) {
+		if (!(e instanceof SyntaxError)) {
+			error("invalid-json", "最终答复须为一个合法 JSON 对象");
+		} else {
+			report = parseAgentReport(candidate);
+			if (!report) {
+				error("invalid-json", "最终答复须为一个合法 JSON 对象");
+			} else {
+				const fields = { ...(report as Record<string, unknown>) };
+				if (!Object.hasOwn(fields, "tests")) fields.tests = "";
+				validateReportFields(fields, error);
+			}
+		}
 	}
 	// 只读任务不校验 base-drift：它不可能污染基线，仅仅因为别的进程在此期间提交就判failed 是假警报
 	// （实测踩过：一个只读列目录的任务因为并行提交被标 failed）。
