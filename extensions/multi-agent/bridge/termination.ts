@@ -65,8 +65,14 @@ export function applyTransportRetryNotice(result: RunResult, retries: number): R
 	// 额度用尽与"网络抖了"在回执上必须长得不一样：前者换账户/等重置就行，后者才该怀疑环境。
 	// 原文（provider 给的 reason）保留尾部 160 字，否则用户只能去 events.jsonl 里翻。
 	const detail = (result.error || result.lastMessage || "").replace(/\s+/g, " ").trim().slice(-160);
+	// provider 常常直接给恢复时间（`try again at Dec 14th, 2026 12:06 AM`）：读出来比"等额度重置"有用得多。
+	const resetAt = (() => {
+		const hit = detail.match(/try again at ([^.;]+)/i);
+		const at = hit ? Date.parse(hit[1].replace(/(\d+)(st|nd|rd|th)/gi, "$1")) : Number.NaN;
+		return Number.isFinite(at) ? new Date(at).toLocaleString() : undefined;
+	})();
 	const notice = result.feedback?.quotaExhausted
-		? `额度用尽（不是代码问题）：重试 ${retries} 次无意义，请换 agent/账户或等额度重置${detail ? `。原文：${detail}` : ""}`
+		? `额度用尽（不是代码问题）：重试 ${retries} 次无意义，请换 agent/账户或等额度重置${resetAt ? `（provider 说 ${resetAt} 恢复）` : ""}${detail ? `。原文：${detail}` : ""}`
 		: `已自动重试 ${retries} 次后${success ? "成功" : "放弃"}${!success && detail ? `（最后一次原因：${detail}）` : ""}`;
 	if (success)
 		result.structured = { ...(result.structured ?? {}), summary: [result.structured?.summary, notice].filter(Boolean).join("；") };

@@ -7,7 +7,7 @@ import { lintDelegateTasks } from "../core/brief-lint.js";
 import { modelCatalogRefusal } from "../core/model-guard.js";
 import { parallelBudget } from "../core/memory-guard.js";
 import { markModelUnavailable } from "../core/model-catalog.js";
-import { availableProfiles, markQuotaExhausted } from "../core/quota-cooldown.js";
+import { availableProfiles, markQuotaExhausted, parseResetAt } from "../core/quota-cooldown.js";
 import { loadAgentsConfig, pickProfile } from "../core/agents-config.js";
 import { PROVIDERS } from "../core/providers.js";
 import { questionJobStatus } from "./questions.js";
@@ -371,8 +371,11 @@ function rememberQuota(results: RunResult[]): void {
 		const profile = result.profile ?? pickProfile(result.agent ?? "codex").name;
 		if (!profile) continue;
 		// 冷却期优先用 provider 给的 retryAfterMs（有就说明它知道什么时候恢复），否则用默认 30 分钟。
-		const retryAfterMs = result.feedback.retryAfterMs;
-		markQuotaExhausted(profile, { ...(retryAfterMs ? { retryAfterMs } : {}), reason: result.error ?? result.lastMessage ?? undefined });
+		const text = `${result.error ?? ""} ${result.lastMessage ?? ""}`;
+		// 恢复时间优先用 provider 原文（`try again at ...`），其次才是 header 的 retryAfterMs，最后默认 30 分钟。
+		const resetAt = parseResetAt(text);
+		const retryAfterMs = resetAt ? resetAt - Date.now() : result.feedback.retryAfterMs;
+		markQuotaExhausted(profile, { ...(retryAfterMs ? { retryAfterMs } : {}), reason: text.trim().slice(0, 200) });
 	}
 }
 

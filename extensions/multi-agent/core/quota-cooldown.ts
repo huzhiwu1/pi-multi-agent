@@ -34,6 +34,25 @@ function save(store: Store): void {
 	}
 }
 
+/**
+ * 从 provider 的原文里解析"什么时候恢复"。
+ *
+ * 实测 ChatGPT 的拒绝长这样：`... try again at Dec 14th, 2026 12:06 AM.`
+ * 有这句话就不该用默认 30 分钟——那会让冷却远远提前结束，然后继续撞墙。
+ * 只认"能 Date.parse 的写法"，解析不出来就退回默认值（绝不猜）。
+ */
+export function parseResetAt(text: string | undefined, now = Date.now()): number | undefined {
+	if (!text) return undefined;
+	const hit = text.match(/(?:try again|resets?|reset at|retry after)\s*(?:at|on|in)?\s*([^.;\n]{4,60})/i);
+	if (!hit) return undefined;
+	const cleaned = hit[1]
+		.replace(/(\d+)(st|nd|rd|th)/gi, "$1") // Dec 14th → Dec 14
+		.replace(/\bUTC\b/i, "UTC")
+		.trim();
+	const at = Date.parse(cleaned);
+	return Number.isFinite(at) && at > now ? at : undefined;
+}
+
 export function markQuotaExhausted(profile: string, options: { retryAfterMs?: number; reason?: string; now?: number } = {}): number {
 	const now = options.now ?? Date.now();
 	const until = now + (options.retryAfterMs ?? DEFAULT_MINUTES * 60_000);
