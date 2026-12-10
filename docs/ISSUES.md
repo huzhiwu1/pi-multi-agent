@@ -1361,3 +1361,76 @@ report-repair-2/report.md  开头：【结论】1) 「AI待回复」与「AI待�
 - 对 `task` 正文里出现的、存在于 cwd 内的文件路径，自动并入 brief 的"可读证据"清单（不必摘录）。
 
 **当前状态**：`open`（我方规避：证据包一律复制进 `.pi-tmp/`，并在 brief 里逐个列出读取顺序）
+
+---
+
+## I-031 · 同一个 worktree 上先 kill 再重派，旧 agent 的半成品文件会污染新一轮任务
+
+**上下文（2026-12-10，live-dm-research → xqd-biz-user-live-course）**
+- 我先派了 `qoder-be` 写「QA 知识库同步」后端（job `mxhczbnt-2jk`）。
+- 中途产品口径变更，我 `pkill -f <job>` + `git clean` 清掉工作区，随即派了同任务的第二个 agent（`mxhd4qd5-2cv`）到**同一个 cwd**。
+- 旧 agent 并没有在 pkill 后立刻停止写盘：新 agent 启动时留下报错 `Something reset the working tree mid-task`（它自己的文件被清），而新 agent 跑到一半时，旧 agent 留下的 `LiveDmQaKbSource.java`/`LiveDmQaKbSyncService.java` 又出现在 `git status` 里。
+- 结果：两个 agent 的同名文件互相覆盖，最终代码需要人工逐个核对。
+
+**期望行为**
+- `delegate` 取消/失败后应打印一份 **dirty files 清单**（哪些路径是本次 agent 写的），供人决定 `git clean` 范围。
+- 建议默认给写任务分配**独立 worktree**（现在只在 `tasks` 并行时默认开），单任务重派时显式提示「目标 worktree 仍可能被上一轮进程持有」。
+
+**当前状态**：`open`（规避：重派前先 `ps aux | grep <job>` + `git clean -fd`，并在 brief 里要求 agent 先 `git status` 自检）
+
+---
+
+## I-032 · `delegate` 的 `creates` 命中"已存在文件"会直接拒绝派发，且报错不区分「上次残留」与「真的已存在」
+
+**上下文（同日，同一任务重派）**
+- 第二次派发 `creates` 里列了 `LiveDmQaKbSyncService.java`，因为上一轮残留该文件，工具直接拒绝：
+  `creates[0]: ... 已存在于工作区，改用 files 或换路径`。
+- 同时 `files` 里一个**不存在的路径**也让整次派发失败（`LiveDmAgentParamService.java 不存在或不可读`），需要再改 brief 重发。
+- 两次都是**派发前**就能静态发现的问题，但代价是一次完整的失败往返。
+
+**期望行为**
+- `files` 中不存在的路径应降级为「跳过并在回执里列出」，而不是整单拒绝（`creates` 命中已存在文件可以保留硬错，但要提示"若是上一轮残留请先清理"）。
+
+**当前状态**：`open`（规避：派发前用 `ls`/`git status` 校验一遍 files/creates 路径）
+
+---
+
+## I-033 · qoder 后台任务 `max_turns` 失败时会把半成品写进工作区，且回执不含「改了哪些文件」
+
+**上下文（同日，job `mxhczbnt-2jk`）**
+- 任务以 `failed · max_turns` 结束，回执只有摘要 `max_turns` + “已保存收到的部分，不能证明最终报告完整”。
+- 我按守则不能凭回执下结论，但**工作区里确实躺着 5 个未完成文件**（实体/Mapper/Service/Controller/DDL），回执里一个都没列。
+- 只能靠自己 `git status` 反推影响面。
+
+**期望行为**
+- 失败回执附 `git status --short` 快照 + 是否建议回滚（clean/revert）。
+- `max_turns` 命中前给一次「收尾提示」：让 agent 自己报告"哪些文件已可信完成、哪些是半成品"。
+
+**当前状态**：`open`（规避：失败后一律自己跑 `git status` + 编译验证）
+
+---
+
+## I-034 · `routing.prefer=qoder` 下仍会先撞 codex 额度墙
+
+**上下文（同日）**
+- 本机 `agents.json` 配 `routing.prefer=qoder`，但我第一次派发（未显式传 `agent`）报错：
+  `没有派发：codex 的额度已用尽（weekly 100%，12/14 恢复）`。
+- 也就是说在不指定 `agent` 时，工具仍先尝试 codex，额度用尽才回落——白等一次往返。
+
+**期望行为**
+- 按 `routing.prefer` 先试目标 agent；额度/鉴权类错误应**预先探测**（缓存 30 分钟），而不是发起一次真实派发后失败。
+
+**当前状态**：`open`（规避：派发时显式写 `agent:"qoder"` + `profile`）
+
+---
+
+## I-035 · 外部 agent 读不到 cwd 之外的证据文件（设计文档在 research 仓）
+
+**上下文（同日）**
+- 设计文档写在 `/home/administrator/projects/live-dm-research/docs/design/...`，但开发仓 cwd 是 `/home/administrator/projects/xqd-biz-user-live-course`。
+- `files` 里带绝对路径时工具提示：`qoder 对 cwd 外文件需要审批、非交互会被拒`，只能靠 brief 内联摘录；文档一长就传不过去。
+
+**期望行为**
+- 支持 `roots`/`files` 的仓外只读挂载（现在 `roots` 只用于"额外合法写入根"），或提供 `attach: [path]` 自动复制进 `.pi-tmp/` 再注入。
+
+**当前状态**：`open`（规避：跨仓文档先 `cp` 到 `.pi-tmp/`，brief 里给相对路径）
