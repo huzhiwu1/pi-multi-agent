@@ -544,3 +544,22 @@ qoder 3 个账户：用 profile 指定账户，并行批次请分账户…` —�
 - `README §7`、`docs/DELEGATION-POLICY.md` 同步为同一口径（含"为什么最后是这个口径"的三次反馈）。
 
 **验证**：`check:fast` 全绿；`agents-config.test` 3/3、`prompts.test` 8/8；`verify-by-name` 无新增失败。
+
+## 2026-12-10 选路第四版：只列字段，连"能力面/实测限制"也删掉
+
+**用户裁决**：「这个是我个人的情况，其他人不一样，不能有这种偏向性——你只需列出有什么外部 agent、
+什么模型、什么思考强度、上下文多少，这些。」
+
+**改了什么**
+- `core/agents-config.ts`：`formatProfileHint` 只输出 agent / 模型 / effort / 上下文窗口 + 默认映射；
+  去掉使用次数与"多账户要分摊"的机制提示。
+- `ui/delegate-schema.ts`：不再把 `profileUsage()` 拼进清单。
+- `ui/prompts.ts`：选路小节只指向 schema 清单（以清单为准），写明 `profile` 生效方式与
+  「这一节不含推荐」；删掉 qoder-fe / 1M / 40 次工具上限 / DeepSeek 重报等**机器特定事实**
+  （它们是某一台机器的实测，写进提示词就变成对所有机器的假设）。
+- `ui/agent-commands.ts`：`/agent profile list` 增加「近24h=N 次」——使用次数给人看，不进模型上下文。
+- README §7、`docs/DELEGATION-POLICY.md`：改成本口径，并记录四次反馈的收敛过程。
+- 测试：反向断言扩展为 `qoder-fe|DeepSeek|GLM|Qwen|1M 上下文|约 40 次|近 24h` 任一出现即红。
+
+**验证**：`check:fast` 全绿；`agents-config.test` 3/3、`prompts.test` 5/5、`recent-runs.test` 1/1；
+`verify-by-name` 无新增失败。本机清单实际输出只剩四个字段与默认映射。

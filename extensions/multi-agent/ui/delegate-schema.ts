@@ -10,7 +10,6 @@ import { Type } from "typebox";
 // Union[Literal] 展开成 anyOf + const、Tuple 展开成数组式 items（Draft-04）——
 // 火山 Ark 的 kimi-k3.1-pro 实测对两者都返回 400（no-tools 成功、带 tools 必败）。
 import { formatProfileHint, loadAgentsConfig } from "../core/agents-config.js";
-import { profileUsage } from "../store/recent-runs.js";
 import { MAX_STEERING_MESSAGES } from "../run/session-loop.js";
 import { DEFAULT_TIMEOUT_SEC, MAX_CONTEXT_CHARS, MAX_TASK_CHARS, OUTPUT_CHARS, QODER_MAX_TOOLS } from "../core/config.js";
 import type { DelegationPreflightOptions } from "../core/brief-lint.js";
@@ -22,7 +21,7 @@ import type { TaskSpec } from "../core/types.js";
  * 格式与"多账户要分摊"的提示在 `formatProfileHint`（纯函数，有单测）。 */
 export function profileHint(): string {
 	try {
-		return formatProfileHint(loadAgentsConfig(), profileUsage());
+		return formatProfileHint(loadAgentsConfig());
 	} catch {
 		return "";
 	}

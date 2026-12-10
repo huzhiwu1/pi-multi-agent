@@ -41,32 +41,37 @@ test("section 写明提问不阻塞、可搁置", async () => {
 	assert.match(section, /不阻塞|一直搁置|放很久/, "必须告诉模型：等待答复不阻塞它继续干活");
 });
 /**
- * 选路要**给事实，不给倾向**。
+ * 选路小节只能列「本机有什么」，不能带任何偏向或机器特定的事实。
  *
- * 现场（用户反馈两轮）：
- * ①「一天没派过 qoder」——文案只列了两个 agent 名字，schema 又写 codex(default)，模型自然回归默认；
- * ② 我给的第一版修法又写死了「并行批次请分账户」，用户明确否掉：账户怎么分由模型自己按上下文判断，
- *    文档不该替它做决定。
- * 这条用例锁的是：能力差异与已知限制必须在场（否则模型无从判断），倾向性指令必须不在场。
+ * 反馈收敛过程：
+ * ①「一天没派过 qoder」→ 我加了 agent 级判据；
+ * ②「三个 qoder 账户只动了一个」→ 我加了"并行批次请分账户"；
+ * ③「账户分配让模型自己判断，你别有偏向」→ 去掉指令；
+ * ④「你的模型/上下文/重报经验是我个人情况，别人不一样」→ 连"能力面与实测限制"也去掉，
+ *    只留：有哪些 agent、什么模型、什么 effort、多大上下文——这些由 schema 清单给出。
+ *
+ * 所以这里既断言"事实与机制在场"，也断言"倾向与机器特定内容不在场"。
  */
-test("写明 agent 能力面与账户机制的事实，但不替模型做决定", async () => {
+test("只列本机有什么（agent/模型/effort/上下文），不含推荐与机器特定事实", async () => {
 	const section = await readSection();
 	assert.match(section, /## 用哪个 agent \/ 哪个账户/, "缺选路小节");
-	// 事实：能力面与已知限制
-	assert.match(section, /1M 上下文/, "缺 qoder 的上下文事实");
-	assert.match(section, /工具调用上限/, "缺 qoder 的工具上限事实");
-	assert.match(section, /重报 3 次/, "缺实测的格式失败事实（这是模型判断的依据）");
-	// 机制：不写 profile = 默认账户
-	assert.match(section, /不写 `profile` = 用该 agent 的默认账户/, "缺默认账户机制说明");
-	// 明确表态：不给倾向，由模型判断
-	assert.match(section, /只给事实，不给倾向/, "必须写明这节不替模型做决定");
-	assert.match(section, /你自己判断/, "账户怎么分要交给模型");
-	// 反向断言：不许出现指令性的分摊要求
-	assert.doesNotMatch(section, /请分账户|不要都堆给默认那个/, "不许替模型规定账户分配");
-	assert.doesNotMatch(section, /qoder 更适合|别用 qoder 干/, "不许写倾向性措辞");
+	// 事实来源：交给 schema 清单，不在提示词里写死模型名
+	assert.match(section, /「本机已注册」/, "必须指到清单");
+	assert.match(section, /思考强度（effort）与上下文窗口/, "必须说明清单里有哪些字段");
+	assert.match(section, /以那份清单为准/, "必须以清单为准");
+	// 机制
+	assert.match(section, /不写 `profile` = 该 agent 的默认账户/);
+	assert.match(section, /各自独立额度与限流/);
+	// 明确不含推荐
+	assert.match(section, /这一节不含推荐/);
+	assert.match(section, /自己判断/);
+	// 反向断言：不许出现机器特定 / 倾向性内容
+	assert.doesNotMatch(section, /qoder-fe|qoder-be|DeepSeek|GLM|Qwen/, "不许写具体模型名（各家注册的都不一样）");
+	assert.doesNotMatch(section, /1M 上下文|约 40 次|工具调用上限/, "不许写本机实测的限制");
+	assert.doesNotMatch(section, /请分账户|不要都堆给默认那个|更适合|别用 .* 干/, "不许写倾向性指令");
 	// 仍然保留用户优先与失败即换
-	assert.match(section, /用户点名/, "缺「用户指定以用户为准」");
-	assert.match(section, /不要在同一 profile 上连试三次/, "缺失败即换规则");
+	assert.match(section, /用户点名/);
+	assert.match(section, /连续失败 2 次/);
 });
 
 test("选路判据只写一次（避免与 schema description 打架）", async () => {

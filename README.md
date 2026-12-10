@@ -206,28 +206,23 @@ delegate({
 
 ### 7. 用哪个 agent / 哪个账户
 
-`agent` 决定用哪个 CLI，`profile` 决定用哪个账户/模型。**两者都交给模型按任务判断**：
-扩展只提供事实（能力面、已知限制、每个账户的模型/上下文/近 24h 使用次数），不替你规定分配。
-
-模型看到的账户清单长这样（数字来自各个 run 的 `meta.json`）：
+`agent` 选 CLI，`profile` 选账户/模型实例。扩展**只把本机有什么列出来**，不替你（也不替模型）做选择：
 
 ```
-本机已注册：qoder-fe（qoder · DeepSeek-V4-Pro · 1M 上下文 · 近 24h 1 次）、
-qoder-be（qoder · Qwen3.8-Flash · effort max · 近 24h 3 次）、
-codex（codex · gpt-6.2-sol · effort low · 近 24h 27 次）；
-默认 qoder→qoder-fe、codex→codex。qoder 2 个账户：同 agent 的多个账户各自独立额度与限流，用 profile 指定。
+本机已注册：qoder-fe（qoder · DeepSeek-V4-Pro · 1M 上下文）、
+qoder-be（qoder · Qwen3.8-Flash · effort max · 128k 上下文）、
+codex（codex · gpt-6.2-sol · effort low）；默认 qoder→qoder-fe、codex→codex。
 ```
 
-几条事实（模型判断的依据，也是你手动派发时的依据）：
+清单里只有四个事实字段：**agent、模型、思考强度（effort）、上下文窗口**。没有"谁更适合什么"——
+每家注册的账户与模型都不一样，任何能力判断都只对某一台机器成立。
 
-| 事实 | 说明 |
-|---|---|
-| 不写 `profile` = 用该 agent 的 `defaults` 账户 | 同 agent 有多个账户时，反复不写 profile 就等于只用那一个 |
-| codex 长于多文件重构与严格 JSON 回执 | 报告 schema 会强校验，格式不合格会重报 |
-| qoder-fe 有 1M 上下文 | 适合通读大范围；qoder 有约 40 次工具调用上限 |
-| DeepSeek-V4-Pro 曾把报告写成散文 | 实测重报 3 次仍未过 schema；GLM-5.4 / Qwen3.8-Flash 重试 1~2 次通过 |
+机制上有两点要知道：
 
-用户点名了模型/账户就以用户为准；qoder 首次失败（未登录、额度、daemon 起不来）直接换 codex 并说明。
+- 不写 `profile` → 用该 agent 的 `defaults` 账户；同 agent 的多个账户**各自独立额度与限流**。
+- 想知道哪个账户在挨打：`/agent profile list` 会显示每个账户**近 24 小时派发次数**（只给你看，不进模型上下文）。
+
+用户点名了模型/账户就照用；同一条传输或账户连续失败两次就换另一个，并在回执里说明原因。
 
 ## 配置
 

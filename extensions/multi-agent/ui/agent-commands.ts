@@ -10,6 +10,7 @@ import {
 	saveAgentsBin,
 	saveAgentsConfig,
 } from "../core/agents-config.js";
+import { profileUsage } from "../store/recent-runs.js";
 import { join, resolve } from "node:path";
 import { registerCleanupCommand } from "./cleanup-command.js";
 import { registerParallelCommand } from "./parallel-command.js";
@@ -95,6 +96,8 @@ export function registerAgentCommands(router: CommandRegistrar, state: Extension
 
 			if (sub === "list") {
 				const names = Object.keys(profiles);
+				// 使用次数只给用户看：让人一眼知道哪个账户在挨打（模型侧不看这个，避免任何倾向）。
+				const used = profileUsage();
 				const rows = names.length
 					? names.map((n) => {
 							const pf = profiles[n];
@@ -112,6 +115,7 @@ export function registerAgentCommands(router: CommandRegistrar, state: Extension
 								pf.configDir ? `config=${pf.configDir}` : "",
 								pf.model ? `model=${pf.model}` : "",
 								pf.effort ? `effort=${pf.effort}` : "",
+								used[n] ? `近24h=${used[n]} 次` : "",
 								(pf as { contextWindow?: number }).contextWindow
 									? `ctx=${(pf as { contextWindow?: number }).contextWindow}`
 									: "",
