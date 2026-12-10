@@ -29,7 +29,9 @@ test("board renders active, silent and completed rows through injected context",
 	const [key, lines, options] = calls.pop()!;
 	assert.equal(key, "agents");
 	assert.equal(stripAnsi(lines[0]), "agents 1 个在跑");
-	assert.match(stripAnsi(lines[1]), /⚠ codex · fix · \d+s · 3 次工具 · 静默 46s · running tests/);
+	// 契约变化（2026-12-10）："静默"改叫"无输出"，且 45~300s 只是提示级（模型思考/工具间隙很正常）；
+	// 超过 300s 才升级为 ⚠ 疑似卡死——只在 46s 就标 ⚠ 会天天误报。
+	assert.match(stripAnsi(lines[1]), /codex · fix · \d+s · 3 次工具 · 无输出 46s · running tests/);
 	assert.deepEqual(options, { placement: "belowEditor" });
 	const timer = store.boardTimer;
 	board.boardAction("one", "more");

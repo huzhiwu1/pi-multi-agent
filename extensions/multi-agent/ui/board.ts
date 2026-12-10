@@ -105,11 +105,13 @@ export function createBoard(getCtx: () => ExtensionContext | undefined, store: B
 			}
 			const secs = ((now - r.startedAt) / 1000).toFixed(0);
 			const silent = Math.round((now - r.lastOutputAt) / 1000);
-			// 45s 没输出 = 可能卡住（模型在想 / 上游挂了），这是运行期唯一值得打断视线的信号
-			const glyph = silent > 45 ? paint("warn", "⚠") : paint("run", "●");
+			// "无输出"≠"卡死"：模型思考、批量工具调用之间都可能几十秒没有增量（实测 qoder 137s 后照常完成）。
+			// 所以前 45s 什么都不标；45~300s 只是提示；超过 300s 才用 ⚠（那时多半真卡了）。
+			const stalled = silent > 300;
+			const glyph = stalled ? paint("warn", "⚠") : paint("run", "●");
 			const bits = [`${glyph} ${tag} · ${r.label} · ${paint("dim", `${secs}s`)}`];
 			if (r.tools) bits.push(paint("dim", `${r.tools} 次工具`));
-			if (silent > 45) bits.push(paint("warn", `静默 ${silent}s`));
+			if (silent > 45) bits.push(paint(stalled ? "warn" : "dim", `${stalled ? "疑似卡死" : "无输出"} ${silent}s`));
 			// 动作文本可能来自工具返回（大段原文），面板只要一句人话：去掉标记、压空白、截断
 			const action = r.lastAction
 				.replace(/^\[tool 返回\]\s*/u, "")

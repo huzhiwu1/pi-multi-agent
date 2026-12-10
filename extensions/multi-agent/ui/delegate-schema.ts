@@ -235,12 +235,15 @@ export function delegateDefinition() {
 			effort: Type.Optional(Type.String({ description: "reasoning effort override (default high)" })),
 			timeoutSec: Type.Optional(Type.Number({ description: `per-task timeout in seconds (default ${DEFAULT_TIMEOUT_SEC})` })),
 			detach: Type.Optional(
-				Type.Boolean({ description: "Run in the background; Pi is woken with the report when it finishes (+1 request)" }),
+				Type.Boolean({
+					description:
+						"默认后台（true）：先返回 job id，完成时主动唤醒 Pi（wakeOn 默认 done，+1 请求）。只有'一次只读小查询、要立刻看到结果'才传 false 走前台阻塞。",
+				}),
 			),
 			wakeOn: Type.Optional(
 				Type.String({
 					description:
-						"detach 完成后何时唤醒 Pi：fail（默认，只在失败时唤醒；成功只留档，0 额外请求）| done（总是唤醒，+1 请求）| never",
+						"detach 完成后何时唤醒 Pi：done（默认，总是唤醒；+1 请求，但换来'派完就能继续聊'）| fail（只在失败时唤醒；成功只留档，0 额外请求）| never",
 				}),
 			),
 			structured: Type.Optional(

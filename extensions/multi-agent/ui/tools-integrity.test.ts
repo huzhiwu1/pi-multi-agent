@@ -10,6 +10,9 @@ const agentDirectory = mkdtempSync(join(tmpdir(), "tools-integrity-agent-"));
 process.env.PI_AGENT_DIR = agentDirectory;
 process.env.PI_CODEX_RUNS_DIR = join(agentDirectory, "runs");
 process.env.PI_CODEX_WORKTREE_DIR = join(agentDirectory, "worktrees");
+// 前台通道 2026-12-10 起只对自动化测试开放（生产一律后台，见 ISSUES 同日条目）：
+// 这些用例验证的是"报告正文如何穿过渲染层"，与派发模式无关，所以显式打开测试通道。
+process.env.PI_ALLOW_FOREGROUND = "1";
 after(() => rmSync(agentDirectory, { recursive: true, force: true }));
 const { createExtensionState } = await import("../app/state.js");
 const { readReportArtifact } = await import("../store/runs.js");
@@ -110,6 +113,8 @@ process.stdin.on('end', () => {
 				binPath: bin,
 				transport: "exec",
 				maxOutputChars,
+				// 前台通道 2026-12-10 起只对自动化测试开放（生产一律后台，见 ISSUES 同日条目）
+				detach: false,
 			},
 			undefined,
 			undefined,

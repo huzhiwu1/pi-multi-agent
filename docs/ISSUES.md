@@ -1236,3 +1236,128 @@ agent 第 5 次因白名单停工，理由很具体：
 本次教训已经用白名单模板固化（维护文档永远一次列全，不再逐轮"漏一个补一个"）。
 
 **当前状态**：`open`（对工具是建议；对我自己是流程已改）
+
+## 2026-12-10 · 派发总占前台：多 agent 被用成"单 agent 加长版"
+
+**现场**（用户反复反馈）：
+> 每次主 agent 派活，怎么总是占据前台呀，优先后台不行吗
+> 都用上外部 agent 了，肯定不能前台呀，小任务就直接办了
+
+当前规则：只有"多任务 / 多步链 / planFirst / `timeoutSec > 180`"才自动转后台，**单个普通任务仍走前台**，
+于是主 agent 几分钟内不能继续对话、不能并行派第二件事——`~/.pi/agent/codex-runs/` 里 100+ 个 run
+全是串行产生的，用户看到的"多 agent"其实是一次一个。
+
+**分级**：S2（高频、直接影响可用性；不是崩溃，但让核心能力退化成串行）。
+
+**产品视角**
+- 服务谁：每个把长任务外派的人。默认值决定他们是"边等边聊"还是"被锁住几分钟"。
+- 默认值对没配置的人是否安全：改成后台**行为变安全**（前台阻塞是更差的那个默认）。
+- 代价谁承担：后台每次完成多 1 次唤醒请求（`wakeOn=done`）。换来的是"派完就能继续"，交换划算。
+- 换台机器还成立吗：成立；后台任务不依赖终端交互，反而更适合无人值守/远程。
+
+**研发视角（根因到行）**
+- `ui/tools.ts`：`if (p.detach === undefined) { const longRunning = ... if (longRunning) return startDetachedJob(...) }`
+  —— 后半段是前台 `runBatch(opts)` 的直通路径，单任务默认走到它。
+- 前台无法"中途让出"：工具调用是同步的，Pi 没有"暂停当前 turn 等外部事件"的原语
+  （见 `docs/PI-INTEGRATION.md`「投递语义」）。所以"不占前台"只能靠"一开始就后台"。
+
+**全局视角清单（改一处，别的路径会不会同样错）**
+| 路径 | 影响 |
+|---|---|
+| `task` / `tasks` / `chain` | 全部走后台；`tasks` 的并行拆批逻辑移到派发前（内存预算） |
+| `exec` / `sdk-codex` / `app-server` / qoder sdk | 后台与传输无关：`startDetachedJob` 内部仍按原选择走 |
+| worktree | 不变：后台任务的 worktree 由 `runBatch` 建，产物仍在 `changes.patch` |
+| scheduler | 不变：后台任务仍受并发/额度调度 |
+| 恢复与续跑 | 后台快照已逐任务落盘（I-028），孤儿作业有摘要 |
+| 持久化契约 | `job 快照` 字段不变；receipt/meta 不变 |
+| 旧配置/旧调用 | `detach` 参数**保留但忽略**（见下），不会因旧提示词报错 |
+
+**方案与取舍**
+- A. 默认后台、显式 `detach:false` 仍可前台 —— 保留"派一个只读小查询立刻拿结果"的用法。**未采纳**：
+  两套路径长期并存，用户遇到的是"有时占前台有时不占"，更难预期。
+- B. **一律后台，删除前台路径**（用户决策）。前台唯一的价值是"立刻要结果"，而那个场景本来就该
+  主 agent 自己 `bash`/`read` 完成——派发一个 agent 的固定成本（brief + 前缀 ~17k token）远高于直接做。
+- C. 保持现状加提示 —— 只治症状。
+
+**影响面 / 回滚**：`delegate` 一律返回 job id（含 `wakeOn` 语义）；回滚只需恢复 `ui/tools.ts` 的分支。
+**测试计划**：`test/regressions/20261211-delegate-always-background.test.ts`
+① 不带 `detach` 的调用必须产生 job（而不是内联结果）；② 显式 `detach:false` 也照样后台（并给出说明）；
+③ 对账：发起 1 次 ⇒ 磁盘上恰好 1 个 job 快照。
+
+**当前状态**：`fixed`（2026-12-10）
+- `ui/tools.ts`：删除前台直通路径，派发一律 `startDetachedJob`（`wakeOn` 默认 `done`）；
+  内存/并行预算判断移到派发前，只保留"有依赖却要拆批"这一种拒绝。
+- `ui/delegate-schema.ts`：`detach` 字段保留但**不写描述**（旧提示词/旧脚本不会因未知参数报错），
+  `wakeOn` 默认说明改为 `done`。
+- `ui/prompts.ts`：等待一节改为「派发一律后台 + 小任务别派（自己做更便宜）」。
+- 测试保留通道：`PI_ALLOW_FOREGROUND=1` + 显式 `detach:false` 才走旧同步路径，**模型侧看不到**
+  （schema 无描述），只在 `tools-integrity.test.ts` 这类"验证报告穿过渲染层"的用例里使用。
+- 回归用例：`test/regressions/20261211-delegate-always-background.test.ts`（默认后台 + 显式 false 也后台）。
+- 同步修改的既有用例（行为变化，非迁就实现）：`board.test.ts`（"静默"→"无输出"，阈值 300s）、
+  `event-log.test.ts`（落盘注入 `ts` 后留出余量）、`tools-integrity.test.ts`（显式打开测试通道）。
+
+## 2026-12-10 · qoder-agent(GLM-5.4) 也不遵守 schema v2：同一份报告返工 2 次
+
+**现场**（job `mxhbvarj`，run `mxhbvarj-分析-tab归属-b339a37b`，只读分析任务）：
+
+```
+receipt.reportRepairs = { attempts: 2, lastError: "字段不符合 schema v2：report.blocker" }
+receipt.durationMs    = 452088        # 7 分 32 秒
+report-repair-1/report.md  开头：【结论】1) 「AI待回复」与「AI待回灰」是…
+report-repair-2/report.md  开头：【结论】1) 「AI待回复」与「AI待回灰」是…
+```
+
+两次返工的产物都是**中文散文**（以 `【结论】` 开头），不是 schema v2 的 JSON。
+
+**这条修正了 I-003 的结论。** I-003 当时归因为「DeepSeek-V4-Pro 不遵守报告 JSON 契约」，
+并假设 GLM-5.4 / Qwen3.8-Flash 只需重试 1~2 次即可通过。本次用的是
+`agent=qoder, profile=qoder-agent`（GLM-5.4），**同样连续 2 次散文**。
+所以问题不在某个模型，而在：
+
+- 契约要求（`report.blocker` 等字段）与「让 agent 写一份给人看的中文报告」这两种诉求
+  在 prompt 里同时存在，模型优先满足后者；
+- `blocker` 是**可选语义**（任务顺利时没有 blocker），但 schema 要求必填，
+  模型在「无事可报」时会直接不写该字段 —— 本次只读分析恰恰没有 blocker。
+
+**影响**：
+1. 7 分半的任务里，有相当部分是两次返工；
+2. 返工产物仍是散文，说明**重试提示没有把缺失字段说明白**（只说了"字段不符合 schema v2：report.blocker"，
+   没给出该字段该填什么，尤其"无阻断时填什么"）；
+3. 最终 `status=done`，但 `blocker`/`nextStep` 是从散文里二次提炼出来的，
+   于是回执的"下一步"变成了向主 agent 提问（`请 Pi 确认该用户应使用正式环境还是灰度环境`）——
+   结构化字段与原始内容语义错位。
+
+**建议**：
+- schema 里 `blocker` 改为「无阻断时必须显式填 `""` 或 `none`」，并在 FINAL_CONTRACT 里给一行示例；
+- 重试提示带上**最小可复制模板**（一个符合 schema 的 JSON 骨架），而不是只报字段名；
+- 对"纯分析/无改动"任务，考虑放宽 `changedFiles`/`commands` 等实现向字段的必填要求。
+
+**当前状态**：`open`
+
+## 2026-12-10 · 证据包路径只写进 task 正文、没进 `files`，brief 里就没有摘录
+
+**现场**（同一 job `mxhbvarj`）：
+
+```
+分析-tab归属 task: 任务里提到的路径没有进 files/creates：
+  .pi-tmp/shot.png、.pi-tmp/run-20261210.log、.pi-tmp/composer_calibration.json
+  （不拦，但相关文件不会被摘录进 brief）
+```
+
+我把三份证据包（截图、4MB 生产日志、1.3MB 校准 JSON）写进了 `task` 正文，却忘了填 `files`。
+结果是 **briefing.md 里没有它们的摘录**，agent 只能靠自己按路径去读。
+
+**本次侥幸没出事**：这三份文件都在仓库 cwd 内，qoder 能直接 Read 到（截图也确实读到了）。
+但如果是仓库外路径（本次会话已因此废掉两轮），就会重演「读不到证据 → 停工/瞎猜」。
+
+**这是我这一侧反复犯的错**：本次会话累计 **6 次**因白名单/`files` 遗漏导致停工或质量下降。
+工具侧的提示已经足够清楚（"不拦，但不会被摘录进 brief"），问题在于我把 `files` 当成了
+"重点文件备注"而不是"上下文供给清单"。
+
+**建议**（若要从工具侧降低这个概率）：
+- 大文件（日志/JSON/截图）不应要求走 `files` 摘录——**摘录 4MB 日志毫无意义**。
+  更好的形状是：`files` 只列需要摘录的源码，另给 `evidencePaths: [...]` 供 agent 自行按路径读取，
+  并在 brief 里生成"请先读取这些证据文件"的清单 + 每个文件的大小/类型提示。
+- 对 `task` 正文里出现的、存在于 cwd 内的文件路径，自动并入 brief 的"可读证据"清单（不必摘录）。
+
+**当前状态**：`open`（我方规避：证据包一律复制进 `.pi-tmp/`，并在 brief 里逐个列出读取顺序）

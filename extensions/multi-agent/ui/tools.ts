@@ -281,55 +281,43 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 		}
 
 		// 长任务不该占住前台：用户实测"多 agent 一跑就没法和主 agent 交流"。
-		// 判据（未显式指定 detach 时）：多任务/多步链/planFirst/超时预算 > 3 分钟。
-		// 想前台等待就显式传 detach:false。
-		if (p.detach === undefined) {
-			const longRunning =
-				(p.tasks?.length ?? 0) > 1 || (p.chain?.length ?? 0) > 1 || Boolean(p.planFirst) || Number(p.timeoutSec ?? 0) > 180;
-			if (longRunning) {
-				return withWarnings(
-					await startDetachedJob({
-						pi,
-						state,
-						// 自动转后台的任务 = 主 agent 本来要空等（>3 分钟）：完成就该**主动唤醒**，
-						// 而不是让结果躺在 nextTurn 里等用户下一次说话。
-						// 实测代价对比：空等 10 分钟 vs 多 1 次请求唤醒——后者永远更划算。
-						opts: { ...p, detach: true, wakeOn: p.wakeOn ?? "done" },
-						agent,
-						startedAt,
-						hasTask,
-						hasTasks,
-						runBatch,
-						runOptions: opts,
-						summarize,
-						questionJobStatus,
-					}),
-				);
+		// 派发**一律后台**（2026-12-10 用户决策，见 docs/ISSUES.md 同日条目）：
+		// 前台会把主 agent 锁住几分钟，"多 agent"于是退化成"单 agent 加长版"。
+		// 前台唯一的价值是"立刻要结果"，而那种小任务本来就该主 agent 自己 bash/read 做完——
+		// 派一个 agent 的固定成本（brief + ~17k 前缀）远高于直接做。
+		// `PI_ALLOW_FOREGROUND=1` 只给自动化测试留同步拿结果的通道；模型侧看不到这条路，schema 里也没有。
+		if (p.detach !== false || process.env.PI_ALLOW_FOREGROUND !== "1") {
+			// 并行/内存预算要在**派发前**判：WSL2 上同时起 4 个 agent 会把系统压进 swap，终端会被一起带走。
+			const parallel = parallelBudget(Math.max(1, normalizedTasks?.length ?? 1));
+			if (normalizedTasks && normalizedTasks.length > 1 && parallel.allowed < normalizedTasks.length) {
+				const hasDeps = normalizedTasks.some((task) => Boolean((task as { needs?: unknown[] })?.needs?.length));
+				// 后台作业内部仍按预算调度；这里只需要拦住"有依赖却要拆批"这种真的跑不了的组合。
+				if (hasDeps)
+					return {
+						...refuse(`${parallel.note ?? ""}\n这批任务之间有依赖，不能自动拆批；请先 /agent parallel 降并发再派。`),
+						isError: true,
+					};
+				warnings.push(parallel.note ?? "");
 			}
+			return withWarnings(
+				await startDetachedJob({
+					pi,
+					state,
+					// 后台完成就**主动唤醒**（而不是躺在 nextTurn 里等用户下次说话）：
+					// 空等几分钟 vs 多 1 次请求唤醒——后者永远更划算。
+					opts: { ...p, detach: true, wakeOn: p.wakeOn ?? "done" },
+					agent,
+					startedAt,
+					hasTask,
+					hasTasks,
+					runBatch,
+					runOptions: opts,
+					summarize,
+					questionJobStatus,
+				}),
+			);
 		}
-		// 并行前先算内存预算：这台 WSL2 机器上 4 个 agent 同时起会把系统压进 swap，终端会被一起带走。
-		// 有依赖（needs）的批次不能拆，只能提示；无依赖的按预算分批串行，慢一点但不会把机器带下去。
-		const parallel = parallelBudget(Math.max(1, normalizedTasks?.length ?? 1));
-		if (normalizedTasks && normalizedTasks.length > 1 && parallel.allowed < normalizedTasks.length) {
-			const hasDeps = normalizedTasks.some((task) => Boolean((task as { needs?: unknown[] })?.needs?.length));
-			if (hasDeps) {
-				return {
-					...refuse(`${parallel.note ?? ""}\n这批任务之间有依赖，不能自动拆批；请先 /agent parallel 降并发再派。`),
-					isError: true,
-				};
-			}
-			state.lastCtx?.ui?.notify?.(parallel.note ?? "", "warning");
-			const collected: RunResult[] = [];
-			for (let index = 0; index < normalizedTasks.length; index += parallel.allowed) {
-				collected.push(
-					...(await runBatch({ ...opts, tasks: normalizedTasks.slice(index, index + parallel.allowed), task: undefined })),
-				);
-			}
-			warnings.push(parallel.note ?? "");
-			const chunked = collected.map((result) => (detail === "full" ? result : recordSkippedReceipt(result, RUNS_DIR)));
-			pruneRuns(pruneWorktrees);
-			return withWarnings(delegateResult(chunked, state, { detail, maxOutputChars: p.maxOutputChars }, guardNote, serialize));
-		}
+		// ↓ 仅测试路径（PI_ALLOW_FOREGROUND=1 且显式 detach:false）：同步拿结果的旧行为。
 		const results = (await runBatch(opts)).map((result) => (detail === "full" ? result : recordSkippedReceipt(result, RUNS_DIR)));
 		rememberRejectedModels(results);
 		rememberQuota(results);

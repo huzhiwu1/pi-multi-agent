@@ -20,8 +20,28 @@ export interface EventLogContext {
  * 新行为：到上限把当前段重命名成 `events.<n>.jsonl` 再开新段；
  * 段数超过 MAX_EVENT_SEGMENTS 才丢最老的，并明确标注"更早分段已丢弃"。
  */
+/**
+ * 给事件补一层时间戳。
+ *
+ * 现场（2026-12-10）：qoder 的 run 面板显示"静默 137s"，事后想核对"到底哪一段没输出"，
+ * 结果 `events.jsonl` 里 qoder 的事件**没有 ts**——只能靠文件 mtime，一次只能看一个点。
+ * 补在落盘这一处（两个传输都经过它），而不是让每个生产者各写一遍。
+ */
+function withTimestamp(line: string): string {
+	if (!line.startsWith("{")) return line;
+	try {
+		const parsed = JSON.parse(line) as Record<string, unknown>;
+		if (typeof parsed.ts === "number") return line;
+		parsed.ts = Date.now();
+		return JSON.stringify(parsed);
+	} catch {
+		return line;
+	}
+}
+
 export function writeRunEvent(context: EventLogContext, line: string): void {
 	if (context.result.truncated) return;
+	line = withTimestamp(line);
 	const runDir = context.a.runDir;
 	const bytes = Buffer.byteLength(line) + 1;
 	if (context.eventBytes + bytes > MAX_RUN_BYTES && context.eventBytes > 0) {

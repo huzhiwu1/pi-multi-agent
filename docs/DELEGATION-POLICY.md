@@ -64,6 +64,15 @@
 接线在 `ui/tools.ts`（默认值 + 同批内分摊）与 `ui/prompts.ts`（每轮注入，下一条派发生效）。
 `rotate` 只在本 agent 名下的账户间轮转——配置里写的是 qoder 账户时，不会把 codex 派发挂到 qoder profile 上。
 
+## 派发一律后台（2026-12-10 用户决策）
+
+外部 agent 的派发**没有前台选项**：`delegate` 立刻返回 job id，完成时主动唤醒 Pi。
+理由：前台会把主 agent 锁住几分钟，"多 agent"退化成"单 agent 加长版"；
+而"立刻要结果"的小任务本来就该主 agent 自己 `bash`/`read` 做完——
+派一个 agent 的固定成本（brief + ~17k token 前缀）远高于直接做。
+
+`detach:false` 只在 `PI_ALLOW_FOREGROUND=1`（测试环境变量）时才生效，模型侧看不到这条路。
+
 ## 等待语义：不要自己睡（2026-12-10）
 
 长任务一律 `detach: true` + `wakeOn: "done"`：完成时扩展用 `pi.sendMessage({ triggerTurn })` **主动唤醒**主会话。

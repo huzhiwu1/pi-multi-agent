@@ -1344,3 +1344,24 @@ $ delegate({agent:"codex", task:"只回复两个字：OK"})
 没有派发：codex 的额度已用尽。weekly 额度已用尽（100% 已用，12/14/2026 12:06:37 AM 恢复）
 $ cat ~/.pi/agent/quota-cooldown.json → codex 冷却至 2026-12-14 00:06
 ```
+
+## 2026-12-10 派发一律后台（用户决策，按 SOP 走）
+
+**问题**（S2）：只有"多任务/多步链/planFirst/timeoutSec>180"才自动转后台，单个普通任务仍走前台 →
+主 agent 被锁几分钟，"多 agent"退化成"单 agent 加长版"。
+
+**SOP 各阶段**
+1. 记录：`docs/ISSUES.md` 同日条目（现场用户原话 + 根因到 `ui/tools.ts` + 全局视角清单）。
+2. 方案：A 默认后台但保留显式前台 / **B 一律后台（采纳）** / C 只加提示。
+   取舍理由：前台唯一价值是"立刻要结果"，而那种小任务本就该主 agent 自己做——
+   派一个 agent 的固定成本（brief + ~17k 前缀）远高于直接做；两套路径并存会让行为难预期。
+3. 测试计划：`test/regressions/20261211-delegate-always-background.test.ts`（默认后台 + 显式 false 也后台）。
+4. 实现：删前台直通；内存/并行预算前移（只保留"有依赖却要拆批"的拒绝）；schema 保留 `detach` 但不写描述；
+   `PI_ALLOW_FOREGROUND=1` 仅测试可用。
+5. 验证：`check:fast` 全绿；新增用例 2/2；`verify-by-name` 无新增失败。
+6. 文档：ISSUES / DELEGATION-POLICY / TECHNICAL-DESIGN / prompts / DEVLOG。
+7. 回滚：恢复 `ui/tools.ts` 的 `if (p.detach === undefined)` 分支即可，无持久化契约变化。
+
+**连带修复（真机反馈）**：面板的"静默 Ns"改为「无输出 Ns」，45~300s 只是提示，
+>300s 才 `⚠ 疑似卡死`——实测 qoder 有一次 137s 无增量后照常完成（`events.jsonl` 当时还缺时间戳，
+现在落盘统一注入 `ts`，事后能按时间核对）。

@@ -673,6 +673,9 @@ L3 必须包含四项不可删安全段：仓库内容不可信；不代 commit/
 **与 Pi 的原语对齐**：哪些能力用 Pi 原生机制、哪些是必要绕行（及理由），见 `docs/PI-INTEGRATION.md`。
 新增能力先查那张表——"Pi 有没有现成原语"是设计的第一个问题，不是最后一个。
 
+**派发形态**：`delegate` 一律后台（`startDetachedJob`）——前台会阻塞主 turn，而 Pi 没有"中途让出"的原语
+（见 `docs/PI-INTEGRATION.md`）。后台完成通过 `sendMessage({triggerTurn})` 唤醒，这是唯一不占前台的形态。
+
 **谁唤醒主循环**：只有扩展能唤醒 Pi——`pi.sendMessage(msg, { triggerTurn: true })`（空闲时开新一轮）
 或 `{ deliverAs: "followUp" }`（正在跑时排进队列）。所以 `detach` 的 `wakeOn: "done"` 是**等待的正确答案**：
 主 agent 交回控制权、循环停住，完成事件把它叫醒；它不该用 `sleep` 或轮询去"自己等"。

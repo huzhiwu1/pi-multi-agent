@@ -37,8 +37,8 @@ test("正常追加到 events.jsonl", (t) => {
 test("写到上限就轮转成 events.1.jsonl 并继续写新段（不再停写）", (t) => {
 	const f = fixture(t);
 	const ctx = f.context();
-	// 顶到上限附近（留出下一行会超的余量），但不触发单行截断
-	const big = `{"pad":"${"x".repeat(MAX_RUN_BYTES - 25)}"}`;
+	// 顶到上限附近（留出下一行会超的余量 + 落盘时注入 `ts` 的余量），但不触发单行截断
+	const big = `{"pad":"${"x".repeat(MAX_RUN_BYTES - 60)}"}`;
 	writeRunEvent(ctx, big);
 	assert.ok(ctx.eventBytes > 0);
 	writeRunEvent(ctx, '{"type":"after-limit"}');
