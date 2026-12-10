@@ -397,6 +397,9 @@ export function questionJobStatus(results: RunResult[]): "done" | "failed" | "aw
  *
  * 取消（undefined）必须显式区分：不能把「用户没答」当成答案转给外部 agent。
  */
+/** 选择器里永远追加的"自己描述"出口。集中一处，测试与讨论裁决共用同一个字符串。 */
+export const OTHER_OPTION = "其他（自己描述）";
+
 export function registerAskUserTool(pi: ExtensionAPI, state: ExtensionState) {
 	if (!state.questions) return;
 	pi.registerTool({
@@ -411,10 +414,13 @@ export function registerAskUserTool(pi: ExtensionAPI, state: ExtensionState) {
 			options: Type.Optional(Type.Array(Type.String(), { description: "Optional choices; shown as a picker" })),
 		}),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+			// 选项里永远追加「其他（自己描述）」：待裁决的问题常常"选项都不完全对"，
+			// 只给固定选项会逼用户选一个最接近的，等于替他把取舍做掉（讨论场景尤其明显）。
 			const picked = params.options?.length
-				? await ctx.ui.select(params.question, params.options)
+				? await ctx.ui.select(params.question, [...params.options, OTHER_OPTION])
 				: await ctx.ui.input(params.question);
-			const answer = picked?.trim();
+			const typed = picked === OTHER_OPTION ? await ctx.ui.input(`${params.question}\n（自己描述你的决定）`) : picked;
+			const answer = typed?.trim();
 			if (!answer) {
 				// 显式区分取消：这条回给模型的是「没拿到答案」，它不能拿它去 codex_answer。
 				return {

@@ -518,10 +518,39 @@ test("ask_user 在开关打开时注册，回答/取消/选项三条路径都可
 	assert.match(cancelled.content[0].text, /不要把这个当答案/);
 
 	const picked = await tool.execute("id", { question: "选一个", options: ["A", "B"] }, undefined, undefined, {
-		ui: { select: async () => "B" },
+		ui: { select: async (_q: string, options: string[]) => options[0] },
 	});
-	assert.equal(picked.content[0].text, "B");
+	assert.equal(picked.content[0].text, "A");
 	assert.equal(picked.details.answered, true);
+});
+
+/**
+ * 待裁决必须"选项 + 自由描述"两条路都给。
+ *
+ * 现场（讨论的待裁决）：如果只给固定选项，用户常常只能选"最接近的"，等于替他做了取舍；
+ * 而只给自由输入，他又得重新读一遍讨论才能写出决定。所以选择器永远追加「其他（自己描述）」，
+ * 选了它就再弹一次输入框——两条路都通，且都走到同一个 answer。
+ */
+test("ask_user 的选项永远带「其他（自己描述）」，选中后走自由输入", async (t) => {
+	flags(t, { PI_CODEX_QUESTIONS: "1" });
+	const state = createExtensionState();
+	const tools: { name: string; execute: (...a: unknown[]) => Promise<any> }[] = [];
+	const pi = { registerTool: (def: never) => tools.push(def) } as never;
+	registerAskUserTool(pi, state);
+	const tool = tools.find((entry) => entry.name === "ask_user")!;
+	let offered: string[] = [];
+	const other = await tool.execute("id", { question: "采哪个方案？", options: ["引入状态机", "沿用轮询"] }, undefined, undefined, {
+		ui: {
+			select: async (_q: string, options: string[]) => {
+				offered = options;
+				return options[options.length - 1];
+			},
+			input: async () => "折中：先加状态机的外壳，轮询兜底",
+		},
+	});
+	assert.deepEqual(offered, ["引入状态机", "沿用轮询", "其他（自己描述）"], "必须追加自己描述出口");
+	assert.equal(other.content[0].text, "折中：先加状态机的外壳，轮询兜底");
+	assert.equal(other.details.answered, true);
 });
 
 test("ask_user 在 PI_CODEX_QUESTIONS 关闭时不注册", (t) => {
