@@ -83,7 +83,7 @@ export function createAppServerAdapter(deps: {
 			return {
 				meta: { runId, threadId: params.spec.resume, handshakeMs, warm },
 				stream: streamIter,
-				async steer(text: string) {
+				async steer(_text: string) {
 					// steering 由 orchestrator 的 liveSession 管理，adapter 只声明能力
 				},
 				async close() {
