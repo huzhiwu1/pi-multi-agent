@@ -108,24 +108,24 @@ export function writeReportServer(runDir: string): string {
  * 给 qoder 侧挂载用的 MCP server 条目（默认关：`PI_REPORT_MCP=1` 才挂）。
  *
  * 三条边界：
- * 1. `sandbox: read` 时**不挂**——只读任务没有"要交的报告改动"，多一个 server 只是噪音；
+ * 1. 只读任务**同样要挂**——报告是"结论"，不是"改动清单"；只读分析恰恰最需要结构化结论
+ *    （早先把 read 排除是一个判断错误：那样只读任务的报告又回到散文解析）；
  * 2. 每次派发生成一份 server 文件，schema 永远跟当前代码一致（不担心旧文件残留旧协议）；
  * 3. 生成/读目录失败返回 undefined —— 挂不上就回落到"提示词 + 返工"，绝不阻断派发。
  */
-export function reportServerMount(options: {
+export interface ReportMountOptions {
 	runDir?: string;
-	sandbox?: string;
-	readOnly?: boolean;
 	mountedMcp?: { servers?: MountedMcpServers };
 	enabled?: boolean;
-}): MountedMcpServers | undefined {
+}
+export function reportServerMount(options: ReportMountOptions): MountedMcpServers | undefined {
 	// 配置优先；环境变量只在显式设置时作为排障覆盖（0 关、1 开）。
 	// 默认**开**：功能装完就该能用，而不是让用户先去设一个环境变量（用户明确要求）。
 	const env = process.env.PI_REPORT_MCP;
 	const configured = options.enabled ?? loadAgentsConfig().reportTool ?? true;
 	const enabled = env === undefined ? configured : env === "1";
 	if (!enabled) return undefined;
-	if (!options.runDir || options.sandbox === "read" || options.readOnly) return undefined;
+	if (!options.runDir) return undefined;
 	// 已经有人挂了同名 server 时不覆盖用户的选择。
 	if (options.mountedMcp?.servers?.["pi-report"]) return undefined;
 	try {

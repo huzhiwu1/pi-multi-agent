@@ -1,5 +1,6 @@
 import { importSdk } from "../core/sdk-install.js";
 import type { MountedMcpServers } from "../core/mount.js";
+import { reportServerMount } from "./report-mcp.js";
 import { createHash } from "node:crypto";
 import { registerDaemon, unregisterDaemons } from "../core/daemon-registry.js";
 import { bareQoderPids } from "../core/reap-daemons.js";
@@ -388,4 +389,46 @@ async function* mapMessages(query: QoderQuery, close: () => void): AsyncIterable
 	} finally {
 		close();
 	}
+}
+
+/**
+ * 把 attempt 侧的 options 折叠成 SDK 的 query options（qoder 分支专用）。
+ *
+ * 为什么放在这里：`sdk-attempt.ts` 已经顶到 450 行上限（lint 硬约束），
+ * 这段是纯参数映射、无副作用，放到 SDK 适配层更合适；顺带让"报告通道挂载"与
+ * "SDK 参数"在同一个文件里可见，不会有人加参数时漏掉 MCP 这一项。
+ */
+export function qoderAttemptOptions(
+	options: {
+		profileName?: string;
+		resume?: string;
+		forkFrom?: string;
+		configDir?: string;
+		envExtra?: Record<string, string>;
+		modelSpec?: { effort?: string; contextWindow?: number; model?: string };
+		maxTools?: number;
+		sandbox?: string;
+		runDir?: string;
+		mountedMcp?: { servers?: MountedMcpServers };
+	},
+	agent: string,
+	executable: string,
+): QoderRunOptions {
+	const mcpServers = {
+		...(options.mountedMcp?.servers ?? {}),
+		...(reportServerMount({ runDir: options.runDir, ...(options.mountedMcp ? { mountedMcp: options.mountedMcp } : {}) }) ?? {}),
+	};
+	return {
+		profile: options.profileName ?? agent,
+		pathToQoderCLIExecutable: executable,
+		...(options.resume ? { resume: options.resume } : {}),
+		...(options.forkFrom ? { fork: true } : {}),
+		...(options.configDir ? { configDir: options.configDir } : {}),
+		...(Object.keys(mcpServers).length ? { mcpServers } : {}),
+		...(options.envExtra ? { envExtra: options.envExtra } : {}),
+		...(options.modelSpec?.effort ? { effort: options.modelSpec.effort } : {}),
+		...(options.modelSpec?.contextWindow ? { contextWindow: options.modelSpec.contextWindow } : {}),
+		...(options.maxTools ? { maxTurns: options.maxTools } : {}),
+		...(options.sandbox === "read" ? { readOnly: true } : {}),
+	};
 }

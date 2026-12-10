@@ -100,11 +100,14 @@ test("挂载规则：显式关时不挂；只读不挂；已有同名不覆盖",
 	const { reportServerMount } = await import("./report-mcp.js");
 	const dir = mkdtempSync(join(tmpdir(), "report-mount-"));
 	try {
-		assert.equal(reportServerMount({ runDir: dir, enabled: false, sandbox: "workspace" }), undefined, "默认必须关");
-		assert.equal(reportServerMount({ runDir: dir, enabled: true, sandbox: "read" }), undefined, "只读任务不挂");
+		assert.equal(reportServerMount({ runDir: dir, enabled: false }), undefined, "显式关时不挂");
+		assert.ok(
+			reportServerMount({ runDir: dir, enabled: true })?.["pi-report"],
+			"只读任务也要挂：报告是结论，不是改动清单（早先排除 read 是判断错误）",
+		);
 		const mine = { "pi-report": { command: "node", args: ["x"], env: {} } };
 		assert.equal(reportServerMount({ runDir: dir, enabled: true, mountedMcp: { servers: mine } }), undefined, "不覆盖用户配置");
-		const mounted = reportServerMount({ runDir: dir, enabled: true, sandbox: "workspace" });
+		const mounted = reportServerMount({ runDir: dir, enabled: true });
 		assert.ok(mounted?.["pi-report"], "工作区任务 + 显式开启时应挂上");
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
@@ -121,9 +124,9 @@ test("reportTool 默认开（不配就是开）；env=0 可临时关", async () 
 	const before = process.env.PI_REPORT_MCP;
 	try {
 		delete process.env.PI_REPORT_MCP;
-		assert.ok(reportServerMount({ runDir: dir, sandbox: "workspace" })?.["pi-report"], "默认必须挂上");
+		assert.ok(reportServerMount({ runDir: dir })?.["pi-report"], "默认必须挂上");
 		process.env.PI_REPORT_MCP = "0";
-		assert.equal(reportServerMount({ runDir: dir, sandbox: "workspace" }), undefined, "排障时能立刻关");
+		assert.equal(reportServerMount({ runDir: dir }), undefined, "排障时能立刻关");
 	} finally {
 		if (before === undefined) delete process.env.PI_REPORT_MCP;
 		else process.env.PI_REPORT_MCP = before;

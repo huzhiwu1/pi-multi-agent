@@ -4,7 +4,7 @@ import type { DelegationPreflightOptions } from "../../core/brief-lint.js";
 import { formatAgentTarget, resolveBin } from "../../core/agents-config.js";
 import type { PreparedQoderMcp } from "../../core/mount.js";
 import { STRUCTURED } from "../../core/config.js";
-import { reportServerMount } from "../../bridge/report-mcp.js";
+import { qoderAttemptOptions } from "../../bridge/sdk-qoder.js";
 import type { Board, RunResult, SpawnArgs, TaskSpec } from "../../core/types.js";
 import { cancellationReason } from "../../bridge/termination.js";
 import { writeRunEvent } from "../../bridge/event-log.js";
@@ -330,22 +330,8 @@ export async function runSdkAttempt(
 			stop.signal.throwIfAborted();
 			const executable = resolveBin(agent, options.binPath);
 			if (!executable || basename(executable) !== "qoderclicn") throw new Error("Qoder SDK requires a qoderclicn executable");
-			// 报告形状靠函数调用强制（默认关）：见 reportServerMount 与 ISSUES 2026-12-10。
-			const mcpServers = { ...(options.mountedMcp?.servers ?? {}), ...(reportServerMount(options) ?? {}) };
-			const session = await runQoderSdk(sdk, sdkSpec, {
-				profile: options.profileName ?? agent,
-				pathToQoderCLIExecutable: executable,
-				...(options.resume ? { resume: options.resume } : {}),
-				...(options.forkFrom ? { fork: true } : {}),
-				...(options.configDir ? { configDir: options.configDir } : {}),
-				// SDK consumes the exact artifact selected for the exec fallback of this attempt.
-				...(Object.keys(mcpServers).length ? { mcpServers } : {}),
-				...(options.envExtra ? { envExtra: options.envExtra } : {}),
-				...(options.modelSpec?.effort ? { effort: options.modelSpec.effort } : {}),
-				...(options.modelSpec?.contextWindow ? { contextWindow: options.modelSpec.contextWindow } : {}),
-				...(options.maxTools ? { maxTurns: options.maxTools } : {}),
-				...(options.sandbox === "read" ? { readOnly: true } : {}),
-			});
+			// 参数映射（含报告通道挂载）在 sdk-qoder 里，这里只拿结果。
+			const session = await runQoderSdk(sdk, sdkSpec, qoderAttemptOptions(options, agent, executable));
 			close = session.close;
 			cancel = session.cancel;
 			// 暖启动证据：qoder 的复用判定来自"命中一个已起好的 daemon"，与 codex app-server 同口径
