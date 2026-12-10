@@ -1566,3 +1566,106 @@ report-repair-2/report.md  开头：【结论】1) 「AI待回复」与「AI待�
 `agent-status.test.ts` 断言页脚给 alt+q 与 `/codex answer` 两个入口。
 
 **当前状态**：`fixed`（2026-12-10）
+
+---
+
+## I-036 · 平台操作类任务无法外派：外部 agent 拿不到浏览器登录态
+
+**上下文（2026-12-10，Coze 工作流改造）**
+- 任务本身是「在 Coze 画布/API 上改工作流节点、跑 test_run」，纯平台操作，最适合外派。
+- 但 `qoder`/`codex` 没有浏览器会话，进程内 curl 打平台接口一律 401/400（需要 Cookie）。
+- 我手工补了两层：`~/.coze/dev1-cookie.txt`（600）+ `scripts/cdp-eval.js`（通过 CDP 在已登录页面里跑 fetch）。
+  agent 才勉强能调通；但这是我自己搭的"脚手架"，换个任务就得重搭一遍。
+
+**期望行为**
+- `delegate({ session: "browser" | "cookie:<name>" })`：让 agent 复用主会话的浏览器/凭证通道（只读优先，写操作显式声明）。
+- 或者内置一个 `cdp-eval` 工具给外部 agent：`<page-match> <expr>`，主 agent 只需传页面标识。
+
+**当前状态**：`open`（规避：手工导出 cookie + 在目标仓库放 `.pi-tmp/cdp-eval.js`，并在 brief 里写明用法）
+
+---
+
+## I-037 · 探索型任务被 40 次工具调用上限截断，产物是半成品
+
+**上下文（同日，job `mxhhto5a-733`）**
+- 任务：找到"给工作流加插件节点"的 API。agent 试了 4 个候选端点（全 404），决定转去看画布真实请求，
+  在第 41 次调用时被 `capped`（防跑飞上限 40）中止，只留 `last.md` / `progress.log` 半成品。
+- 结果：这一轮 220s、0 credits 有效产出，而"找不到 API"这个结论本来 3-5 次调用就能给出。
+
+**期望行为**
+- 支持按任务类型设上限：探索/侦察类（`kind:"recon"`）给 60–80 次；执行类维持 40。
+- 或者 `maxTools` 支持 `"auto"`：连续 N 次失败（如 404）就提前收口并输出结论，而不是耗尽预算。
+
+**当前状态**：`open`（规避：派发前自己在 brief 里写"最多试 3 个端点，失败就停下报告"）
+
+---
+
+## I-038 · 长 brief 必须落到文件，但 `files` 的仓外路径会被拒
+
+**上下文（同日，`dm-wf-plugin-migration`）**
+- task 正文 2014 字符 > 2000 上限，工具提示"已把全文落到 /tmp/pi-agent-task/xxx.md，改用 files 引用"。
+- 但紧接着 qoder 报：`这些路径在工作目录之外（/tmp/...）：对 cwd 外文件需要审批，非交互会被拒`。
+- 也就是工具自己生成的兜底文件，agent 读不到 —— 必须我手工 `cp` 到仓库 `.pi-tmp/` 再重派。
+
+**期望行为**
+- 工具自动把落盘文件复制到 `<cwd>/.pi-tmp/` 并改写 files 路径（同时对目标仓库 gitignore 做提示）。
+
+**当前状态**：`open`（规避：自己在仓库建 `.pi-tmp/`，把 brief/证据复制进去，files 传相对路径）
+
+---
+
+## I-039 · 并发写任务默认不隔离 worktree，主工作区互相污染
+
+**上下文（同日，两个前端 agent 同时改 `qa/`）**
+- `mxhczuwf`（旧）和 `mxhd4vdb`（新）同时写 `apps/common/src/pages/live-dm-agent/qa/`，都没用 worktree。
+- 新 agent 的报告里明确写：「QA 页 Tab 接线由并发修改者完成，我两次 Edit 因文本已被对方改为 0 匹配而未生效」。
+- 我需要人肉 diff 才能确认最终状态。
+- 另一边：我在同一时刻 `git commit -a` 把另一个 agent 的未完成文件一起提交了（`e37c3c2fe` 里混入了 QA 模板改动）。
+
+**期望行为**
+- 写任务（sandbox=workspace）默认 `worktree:true`；单任务重派时若检测到目标仓库有活动 agent，给出显式警告。
+- 或者 `delegate` 返回时给出「本次 run 写过的文件清单」，便于主 agent 精确提交。
+
+**当前状态**：`open`（规避：一次只派一个写任务到同一个目录；提交前 `git status` 逐个确认来源）
+
+---
+
+## I-040 · 多 agent 并行时缺少"任务看板"视图
+
+**上下文（同日，同时跑 4 个 job：BE/ FE/审计/工作流）**
+- 我需要知道：每个 job 改了哪些文件、是否还有未提交改动、是否已部署、是否在等我的决定。
+- 现在只能 `codex_job` 看一条 + `git status` 猜归属，来回切 4 次才知道全貌。
+
+**期望行为**
+- `codex_job`（无参）列表里增加列：`dirtyFiles`、`阻塞问题数`、`预期产物路径`。
+- 或提供 `codex_job summary`：一次性汇总所有 run 的改动文件与待决问题。
+
+**当前状态**：`open`（规避：自己记住"谁改了哪个目录"，提交前跑 `git status` + `git diff --stat` 对账）
+
+---
+
+## I-041 · agent 报告里的"待确认问题"没有结构，主 agent 容易漏
+
+**上下文（同日，`dm-qa-align-be` 报告）**
+- 报告正文最后一段混着 3 个"需 Pi 确认"的口径问题（APPEND 是否清空答案、normalizeTags 是否去重、备注列是否落库），
+  既不在固定字段里，也没有 id；我是在通读全文时才发现的。
+
+**期望行为**
+- 结构化报告强制字段：`questions: [{id, question, options:[], blocking:bool}]`，主 agent 可机械检查"是否还有未答问题"。
+- 未答且 blocking 的，工具应在回执里高亮（类似 awaiting 的状态）。
+
+**当前状态**：`open`（规避：brief 里要求"把待确认问题单列一节，每条给选项"）
+
+---
+
+## I-042 · 外部资源操作缺少隔离声明与审计
+
+**上下文（同日，agent 会写 dev1 的 Coze 工作流草稿、知识库、后台接口）**
+- 我对 agent 的约束（只改自己租的 workflow 草稿、只写 agentId=90001 的 KB 来源）只能写在 brief 文字里。
+- agent 如果越界（发布工作流、改别人的知识库），我事后只能靠"版本列表 / document list 对比"人工核对。
+
+**期望行为**
+- `delegate({ externalResources: [{kind:"coze-workflow", id, allow:["draft"]}, {kind:"coze-kb", id, allow:["read"]}] })`，
+  在回执里逐条核对"声明 vs 实际调用"（类似 roots 的越界判定）。
+
+**当前状态**：`open`（规避：写操作全部由主 agent 执行；agent 只做草稿/只读，并在回执里要求列出所有外部调用）
