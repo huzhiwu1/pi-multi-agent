@@ -34,4 +34,7 @@ export const shouldRepairReport = (result: RunResult, agent: string, signal: Abo
 	result.validation?.repairable === true &&
 	!result.bridgeError &&
 	!signal?.aborted &&
-	agent === "codex";
+	// 报告返工对两家都开：qoder 侧（DeepSeek-V4-Pro / GLM-5.4）同样经常不守 JSON 契约，
+	// 而"整轮重派"比"同会话修格式"贵一个数量级（brief + ~17k 前缀 + 重读仓库）。
+	// 安全性靠 reportOnly：repair 那一轮检测到任何工具调用立即中断（见 sdk-attempt 的 tool.result 分支）。
+	(agent === "codex" || agent === "qoder");

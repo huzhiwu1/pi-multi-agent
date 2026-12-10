@@ -1394,3 +1394,19 @@ $ cat ~/.pi/agent/quota-cooldown.json → codex 冷却至 2026-12-14 00:06
 而半成品几乎都是"新目录里的新文件"——必须用 `all`，否则等于没报。
 
 **验证**：新用例 4 条全绿（含两条反向断言）；`check:fast` 全绿；`verify-by-name` 连续两次无新增失败。
+
+## 2026-12-10 报告返工放开到 qoder（I-003 / GLM-5.4 schema）
+
+**用户的疑问**："模型很厉害，怎么会连返回什么数据都不知道"——问到了根子上。
+
+**事实核对**
+- codex：我们用 `--output-schema`（provider 侧强制 schema），所以它几乎不返工。
+- qoder：`buildQoderQueryOptions()` 里**没有** outputSchema 字段——我们只发了提示词，形状靠模型自觉，
+  于是 DeepSeek-V4-Pro / GLM-5.4 各踩一次。实测 `qoderclicn -p ... --output-format json` 只多一层信封
+  （`{type:"result", result:"…"}`），**不约束字段**。
+
+**本轮做了**：`shouldRepairReport` 放开到 qoder（返工是 `reportOnly`，检测到工具调用即中断；
+只读属性由同一条代码路径保证，codex 侧已有两条用例覆盖）。用例：`policies.test.ts`。
+
+**没做（写进 ISSUES 作为建议）**：给 agent 一个 `submit_report` 工具（参数即报告 schema），
+让"函数调用"约束形状——这是 qoder 这类 CLI 唯一能真正强制的地方；代价是一条常驻 MCP server + 四条传输接线。
