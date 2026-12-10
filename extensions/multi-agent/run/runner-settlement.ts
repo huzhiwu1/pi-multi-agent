@@ -5,9 +5,9 @@
  */
 import { createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { AgentReport, Board, ReportEnvelope, RunResult } from "../core/types.js";
+import type { Board, ReportEnvelope, RunResult } from "../core/types.js";
 import { STRUCTURED } from "../core/config.js";
-import { acceptReportPayload } from "../core/report-tool.js";
+import { readSubmittedReport } from "../core/report-tool.js";
 import { parseAgentReport } from "../core/report.js";
 import type { AgentExit } from "../bridge/agent-spawn.js";
 import type { RunnerHooks, RunnerLifecycle } from "../bridge/runner-hooks.js";
@@ -254,16 +254,6 @@ function writeRunReceipts(context: RunnerLifecycle): void {
 		} catch {
 			/* Preserve the existing receipt failure behavior. */
 		}
-	}
-}
-
-/** 读 MCP 提交的报告（若有且合法）。读失败/不合法一律当没提交——回落路径不变。 */
-function readSubmittedReport(runDir: string): AgentReport | undefined {
-	try {
-		const verdict = acceptReportPayload(JSON.parse(readFileSync(join(runDir, "report.json"), "utf8")));
-		return verdict.ok ? verdict.report : undefined;
-	} catch {
-		return undefined;
 	}
 }
 

@@ -1514,3 +1514,19 @@ $ cat ~/.pi/agent/quota-cooldown.json → codex 冷却至 2026-12-14 00:06
 **修法**：`scripts/test.mjs` 加 `--test-concurrency`，默认 `min(4, max(2, 核数/2))`，
 可用 `PI_TEST_CONCURRENCY` 调。整套仍在 38s 量级（原 ~37s，代价可忽略），
 连续两次全量均无新增失败，且不再需要往基线里加新条目。
+
+## 2026-12-10 已提交就不再返工（省掉每次 qoder 任务的一轮 repair）
+
+**现场**：真机验证时每条 qoder 任务都多出 `report-repair-1/` 目录——模型先输出散文、后调
+`submit_report`，正文里又带一段结果，于是校验不过 → 触发返工。返工本身是"只读一轮"，但一次 3~5 credits。
+
+**判断**：`report.json` 合法存在 = 终态。正文只是附带说明，没有"格式待修"这回事。
+
+**改动**
+- `core/report-tool.ts` 导出 `readSubmittedReport(runDir)`：结算（当 structured）与
+  "已提交就别返工"两处共用；缺失/非法一律返回 undefined（绝不伪造报告）。
+- `run/orchestrator/recovery.ts`：`readSubmittedReport(ctx.runDir)` 命中时跳过 `shouldRepairReport`。
+- 用例：`core/report-tool.test.ts`（读取/非法/提示可指导）、`run/orchestrator/recovery.test.ts`
+  （已提交不返工 + 没有提交时**仍然**返工，回落路径不能丢）。
+
+**验证**：`check:fast` 全绿；`verify-by-name` 无新增失败。

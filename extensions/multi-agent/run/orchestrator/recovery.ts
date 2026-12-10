@@ -2,6 +2,7 @@ import type { RunResult } from "../../core/types.js";
 import type { AgentName } from "../../core/types.js";
 import { applyTransportRetryNotice, reportRepairPrompt, retryTransportFailures, waitForTransportRetry } from "../../bridge/termination.js";
 import { appendRetryDetail } from "../../store/logs.js";
+import { readSubmittedReport } from "../../core/report-tool.js";
 import { shouldRepairReport, shouldRetryTransport } from "./policies.js";
 
 export interface RecoveryContext {
@@ -48,7 +49,9 @@ export async function recoverTransportAndReport(initial: RunResult, ctx: Recover
 		current = applyTransportRetryNotice(current, recovery.retries);
 		ctx.updateMeta({ error: current.error, automaticRetries: recovery.retries });
 	}
-	if (shouldRepairReport(current, ctx.agent, ctx.signal, ctx.policy)) {
+	// 已经通过 MCP 提交过合法报告 = 终态：正文里再啰嗦几句不值得再烧一轮返工
+	// （实测每条 qoder 任务都多走一次 repair，约 3~5 credits）。
+	if (!readSubmittedReport(ctx.runDir) && shouldRepairReport(current, ctx.agent, ctx.signal, ctx.policy)) {
 		ctx.setPrompt(reportRepairPrompt(current.lastMessage, current.validation!.errors));
 		current = await ctx.repair();
 	}

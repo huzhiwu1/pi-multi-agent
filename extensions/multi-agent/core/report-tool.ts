@@ -9,6 +9,8 @@
  * 边界：这里只做"入参 → 合法报告"的校验与归一（纯函数，可测）；传输/落盘在
  * `bridge/report-mcp.ts`，装配在 sdk-qoder 的 mcpServers。
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { RESULT_SCHEMA, validateReportSchema } from "./report.js";
 import type { AgentReport } from "./types.js";
 
@@ -47,4 +49,20 @@ export function acceptReportPayload(payload: unknown): ReportToolResult {
 		return { ok: false, errors: [...hints, issue] };
 	}
 	return { ok: true, report: payload as AgentReport };
+}
+
+/**
+ * 读 MCP 已经提交的报告（`<runDir>/report.json`）。
+ *
+ * 两个调用方都靠它：结算时优先把它当 `structured`（比散文解析可靠），
+ * 以及"已经提交过就别再返工"（一次成功提交等于终态，正文只是附带说明）。
+ * 读失败/不合法一律返回 undefined——调用方按"没提交"处理，回落路径不变。
+ */
+export function readSubmittedReport(runDir: string): AgentReport | undefined {
+	try {
+		const verdict = acceptReportPayload(JSON.parse(readFileSync(join(runDir, "report.json"), "utf8")));
+		return verdict.ok ? verdict.report : undefined;
+	} catch {
+		return undefined;
+	}
 }
