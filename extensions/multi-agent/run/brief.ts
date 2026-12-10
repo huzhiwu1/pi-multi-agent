@@ -295,3 +295,31 @@ export function compileBriefing(
 		...(native?.enumerated && role ? { droppedSkills: role.allowedSkills.filter((skill) => !skillsToInject.includes(skill)) } : {}),
 	};
 }
+
+/**
+ * exec 传输时把完整 brief 外置到 temp 文件。
+ *
+ * delegate 工具的 task 参数在模型上下文中（每轮重读），2000 字符的 brief 直接
+ * 作为 task 传进去 = 每轮多 ~2000 个 token。外置后 task 只保留目标描述（≤300
+ * 字符），完整 brief 落盘到 temp 文件，子进程通过命令行参数读取。
+ *
+ * app-server / sdk-qoder 不执行此外置：它们的协议携带任意长度的 prompt。
+ */
+export function briefToTempFile(content: string, label?: string): { filePath: string; clean: () => void } {
+	const { mkdtempSync, writeFileSync, rmSync } = require("node:fs") as typeof import("node:fs");
+	const { tmpdir } = require("node:os") as typeof import("node:os");
+	const { join } = require("node:path") as typeof import("node:path");
+	const { createHash } = require("node:crypto") as typeof import("node:crypto");
+	const dir = mkdtempSync(join(tmpdir(), "pi-brief-"));
+	const hash = label ? createHash("sha256").update(label).digest("hex").slice(0, 8) : "brief";
+	const filePath = join(dir, `${hash}.md`);
+	writeFileSync(filePath, content, "utf-8");
+	return {
+		filePath,
+		clean: () => {
+			try {
+				rmSync(dir, { recursive: true, force: true });
+			} catch {}
+		},
+	};
+}
