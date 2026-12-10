@@ -34,7 +34,7 @@ import { duplicateRunWarning } from "../core/dispatch-guard.js";
 import { resolveDispatchIntent, resolveTaskDispatch, sandboxFor } from "../core/sandbox.js";
 import { withPlanFirst } from "../core/chain-plan.js";
 import { mergeDispatchStep } from "../core/dispatch-defaults.js";
-import { agentOverride, nextProfile, preferMismatchNote, resolveAgent } from "../core/routing.js";
+import { agentOverride, nextProfile, preferMismatchNote, preferRescue, resolveAgent } from "../core/routing.js";
 import { registerAnswerTool, registerAskUserTool } from "./questions.js";
 import { registerAnswerShortcut } from "./answer-ui.js";
 import { registerDiscussTools } from "./discuss-decide.js";
@@ -74,17 +74,15 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 		// force:true 是逃生舱：用户/调用方显式要求"这轮就是要用某个 agent"时不被配置改写。
 		const effectiveRouting = p.force ? { ...routing, enforce: false } : routing;
 		let agent = resolveAgent(p.agent, effectiveRouting);
-		// I-034：模型（或旧会话里冻结的 schema 文案）会把 agent 写成 codex，于是先撞一次额度墙才回落。
-		// 兜底规则很窄：① 用户配了 prefer；② 目标 agent 的默认账户**已知在额度冷却**；③ 非 force。
-		// 满足就改走 prefer，并在回执里说明——这不是"替模型选"，是把它已经知道的配置用在正确的位置。
-		let preferRescue: string | undefined;
-		if (!p.force && routing?.prefer && agent !== routing.prefer) {
-			const cooling = coolingUntil(pickProfile(agent, cfg).name);
-			if (cooling) {
-				preferRescue = `${agent} 的默认账户额度冷却中（至 ${new Date(cooling).toLocaleString()}），按 routing.prefer 改走 ${routing.prefer}`;
-				agent = routing.prefer;
-			}
-		}
+		// I-034：冷却期把"写死 codex"的派发救回 prefer（判定逻辑在 core/routing.ts，可单测）。
+		const rescue = preferRescue({
+			agent,
+			...(routing ? { routing } : {}),
+			...(p.force ? { force: true } : {}),
+			coolingUntil: coolingUntil(pickProfile(agent, cfg).name),
+		});
+		const preferRescueNote = rescue.note;
+		agent = rescue.agent;
 		const overridden = p.force ? undefined : agentOverride(p.agent, routing);
 		// 轮转只在本 agent 名下进行：配置里写的是 qoder 账户时，不能因为默认 agent 是 codex
 		// 就把 codex 派发挂到 qoder profile 上（那会直接报 profile 不存在或跑错账户）。
@@ -210,7 +208,7 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 		// 没按用户配置走时补一句提示：工具结果每轮新鲜，能绕过"schema 冻结 + 历史惯性"。
 		const mismatch = p.force ? undefined : preferMismatchNote(agent, routing);
 		if (mismatch) warnings.push(mismatch);
-		if (preferRescue) warnings.push(preferRescue);
+		if (preferRescueNote) warnings.push(preferRescueNote);
 		const withWarnings = <Result extends { content: readonly { type: string }[] }>(result: Result) =>
 			warnings.length
 				? { ...result, content: [...result.content, { type: "text" as const, text: warnings.join("\n") }] as Result["content"] }

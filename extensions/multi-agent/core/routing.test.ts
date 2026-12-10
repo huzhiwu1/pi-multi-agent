@@ -55,3 +55,21 @@ test("enforce 缺省时尊重显式选择（不配置就没有行为变化）", 
 	assert.equal(agentOverride("codex", { prefer: "qoder" }), undefined);
 	assert.equal(agentOverride(undefined, { prefer: "qoder", enforce: true }), undefined, "没显式指定就不算改写");
 });
+
+/**
+ * 额度冷却救援（I-034）——纯函数版，因为走真派发的集成用例在 CI 上不稳定（后台作业时序）。
+ * 规则必须窄：三条同时成立才改写，缺一条都不动。
+ */
+test("preferRescue：三条同时成立才改走 prefer", async () => {
+	const { preferRescue } = await import("./routing.js");
+	const routing = { prefer: "qoder" as const };
+	const until = Date.parse("2026-12-14T00:06:00Z");
+	const rescued = preferRescue({ agent: "codex", routing, coolingUntil: until });
+	assert.equal(rescued.agent, "qoder");
+	assert.match(String(rescued.note), /routing\.prefer 改走 qoder/);
+	// 缺一条都不动
+	assert.equal(preferRescue({ agent: "codex", routing }).agent, "codex", "没有冷却不改");
+	assert.equal(preferRescue({ agent: "codex", routing, force: true, coolingUntil: until }).agent, "codex", "force 是逃生舱");
+	assert.equal(preferRescue({ agent: "codex", coolingUntil: until }).agent, "codex", "没配 prefer 不改");
+	assert.equal(preferRescue({ agent: "qoder", routing, coolingUntil: until }).agent, "qoder", "已经是 prefer 就不动");
+});

@@ -70,3 +70,27 @@ export function nextProfile(rotate: string[] | undefined, usage: Record<string, 
 	for (const name of rotate.slice(1)) if ((usage[name] ?? 0) < (usage[best] ?? 0)) best = name;
 	return best;
 }
+
+/**
+ * 额度冷却期把"显式写了 codex"的派发救回 `prefer`（I-034）。
+ *
+ * 为什么需要：模型会把 `agent:"codex"` 写死（会话开始时冻结的 schema 文案、历史惯性），
+ * 而代码的"显式请求优先"照办，于是先撞一次额度墙才回落。规则故意做窄——
+ * 只在"用户配了 prefer + 目标 agent 默认账户已知在冷却 + 非 force"三条同时成立时才改写，
+ * 否则一律不动（不能替模型做所有选路决定）。
+ */
+export function preferRescue(input: {
+	agent: AgentName;
+	routing?: RoutingConfig;
+	force?: boolean;
+	/** 目标 agent 默认账户的额度冷却到期时间（无冷却传 undefined） */
+	coolingUntil?: number;
+}): { agent: AgentName; note?: string } {
+	const { routing } = input;
+	if (input.force || !routing?.prefer || input.agent === routing.prefer) return { agent: input.agent };
+	if (!input.coolingUntil) return { agent: input.agent };
+	return {
+		agent: routing.prefer,
+		note: `${input.agent} 的默认账户额度冷却中（至 ${new Date(input.coolingUntil).toLocaleString()}），按 routing.prefer 改走 ${routing.prefer}`,
+	};
+}
