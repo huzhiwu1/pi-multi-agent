@@ -25,6 +25,7 @@ import {
 	writeReportArtifact,
 	writeRunningMeta,
 } from "../store/runs.js";
+import { readWorkspaceChanges } from "../store/workspace-changes.js";
 import { failureFeedback } from "./scheduler.js";
 import { readFinalMessage } from "./validation.js";
 
@@ -114,6 +115,19 @@ function finishRun(context: RunnerLifecycle, exit: AgentExit, log: (text: string
 	// （app-server 把真实原因放在 `turn.finished.reason` → `result.error`，stderr 里往往已被截断）。
 	result.feedback = failureFeedback([...context.upstreamErrors, exit.stderrTail, result.error ?? ""]);
 	// 额度失败要有一条像样的说明，不论后面重试几次：否则回执只剩 "failed" 或"重试 N 次后放弃"。
+	// 半成品要看得见（I-033）：qoder `max_turns` 失败时文件已经写进工作区，而回执里没有改动清单，
+	// 用户既不知道该不该回滚，也不知道合并时看哪些文件。agent 自报在失败路径上往往缺失，用 git 兜一层。
+	if (!["completed", "awaiting"].includes(result.status) && !(result.structured?.changedFiles?.length ?? 0)) {
+		const changes = readWorkspaceChanges(context.a.validation?.cwd ?? context.a.cwd);
+		if (changes.length)
+			result.structured = {
+				...(result.structured ?? {}),
+				changedFiles: changes.slice(0, 50).map((change) => ({
+					path: change.path,
+					summary: `（未自报；按工作区变化补录，状态 ${change.state}）`,
+				})),
+			};
+	}
 	// 分类留痕：为"为什么又重试了"这类问题留下证据（此前连续三轮只能靠猜）。
 	try {
 		updateMeta(context.a.runDir, { feedback: result.feedback ?? null });

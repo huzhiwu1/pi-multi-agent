@@ -56,6 +56,18 @@ function landOversizedTask(task: string): string {
 	return path;
 }
 
+/** 向上找最近的 `.git`，返回该仓库根（没有则 undefined）。用于判断"证据是否在另一个仓库"。 */
+function gitRootOf(start: string): string | undefined {
+	let current = start;
+	for (let depth = 0; depth < 40; depth++) {
+		if (existsSync(join(current, ".git"))) return current;
+		const parent = dirname(current);
+		if (parent === current) return undefined;
+		current = parent;
+	}
+	return undefined;
+}
+
 export function lintDelegationBrief(
 	spec: TaskSpec & DelegationPreflightOptions,
 	baseCwd: string,
@@ -129,6 +141,34 @@ export function lintDelegationBrief(
 			});
 		}
 	}
+
+	// —— 证据可达性（ISSUES「连续 7 次 blocked」的 B 方案）——
+	// 只做"零额外派发"的静态判断：拿不到的证据不该等到 agent 开工后才发现。
+	// 1) CLI 路径写错：派发必然失败，但只有到那时才知道（白等一轮）。
+	if (spec.binPath && !existsSync(spec.binPath))
+		errors.push({
+			field: "binPath",
+			message: `${spec.binPath} 不存在：先 bash 探测（which/绝对路径）再传，否则这一轮必然起不来`,
+		});
+	// 2) 只读沙箱 + 要求新建文件：自相矛盾，agent 一定会停工。
+	if (spec.sandbox === "read" && (spec.creates?.length ?? 0) > 0)
+		errors.push({
+			field: "creates",
+			message: "sandbox=read 却给了 creates：只读沙箱改不了文件，请换成 workspace 或去掉 creates",
+		});
+	// 3) 证据在**另一个 git 仓库**：agent 的 cwd 在本仓，跨仓读取要额外的路径权限
+	//    （qoder 系对 cwd 外一律审批，非交互即失败）。这类证据要么贴摘录，要么先说清。
+	const foreignRepos = (spec.files ?? [])
+		.map((entry) => resolve(cwd, entry.replace(/^([^:]+):(\d+)(?:-(\d+))?$/, "$1")))
+		.filter((path) => {
+			const nested = gitRootOf(dirname(path));
+			return nested !== undefined && nested !== cwd && !nested.startsWith(cwd + sep);
+		});
+	if (foreignRepos.length)
+		warnings.push({
+			field: "files",
+			message: `这些证据在另一个 git 仓库里（${foreignRepos.slice(0, 3).join("、")}）：agent 的工作目录是本仓，跨仓读取要额外权限（qoder 系会被审批拦住）。建议把关键片段贴进 context，或明确允许它只读那个路径。`,
+		});
 
 	// 我（主 agent）最容易犯的错：**brief 里点名了一个路径，却没写进 files/creates**。
 	// 外部 agent 现在按"仓库内自由"执行不会因此停工，但这个路径通常就是本次任务的关键文件——

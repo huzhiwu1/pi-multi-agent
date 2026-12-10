@@ -1380,3 +1380,17 @@ $ cat ~/.pi/agent/quota-cooldown.json → codex 冷却至 2026-12-14 00:06
 
 **验证**：`regressions/20261211-prefer-rescue-cooling.test.ts` 2 条（改走 + 不改写）；
 `check:fast` 全绿；`verify-by-name` 无新增失败。
+
+## 2026-12-10 两条 S2 按用户决策落地（证据可达性 B 方案 + 失败 run 的改动清单）
+
+**① 「连续 7 次 blocked：brief 与仓库契约冲突」→ B 方案（零额外派发）**
+静态可达性判断进 `core/brief-lint.ts`：`binPath` 不存在拒派、`sandbox=read` 却给 `creates` 拒派、
+证据在**另一个 git 仓库**时警告（跨仓读取要额外权限，qoder 系会被审批拦住）。
+不做"只读预检派发"——那要多一轮往返，而 B 已覆盖绝大多数停工原因。
+
+**② I-033「qoder max_turns 失败半成品＋回执无 changedFiles」**
+新增 `store/workspace-changes.ts`：结算时若失败/中断且 agent 未自报，用 `git status --porcelain`
+补一份清单并标"未自报"。踩到一个细节：默认的 `--untracked-files=normal` 只报目录（`?? sub/`），
+而半成品几乎都是"新目录里的新文件"——必须用 `all`，否则等于没报。
+
+**验证**：新用例 4 条全绿（含两条反向断言）；`check:fast` 全绿；`verify-by-name` 连续两次无新增失败。

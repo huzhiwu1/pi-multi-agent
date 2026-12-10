@@ -1332,7 +1332,12 @@ report-repair-2/report.md  开头：【结论】1) 「AI待回复」与「AI待�
 - 重试提示带上**最小可复制模板**（一个符合 schema 的 JSON 骨架），而不是只报字段名；
 - 对"纯分析/无改动"任务，考虑放宽 `changedFiles`/`commands` 等实现向字段的必填要求。
 
-**当前状态**：`open`
+**当前状态**：`fixed`（2026-12-10）
+- `store/workspace-changes.ts`：结算时若失败/中断且 agent 未自报，用 `git status --porcelain`
+  （**`--untracked-files=all`**，否则只报 `?? sub/` 目录）补一份改动清单，条目标注"未自报"。
+- 非 git 仓库/超时/异常一律返回空数组：这个函数在结算路径上，不能把"任务结论"变成"工具挂了"。
+- 回归用例：`store/workspace-changes.test.ts`（改动+未跟踪 / 非仓库不炸）、
+  `test/regressions/20261211-failed-run-changed-files.test.ts`（半成品的典型形态）。
 
 ## 2026-12-10 · 证据包路径只写进 task 正文、没进 `files`，brief 里就没有摘录
 
