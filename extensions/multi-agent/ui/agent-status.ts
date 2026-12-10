@@ -57,9 +57,13 @@ export function attentionFooter(state: ExtensionState, _env: NodeJS.ProcessEnv =
 	const picked = pickProfile("codex", cfg);
 	const skipped = (picked.profile as { loginSkipped?: boolean } | undefined)?.loginSkipped === true;
 	const cooling = (state.scheduler as { cooling?: () => number } | undefined)?.cooling?.() ?? 0;
+	const awaiting = [...(state.discussions?.values() ?? [])].filter((entry) => entry.state === "awaiting-decision").length;
 	const parts = [
 		// 带上操作入口：只有「?1 待回答」时用户还得回想命令怎么敲。
 		pending ? `?${pending} 待答 · ctrl+q` : "",
+		// 讨论在等人拍板：这条必须出现在页脚（它决定整场讨论能否收尾），
+		// 但"谁在跑/用什么传输"不再写这里——那是 agents 面板的职责。
+		awaiting ? `⚖${awaiting} 待裁决 · ctrl+q` : "",
 		skipped ? "⚠未登录" : "",
 		cooling ? `⏳冷却 ${Math.ceil(cooling / 60_000)}m` : "",
 	].filter(Boolean);
@@ -106,71 +110,14 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 		const runningJobs = [...state.jobs.values()].filter(
 			(job) => job.status === "running" && processAlive(job.ownerPid) !== false && diskSaysRunning(job.id),
 		);
-		// 运行中：`▶ codex · sol · 12s · app-server`。
-		// 为什么带传输：它决定"能不能本轮插话"（只有 app-server / qoder daemon 可以）和快慢，
-		// 是运行期真正会变、也真的会影响你下一步动作的信息——空闲时不显示（配置类信息不占位）。
-		// footer 空间有限：模型名只留尾段（gpt-6.2-sol → sol、Qwen3.8-Flash → Flash），
-		// 最多列 2 个，其余折成 +N——细节去 /agent-status 或回执里看。
-		// 展示口径：`账户/模型尾段·强度`，例如 `qoder-be/Flash·max`、`codex/sol·low`。
-		// 模型全名太长（DeepSeek-V4-Pro），footer 只留辨识用的尾段；全名在回执里。
-		const compactLabel = (label: string, effort?: string) => {
-			const [agent, named, model] = label.split(" · ");
-			const shortModel = model ? (model.split("-").pop() ?? model) : "";
-			const head = [named && named !== agent ? named : agent, shortModel].filter(Boolean).join("/");
-			return effort ? `${head}·${effort}` : head;
-		};
-		const items = [...activeTools.values()].map(({ label, startedAt, task, effort, beatAt }) => {
-			const secs = Math.max(0, Math.round((Date.now() - startedAt) / 1000));
-			const idle = Math.max(0, Math.round((Date.now() - beatAt) / 1000));
-			// 静默超过 45s 说明可能卡住（模型在想 / 上游挂了），这是运行期唯一值得打断视线的信号
-			const stalled = idle >= 45 ? ` ⚠${idle}s没输出` : "";
-			return { text: `${compactLabel(label, effort)} ${secs}s${task ? ` · ${task}` : ""}${stalled}` };
-		});
-		const labels =
-			items.length <= 2
-				? items.map((item) => `▶ ${item.text}`)
-				: [`▶ ${items.length} 个在跑`, ...items.slice(0, 2).map((item) => item.text), `+${items.length - 2}`];
-		// 运行态只在这行说一次。以前还会 patchBar({jobs}) 再写一遍「后台任务1个」，
-		// 同一个事实出现在两个位置、单位还不一样（作业 vs 任务），用户当然看不懂。
-		// detach 派发在工具返回后仍继续跑：footer 要说清"谁在跑"，不能只报一个总数。
-		// 数据源用 board 的在跑行（和右侧 agents 面板同源），名字取账户名，避免 footer 与面板对不上。
-		const rows = [...state.boardRows.values()].filter((row) => !row.done);
-		// 哪些 run 正在等人回答：面板行据此打 ❓ 标记（footer 只给数字，不说是谁在等）。
-		const waitingRuns = new Set((state.questions?.open?.() ?? []).map((q) => q.runId));
-		// Capability comes from the active attempt row because the last receipt may belong to another task.
-		const names = [
-			...new Set(
-				rows.map((row) =>
-					[
-						(row.target ?? row.agent).split(" · ")[0],
-						row.transport && describeTransportCapability(row.transport),
-						waitingRuns.has(row.id) ? "❓等回答" : "",
-					]
-						.filter(Boolean)
-						.join(" · "),
-				),
-			),
-		];
-		// 没有活跃任务但还有作业：要么本目录的作业在收尾（写报告/校验），要么作业属于别的目录。
-		// 这两种情况含义完全不同，必须分开说——之前统一叫"别处"，用户根本不知道"别处"是哪儿。
-		const localJobs = runningJobs.filter((job) => !job.cwd || job.cwd === ctx?.cwd).length;
-		const otherJobs = runningJobs.length - localJobs;
-		const background = rows.length
-			? `▶ ${rows.length} 个任务在跑 · ${names.slice(0, 3).join(" / ")}${names.length > 3 ? ` +${names.length - 3}` : ""}`
-			: localJobs
-				? `▶ 这次派发的任务都跑完了，正在收尾（写报告/校验）· ${localJobs} 个批次`
-				: otherJobs
-					? `▶ 别的目录还有 ${otherJobs} 个派发在跑（/codex jobs 看列表）`
-					: "";
-		// 页脚的第一职责是「有没有事等人处理」，不是「跑得多热闹」：
-		// 有积压问题时只显示待答（运行状态在上方 agents 面板里本来就看得见，
-		// 两边都写会让待答提示被运行态挤掉 —— 用户实测反复遇到）。
-		const pending = state.questions?.open?.().length ?? 0;
-		const attention = pending ? `?${pending} 待答 · ctrl+q` : "";
-		const line = attention || [labels.join(" · "), background].filter(Boolean).join(" · ");
+		// 页脚只回答一件事：**有没有事等人处理**。
+		// 运行态（谁在跑、什么传输、可不可以插话、热启动没有）全部归 agents 面板——
+		// 用户在页脚/面板同时看到「1 个任务在跑」与「agents 1 个在跑」，是重复信息。
+		const line = attentionFooter(state);
 		if (typeof ctx?.ui?.setStatus === "function") ctx.ui.setStatus(AGENT_RUN_STATUS_KEY, line || undefined);
 		// 渲染完再保证 ticker 在转：时长与"静默 Ns"都靠它推进，detach 派发没有别的触发点。
-		if (!ticker && (rows.length || localJobs || otherJobs)) ensureTicker(ctx);
+		const rows = [...state.boardRows.values()].filter((row) => !row.done);
+		if (!ticker && (rows.length || runningJobs.length)) ensureTicker(ctx);
 	};
 
 	// 供其它模块（作业终态）主动触发一次重画

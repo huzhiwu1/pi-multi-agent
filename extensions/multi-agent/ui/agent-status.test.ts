@@ -64,3 +64,58 @@ test("qoder 解析到自己的档位而不是 codex 的", () => {
 	assert.match(qoder, /^qoder/);
 	assert.doesNotMatch(qoder, /gpt-/, "qoder 不该落到 codex 的模型");
 });
+
+/**
+ * 页脚只回答"要不要你出手"。
+ *
+ * 现场（用户反馈）：页脚写着 `▶ 1 个任务在跑 · qoder-agent · 常驻 · 可插话 · 热启动`，
+ * 而顶部面板同时写着 `agents 1 个在跑` —— 同一件事两处出现，还挤掉了真正需要人处理的信息。
+ * 定下的分工：运行态归面板；页脚只留待答 / 待裁决 / 未登录 / 冷却，**没有就清空**。
+ */
+test("运行中但没人需要出手时，页脚必须为空（运行态归面板）", async () => {
+	const { registerAgentStatus } = await import("./agent-status.js");
+	const statuses: (string | undefined)[] = [];
+	const handlers: ((event: unknown, ctx: unknown) => Promise<void>)[] = [];
+	const state = {
+		boardRows: new Map([
+			[
+				"run-1",
+				{
+					id: "run-1",
+					agent: "qoder",
+					label: "实现",
+					startedAt: Date.now(),
+					lastAction: "生成中",
+					lastOutputAt: Date.now(),
+					tools: 2,
+					transport: "app-server",
+				},
+			],
+		]),
+		jobs: new Map(),
+		delegations: 0,
+		costs: {} as never,
+		questions: { open: () => [] },
+		reset() {},
+	} as never;
+	const pi = {
+		on: (_event: string, handler: (event: unknown, ctx: unknown) => Promise<void>) => handlers.push(handler),
+	} as never;
+	registerAgentStatus(pi, state);
+	const ctx = { cwd: "/tmp", ui: { setStatus: (_key: string, value?: string) => statuses.push(value), notify() {}, setWidget() {} } };
+	for (const handler of handlers) await handler({}, ctx);
+	assert.equal(statuses.at(-1), undefined, `运行中但无需人出手时页脚必须清空，实际 ${JSON.stringify(statuses.at(-1))}`);
+});
+
+test("讨论待裁决出现在页脚（决定整场讨论能否收尾）", async () => {
+	const { attentionFooter } = await import("./agent-status.js");
+	const state = {
+		questions: { open: () => [] },
+		discussions: new Map([
+			["run-1", { runId: "run-1", round: 2, maxRounds: 2, state: "awaiting-decision", agree: 1, total: 2, lines: [] }],
+		]),
+	} as never;
+	const footer = attentionFooter(state);
+	assert.match(String(footer), /⚖1 待裁决/);
+	assert.match(String(footer), /ctrl\+q/, "要给出操作入口");
+});

@@ -166,6 +166,8 @@ export interface BoardRow {
 	/** 档位与账户的展示串，例如 `qoder-be · dmodel · effort high`（空 = 没显式设置） */
 	target?: string;
 	transport?: RunResult["transport"];
+	/** 命中热会话（连接/daemon 复用）：面板用 ⚡ 标出，避免用户以为每次都在冷启动 */
+	warm?: boolean;
 	done?: { status: string; ms: number };
 }
 export type Status =
@@ -466,9 +468,27 @@ export interface PrepOk {
 	baseline?: string;
 }
 
+/** 讨论的展示进度（只放面板要用的字段；真值在磁盘 manifest 里）。 */
+export interface DiscussionProgress {
+	runId: string;
+	round: number;
+	maxRounds: number;
+	state: "round" | "awaiting-decision" | "decided" | "blocked";
+	agree: number;
+	total: number;
+	/** 每方一行：`codex-be 实现 同意 ▸ #12,#15` */
+	lines: string[];
+	/** 待人定的岔路（面板用 ! 前缀） */
+	undecided?: string;
+	/** 已裁决后的一行结论，用于收起态 */
+	headline?: string;
+}
+
 export interface BoardState {
 	boardRows: Map<string, BoardRow>;
 	boardTimer?: NodeJS.Timeout;
+	/** 活跃讨论：由 run/discussion.ts 写入，面板与页脚只读 */
+	discussions?: Map<string, DiscussionProgress>;
 }
 export interface Board {
 	boardDraw(): void;

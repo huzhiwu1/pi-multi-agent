@@ -166,3 +166,76 @@ test("formatAgentTarget：显式档位优先，否则回落到 CLI 自己配置"
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+/**
+ * 面板承担"谁在跑 + 什么能力"，页脚不再重复。
+ *
+ * 现场（用户反馈）：同一件事在两处出现——顶部 `agents 1 个在跑`，
+ * 底部 `▶ 1 个任务在跑 · qoder-agent · 常驻 · 可插话 · 热启动`。
+ * 定下的分工是：**能力/传输归面板，页脚只回答"要不要你出手"**。
+ * 符号化是为了不把任务名挤出可视区（一行里已经有账户、模型、任务、时长、工具数）。
+ */
+test("面板行用符号表示能力：⌁常驻 ⇄可插话 ⚡热启动 ○一次性", () => {
+	const calls: any[][] = [];
+	let ctx: ExtensionContext | undefined;
+	const store: BoardState = { boardRows: new Map() };
+	const board = createBoard(() => ctx, store);
+	ctx = { ui: { setWidget: (...args: any[]) => calls.push(args) } } as unknown as ExtensionContext;
+	board.boardAdd("a", "qoder", "实现", "qoder-agent · GLM-5.4 · effort max", "app-server");
+	store.boardRows.get("a")!.warm = true;
+	board.boardDraw();
+	const lines = calls.pop()![1].map(stripAnsi);
+	const row = lines.find((line: string) => line.includes("实现"))!;
+	assert.match(row, /⌁/u, "常驻要有符号");
+	assert.match(row, /⇄/u, "可插话要有符号");
+	assert.match(row, /⚡/u, "热启动命中要有符号");
+	assert.ok(
+		lines.some((line: string) => line.includes("⌁常驻")),
+		"符号要有图例，否则没人知道 ⌁ 是什么",
+	);
+	// 一次性传输不能写 ⇄（会骗人）
+	board.boardAdd("b", "codex", "exec 任务", "codex · gpt-6.2-sol", "exec");
+	board.boardDraw();
+	const execRow = calls
+		.pop()![1]
+		.map(stripAnsi)
+		.find((line: string) => line.includes("exec 任务"))!;
+	assert.match(execRow, /○/u);
+	assert.doesNotMatch(execRow, /⇄/u, "exec 不能插话，不许标 ⇄");
+});
+
+test("讨论块进同一面板：待裁决用 ⚖ + 未决行，裁决后收成一行", () => {
+	const calls: any[][] = [];
+	let ctx: ExtensionContext | undefined;
+	const store: BoardState = { boardRows: new Map(), discussions: new Map() };
+	const board = createBoard(() => ctx, store);
+	ctx = { ui: { setWidget: (...args: any[]) => calls.push(args) } } as unknown as ExtensionContext;
+	store.discussions!.set("run-1", {
+		runId: "run-1",
+		round: 2,
+		maxRounds: 2,
+		state: "awaiting-decision",
+		agree: 2,
+		total: 3,
+		lines: ["codex-be 实现 同意 ▸ #12", "qoder-fe 评审 反对 ▸ #3"],
+		undecided: "迁移期是否允许双写（需人定）",
+	});
+	board.boardDraw();
+	const lines = calls.pop()![1].map(stripAnsi);
+	assert.match(lines.join("\n"), /⚖ 待裁决 R2\/2 · 一致 2\/3/);
+	assert.match(lines.join("\n"), /! 迁移期是否允许双写/, "未决岔路必须出现在面板里");
+	assert.match(lines.join("\n"), /codex-be 实现 同意/, "每方一行");
+
+	store.discussions!.set("run-1", {
+		runId: "run-1",
+		round: 2,
+		maxRounds: 2,
+		state: "decided",
+		agree: 2,
+		total: 3,
+		lines: [],
+		headline: "已裁决 → 引入状态机（主 agent · 2:1）",
+	});
+	board.boardDraw();
+	assert.match(calls.pop()![1].map(stripAnsi).join("\n"), /⚖ 已裁决 → 引入状态机/);
+});

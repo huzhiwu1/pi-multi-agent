@@ -54,7 +54,8 @@ export function createBoard(getCtx: () => ExtensionContext | undefined, store: B
 		// 只在存在 setWidget 时才用；Pi 的 ctx 类型在扩展间不可结构化表达。
 		const ui: any = (getCtx() as any)?.ui;
 		if (!WIDGET_ON || !ui || typeof ui.setWidget !== "function") return;
-		if (!store.boardRows.size) {
+		// 讨论也可能在没有"在跑任务"时存在（如已进入待裁决），所以不能只看 boardRows。
+		if (!store.boardRows.size && !store.discussions?.size) {
 			ui.setWidget("agents", undefined);
 			return;
 		}
@@ -81,11 +82,18 @@ export function createBoard(getCtx: () => ExtensionContext | undefined, store: B
 			const modeled = [model, effort].filter(Boolean).join("/");
 			// 常驻/一次性要一眼看见：它决定"这一轮能不能插话"，也和页脚的能力标签同源。
 			// 面板空间有限，只写两个字，细节（是否可插话/热启动）留给回执。
-			const capability = r.transport
-				? r.transport === "app-server" || r.transport === "sdk-qoder"
-					? paint("ok", "常驻")
-					: paint("dim", "一次性")
-				: "";
+			// 能力用符号：常驻 ⌁ / 可插话 ⇄ / 热启动 ⚡ / 一次性 ○。
+			// 为什么不用汉字：一行里已经有账户、模型、任务、时长、工具数，再写"常驻 · 可插话 · 热启动"
+			// 会把任务名挤出可视区（用户实测：一屏只够看两行）。符号 + 底部图例更省地方。
+			// 能插话的只有 app-server 与 qoder daemon：其他传输写 ⇄ 就是骗人。
+			const resident = r.transport === "app-server" || r.transport === "sdk-qoder";
+			const capability = [
+				r.transport ? (resident ? paint("ok", "⌁") : paint("dim", "○")) : "",
+				resident ? paint("ok", "⇄") : "",
+				r.warm ? paint("ok", "⚡") : "",
+			]
+				.filter(Boolean)
+				.join("");
 			const tag = [paintAccount(palette, who, who), modeled, capability].filter(Boolean).join(" ");
 			if (r.done) {
 				const ok = r.done.status === "completed";
@@ -121,7 +129,19 @@ export function createBoard(getCtx: () => ExtensionContext | undefined, store: B
 		]
 			.filter(Boolean)
 			.join(paint("dim", " · "));
-		ui.setWidget("agents", [head, ...lines], { placement: "belowEditor" });
+		// 讨论块：缩进两级与"执行"区分；只在有活跃/刚裁决的讨论时出现。
+		const discussionLines = [...(store.discussions?.values() ?? [])].flatMap((progress) => {
+			if (progress.state === "decided" && progress.headline) return [paint("ok", `⚖ ${progress.headline}`)];
+			const title =
+				progress.state === "awaiting-decision"
+					? paint("warn", `⚖ 待裁决 R${progress.round}/${progress.maxRounds}`)
+					: paint("run", `⚖ 讨论 R${progress.round}/${progress.maxRounds}`);
+			const rows = progress.lines.slice(0, 3).map((line) => paint("dim", `   ${line}`));
+			const undecided = progress.undecided ? [paint("warn", `   ! ${progress.undecided}`)] : [];
+			return [`${title} · 一致 ${progress.agree}/${progress.total}`, ...rows, ...undecided];
+		});
+		const legend = lines.some((line) => /[⌁⇄⚡○]/u.test(line)) ? [paint("dim", "⌁常驻 ⇄可插话 ⚡热启动 ○一次性")] : [];
+		ui.setWidget("agents", [head, ...lines, ...discussionLines, ...legend], { placement: "belowEditor" });
 	}
 
 	function boardFlush(): void {

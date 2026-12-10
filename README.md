@@ -439,6 +439,28 @@ bash scripts/pi-tmux.sh          # 或把 scripts/pi-tmux.sh 装成 PATH 里的 
 主 agent 也可以替你答：它先自己查代码/文档，查得到就用 `codex_answer` 工具直接答；
 查不到才用 `ask_user` 弹窗问你。答复会 **resume 同一会话**，不重跑已做的工作。
 
+### 多 agent 讨论（默认关）
+
+让几个**模型不同**的 agent 对同一个决策各给一份结构化立场（主张 / 证据 / 风险 / 结论 / 置信度），
+按轮并行进行；结束后主 agent 读纪要，调 `discuss_decide` 落盘裁决。
+
+默认关闭：没配置的机器不会有任何讨论派发。开启方式是在 `~/.pi/agent/agents.json` 里加
+
+```json
+{ "discuss": { "enabled": true } }
+```
+
+- 参与的 profile 必须写过 `model`（`/agent model`），且两两模型不同——同模型的几方给不出互相独立的立场。
+- 可选上限：`discuss.maxParticipants`（默认 4）、`discuss.rounds`（默认 2，最多 3）、`discuss.decideDeadlineSec`（默认 600）。
+- 主 agent 一直不裁决：到时限由规则聚合落盘一张「规则聚合」的决策卡；某一方失败不影响其余方。
+- 中途关掉 Pi 后用 `discuss({ resume_run_id })` 续跑，已经拿到的立场不会重新派发。
+- 磁盘产物在 `<run>/discussion/`：`manifest.json`、每轮一份 `r<n>.jsonl`、`decision.json`。
+- 状态与交互：讨论进行中在 agents 面板显示 `⚖ 讨论 R2/2 · 一致 2/3`，每方一行（立场 + 证据编号），
+  未决岔路用 `!` 标出；进入待裁决后页脚显示 `⚖N 待裁决 · ctrl+q`，裁决完收成一行。
+  （`/codex discuss <run>` 全屏面板仍在计划里。）
+
+契约与取舍见 [`docs/specs/SPEC-DISCUSS.md`](docs/specs/SPEC-DISCUSS.md)。
+
 ### 跨 agent 中转（三端闭环）
 
 前端 agent 发现接口问题，答案在后端 agent 那里时：
