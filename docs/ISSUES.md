@@ -707,3 +707,58 @@ job 确实被取消了（随后 `codex_job` 显示 `failed / stalled`），但**
    - `detach-job` 的 `refreshAgentRunStatus` 改为依赖注入（`services.refreshAgentStatus` 已经在 state 里）。
 
 **当前状态**：`open`（文档已回填，代码待拆）
+
+## 2026-12-10 · 一文件一测试的存量缺口：54 个源文件没有同名 `.test.ts`
+
+**事实**：`AGENTS.md` 要求"新增源文件必须带同名 `.test.ts`，存量缺口登记在 ISSUES，只减不增"。
+按当前仓库统计（`extensions/**` 去掉 `*.test.ts`）：
+
+```bash
+for f in $(find extensions -name '*.ts' ! -name '*.test.ts'); do [ -f "${f%.ts}.test.ts" ] || echo "$f"; done | wc -l
+# → 54
+```
+
+**判断**：不做"一轮铺 54 个测试文件"。其中相当一部分是被集成用例间接覆盖的（`run/orchestrator.ts`
+有 `orchestrator-invariants.test.ts`、`app/state.ts` 有多份 setup 用例、`bridge/agent-spawn.ts`
+有 `process-group.test.ts`），补齐的正确方式是**改到哪个文件就补哪个**，并按下面的优先级：
+
+1. 纯函数但风险高：`core/sys.ts`（信号）、`core/report.ts`、`store/recent-runs.ts`、`store/run-meta.ts`
+2. 有 IO 但断言点清楚：`store/ledger.ts`、`store/job-record.ts`、`bridge/event-log.ts`
+3. 装配/入口（靠集成用例兜）：`app/state.ts`、`extensions/pi-multi-agent.ts`、`extensions/status-bar.ts`
+
+**规则执行**：新增源文件仍然必须有同名测试（`check:comments` 管注释，这条靠 review + 本清单递减）；
+本清单数字只允许下降，改动相关文件时顺带补测试并把该文件从清单里划掉。
+
+**当前状态**：`open`（存量债务，已登记；每个文件被改到时补）
+
+## I-020 chrome-devtools CLI 默认去找 Linux Chrome，不认 9222 上已连的浏览器
+
+- **现象**：直接 `chrome-devtools list_pages` 报 `Could not find Google Chrome executable for channel 'stable' at /opt/google/chrome/chrome`；
+  本机 Chrome 其实跑在 Windows 侧、CDP 已在 `127.0.0.1:9222`（`chrome-devtools-mcp` 进程用的就是 `--browserUrl`）。
+- **影响**：不先 `start --browserUrl` 就全线不可用，且报错指向"没装浏览器"，误导成安装问题。
+- **现状**：`mitigated` —— 先 `chrome-devtools start --browserUrl http://127.0.0.1:9222`，之后所有命令正常。
+- **建议**：detect 到 9222 有 CDP 时自动连接，或在报错里直接给这条提示。
+
+## I-021 `evaluate_script` 有 ~30s 硬超时，长轮询会被判失败但副作用已发生
+
+- **现象**：脚本里 `for(24 次) { sleep 2.5s; 轮询 }` 超过 30s 后返回 `Timeout waiting for daemon response`；
+  但 test_run 已经发出去、run 已经创建，调用方看到的是"失败"。
+- **影响**：一次想"发请求 + 等结果"的原子脚本注定失败；必须拆成"fire / poll"两次调用，语义变复杂。
+- **现状**：`open`（改为 fire/poll 两步绕过）。
+- **建议**：暴露可配置 timeout，或在超时时返回"仍在执行 + 句柄"。
+
+## I-022 `upload_file` 对 semi-design 隐藏 input 无效，需要 CDP 兜底
+
+- **现象**：Coze 知识库导入是 `input[type=file]`（`semi-upload-hidden-input`，`display:none`），
+  `upload_file` 报 "The element could not accept the file directly, and clicking it did not trigger a file chooser"；
+  把 input 改成可见后 snapshot 里仍不出现该元素，拿不到 uid。
+- **绕过**：Node 24 内置 WebSocket 直连 `ws://127.0.0.1:9222/devtools/page/<id>`，
+  `DOM.getDocument` → `DOM.querySelector('input[type=file]')` → `DOM.setFileInputFiles`（约 25 行脚本）。
+- **现状**：`mitigated`（一次性脚本 `/tmp/cdp.mjs`）。
+- **建议**：`upload_file` 支持"按 selector 找隐藏 input"，或直接给一个 `set_file_input(selector, paths)` 工具。
+
+## I-023 环境缺 `unzip`，zip 类附件要换 python zipfile
+
+- **现象**：解压用户给的 zip 时 `unzip: command not found`。
+- **现状**：`mitigated`（`python3 -c "import zipfile"`）。
+- **建议**：环境镜像补 `unzip`，或在工具说明里写清用 python 兜底。
