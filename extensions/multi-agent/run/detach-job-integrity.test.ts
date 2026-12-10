@@ -96,7 +96,9 @@ for (const wakeOn of ["fail", "done", "never"])
 				assert.ok(!entries[0].text.includes("last.md"));
 				assert.ok(!entries[0].text.includes("[truncated"));
 				assert.equal(readReportArtifact(result), result.structured!.report);
-				const shouldWake = completed ? wakeOn === "done" : wakeOn !== "never";
+				// 语义变更（2026-12-10）：只有 `never` 不唤醒，其余一律唤醒。
+				// 原因：`fail` 让成功时不叫醒模型，它就会自己 sleep 等（真机白烧 3m50s）。
+				const shouldWake = wakeOn !== "never";
 				assert.deepEqual(
 					messages[0].options,
 					!shouldWake ? { deliverAs: "nextTurn" } : idle ? { triggerTurn: true } : { deliverAs: "followUp" },

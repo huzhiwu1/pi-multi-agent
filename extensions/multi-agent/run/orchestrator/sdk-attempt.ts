@@ -4,6 +4,7 @@ import type { DelegationPreflightOptions } from "../../core/brief-lint.js";
 import { formatAgentTarget, resolveBin } from "../../core/agents-config.js";
 import type { PreparedQoderMcp } from "../../core/mount.js";
 import { STRUCTURED } from "../../core/config.js";
+import { reportServerMount } from "../../bridge/report-mcp.js";
 import type { Board, RunResult, SpawnArgs, TaskSpec } from "../../core/types.js";
 import { cancellationReason } from "../../bridge/termination.js";
 import { writeRunEvent } from "../../bridge/event-log.js";
@@ -329,6 +330,8 @@ export async function runSdkAttempt(
 			stop.signal.throwIfAborted();
 			const executable = resolveBin(agent, options.binPath);
 			if (!executable || basename(executable) !== "qoderclicn") throw new Error("Qoder SDK requires a qoderclicn executable");
+			// 报告形状靠函数调用强制（默认关）：见 reportServerMount 与 ISSUES 2026-12-10。
+			const mcpServers = { ...(options.mountedMcp?.servers ?? {}), ...(reportServerMount(options) ?? {}) };
 			const session = await runQoderSdk(sdk, sdkSpec, {
 				profile: options.profileName ?? agent,
 				pathToQoderCLIExecutable: executable,
@@ -336,7 +339,7 @@ export async function runSdkAttempt(
 				...(options.forkFrom ? { fork: true } : {}),
 				...(options.configDir ? { configDir: options.configDir } : {}),
 				// SDK consumes the exact artifact selected for the exec fallback of this attempt.
-				...(options.mountedMcp ? { mcpServers: options.mountedMcp.servers } : {}),
+				...(Object.keys(mcpServers).length ? { mcpServers } : {}),
 				...(options.envExtra ? { envExtra: options.envExtra } : {}),
 				...(options.modelSpec?.effort ? { effort: options.modelSpec.effort } : {}),
 				...(options.modelSpec?.contextWindow ? { contextWindow: options.modelSpec.contextWindow } : {}),

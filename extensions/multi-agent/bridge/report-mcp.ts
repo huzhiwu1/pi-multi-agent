@@ -1,0 +1,136 @@
+/**
+ * 把报告通道做成一个**真正的 MCP 工具**（`submit_report`），并生成可直接运行的 server 文件。
+ *
+ * 为什么生成而不是 import：Pi 用 jiti 加载 TS 扩展，而 MCP server 是被 qoder 以
+ * `node <file>` 拉起的**独立子进程**——它不能 import 我们的 `.ts`（Node 不会把 `./x.js` 解析到 `x.ts`）。
+ * 因此把 schema 一起内嵌生成一个自包含 `.mjs`：schema 仍是单一事实来源（来自 `core/report.ts`），
+ * 运行时不依赖仓库代码，也不会因为扩展升级而残留旧行为（每次派发生成新文件）。
+ *
+ * 边界：server 只读入参、只写 `<reportDir>/report.json`；不碰仓库。
+ * 挂了它 = 形状由函数调用强制；不挂/挂失败 = 完全回落到原有"提示词 + 返工"路径。
+ */
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { RESULT_SCHEMA } from "../core/report.js";
+import type { MountedMcpServers } from "../core/mount.js";
+
+export const REPORT_TOOL_NAME = "submit_report";
+export const REPORT_SERVER_FILE = "report-mcp.mjs";
+
+/**
+ * 自包含 server 源码。校验刻意保持"结构级"（required/枚举/基础类型）：
+ * 这与 `validateReportSchema` 的严格度一致，但省掉了把整个报告校验器搬进子进程的成本。
+ */
+export function renderReportServerSource(): string {
+	const schema = JSON.stringify(RESULT_SCHEMA);
+	return `#!/usr/bin/env node
+// 由 pi-multi-agent 生成（勿手改）：MCP stdio server，唯一工具 submit_report。
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
+
+const SCHEMA = ${schema};
+const TOOL = ${JSON.stringify(REPORT_TOOL_NAME)};
+const REPORT_DIR = process.env.PI_REPORT_DIR || process.cwd();
+
+function issueOf(payload) {
+	if (!payload || typeof payload !== "object" || Array.isArray(payload)) return "入参必须是对象";
+	const missing = (SCHEMA.required || []).filter((key) => !(key in payload));
+	if (missing.length) return "缺少字段：" + missing.join(", ");
+	const status = payload.status;
+	const allowed = ((SCHEMA.properties.status || {}).enum) || [];
+	if (allowed.length && !allowed.includes(status)) return "status 只能是 " + allowed.join("|") + "（收到 " + JSON.stringify(status) + "）";
+	for (const key of ["summary", "report", "tests", "blocker", "nextStep"])
+		if (typeof payload[key] !== "string") return key + " 必须是字符串";
+	for (const key of ["changedFiles", "evidence", "commands"])
+		if (!Array.isArray(payload[key])) return key + " 必须是数组";
+	return undefined;
+}
+
+function handle(message) {
+	const id = message.id;
+	const reply = (result) => ({ jsonrpc: "2.0", id, result });
+	switch (message.method) {
+		case "initialize":
+			return reply({ protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "pi-report", version: "0.1.0" } });
+		case "initialized":
+		case "notifications/initialized":
+			return undefined;
+		case "tools/list":
+			return reply({
+				tools: [{ name: TOOL, description: "提交本轮任务的最终报告（唯一被接受的答复通道）", inputSchema: SCHEMA }],
+			});
+		case "tools/call": {
+			const params = message.params || {};
+			if (params.name !== TOOL) return { jsonrpc: "2.0", id, error: { code: -32602, message: "unknown tool: " + String(params.name) } };
+			const issue = issueOf(params.arguments);
+			if (issue) return reply({ content: [{ type: "text", text: "报告校验未通过：" + issue }], isError: true });
+			const target = join(REPORT_DIR, "report.json");
+			try {
+				mkdirSync(dirname(target), { recursive: true });
+				writeFileSync(target, JSON.stringify(params.arguments, null, 2) + "\\n");
+			} catch (error) {
+				return reply({ content: [{ type: "text", text: "报告落盘失败：" + String(error) }], isError: true });
+			}
+			return reply({ content: [{ type: "text", text: "报告已接收，本轮结束。" }], isError: false });
+		}
+		default:
+			return id === undefined ? undefined : { jsonrpc: "2.0", id, error: { code: -32601, message: "method not found: " + String(message.method) } };
+	}
+}
+
+const lines = createInterface({ input: process.stdin });
+lines.on("line", (line) => {
+	if (!line.trim()) return;
+	let message;
+	try {
+		message = JSON.parse(line);
+	} catch {
+		process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } }) + "\\n");
+		return;
+	}
+	const reply = handle(message);
+	if (reply) process.stdout.write(JSON.stringify(reply) + "\\n");
+});
+`;
+}
+
+/** 写入 run 目录并返回可执行的 server 路径（每次派发生成，确保 schema 与当前代码一致）。 */
+export function writeReportServer(runDir: string): string {
+	const path = join(runDir, REPORT_SERVER_FILE);
+	mkdirSync(runDir, { recursive: true });
+	writeFileSync(path, renderReportServerSource());
+	return path;
+}
+
+/**
+ * 给 qoder 侧挂载用的 MCP server 条目（默认关：`PI_REPORT_MCP=1` 才挂）。
+ *
+ * 三条边界：
+ * 1. `sandbox: read` 时**不挂**——只读任务没有"要交的报告改动"，多一个 server 只是噪音；
+ * 2. 每次派发生成一份 server 文件，schema 永远跟当前代码一致（不担心旧文件残留旧协议）；
+ * 3. 生成/读目录失败返回 undefined —— 挂不上就回落到"提示词 + 返工"，绝不阻断派发。
+ */
+export function reportServerMount(options: {
+	runDir?: string;
+	sandbox?: string;
+	readOnly?: boolean;
+	mountedMcp?: { servers?: MountedMcpServers };
+	enabled?: boolean;
+}): MountedMcpServers | undefined {
+	if (!(options.enabled ?? process.env.PI_REPORT_MCP === "1")) return undefined;
+	if (!options.runDir || options.sandbox === "read" || options.readOnly) return undefined;
+	// 已经有人挂了同名 server 时不覆盖用户的选择。
+	if (options.mountedMcp?.servers?.["pi-report"]) return undefined;
+	try {
+		return {
+			"pi-report": {
+				command: process.execPath,
+				args: [writeReportServer(options.runDir)],
+				env: { PI_REPORT_DIR: options.runDir },
+			},
+		};
+	} catch {
+		return undefined;
+	}
+}

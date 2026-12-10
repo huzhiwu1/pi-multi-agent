@@ -138,7 +138,8 @@ test("写明 awaiting 要默认自己答并立刻续跑，而不是转给用户"
 test("写明：不要 sleep 轮询，长任务 detach + wakeOn=done 等唤醒", async () => {
 	const section = await readSection();
 	assert.match(section, /## 等待：不要 sleep 轮询/);
-	assert.match(section, /不要用 `bash sleep`/, "要点名禁止手段");
-	assert.match(section, /wakeOn: "done"|wakeOn=done/, "要给出正确姿势");
+	assert.match(section, /不要 `bash sleep`/, "要点名禁止手段");
+	assert.match(section, /直接结束这一轮/, "正确姿势是结束这一轮，等唤醒");
+	assert.match(section, /wakeOn=done/, "要说明默认就会唤醒");
 	assert.match(section, /主动唤醒|主动投递/, "说明由谁唤醒");
 });

@@ -53,6 +53,19 @@
 | P4 | `state.lastCtx` 是"最近一次事件"的快照，异步路径用它渲染可能已经过期 | S3 | **已修**：`ui/agent-status.ts` 的 `render` 在 `ctx` 缺失或不带 `ui.setStatus` 时直接返回（宁可这一帧不画，也不要拿旧 ctx 写别人的状态栏） |
 | P5 | 讨论的 `awaiting-decision` 依赖我们的 questions 队列；若通道关掉则静默跳过 | S2 | **已修**：通道默认开；未开时 discuss 返回里明确提示"不会出现在 ctrl+q，请直接裁决或等超时" |
 
+## 三·补 同一种"形状强制"，两条传输两种机制
+
+有人会问："我们不是常驻 app-server 吗，怎么还能用 `--output-schema`？" —— 因为那是 **exec 传输**的 CLI flag；
+常驻传输把同一份 schema 放在 **JSON-RPC 参数**里，效果相同：
+
+| 传输 | 形状强制的机制 | 位置 |
+|---|---|---|
+| `codex exec` | CLI flag `--output-schema <file>` | `bridge/transport.ts`（exec 分支） |
+| `codex app-server`（常驻） | `turn/start` 的 JSON-RPC 字段 `outputSchema` | `bridge/app-server.ts:419` |
+| `qoder sdk` | **没有**任何 provider 级 schema 支持（`Options` 里没有 `outputSchema`/`response_format`） | 只能用 MCP 工具提交：`bridge/report-mcp.ts`（默认关，`PI_REPORT_MCP=1`） |
+
+推论：谁有"硬接口"，谁就不需要"提示词 + 返工"。qoder 侧的正解是工具调用，不是更好的提示词。
+
 ## 四、决策点（改这些函数前先读这一段）
 
 这几个函数决定"后面整条链走哪条路"，改错不会报错，只会出错结论。改动必须跑全量用例。

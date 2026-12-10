@@ -1410,3 +1410,25 @@ $ cat ~/.pi/agent/quota-cooldown.json → codex 冷却至 2026-12-14 00:06
 
 **没做（写进 ISSUES 作为建议）**：给 agent 一个 `submit_report` 工具（参数即报告 schema），
 让"函数调用"约束形状——这是 qoder 这类 CLI 唯一能真正强制的地方；代价是一条常驻 MCP server + 四条传输接线。
+
+## 2026-12-10 报告通道：MCP `submit_report`（按 SOP）+ wakeOn 只剩 done/never
+
+**用户的疑问**："我们不是常驻进程吗，怎么还能用 `--output-schema`？"
+——那是 **exec 传输**的 CLI flag；常驻（app-server）传输把同一份 schema 放在 JSON-RPC
+`turn/start` 的 `outputSchema` 字段里（`bridge/app-server.ts:419`）。两条传输，两种机制，一样的效果。
+而 qoder SDK 的 `Options` 里**确实没有** `outputSchema`/`response_format`（已核对 `@qoder-ai/qoder-agent-sdk` 类型），
+所以它只能靠 MCP 工具约束形状。
+
+**按 SOP 落地**
+1. 记录：ISSUES 同日条目（产品视角/研发视角/全局清单/方案 A-C/测试计划/回滚）。
+2. 实现：`bridge/report-mcp.ts` 生成自包含 MCP server（`submit_report`，inputSchema = `RESULT_SCHEMA`），
+   合法 payload 落 `<runDir>/report.json`，非法返回 `isError` + 缺哪些字段/枚举收哪些值。
+   挂载规则：默认关（`PI_REPORT_MCP=1`）、只读不挂、用户同名 server 不覆盖、每次派发重新生成。
+3. 为什么不走进程内 MCP：SDK 的 `createSdkMcpServer` 要 Zod，而本仓不许新增依赖。
+4. 用例：真 spawn 子进程跑 MCP 握手与提交（2 条）+ 挂载规则（1 条）。
+
+**顺带修 sleep 的根因**：真机事故是模型传了 `wakeOn:"fail"` → 成功不唤醒 → 它自己 `sleep 280`。
+现在 `wakeOn` 只有 `done`（默认）与 `never`，`fail` 一律按 `done` 处理；
+提示词写明「派发后直接结束这一轮」。用例：`regressions/20261211-wake-on-done.test.ts`。
+
+**验证**：`check:fast` 全绿；新增用例 4 条；`verify-by-name` 无新增失败。

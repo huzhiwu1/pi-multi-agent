@@ -43,7 +43,10 @@ export function startDetachedJob({
 	// Keep the injected legacy formatter parameter compatible; rendering now returns receipts too.
 	void summarize;
 	const jobId = `${Date.now().toString(36)}-${Math.floor(Math.random() * 1e4).toString(36)}`;
-	const wakeOn = p.wakeOn === "never" ? "never" : p.wakeOn === "done" ? "done" : "fail";
+	// 只有 `never`（明确说"别叫我"）例外；其余**一律 done**。
+	// 现场（2026-12-10）：模型传了 `wakeOn:"fail"`，成功时不唤醒 → 它以为必须自己等 →
+	// 真去 `bash sleep 280`，被超时打断，白烧 3m50s + 49 credits。"fail" 这个语义在这里只会制造等待。
+	const wakeOn = p.wakeOn === "never" ? "never" : "done";
 	const label =
 		p.name ?? (hasTask ? slug(p.task ?? "", 28) : hasTasks ? `${p.tasks?.length ?? 0} 个并行任务` : `${p.chain?.length ?? 0} 步链`);
 	const controller = new AbortController();

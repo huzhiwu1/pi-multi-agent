@@ -1446,3 +1446,60 @@ report-repair-2/report.md  开头：【结论】1) 「AI待回复」与「AI待�
 - 支持 `roots`/`files` 的仓外只读挂载（现在 `roots` 只用于"额外合法写入根"），或提供 `attach: [path]` 自动复制进 `.pi-tmp/` 再注入。
 
 **当前状态**：`open`（规避：跨仓文档先 `cp` 到 `.pi-tmp/`，brief 里给相对路径）
+
+## 2026-12-10 · qoder 的报告形状靠"提示词自觉 + 返工"，没用上接口级强制（MCP 提交通道）
+
+**现场（两条合并）**
+- I-003：DeepSeek-V4-Pro 不遵守报告 JSON 契约；同日 GLM-5.4 同一份报告返工 2 次仍不合格。
+- 用户追问："模型很厉害，怎么会连返回什么数据都不知道" —— 问到了根上。
+
+**分级**：S2（每次格式失误要么烧一轮返工，要么整轮重派 = brief + ~17k 前缀 + 重读仓库）。
+
+**产品视角**
+- 服务谁：所有用 qoder 系（DeepSeek/GLM/Qwen）的人；这四个账户是本机主力。
+- 默认值安全吗：**默认关**（`PI_REPORT_MCP=1` 才启用），失败自动回落到提示词+返工，不改变现有行为。
+- 代价谁承担：启用后多一个常驻 MCP 子进程（几 MB 内存），换取"格式失误不再重派"。
+- 换台机器成立吗：MCP stdio 是最通用的挂载方式（codex 不需要，它有自己的 `--output-schema`）。
+
+**研发视角（根因到行）**
+- codex：`run/orchestrator.ts:217` 生成 `result.schema.json` → `bridge/transport.ts` 传 `--output-schema`
+  → **provider 侧强制**，所以它几乎不返工。
+- qoder：`bridge/sdk-qoder.ts:90 buildQoderQueryOptions()` **没有 outputSchema 字段**，形状只能靠提示词。
+  实测 `qoderclicn -p … --output-format json` 只多一层信封（`{"type":"result","result":"…"}`），不约束字段。
+
+**方案**
+- A. 继续靠提示词 + 返工（现状，已放开 qoder）——治不了根。
+- B. **MCP 工具 `submit_report`（采纳）**：参数 schema 就是 `RESULT_SCHEMA`，让"函数调用"约束形状；
+  我们只从 `report.json` 读结果，散文里抠 JSON 变成兜底。
+- C. 让 qoder 侧解析 `--output-format json` 信封 —— 只解决信封，不解决字段，收益不足以覆盖改造。
+
+**全局视角清单**
+| 路径 | 影响 |
+|---|---|
+| exec（qoder） | 通过 `extraArgs` + `--mcp-config` 挂载同一 server |
+| sdk-qoder | 走 `mcpServers`；daemon 绑定后不能改 env，故用 server 自身 env 传报告目录 |
+| app-server / sdk-codex | **不改**：codex 有 `--output-schema`，多此一举 |
+| 前台/后台 | 无关（后台只是启动方式） |
+| 持久化契约 | 新增 `report.json`（已有同名产物时复用路径），不影响 `meta.json`/`receipt.json` |
+| 旧配置 | `PI_REPORT_MCP` 默认关，关掉时一切按现状 |
+
+**测试计划**
+1. `core/report-tool.test.ts`：`submit_report` 的入参校验（缺字段/枚举不对 → 拒绝并回显原因）。
+2. `bridge/report-mcp.test.ts`：`initialize` / `tools/list` / `tools/call` 三条协议；成功写 `report.json`；
+   非法 payload 返回 `isError`。
+3. 回落：没调用 `submit_report` 时仍走"散文解析 + 返工"（现有用例覆盖），MCP 挂载失败不阻断派发。
+4. 对账：发起 1 次 ⇒ 落盘 1 个 `report.json`（或明确记录"未提交"）。
+
+**回滚**：`PI_REPORT_MCP` 关掉即回到现状；`report.json` 与其他产物解耦。
+
+**当前状态**：`mitigated`（2026-12-10，默认关）
+- 已实现 `bridge/report-mcp.ts`：生成自包含 MCP server（`<runDir>/report-mcp.mjs`），唯一工具
+  `submit_report`，`inputSchema` 直接复用 `RESULT_SCHEMA`；合法 payload 落 `<runDir>/report.json`，
+  非法返回 `isError` + 具体字段（缺哪些、枚举收哪些值）。
+- 挂载：`reportServerMount()` 默认关（`PI_REPORT_MCP=1` 才挂）；只读任务不挂；用户已挂同名 server 时不覆盖。
+  每次派发重新生成，schema 永远跟当前代码一致。
+- 为什么不用"进程内 MCP"：qoder SDK 的 `createSdkMcpServer` 要求 **Zod** schema，
+  而本仓不允许新增依赖（AGENTS.md）；进程式 server（stdio）是 SDK 原生支持的另一种挂载方式。
+- 用例：`bridge/report-mcp.test.ts`（真 spawn 子进程走 MCP 握手 + 提交；挂载规则三条）。
+- 未做（需要一次真实 qoder 派发验证）：确认模型确实会调用 `submit_report`，以及未调用时回落到
+  散文解析 + 返工（回落路径由现有用例覆盖）。

@@ -1,0 +1,112 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawn } from "node:child_process";
+import { test } from "node:test";
+import { writeReportServer } from "./report-mcp.js";
+
+/**
+ * 端到端验证这个 server：真的 spawn `node report-mcp.mjs`，走一次 MCP 握手 + 一次提交。
+ *
+ * 为什么必须 spawn 而不是 in-process 调用：被测的正是"独立子进程能否跑起来"这件事
+ * （jiti/TS 环境下 import 不了 `.ts`，所以 server 是生成的自包含文件）。in-process 测不出这个。
+ */
+const validReport = {
+	status: "completed",
+	summary: "done",
+	report: "evidence",
+	changedFiles: [],
+	tests: "",
+	blocker: "",
+	nextStep: "",
+	firstError: null,
+	evidence: [],
+	commands: [],
+};
+
+async function call(reportDir: string, messages: unknown[]): Promise<{ report?: string; replies: { result?: any; error?: any }[] }> {
+	const server = writeReportServer(reportDir);
+	const child = spawn(process.execPath, [server], {
+		env: { ...process.env, PI_REPORT_DIR: reportDir },
+		stdio: ["pipe", "pipe", "inherit"],
+	});
+	const replies: { result?: any; error?: any }[] = [];
+	let buffer = "";
+	child.stdout.setEncoding("utf8");
+	child.stdout.on("data", (chunk: string) => {
+		buffer += chunk;
+		let index = buffer.indexOf("\n");
+		while (index >= 0) {
+			const line = buffer.slice(0, index).trim();
+			buffer = buffer.slice(index + 1);
+			if (line) replies.push(JSON.parse(line));
+			index = buffer.indexOf("\n");
+		}
+	});
+	for (const message of messages) child.stdin.write(`${JSON.stringify(message)}\n`);
+	// 等最后一条 reply 回来再收尾（避免竞态）
+	for (let i = 0; i < 60 && replies.length < messages.filter((m) => (m as { id?: number }).id !== undefined).length; i++)
+		await new Promise((r) => setTimeout(r, 50));
+	child.stdin.end();
+	child.kill("SIGTERM");
+	let report: string | undefined;
+	try {
+		report = readFileSync(join(reportDir, "report.json"), "utf8");
+	} catch {
+		report = undefined;
+	}
+	return { report, replies };
+}
+
+test("MCP 握手 + tools/list 暴露 submit_report（schema 带 required）", async (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "report-mcp-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const { replies } = await call(dir, [
+		{ jsonrpc: "2.0", id: 1, method: "initialize", params: {} },
+		{ jsonrpc: "2.0", id: 2, method: "tools/list" },
+	]);
+	assert.equal(replies[0]?.result?.serverInfo?.name, "pi-report");
+	const tool = replies[1]?.result?.tools?.[0];
+	assert.equal(tool?.name, "submit_report");
+	assert.ok(tool?.inputSchema?.required?.includes("status"), "没有 required 就谈不上强制");
+});
+
+test("合法报告落盘；非法报告 isError 且不落盘", async (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "report-mcp-ok-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const ok = await call(dir, [
+		{ jsonrpc: "2.0", id: 1, method: "initialize", params: {} },
+		{ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "submit_report", arguments: validReport } },
+	]);
+	assert.equal(ok.replies[1]?.result?.isError, false);
+	assert.equal(JSON.parse(String(ok.report)).summary, "done");
+
+	const badDir = mkdtempSync(join(tmpdir(), "report-mcp-bad-"));
+	t.after(() => rmSync(badDir, { recursive: true, force: true }));
+	const bad = await call(badDir, [
+		{ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "submit_report", arguments: { ...validReport, status: "done" } } },
+	]);
+	assert.equal(bad.replies[0]?.result?.isError, true);
+	assert.match(String(bad.replies[0]?.result?.content?.[0]?.text), /completed/);
+	assert.equal(bad.report, undefined, "校验失败不能落盘");
+});
+
+/**
+ * 挂载规则要窄：默认关、只读任务不挂、用户已挂同名 server 时不覆盖。
+ * 这三条都是"挂错了会静默改变别人的行为"，所以必须有断言。
+ */
+test("挂载规则：默认关；只读不挂；已有同名不覆盖", async () => {
+	const { reportServerMount } = await import("./report-mcp.js");
+	const dir = mkdtempSync(join(tmpdir(), "report-mount-"));
+	try {
+		assert.equal(reportServerMount({ runDir: dir, enabled: false, sandbox: "workspace" }), undefined, "默认必须关");
+		assert.equal(reportServerMount({ runDir: dir, enabled: true, sandbox: "read" }), undefined, "只读任务不挂");
+		const mine = { "pi-report": { command: "node", args: ["x"], env: {} } };
+		assert.equal(reportServerMount({ runDir: dir, enabled: true, mountedMcp: { servers: mine } }), undefined, "不覆盖用户配置");
+		const mounted = reportServerMount({ runDir: dir, enabled: true, sandbox: "workspace" });
+		assert.ok(mounted?.["pi-report"], "工作区任务 + 显式开启时应挂上");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
