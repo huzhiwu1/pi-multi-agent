@@ -748,7 +748,11 @@ for f in $(find extensions -name '*.ts' ! -name '*.test.ts'); do [ -f "${f%.ts}.
 **规则执行**：新增源文件仍然必须有同名测试（`check:comments` 管注释，这条靠 review + 本清单递减）；
 本清单数字只允许下降，改动相关文件时顺带补测试并把该文件从清单里划掉。
 
-**递减记录**：54 → **52**（2026-12-10）
+**递减记录**：54 → **49**（2026-12-10）
+- `core/steering.ts`：压缩后再汇总必须计数守恒（回执是持久格式，少计没人当场发现）。
+- `store/ledger.ts`：按仓库分文件、只记 completed+structured、尾部截断（台账坏 = 下一个 agent 看不到历史）。
+- `bridge/event-log.ts`：到上限轮转而不停写、单行超限截断并留标记、段数超限删最老 + 标记。
+- 54 → **52** 那批：
 - `store/run-meta.ts`：新增同名测试（必填字段、长 argv 截断、updateMeta 只合并、leaseMeta）。
 - `core/sys.ts`：同族已有 `sys-signal.test.ts`，本轮补了两条——"pgid 等于本进程组时拒绝发信号"
   （最后一道护栏）与 `identityAlive` 的 pid 复用判定。
