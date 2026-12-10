@@ -398,3 +398,28 @@
 - 验证：`bash scripts/smoke.sh` 退出 0，打印跳过提示及 `ok: 2 tools + 3 commands`。`node scripts/check-comments.mjs` 退出 0，检查 0 个文件。
 - 偏离与裁决：临时构建目录和 TypeBox 链接仅供构建分支使用，随构建一并跳过。真实加载仍执行原有断言。
 - 下一步：在已有开发依赖的工作区复核类型检查和构建分支。
+
+## 2026-12-10 派发范围口径统一（集群 A+B）
+
+**意图**：ISSUES.md 里三条独立记录（files 按 session cwd 解析 / chain 白名单不继承 /
+字面比对假警告）其实是同一个根因，一次修完。
+
+**改了什么**
+- 新增 `core/dispatch-defaults.ts`：`sharedDefaults` + `mergeDispatchStep`，白名单集中
+  「对整批生效」的键；`ui/tools.ts` 的 tasks/chain 分支改走它（此前 `preflightOptions`
+  丢了顶层 `cwd`/`files`/`creates`/`acceptance`/`context`/`verify`）。
+- `ui/delegate-schema.ts`：chain step 补这 6 个字段（可逐步覆盖默认值）；`files` 说明写明
+  相对 `cwd` 解析、仓库外绝对路径可用。
+- `core/brief-lint.ts`：超长 `task` 落盘到 `<tmp>/pi-agent-task/task-<hash>.md` 并回填
+  `files:[…]` 写法；路径比对归一化到「相对任务 cwd」+ 段边界后缀；`files[i]` 报错回显
+  `按 cwd 解析为 <abs>` 并提示 session cwd 下的同名文件；`allowNonGit:true` 不再发警告。
+
+**验证**
+- `pnpm run check:fast` 全绿；`node scripts/verify-by-name.mjs` → 失败 2 个，全在已知集合。
+- 新增用例：`core/dispatch-defaults.test.ts`(5)、`core/brief-lint.test.ts`(+3)、
+  `test/regressions/20261210-dispatch-defaults.test.ts`(3)。
+
+**偏离与裁决**：没有做「step N 继承 step N-1 累积」——那会让每一步的写范围取决于执行顺序，
+排错时无法从 spec 看出它到底能写什么。统一改成「顶层默认 + 逐步覆盖」，语义可预测。
+
+**下一步**：集群 D（runsDir 进 ExtensionState）、集群 C（沙箱 loopback 网络）、集群 E（cancel 137）。

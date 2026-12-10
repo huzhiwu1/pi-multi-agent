@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { lintDelegateTasks, lintDelegationBrief } from "./brief-lint.js";
 
@@ -117,4 +117,50 @@ test("spec.answer 存在时跳过 creates 的存在性检查（恢复场景）",
 		dir,
 	);
 	assert.ok(!resumed.errors.some((e) => e.field.startsWith("creates[")), "恢复时不该因为文件已存在而拦");
+});
+
+test("task 超限时把全文落盘，并给出可执行的 files 引用写法", (t) => {
+	const cwd = mkdtempSync(join(tmpdir(), "brief-lint-oversize-"));
+	t.after(() => rmSync(cwd, { recursive: true, force: true }));
+	const task = `目标：多步 chain 的完整规格。\n${"细节。".repeat(1000)}`;
+	const result = lintDelegationBrief({ task }, cwd);
+	const error = result.errors.find((entry) => entry.field === "task");
+	assert.ok(error, "超限必须拒");
+	const landed = String(error.message).match(/已把全文落到 (\S+?\.md)/)?.[1];
+	assert.ok(landed, `错误里要给出落盘路径：${error.message}`);
+	assert.equal(readFileSync(landed, "utf8").trim(), task.trim(), "落盘内容必须等于原文（否则引用它等于丢信息）");
+	assert.match(String(error.message), /files:\[/, "要直接给出 files 写法");
+	rmSync(dirname(landed), { recursive: true, force: true });
+});
+
+test("只差前缀的路径不该被报成「没进 files/creates」", () => {
+	const cwd = mkdtempSync(join(tmpdir(), "pma-lint-prefix-"));
+	const nested = join(cwd, "agent-desktop", "pkg", "docs");
+	mkdirSync(nested, { recursive: true });
+	writeFileSync(join(nested, "spec.md"), "# spec\n");
+	const result = lintDelegationBrief(
+		{
+			// files 带完整前缀；task 正文为了可读写成不带前缀
+			task: "按 docs/spec.md 实现",
+			files: ["agent-desktop/pkg/docs/spec.md"],
+			allowNonGit: true,
+		},
+		cwd,
+	);
+	assert.deepEqual(result.errors, []);
+	assert.deepEqual(result.warnings, [], `不该有假警告：${JSON.stringify(result.warnings)}`);
+	rmSync(cwd, { recursive: true, force: true });
+});
+
+test("files 报错时回显解析基准，便于发现 cwd 用错", () => {
+	const cwd = mkdtempSync(join(tmpdir(), "pma-lint-base-"));
+	mkdirSync(join(cwd, "sub"), { recursive: true });
+	writeFileSync(join(cwd, "sub", "a.ts"), "export const a = 1;\n");
+	// 任务 cwd 指向 sub，files 却按 session cwd 写成了 sub/a.ts
+	const result = lintDelegationBrief({ task: "改 a.ts", cwd: join(cwd, "sub"), files: ["sub/a.ts"] }, cwd);
+	const error = result.errors.find((entry) => entry.field === "files[0]");
+	assert.ok(error);
+	assert.match(String(error.message), /按 cwd 解析为/, "要说明它按哪个基准解析");
+	assert.match(String(error.message), /session cwd 下存在/, "要指出同名文件在另一个基准下存在");
+	rmSync(cwd, { recursive: true, force: true });
 });

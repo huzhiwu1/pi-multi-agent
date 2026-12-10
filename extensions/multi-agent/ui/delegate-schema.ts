@@ -142,7 +142,10 @@ export function delegateDefinition() {
 				}),
 			),
 			files: Type.Optional(
-				Type.Array(Type.String(), { description: "Paths to excerpt into the brief, optionally with ranges like src/a.ts:120-180" }),
+				Type.Array(Type.String(), {
+					description:
+						"Paths to excerpt into the brief, optionally with ranges like src/a.ts:120-180. Relative paths resolve against `cwd` (per-step cwd wins); absolute paths outside the repo (e.g. /tmp/brief.md) work too — that is the way to attach an oversized spec",
+				}),
 			),
 			creates: Type.Optional(
 				Type.Array(Type.String(), {
@@ -157,6 +160,7 @@ export function delegateDefinition() {
 						needs: Type.Optional(Type.Array(Type.String())),
 						name: Type.Optional(Type.String()),
 						task: Type.String(),
+						cwd: Type.Optional(Type.String({ description: "这一步的工作目录（不填用顶层 cwd）" })),
 						sandbox: Type.Optional(Type.String()),
 						planOnly: Type.Optional(Type.Boolean()),
 						files: Type.Optional(Type.Array(Type.String())),
@@ -181,6 +185,14 @@ export function delegateDefinition() {
 						...preflightParameters,
 						name: Type.Optional(Type.String()),
 						task: Type.String(),
+						// 多步链里每步要改的文件往往不同；不能逐步声明时只能把顶层列表铺给每一步，
+						// 而“代码步骤必须同步 DEVLOG”这类项目规则就无处表达（实测 5 步里 3 步 blocked）。
+						cwd: Type.Optional(Type.String({ description: "这一步的工作目录（不填用顶层 cwd）" })),
+						files: Type.Optional(Type.Array(Type.String(), { description: "这一步的重点文件（不填用顶层 files）" })),
+						creates: Type.Optional(Type.Array(Type.String(), { description: "这一步计划新建的文件（不填用顶层 creates）" })),
+						acceptance: Type.Optional(Type.Array(Type.String(), { description: "这一步的验收标准（不填用顶层 acceptance）" })),
+						context: Type.Optional(Type.String({ description: "这一步已知结论（不填用顶层 context）" })),
+						verify: Type.Optional(Type.String({ description: "这一步的验证命令（不填用顶层 verify）" })),
 						sandbox: Type.Optional(Type.String()),
 						planOnly: Type.Optional(Type.Boolean()),
 						plan: Type.Optional(Type.Boolean({ description: "这一步只出计划、不改文件（sandbox 自动降为 read）" })),

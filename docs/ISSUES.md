@@ -482,3 +482,196 @@ Error: thread/resume: thread/resume failed: ... (code -32600)
 
 **修复**：`bridge/app-server.ts` 导出 `releaseThread(connection, threadId)`，
 `sdk-attempt` 在 finally 里调用。测试锁住「确实发 unsubscribe」+「不支持时快速放弃」。
+
+## 2026-12-10 · `files` 相对路径按 session cwd 解析，而非传入的 `cwd`
+
+**现场**（`~/projects/qlchat-wxwork-tool`，job `mxg4u5ze-7hr`）：
+
+传 `cwd: ".../agent-desktop/wecom-auto-sender"`，`files` 写成相对该 cwd 的
+`src/wecom_auto/sidebar_automation/executor.py`（`ls` 确认文件存在），4 个并行任务
+**全部**当场被拒：
+
+```
+nav-stall files[0]: src/wecom_auto/sidebar_automation/jump_fsm.py 不存在或不可读，请修正路径或移除此项
+```
+
+改成相对 **session cwd** 的 `agent-desktop/wecom-auto-sender/src/...` 才通过。
+
+**根因**：`files` 的存在性校验用 session cwd 解析，而任务实际在 `cwd` 里执行。两个路径基准不一致，
+但报错文案只说"不存在或不可读"，不提示它用哪个基准解析的。
+
+**影响**：第一次派发整批报废，白跑一轮；用户只能在报错里反推基准。`cwd` 越深（monorepo 子包）
+越容易踩，而 monorepo 正是最需要用 `cwd` 的场景。
+
+**建议**：
+- 校验与执行统一基准（都用 `cwd`），或
+- 报错里回显解析基准：`resolved as <abs path> (base=<cwd used>)`，并顺带给出"你的 `cwd` 下存在
+  这些同名文件，是否想用 `<path>`"的纠正建议。
+
+**根因（2026-12-10 复核，比上面更精确）**：不是校验基准选错，而是**顶层 `cwd` 在批量分支被丢掉**。
+`ui/tools.ts` 处理 `tasks`/`chain` 时是 `{...preflightOptions(p), ...step}`，而 `preflightOptions()`
+只回填 `preflightParameters`（steer/handoff/inject/…），**不含 `cwd`**；于是每个 step 的 `cwd` 为
+`undefined`，`core/brief-lint.ts` 退回 session cwd 解析 files。执行侧同样没有 cwd，任务会落在
+session cwd 上（只是先被预检拦下了）。
+
+**修复**：新增 `core/dispatch-defaults.ts`（`sharedDefaults` / `mergeDispatchStep`），
+把「对整批生效」的键集中成白名单，`task`/`tasks`/`chain` 三条路径都走它；
+`files[i]` 报错改为回显 `按 cwd 解析为 <abs>`，并在 session cwd 下存在同名文件时给出纠正提示。
+回归用例：`test/regressions/20261210-dispatch-defaults.test.ts`（顶层 cwd→steps→路径解析全链）。
+
+**当前状态**：`fixed`
+
+## 2026-12-10 · chain 各步白名单互不继承，项目 SDD 强制文档让中间步骤连环 blocked
+
+**现场**（`~/projects/qlchat-wxwork-tool`，job `mxgxaaik-4n9`，5 步 chain）：
+
+step 1（写规格）与 step 5（写 DEVLOG/踩坑）各自把文档列进了 `files`，但 step 2/3/4（写代码）
+的 `files` 只有源码。项目 `AGENTS.md` 要求"每次代码改动必须追加 DEVLOG 并同步架构文档"，
+于是 agent 按规矩**拒绝开工**：
+
+```
+[chain-2] ✗ blocked · 本轮可写路径缺少必需的开发记录
+[chain-3] ✗ blocked · 需将 logs/DEVLOG.md、docs/侧栏自动处理-技术架构与实现.md … 纳入写入范围
+[chain-4] ✗ blocked · 需将 logs/DEVLOG.md、docs/spec/17-… 加入本轮第 3 节写入路径
+```
+
+5 步里 3 步空转（27.7s + 27.8s + 21.5s），代码一行没写，得整批重派。
+
+**根因**：这是既有的"漏列一个文件就停工"失败模式（见 I-019 前后的白名单条目）在 **chain 维度**的放大——
+每步各校验一次，漏一次停一步。而"代码步骤必须同步写文档"是**项目级恒定规则**，
+不是某一步的特例，不该由派发方每步重复列举。
+
+**影响**：多步 chain 的失败面 ≈ 步数 × 遗漏概率；且 agent 的停工是**正确行为**，惩罚落在派发方。
+本例浪费两轮（约 6 分钟 + 一次 2000 字符 brief 重写）。
+
+**建议**：
+- chain 的 `files` 支持"步骤追加、跨步累积"语义（step N 继承 step N-1 的写白名单），
+  或
+- 派发时若 `cwd` 存在 `AGENTS.md` 且含 DEVLOG/spec 同步要求，自动把这些维护文件并入每步白名单；
+  或
+- 至少在 dispatch 前校验：**写代码的步骤若不含 `logs/DEVLOG.md`**，给一条明确警告
+  （现在只校验路径存在性，不校验这类项目规则）。
+
+**根因（复核）**：chain 的 step schema 里**根本没有 `files`/`creates`/`cwd` 字段**，
+所以"这一步改哪些文件"无法表达；而顶层 `files` 又被批量分支丢掉（见上一条）。
+agent 的停工是对 §3 的正确反应，惩罚落在派发方。
+
+**修复**：`core/dispatch-defaults.ts` 让顶层 `cwd`/`files`/`creates`/`acceptance`/`context`/`verify`
+成为每步默认值；`ui/delegate-schema.ts` 的 chain step 增加这 6 个字段以便逐步覆盖。
+回归用例同 `20261210-dispatch-defaults.test.ts`（"chain 每一步都能拿到顶层 files，也能显式覆盖"）。
+
+**当前状态**：`fixed`
+
+## 2026-12-10 · `task` 2000 字符硬限，详细 brief 写不进任务，只能外置成文件
+
+**现场**：一个 5 步 chain，每步 brief 约 800–2200 字符，第 1 步 2245 字符直接拒：
+
+```
+delegate task: 超过 2000 字符（当前 2245）。目标写一句话，背景/约束改用 files 指针
+```
+
+改成把完整设计写到 `/tmp/p0-brief.md`、各步 `task` 只留 300–600 字符指针，才通过。
+
+**根因**：限制本身合理（防 brief 稀释），但**误报路径不对**——用户在写"多步 chain 的完整规格"，
+不是"一句话目标"。错误信息建议的方向（`files` 指针）恰好是正确解法，但没说明**非仓库文件**
+（`/tmp/*.md`）也可以作为 `files` 传入（实测可以，绝对路径会正常摘录）。
+
+**影响**：一次硬拒 + 一轮重写。多步 chain 的规格天然超 2000 字符，几乎必然踩到。
+
+**建议**：
+- 超限时直接给出可执行方案："已把你的 task 落盘到 `<tmp>`，用 `files:["<tmp>"]` 引用"，而不是只报告；
+- 文档里明确 `files` 支持绝对路径的仓库外文件（我用 `/tmp/p0-brief.md` 成功，但文档没写）。
+
+**修复**：`core/brief-lint.ts` 超限时把全文落到 `<tmpdir>/pi-agent-task/task-<sha256前12位>.md`
+（内容哈希命名，重复派发命中同一文件），错误信息直接给出 `files:["<该路径>"]` 的写法；
+`delegate` 的 `files` 参数说明补上"相对路径按 `cwd` 解析，仓库外绝对路径同样可用"。
+用例：`core/brief-lint.test.ts`「task 超限时把全文落盘…」（断言落盘内容与原文一致）。
+
+**当前状态**：`fixed`
+
+## 2026-12-10 · 沙箱禁 loopback socket，让 agent 的"测试失败"恒为假阳性
+
+**现场**（`~/projects/qlchat-wxwork-tool`，多个 run）：
+
+codex 每轮自报：
+
+```
+Ran 538 tests … FAILED (errors=26, skipped=4)
+25 × test_sidebar_bridge.SidebarBridgeTest → PermissionError: [Errno 1] Operation not permitted
+```
+
+而我在**同一台机、同一 venv、同一命令**复跑，27 个 Bridge 用例全过：
+
+```
+$ /tmp/wvenv/bin/python -m unittest tests.test_sidebar_bridge -q
+Ran 27 tests in 0.620s
+OK
+```
+
+真实基线只有 1 个失败（`test_schedule`，import `ctypes.WinDLL`，Windows-only）。
+
+**根因**：agent 沙箱拒绝创建 loopback socket，Bridge 测试用 `http.server` 起本地端口，
+全部构造失败。沙箱限制本身可能是对的，但**结果表现为"代码有 25 个回归"**。
+
+**影响**：这条命中频率极高（任何有本地 HTTP/端口测试的仓库都会中）。后果有两个：
+1. agent 反复花轮次在"我的改动引入了 25 个失败"上自我怀疑、写解释；
+2. 主 agent 必须每轮人工复跑才能判断真假 —— 这正是全局守则里"外部 agent 自报测试失败先自己跑一遍"那条
+   经验，其实是**在给这个缺口打补丁**。
+
+**建议**：
+- 沙箱放行 `127.0.0.1`/`::1` 的 bind/listen（仅 loopback，不含外网），或
+- 把"网络/端口测试受限"作为**派发前自动探测项**：发现仓库有 socket 测试就自动在 brief 里
+  标注允许失败的用例名，避免 agent 把它当回归。
+
+**当前状态**：`open`
+
+## 2026-12-10 · `files/creates` 校验按字面字符串比对，产生"假警告"
+
+**现场**：`files` 里写的是 `agent-desktop/wecom-auto-sender/docs/spec/17-…md`，
+`task` 正文里为可读性写的是 `docs/spec/17-…md`（无前缀），于是每次派发都带三条：
+
+```
+delegate task: 任务里提到的路径没有进 files/creates：docs/spec/17-sidebar-wait-reply-automation.md
+（不拦，但相关文件不会被摘录进 brief）
+```
+
+而这些路径**就在同一个任务的 `files` 里**（只是带前缀）。
+
+**根因**：校验把 task 文本里的路径字符串与 `files` 条目做**字面**比较，没做规范化
+（没按 `cwd` 解析成绝对路径，也没做基名/suffix 匹配）。
+
+**影响**：警告噪音。派发方要靠人眼逐条确认"这个警告是假的"，一旦形成"警告大多是假的"预期，
+真警告（漏列文件 → 停工）就会被忽略。本例连发两批、每批 3 条，全是假阳性。
+
+**建议**：比较前先规范化（相对 `cwd` 解析成绝对路径）再比；或对"仅前缀不同但 suffix 命中"的情况静默。
+
+**修复**：`core/brief-lint.ts` 比对前把两侧都归一化成「相对任务 cwd」的路径，
+命中规则为相等 / 段边界后缀（`docs/spec/x.md` 命中 `agent-desktop/pkg/docs/spec/x.md`）。
+用例：`core/brief-lint.test.ts`「只差前缀的路径不该被报成…」。
+顺手修掉同一函数里的另一个小 bug：`allowNonGit:true` 原本仍然发警告（参数等于没用），
+现在显式确认即静默。
+
+**当前状态**：`fixed`
+
+## 2026-12-10 · bash 里取消 detached job 会让 shell 以 137 退出（疑似 I-004 同类）
+
+**现场**：
+
+```bash
+$ pi codex cancel mxgx8pjr-25l
+(no output)
+Command exited with code 137
+```
+
+job 确实被取消了（随后 `codex_job` 显示 `failed / stalled`），但**调用方 shell 一起被杀**。
+`137 = 128 + 9 (SIGKILL)`，与 I-004「进程组信号误杀终端」现象一致——该条曾判定 `fixed`
+（`signalProcessGroupVerified` 先验证组长标识），这里可能是**未覆盖 `cancel` 这条路径**。
+
+**影响**：脚本里取消任务会连带杀掉自己的 shell/后续命令，无法"取消后继续做事"；
+且无任何输出说明它是成功还是失败，只能靠再查一次 job 状态确认。
+
+**建议**：
+- `cancel` 路径也接 `signalProcessGroupVerified`；
+- 取消无论成败都打印一行结果（`cancelled <job>` / `not-found <job>`），不要静默 + 137。
+
+**当前状态**：`open`（待确认是否 I-004 的遗漏分支）

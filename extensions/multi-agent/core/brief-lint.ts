@@ -4,8 +4,10 @@
  * brief 诊断由委派入口汇总，schema 写盘失败由编排直接拒绝。
  */
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import { createHash } from "node:crypto";
+import { accessSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { checkAgentsConfig, resolveBriefLimits, type BriefLimits } from "./agents-config.js";
 import { DEFAULT_BRIEF_LIMITS, MAX_CONTEXT_CHARS, MAX_EXCERPT_FILES, MAX_EXCERPT_LINES, MAX_TASK_CHARS } from "./config.js";
 import { isGitRepo } from "./shell.js";
@@ -36,6 +38,24 @@ function existingParent(path: string): string {
 	}
 }
 
+/** `path:12-20` → `path`：file 条目的行区间只影响摘录，不影响路径比较。 */
+const stripRange = (entry: string): string => entry.replace(/^([^:]+):\d+(-\d+)?$/, "$1");
+
+/**
+ * 超长 task 落盘到一个稳定路径（内容哈希命名，重复派发同一个 brief 命中同一文件）。
+ *
+ * 为什么必须给出去路：硬限本身是对的（task 会进 Pi 每轮的历史），但只说「改短」时，
+ * 写多步 chain 完整规格的人只能手写一遍外置文件再重派（实测：一次硬拒 + 一轮全量重写）。
+ * 落盘+回填路径让同一条错误信息自带可执行方案。
+ */
+function landOversizedTask(task: string): string {
+	const dir = join(tmpdir(), "pi-agent-task");
+	const path = join(dir, `task-${createHash("sha256").update(task).digest("hex").slice(0, 12)}.md`);
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(path, task.endsWith("\n") ? task : `${task}\n`);
+	return path;
+}
+
 export function lintDelegationBrief(
 	spec: TaskSpec & DelegationPreflightOptions,
 	baseCwd: string,
@@ -51,7 +71,9 @@ export function lintDelegationBrief(
 	} catch {
 		return { ok: false, errors: [{ field: "cwd", message: `${cwd} 不是可访问目录，请指定有效的工作目录` }], warnings };
 	}
-	if (!isGitRepo(cwd)) {
+	// allowNonGit:true 是「我知道这不是仓库，继续」的显式确认，不该再提示一遍；
+	// 它的存在意义就是把这条从默认警告里摘掉（否则参数等于没用）。
+	if (!isGitRepo(cwd) && spec.allowNonGit !== true) {
 		(spec.allowNonGit === false ? errors : warnings).push({
 			field: "cwd",
 			message: `${cwd} 不在 Git 仓库中，请改用仓库目录或设置 allowNonGit:true`,
@@ -65,7 +87,7 @@ export function lintDelegationBrief(
 	if ((spec.task?.length ?? 0) > MAX_TASK_CHARS)
 		errors.push({
 			field: "task",
-			message: `超过 ${MAX_TASK_CHARS} 字符（当前 ${spec.task?.length}）。目标写一句话，背景/约束改用 files 指针（如 src/a.ts:120-180），验收写 acceptance。`,
+			message: `超过 ${MAX_TASK_CHARS} 字符（当前 ${spec.task?.length}）。已把全文落到 ${landOversizedTask(spec.task ?? "")}：task 只留一句话目标，改用 files:["<该路径>"] 引用完整规格（files 接受仓库外绝对路径），验收写 acceptance。`,
 		});
 	if ((spec.context?.length ?? 0) > MAX_CONTEXT_CHARS)
 		errors.push({
@@ -93,7 +115,13 @@ export function lintDelegationBrief(
 				);
 			}
 		} catch {
-			errors.push({ field: `files[${index}]`, message: `${entry} 不存在或不可读，请修正路径或移除此项` });
+			// 回显解析基准：路径校验曾经用 session cwd 而任务在 `cwd` 里跑，报错只说「不存在」
+			// 时用户只能反推基准（实测一轮派发整批报废）。
+			const raw = range?.[1] ?? entry;
+			const fromSession = resolve(baseCwd, raw);
+			const hint =
+				fromSession !== path && existsSync(fromSession) ? `；该路径在 session cwd 下存在（${fromSession}），检查 cwd 与 files 是否用了不同基准` : "";
+			errors.push({ field: `files[${index}]`, message: `${entry} 不存在或不可读（按 cwd 解析为 ${path}${hint}），请修正路径或移除此项` });
 		}
 	}
 
@@ -102,8 +130,18 @@ export function lintDelegationBrief(
 	// 它没被摘录进 brief，agent 就得自己摸索，等于把成本推给模型。这里只**警告**（不拦），
 	// 因为 brief 提到路径并不总意味着要改它。
 	const mentioned = [...String(spec.task ?? "").matchAll(/(?:^|[\s`（(])((?:[\w.-]+\/)+[\w.-]+\.[a-z]{1,5})/g)].map((m) => m[1]);
-	const declared = new Set([...(spec.files ?? []), ...(spec.creates ?? [])].map((entry) => entry.replace(/^([^:]+):\d+(-\d+)?$/, "$1")));
-	const missing = [...new Set(mentioned)].filter((path) => !declared.has(path));
+	// 比对前先归一化到「相对任务 cwd」：task 正文里常写不带前缀的 `docs/spec/x.md`，
+	// 而 files 里是 `agent-desktop/pkg/docs/spec/x.md`。按字面比会稳定误报，而假警告一多，
+	// 真警告（漏列关键文件 → 不会被摘录）就没人看了。
+	const declaredRelatives = [...(spec.files ?? []), ...(spec.creates ?? [])].map((entry) =>
+		relative(cwd, resolve(cwd, stripRange(entry))),
+	);
+	const missing = [...new Set(mentioned)].filter((path) => {
+		const target = relative(cwd, resolve(cwd, path));
+		return !declaredRelatives.some(
+			(declared) => declared === target || declared.endsWith(`/${target}`) || target.endsWith(`/${declared}`),
+		);
+	});
 	if (missing.length)
 		warnings.push({
 			field: "task",
