@@ -842,9 +842,15 @@ for f in $(find extensions -name '*.ts' ! -name '*.test.ts'); do [ -f "${f%.ts}.
 - **影响**：返工 2 轮，并且差点丢改动（rescue 快照里文件也被截断）。
 - **建议**：派写任务前先 `git status` 确认干净、记录基线 commit；写任务期间主仓不做 rebase/fetch 等重写操作；给回执带上「基线 commit + 当前 HEAD」。
 - **现状**：`open`（已通过 local-ops skill 记录基线约定）
-- **本轮裁决（2026-12-10）**：暂无代码修复。真正的止血是流程（派写任务前确认干净、期间主仓不 rebase/fetch），
-  这条已在 local-ops 记着。代码侧的"回执带基线 commit"收益只是排错方便，需要给 `PrepOk`/`meta` 加字段，
-  单列一批做，不挤进当前修复。
+- **本轮裁决（2026-12-10）**：流程止血已在 local-ops 记着；代码侧本轮补齐"基线"这一半。
+- **状态**：`fixed`（代码侧部分，2026-12-10）
+  - 派发瞬间采集 `HEAD`（`prepareSpec` → `PrepOk.baseline`），写进 `meta.json` 的 `baseline`，
+    同时落到 `RunResult.baselineCommit` 与 `receipt.json` 的 `baselineCommit`；
+    人读的回执里 worktree 行带上短 sha（`worktree <path> @ <sha7>`）。
+  - 为什么在派发时取：跑完再取就已经包含 agent 自己的改动了。
+  - 用例：`run/orchestrator-invariants.test.ts`「meta 记录派发瞬间的基线 commit」。
+  - 仍未做：两侧（主仓/ worktree）的 **HEAD 对比告警**——需要每次派发结束都跑一次 git 查询，
+    收益只在"主仓被人为改写"这种场景，先记录，不默认开。
 
 ## I-027 logs-expert 里的跳板机/账号/key 全是写死的，本机不可直接用
 

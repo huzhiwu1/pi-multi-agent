@@ -28,7 +28,7 @@ import {
 	STRUCTURED,
 } from "../core/config.js";
 import { join, resolve } from "node:path";
-import { isGitRepo, slug } from "../core/shell.js";
+import { isGitRepo } from "../core/shell.js";
 import { RESULT_SCHEMA, parseAgentReport, reportContractViolations } from "../core/report.js";
 import { pool, skipResult } from "./report.js";
 import { readSteeringHistory, recordSkippedReceipt, writeHandoff } from "../store/receipt.js";
@@ -59,7 +59,8 @@ import { finalizeSpawnPhase } from "./orchestrator/finalize.js";
 import { recoverTransportAndReport } from "./orchestrator/recovery.js";
 import { resolveDispatchIntent, type SandboxKey } from "../core/sandbox.js";
 import { findThreadCheckpoint, prepareCheckpointPrompts } from "../store/checkpoint.js";
-import { MAX_STEERING_MESSAGES, resolveSessionResume, runTaskSession } from "./session-loop.js";
+import { MAX_STEERING_MESSAGES, runTaskSession } from "./session-loop.js";
+import { prepareSpec as prepareSpecFor } from "./orchestrator/prepare.js";
 /** runBatch 的入参：三种派发形态 + 共用的信号/进度回调。 */
 type BatchOptions = {
 	task?: TaskSpec & DelegationPreflightOptions;
@@ -103,31 +104,13 @@ export function createOrchestrator(
 	const POLICY = { validationEnabled, retryTransport: RETRY_TRANSPORT, schedulerEnabled: !!scheduler };
 	const dagEnabled = process.env.PI_CODEX_DAG === "1";
 	const { runCodex } = createSettledRunner(board, bridgeEvents, questions, services?.runnerHooks);
-	const prepareSpec = (spec: TaskSpec, baseCwd: string): PrepOk | { error: string } => {
-		const cwd = resolve(baseCwd, spec.cwd ?? ".");
-		/* Reject unsupported permissions before allocating run metadata. */ const dispatchIntent = resolveDispatchIntent(
-			spec.sandbox,
-			Boolean(spec.planOnly),
-		);
-		if (!dispatchIntent.ok) return { error: dispatchIntent.error };
-		// Active steering needs distinct targets for parallel tasks with the same label.
-		const runId =
-			(questions && spec.answer?.runId) ||
-			`${Date.now().toString(36)}-${slug(spec.name ?? spec.task)}${scheduler || bridgeEvents || validationEnabled || liveSessions || spec.handoff ? `-${randomUUID().slice(0, 8)}` : ""}`;
-		const runDir = join(runsDir, runId);
-		const name = spec.name ?? slug(spec.task, 32);
-		const session = resolveSessionResume(spec.resume, cwd, Boolean(questions && spec.answer));
-		if (session.error !== undefined) return { error: session.error };
-		return {
-			cwd,
-			sandboxKey: dispatchIntent.intent.sandbox,
-			planOnly: dispatchIntent.intent.planOnly,
-			runId,
-			runDir,
-			name,
-			...session,
-		};
-	};
+	const prepareSpec = (spec: TaskSpec, baseCwd: string): PrepOk | { error: string } =>
+		prepareSpecFor(spec, baseCwd, {
+			runsDir,
+			uniqueId: Boolean(scheduler || bridgeEvents || validationEnabled || liveSessions || spec.handoff),
+			answeredRunId: questions ? spec.answer?.runId : undefined,
+			resuming: Boolean(questions && spec.answer),
+		});
 	type PreparedSpawnPhaseOk = {
 		promptHash?: string;
 		handoffId?: string;
@@ -552,7 +535,8 @@ export function createOrchestrator(
 				);
 			},
 		});
-		writeSettledMeta(p.runDir, res, injected, phase.handoffId);
+		if (p.baseline) res.baselineCommit ??= p.baseline;
+		writeSettledMeta(p.runDir, res, injected, phase.handoffId, p.baseline);
 		if (modelFallback) res.modelFallback ??= modelFallback;
 		/* The caller needs the receipt on disk when it receives the final result. */ return finalizeSpawnPhase(
 			spec.role === undefined ? spec : { ...spec, sandbox: p.sandboxKey },

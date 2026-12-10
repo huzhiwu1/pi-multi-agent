@@ -47,6 +47,8 @@ export interface Receipt extends RunAudit, Pick<RunResult, "warm" | "handshakeMs
 	model?: string;
 	effort?: string;
 	resumedFrom?: string;
+	/** 派发瞬间的 HEAD：回答"这批改动相对哪个基线" */
+	baselineCommit?: string;
 	/** 子进程退出码：回执是唯一真相，重建 envelope 时也靠它判断"完整" */
 	exitCode?: number | null;
 	transport?: string;
@@ -171,6 +173,8 @@ export function buildReceipt(
 		durationMs: result.durationMs,
 		agent: result.agent,
 		resumedFrom: spec?.resume,
+		// 只在有值时写：老 run 没有这个字段，回执形状保持不变。
+		...(result.baselineCommit ? { baselineCommit: result.baselineCommit } : {}),
 		...(transport === undefined ? {} : { transport }),
 		...(result.loginSkipped === true ? { loginSkipped: true } : {}),
 		// Older runs carry no audit metadata and retain their existing receipt shape.

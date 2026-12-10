@@ -142,7 +142,7 @@ function renderEvidence(result: RunResult, envelope: ReportEnvelope, budget: num
 		result.structured?.changedFiles?.length ? `改动：${result.structured.changedFiles.map((file) => file.path).join(", ")}` : "",
 		// 只报磁盘上真实存在的路径：worktree 会被 prune、patch 可能没生成，
 		// 报一个不存在的路径会让人以为"改动丢了"（实测因此白跑一轮）。
-		worktreeExists ? `worktree ${result.worktree}` : "",
+		worktreeExists ? `worktree ${result.worktree}${result.baselineCommit ? ` @ ${result.baselineCommit.slice(0, 7)}` : ""}` : "",
 		result.patchPath && existsSync(result.patchPath) ? `patch ${result.patchPath}` : "",
 		// 没用 worktree 时改动直接落在主工作区，必须说出来，否则回执看起来像"没有产物"。
 		// 路径不存在时按"没有 worktree"处理：回执必须能回答"改动到底在哪"。

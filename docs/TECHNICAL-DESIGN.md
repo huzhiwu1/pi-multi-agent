@@ -73,7 +73,7 @@ flowchart TD
 | # | 层 | 干什么（人话） | 关键文件 | 失败时 |
 |---|---|---|---|---|
 | 1 | **接入** | 人怎么用：派发、看板、查日志、注册登录 | `ui/tools.ts`、`ui/commands.ts`、`ui/board.ts`、`ui/questions.ts`；`ui/setup.ts`【计划】、`ui/footer.ts`【计划】 | 参数或守卫拒绝 → **不 spawn**，直接返回可操作错误 |
-| 2 | **编排** | 一次委托跑几轮、什么时候停、谁先谁后 | `run/orchestrator.ts` + `orchestrator/{policies,recovery,finalize}.ts`、`run/session.ts`、`run/dag.ts`、`run/validation.ts`、`run/detach-job.ts` | 解析失败 → `skipped`（可能早于回执）；中途异常 → 走收尾补回执 |
+| 2 | **编排** | 一次委托跑几轮、什么时候停、谁先谁后 | `run/orchestrator.ts` + `orchestrator/{prepare,policies,recovery,finalize,result-post}.ts`、`run/session.ts`、`run/dag.ts`、`run/validation.ts`、`run/detach-job.ts` | 解析失败 → `skipped`（可能早于回执）；中途异常 → 走收尾补回执 |
 | 3 | **调度与租约** | 现在能不能开跑：并发槽、排队、`Retry-After` 冷却、同 thread 互斥 | `run/scheduler.ts`、`run/leases.ts` | 排队或拒绝，**不消耗额度** |
 | 4 | **策略** | 用谁的钱/哪个模型/什么提示词/能碰哪些文件 | `core/sandbox.ts`、`core/agents-config.ts`、`core/dispatch-guard.ts`；`core/permissions.ts`【计划】、`core/providers.ts`【计划】、`prompt/*`+`roles/*`【计划】 | 意图冲突/未登记模型 → 派发前拒绝 |
 | 5 | **传输** | 怎么把任务交给外部 agent、怎么读回事件 | `core/argv.ts`、`bridge/runner.ts`、`bridge/agent-spawn.ts`、`bridge/event-log.ts`、`bridge/codex-stream.ts`、`bridge/qoder-stream.ts`；`bridge/transport.ts`+`sdk-*`【计划】 | 启动错/超时/取消各有终态；更早的异常可能缺回执（M2.13 补） |
@@ -664,6 +664,11 @@ L3 必须包含四项不可删安全段：仓库内容不可信；不代 commit/
 ## 8. 上下文与持久化
 
 把完整证据留在磁盘上，下一次只把眼下需要的内容带进对话。
+
+**基线 commit 写在派发时**：`meta.json` 的 `baseline`、`RunResult.baselineCommit`、`receipt.json` 的
+`baselineCommit` 是同一个值，取自 `prepareSpec` 里的 `git rev-parse HEAD`。跑完再取没有意义——
+那时结果已经包含 agent 自己的改动。worktree 就是基于这个 commit 建的，所以人读回执里写
+`worktree <path> @ <sha7>`。
 
 **作业快照（`~/.pi/agent/codex-jobs/<job>.json`）是索引，不是正文**：schemaVersion 1，
 每个任务**一结算**就把摘要（`id`/`name`/`status`/`runDir`/`threadId`/`durationMs`）写进去，

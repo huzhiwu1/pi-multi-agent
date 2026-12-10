@@ -331,6 +331,8 @@ export interface RunResult extends RunAudit {
 	patchPath?: string;
 	/** 补丁的 diffstat */
 	patchStat?: string;
+	/** 派发时的 HEAD（worktree 就是基于它建的）。回执带上它，才回答得了"我改的是哪个基线"。 */
+	baselineCommit?: string;
 	/** 哪个外部 agent 干的活 */
 	agent?: AgentName;
 	/** qoder 的计费单位（credits） */
@@ -447,6 +449,8 @@ export interface PrepOk {
 	forkFrom?: string;
 	/** 人可读的补丁说明（比如"已 fork"） */
 	note?: string;
+	/** 派发瞬间的 HEAD：非 git 目录为空 */
+	baseline?: string;
 }
 
 export interface BoardState {

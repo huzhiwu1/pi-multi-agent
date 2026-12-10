@@ -791,3 +791,25 @@ owner Pi 被强杀时终态永远到不了 → 快照里没有任何结果 → �
 **验证**：`check:fast` 全绿；新用例 2/2；`verify-by-name` 无新增失败。
 
 **回滚**：revert 提交即可，无状态迁移；提示是纯文本。
+
+## 2026-12-10 I-026 基线 commit + 编排层拆出 prepare（顺势减行）
+
+**产品视角**：服务谁——所有在"主仓同时在动"的场景下派发的人（本机常态）；默认值——只是多一个字段，
+无行为变化；代价——每次派发多一次 `git rev-parse HEAD`（毫秒级）；换环境——非 git 目录留空。
+
+**研发视角**：基线必须在**派发瞬间**取（跑完再取已含 agent 自己的改动）。落点：
+`prepareSpec` → `PrepOk.baseline` → `meta.json.baseline` + `RunResult.baselineCommit` + `receipt.json.baselineCommit`；
+人读回执的 worktree 行带短 sha（`worktree <path> @ <sha7>`）。
+
+**顺手做的结构改动**：orchestrator 已贴着 620 行上限，加 5 行就红。没有调上限，而是把
+"入场准备"（runId / runDir / 基线 / 恢复会话解析）整段搬到 `run/orchestrator/prepare.ts` ——
+它是纯输入解析，不碰 board/传输/事件，理应独立成模块。orchestrator 回落到 627 → 逻辑行达标，
+`prepare.ts` 有明确契约注释（只读 spec，不写盘）。
+
+**全局视角**：`prepareSpec` 的三个入口（单任务 / tasks / chain）都走同一函数，参数由
+`uniqueId`（scheduler/事件流/验收/会话/handoff）与 `answeredRunId`（问答恢复）决定，行为与改造前一致；
+`orchestrator-invariants` 7/7 绿。
+
+**验证**：`check:fast` 全绿；`verify-by-name` 无新增失败；`arch-map` → **130 文件 / 0 / 0**（新增模块未引入反向依赖）。
+
+**回滚**：revert 提交；`baseline` 是新增可选字段，旧回执形状不变。

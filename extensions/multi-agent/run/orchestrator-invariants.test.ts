@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -149,4 +149,21 @@ test("onResult 每个任务结算即回调一次（并行批次）", async (t) =
 	});
 	assert.equal(result.length, 2);
 	assert.deepEqual(seen.sort(), ["a:completed", "b:completed"], `每个任务各一次回调，实际 ${JSON.stringify(seen)}`);
+});
+
+/**
+ * 回归（I-026）：meta 里必须记下**派发瞬间**的 HEAD。
+ *
+ * 现场：同一业务仓里同时跑「只读侦察」「写实现」、主仓还在 rebase/fetch，事后没人说得清
+ * 那次改动相对哪个基线——冲突排查全靠猜。基线必须在派发时取：等 agent 跑完再取，
+ * 结果里已经包含它自己的改动了。
+ */
+test("meta 记录派发瞬间的基线 commit（不是跑完后的 HEAD）", async (t) => {
+	const f = setup(t);
+	const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: f.cwd, encoding: "utf8" }).stdout.trim();
+	const result = await f.orchestrator.runBatch({ tasks: [f.base()], baseCwd: f.cwd });
+	assert.equal(result.length, 1);
+	const meta = JSON.parse(readFileSync(join(result[0].runDir!, "meta.json"), "utf8"));
+	assert.equal(meta.baseline, head, "meta.baseline 必须是派发时的 HEAD");
+	assert.equal(result[0].baselineCommit, head, "结果里也要带上，回执才回答得了「相对哪个基线」");
 });

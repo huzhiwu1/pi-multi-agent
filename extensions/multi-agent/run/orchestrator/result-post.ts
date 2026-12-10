@@ -43,7 +43,7 @@ export function applyResultPostProcess(input: ResultPostProcessInput): void {
 }
 
 /** 终态 meta 的单一写入点：回执/看板都读它，散在调用点会出现"结果有、磁盘没有"的窗口。 */
-export function writeSettledMeta(runDir: string, res: RunResult, injected: unknown, handoffId?: string): void {
+export function writeSettledMeta(runDir: string, res: RunResult, injected: unknown, handoffId?: string, baseline?: string): void {
 	if (res.turns !== undefined) ensureSessionMetadata(res);
 	res.injected = injected as RunResult["injected"];
 	if (handoffId) res.handoffId = handoffId;
@@ -57,6 +57,8 @@ export function writeSettledMeta(runDir: string, res: RunResult, injected: unkno
 		reportRef: res.reportRef,
 		status: res.status,
 		error: res.error,
+		// 基线 commit 进 meta：排错时能回答"改动相对哪个 HEAD"，也是 I-026 的代码侧止血。
+		...(baseline ? { baseline } : {}),
 		// 提问身份必须落盘：恢复时 `current()` 用它判断「这个问题还对得上当前 run」。
 		// 漏了这两个字段，awaiting 会立刻被判过期（实测：回答时报 revision 已过期）。
 		...(res.questionId ? { questionId: res.questionId, questionRevision: res.questionRevision } : {}),

@@ -46,10 +46,10 @@ flowchart LR
 
 | 文件 | 行数 |
 |---|---|
-| `run/orchestrator.ts` | 644 |
+| `run/orchestrator.ts` | 628 |
 | `bridge/app-server.ts` | 517 |
 | `run/orchestrator/sdk-attempt.ts` | 512 |
-| `core/types.ts` | 489 |
+| `core/types.ts` | 493 |
 | `core/mount.ts` | 478 |
 | `ui/tools.ts` | 454 |
 | `ui/commands.ts` | 452 |
@@ -65,14 +65,14 @@ flowchart LR
 | `core/agents-config.ts` | 19 |
 | `core/sys.ts` | 14 |
 | `store/runs.ts` | 13 |
-| `core/shell.ts` | 12 |
+| `core/shell.ts` | 13 |
 | `bridge/termination.ts` | 10 |
-| `bridge/git.ts` | 7 |
+| `bridge/git.ts` | 8 |
 | `run/report.ts` | 6 |
 | `store/receipt.ts` | 6 |
 | `ui/report.ts` | 6 |
 
 ## 文件数 / 总行数
 
-- 文件 128 个，总行数 19466
-- 目录分布：app 1 · bridge 17 · core 40 · prompt 7 · run 17 · store 20 · ui 26
+- 文件 130 个，总行数 19554
+- 目录分布：app 1 · bridge 17 · core 41 · prompt 7 · run 18 · store 20 · ui 26
