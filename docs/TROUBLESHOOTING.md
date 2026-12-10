@@ -418,3 +418,18 @@ network_access = true
 1. 换账户：`routing.rotate` 会自动跳过冷却中的；要指定就 `delegate({ profile: "qoder-be" })`；
 2. 换 agent：`delegate({ agent: "qoder" })`（codex 周额度用尽时这是唯一出路）；
 3. 等重置：回执里有 provider 给的时间；本地冷却表到期自动恢复（`~/.pi/agent/quota-cooldown.json`，可删）。
+
+## 外部 agent 要用浏览器（chrome-devtools MCP）
+
+**能力从哪来**：`~/.pi/agent/mcp.json` 是唯一真源，`/agent mount --profile <名> --apply` 同步到各 agent。
+
+| agent | 现状 | 怎么用 |
+|---|---|---|
+| codex | 自己 `config.toml` 里已有 `chrome-devtools`（经 `~/.codex/chrome-devtools-mcp.sh` 连本地 CDP relay） | 直接派 |
+| qoder | 走本仓挂载：`~/.pi/agent/mounts/<profile>.qoder-mcp.json`，派发时作为 `mcpServers` / `--mcp-config` 传入 | 直接派（已挂好） |
+
+**两个坑**
+1. `sandbox: read` 可能拒绝 **loopback** 连接（CDP 在 `127.0.0.1:9222`）→ 症状是成片
+   `Operation not permitted` / `ECONNREFUSED`。要真的操作页面，任务用 `sandbox: workspace`。
+2. 浏览器里有你的登录态：外派这种任务等于把会话交给外部 agent（见 ISSUES I-042）。
+   建议只给它"这一个站点 + 只读操作"，高风险的（付款、发布、删除）自己做。
