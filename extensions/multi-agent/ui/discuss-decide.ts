@@ -160,7 +160,17 @@ function registerDecisionQuestion(state: ExtensionState, run: DiscussionRun): vo
 }
 
 /** 工具返回给主 agent 的文字：待裁决时给 L1 纪要 + 判据 + 证据清单 + 裁决入口，绝不给完整转录。 */
-function renderDiscussionRun(run: DiscussionRun): string {
+/**
+ * 本机没开提问通道时，待裁决**无法**进 ctrl+q 列表——必须说出来。
+ * 实测：`PI_CODEX_QUESTIONS` 未设置时 questions 通道整体为 undefined，
+ * 讨论会静静地停在 awaiting-decision，用户以为"点了没反应"。
+ */
+function decisionChannelNotice(state: ExtensionState): string {
+	if (state.questions) return "";
+	return "⚠ 本机未开启提问通道（PI_CODEX_QUESTIONS=1），这条待裁决不会出现在 ctrl+q 列表里：请直接调 discuss_decide 裁决，或等超时由规则聚合接管。";
+}
+
+function renderDiscussionRun(run: DiscussionRun, state: ExtensionState): string {
 	const head = `讨论 ${run.runId}（${run.dir}）`;
 	if (run.decision) return [head, `状态：${run.manifest.state}`, projectDecision(run.decision)].join("\n");
 	if (run.aborted)
@@ -175,6 +185,7 @@ function renderDiscussionRun(run: DiscussionRun): string {
 		`判据：${run.manifest.agenda.criteria.join("；")}`,
 		`证据清单：${evidence}`,
 		`下一步：调用 discuss_decide({ run_id: "${run.runId}", decision, rationale: [{ text, evidence_id }], disagreements: [{ agent_id, point, needs_human }], flip_conditions }) 落盘裁决。超过 ${run.manifest.limits.decideDeadlineSec} 秒未裁决，将由规则聚合接任。`,
+		decisionChannelNotice(state),
 	].join("\n");
 }
 
@@ -228,7 +239,7 @@ export function registerDiscussTools(
 				});
 				registerDecisionQuestion(state, resumed);
 				return {
-					content: [{ type: "text" as const, text: renderDiscussionRun(resumed) }],
+					content: [{ type: "text" as const, text: renderDiscussionRun(resumed, state) }],
 					details: { runId: resumed.runId, state: resumed.manifest.state },
 				};
 			}
@@ -272,7 +283,7 @@ export function registerDiscussTools(
 			});
 			registerDecisionQuestion(state, run);
 			return {
-				content: [{ type: "text" as const, text: renderDiscussionRun(run) }],
+				content: [{ type: "text" as const, text: renderDiscussionRun(run, state) }],
 				details: { runId: run.runId, state: run.manifest.state },
 			};
 		},

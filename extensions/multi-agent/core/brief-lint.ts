@@ -186,6 +186,14 @@ export function lintDelegationBrief(
 	}
 
 	if (spec.verify?.trim()) {
+		// 临时目录会被系统清理（实测一次会话内 3 次）：venv 一没，agent 要么回落系统解释器、
+		// 要么直接 exit 127，于是"验证"结论全是假的。这里只警告——有人确实只能这么写。
+		if (/\/(?:tmp|var\/tmp)\//.test(spec.verify))
+			warnings.push({
+				field: "verify",
+				message:
+					"verify 依赖临时路径（/tmp 或 /var/tmp）：这些目录会被系统清理（实测一次会话内被清 3 次），清理后 agent 的验证结论会失真（常常是用例数悄悄变少而不报错）。建议改成仓库内或 ~/.cache 下的持久路径。",
+			});
 		// Syntax and command lookup catch common setup errors without executing the verification body.
 		const shellOptions = { cwd, timeout: 1000, env: { ...process.env, BASH_ENV: "" } };
 		const parse = spawnSync("bash", ["--noprofile", "--norc", "-n"], { ...shellOptions, input: spec.verify });

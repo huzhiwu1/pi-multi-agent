@@ -1069,3 +1069,45 @@ T21 待裁决、对账、默认关、入口模型校验）。
 
 **验证**：`check:fast` 全绿；`prompts.test` 15/15 中相关全绿；`verify-by-name` 无新增失败。
 **注意**：`respondWith` 与提示词改动要**重新 reload** 才作用于工具处理器，下一次 discuss 才算真验证。
+
+## 2026-12-10 真机端到端通过（第二次跑）+ 发现"待裁决通道未开启"
+
+**第二次真跑（reload 后，2 方 × 1 轮）→ 通过**：
+
+| 项 | 值 |
+|---|---|
+| 参与方 | `qoder-fe`（DeepSeek-V4-Pro，user-advocate）、`qoder-be`（Qwen3.8-Flash，risk） |
+| 立场 | 两方都 `agree` → 保持默认关（opt-in），各自给出风险 |
+| 对账 | `dispatches=2` == `r1.jsonl` 2 条 ✔ |
+| 裁决 | `decidedBy=main-agent`，`decisionSource=consensus`，`disagreements=[]` |
+| 耗时 | 186s（1 轮 2 方，冷启动为主）——与 SPEC 的 1.5~2.5 分钟估算接近，偏上限 |
+| 产物 | `discussion/{manifest.json, r1.jsonl, decision.json}` 齐全 |
+
+**同时发现一个真实缺口**：本机 `PI_CODEX_QUESTIONS` 未设置 → questions 通道整体为 undefined，
+于是「待裁决落成 Question」这一步**静默跳过**，footer 的 `⚖N 待裁决` 也不会出现。
+用户视角就是"讨论跑完了没反应"。
+
+**修法（诚实告知，而不是假装已支持）**：`discuss` 工具在 `awaiting-decision` 的返回里追加一句：
+「⚠ 本机未开启提问通道（PI_CODEX_QUESTIONS=1），这条待裁决不会出现在 ctrl+q 列表里：
+请直接调 discuss_decide 裁决，或等超时由规则聚合接管。」
+
+**要拿到 ctrl+q 交互**：`export PI_CODEX_QUESTIONS=1`（写进 `~/.bashrc` 后重开终端即可）。
+这会同时打开"外部 agent 提问"的交互通道，属于同一开关。
+
+## 2026-12-10 按仓库 ISSUES（另一会话提交）修三条
+
+**来源**：`~/projects/qlchat-wxwork-tool` 那个会话写了三条真实事故。按 SOP 分级后：
+
+| 条目 | 级别 | 本轮处理 |
+|---|---|---|
+| job 报 running 但进程已死、briefing 0 字节 | S2 | **不做**：要动 `Job.status` 状态机 + 渲染 + cancel 通道，单列一批（裁决写进条目） |
+| verify 依赖 `/tmp`，被清理后"验证"失真（用例数 549→480 悄悄变少） | S2 | **做警告**：`brief-lint` 在 verify 含 `/tmp`/`/var/tmp` 时提示"清理后结论会失真、用例数会悄悄变少"（不硬拦） |
+| 双仓库同步规则被逐轮局部维护 → 半同步（镜像落后 11 版） | S2 | **做政策**：brief §3 明确"跨仓库/镜像同步、版本登记、全量格式化属于批次收尾，本轮不要做" |
+
+**为什么第 2 条只做警告**：确实有人只能把 verify 写在临时环境里；硬拦会挡住正当用法，
+而"用例数变少比用例失败更危险"这一点必须让人看见，警告是最小代价的传达方式。
+
+**用例**：`brief-lint.test.ts`（verify 临时路径警告，含"不许拦派发"）、
+`ui/brief.test.ts`（全局一致动作不是单任务义务）；brief 基线指纹随之更新（有意的契约变更）。
+
+**验证**：`check:fast` 全绿；`verify-by-name` 无新增失败。

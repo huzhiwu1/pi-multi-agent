@@ -94,7 +94,9 @@ export function createBoard(getCtx: () => ExtensionContext | undefined, store: B
 			]
 				.filter(Boolean)
 				.join("");
-			const tag = [paintAccount(palette, who, who), modeled, capability].filter(Boolean).join(" ");
+			const tag = [paintAccount(palette, who, who), modeled, capability, r.waiting ? paint("warn", "❓等回答") : ""]
+				.filter(Boolean)
+				.join(" ");
 			if (r.done) {
 				const ok = r.done.status === "completed";
 				// 非 completed 的终态要写出原因（capped/timeout/aborted）——只有一个红叉等于没说清为什么失败

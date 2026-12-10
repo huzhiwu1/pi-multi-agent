@@ -19,7 +19,10 @@ import { buildBriefing, compileBriefing } from "./brief.js";
  * 归一化：把临时 cwd 替换成 <CWD>，否则每次 mkdtemp 都会变。
  */
 // 2026-12-09 有意变更：brief 尾部「最后一条消息」JSON 契约对**所有** agent 追加（原来只有 codex，导致 qoder 侧判定标准不同）
-const BASELINE_SHA256 = "c2f50e8e1be2d7f60d5c3a8687aa20e6059a589f4736e36f9c0534c33b030435";
+// 2026-12-10 变更：第 7.1 节的分叉指令改为「先自己查 → 向 Pi 追问（会立刻续跑）→ 才留给人」，
+// 并明确"信息不全不等于任务失败"。这是有意的契约变更，指纹随之更新。
+// 2026-12-10 二次变更：§3 增加「跨仓库/镜像同步属于批次收尾，不是单任务义务」（ISSUES 2026-12-10 条目）。
+const BASELINE_SHA256 = "2e72c7eb3af622bd4ec2edd016b22028b519a7a4fbf8b7a8ebe57155448561f2";
 
 function git(cwd: string, args: string[]) {
 	execFileSync("git", args, {

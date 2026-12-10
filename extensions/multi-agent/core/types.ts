@@ -102,6 +102,13 @@ export interface AgentsConfig {
 	profiles?: Record<string, AgentProfile>;
 	/** 每个 agent 的默认 profile 名 */
 	defaults?: Partial<Record<AgentName, string>>;
+	/**
+	 * 交互式提问通道（外部 agent 停下来问人、讨论的待裁决）。
+	 * 默认 **开**：它没有常驻成本，只有 agent 真的提问时才会写入并提醒；
+	 * 关掉它会让 awaiting 退化成"只在回执里写一句"，讨论的待裁决也没法用 ctrl+q 作答。
+	 * 环境变量 `PI_CODEX_QUESTIONS=0/1` 优先于这里（迁移与排障用）。
+	 */
+	questions?: boolean;
 	/** 用户设定的选路策略（不指定 agent/profile 时怎么选）；不设则沿用历史默认。见 core/routing.ts */
 	routing?: { prefer?: AgentName; rotate?: string[]; note?: string; enforce?: boolean };
 	/** 每个 agent 的默认模型档位（/agent model 写入；优先级：任务 > profile > 这里 > 环境变量 > CLI 自身配置） */
@@ -168,6 +175,8 @@ export interface BoardRow {
 	transport?: RunResult["transport"];
 	/** 命中热会话（连接/daemon 复用）：面板用 ⚡ 标出，避免用户以为每次都在冷启动 */
 	warm?: boolean;
+	/** 这一行正在等人回答（面板用 ❓ 标出；页脚只给总数） */
+	waiting?: boolean;
 	done?: { status: string; ms: number };
 }
 export type Status =

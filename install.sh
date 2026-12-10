@@ -37,6 +37,25 @@ while [ $# -gt 0 ]; do
 	shift
 done
 
+# 装完就把"该默认开"的功能写进 agents.json：功能不该以半成品形态交给用户。
+# 只补缺失键，不覆盖用户已有的选择（幂等，可反复跑）。
+ensure_feature_defaults() {
+	local file="$AGENT_DIR/agents.json"
+	node - "$file" <<'JS' 2>/dev/null || warn "跳过功能开关写入（node 不可用或文件不可写）"
+const [file] = process.argv.slice(2);
+const fs = require("node:fs");
+const path = require("node:path");
+let cfg = {};
+try { cfg = JSON.parse(fs.readFileSync(file, "utf8")); } catch { cfg = {}; }
+const before = JSON.stringify(cfg.questions);
+if (cfg.questions === undefined) cfg.questions = true;
+if (before === JSON.stringify(cfg.questions)) process.exit(0);
+fs.mkdirSync(path.dirname(file), { recursive: true });
+fs.writeFileSync(file, `${JSON.stringify(cfg, null, 2)}\n`);
+console.log("  questions=true（外部 agent 提问 + 讨论待裁决可用 ctrl+q 作答）");
+JS
+}
+
 say "1) 前置检查"
 command -v node >/dev/null || die "缺少 node（Pi 1.7 要求 ≥$MIN_NODE）"
 [ "$(node -p 'process.versions.node.split(".")[0]')" -ge "$MIN_NODE" ] || die "node 版本过低（需 ≥$MIN_NODE）"
@@ -170,6 +189,9 @@ if [ "$WITH_DEV" = 1 ]; then
 		warn "没有 pnpm，跳过（跑测试需要它）"
 	fi
 fi
+
+say "4) 功能开关"
+ensure_feature_defaults
 
 say "完成"
 cat <<TIP

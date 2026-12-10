@@ -164,3 +164,21 @@ test("files 报错时回显解析基准，便于发现 cwd 用错", () => {
 	assert.match(String(error.message), /session cwd 下存在/, "要指出同名文件在另一个基准下存在");
 	rmSync(cwd, { recursive: true, force: true });
 });
+
+/**
+ * verify 指向 /tmp 时只警告、不拦。
+ *
+ * 现场（qlchat-wxwork-tool）：主 agent 把验收命令写成 `/tmp/wvenv/bin/python -m unittest`，
+ * /tmp 被系统清理后 venv 消失 → agent 回落系统 Python → 依赖模块导入失败 →
+ * **用例总数从 549 悄悄掉到 480**，它据此报告"14 failures + 12 errors"，结论方向全反。
+ * 只是警告：确实有人只能这么写（比如临时环境），拦下来会挡住正当用法。
+ */
+test("verify 依赖 /tmp 时给出警告（可解释的失真风险），但不会拦派发", (t) => {
+	const cwd = workspace(t);
+	const result = lintDelegationBrief({ task: "跑测试", allowNonGit: true, verify: "/tmp/wvenv/bin/python -m unittest -q" }, cwd);
+	assert.equal(result.errors.length, 0, "警告不许拦派发");
+	assert.ok(
+		result.warnings.some((entry) => /临时路径/.test(entry.message)),
+		`应提示临时路径风险：${JSON.stringify(result.warnings)}`,
+	);
+});

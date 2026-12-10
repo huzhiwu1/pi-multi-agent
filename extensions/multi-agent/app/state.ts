@@ -32,6 +32,10 @@ export function createExtensionState(leaseService?: SharedLeases, options: { run
 	const leases = loadAgentsConfig().sharedLeases === true ? (leaseService ?? createSharedLeases()) : undefined;
 	// questions 与 orchestrator 必须用同一个根：分开取会让 finish() 写到不存在的父目录。
 	const runsDir = options.runsDir ?? RUNS_DIR;
+	// 提问通道默认开：扩展装完就该能用（没有 agent 提问时零成本）。
+	// 优先级：构造参数 > 环境变量（显式 0/1）> agents.json > 默认开。
+	const envQuestions = process.env.PI_CODEX_QUESTIONS;
+	const questionsOn = options.questions ?? (envQuestions === undefined ? (loadAgentsConfig().questions ?? true) : envQuestions === "1");
 	const state: ExtensionState & { runnerHooks: RunnerHooks } = {
 		runnerHooks: createRunnerSettlement(),
 		runsDir,
@@ -41,7 +45,7 @@ export function createExtensionState(leaseService?: SharedLeases, options: { run
 		...(process.env.PI_CODEX_MEMORY_V2 === "1" ? { memory: createMemory(readRepositoryFacts) } : {}),
 		...(leases ? { leases, runRecovery: createRunRecovery(undefined, undefined, leases, process.cwd()) } : {}),
 		delegations: 0,
-		questions: (options.questions ?? process.env.PI_CODEX_QUESTIONS === "1") ? createQuestions(runsDir) : undefined,
+		questions: questionsOn ? createQuestions(runsDir) : undefined,
 		costs: createCostLedger(),
 		scheduler:
 			process.env.PI_CODEX_SCHEDULER === "1" || leases ? createScheduler({ maxParallel: getMaxParallel(), leases }) : undefined,

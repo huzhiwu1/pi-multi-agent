@@ -112,3 +112,18 @@ test("讨论能力写进注入文案：本机开关状态、用法、以及'必�
 	assert.match(section, /awaiting-decision/, "要说明不裁决会停在待裁决");
 	assert.match(section, /规则聚合/, "要说明超时会由规则聚合接管");
 });
+
+/**
+ * 主 agent 收到 awaiting 的默认动作：自己答 + 立刻续跑。
+ *
+ * 用户反馈的浪费正是"外部 agent 说缺东西就结束"——如果主 agent 还把问题晾着或转给人，
+ * 一轮派发的成本就白花了。这条规则必须写进注入文案。
+ */
+test("写明 awaiting 要默认自己答并立刻续跑，而不是转给用户", async () => {
+	const section = await readSection();
+	assert.match(section, /## 外部 agent 停下来问：默认自己答，并立刻续跑/);
+	assert.match(section, /codex_answer/, "要给出续跑工具");
+	assert.match(section, /只有「产品取舍/, "只有产品取舍才问人");
+	assert.match(section, /roots` \/ `sandbox/, "权限类问题要在续跑时放开范围");
+	assert.match(section, /说明是\*\*你没写清\*\*|你没写清/, "brief 没写清要补一句而不是重派");
+});

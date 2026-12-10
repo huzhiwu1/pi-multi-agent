@@ -999,3 +999,162 @@ agent 每次停工都发生在**开工后**，说明校验时机在写入时而�
 3. 支持"只读探测"预检：先用 sandbox=read 跑一步，让它报告"我预计要改哪些文件"，再据此组白名单。
 
 **当前状态**：`open`
+
+## 2026-12-10 · job 报 `running` 658 秒，但进程已不存在、briefing/events 都是 0 字节
+
+**现场**（job `mxh6uegm-6d5`，run `mxh6uegn-chain-1-29007d62`）：
+
+```
+codex_job → running · 658s · chain-1
+```
+
+而实际状态：
+
+```bash
+$ ls -la codex-runs/mxh6uegn-chain-1-29007d62/
+briefing.md     0 字节   14:40:48
+events.jsonl    0 字节   14:41:14
+result.schema.json 0 字节
+$ ps aux | grep -E "codex|app-server"   # ← 空，一个进程都没有
+```
+
+`meta.json` 里 `status: "running"`，`startedAt` 之后只有一个 `threadId`，再没有任何进展。
+
+**根因（现象层面）**：app-server 子进程启动即消失，但 job 状态机没收到退出通知，停在 `running`。
+`briefing.md` 是 0 字节说明连 brief 都没写进去。
+
+**影响**：
+1. 只能靠人工 `ps` + 看文件大小判断真死假活，`codex_job` 会一直骗我说在跑；
+2. 没有可用的取消手段——`/codex-jobs cancel` 是 slash 命令，而 bash 里调
+   `pi codex cancel` 会把调用方 shell 一起 SIGKILL（见同日条目，137）；
+3. 空跑的这段时间我若并行派第二个写任务，两个 run 可能同时改同一仓库（这个僵死 run
+   其实没进程，所以没冲突，但机制上没有保护）。
+
+**建议**：
+- 心跳/看门狗：`events.jsonl` 超过 N 秒无增长且无子进程 → 判 `stalled` 而不是 `running`；
+- 提供可从工具/CLI 安全调用的 cancel（不连带杀调用方进程组）；
+- 启动后校验 `briefing.md` 非空，为空直接判失败。
+
+**当前状态**：`open`（本轮裁决：值得做，但需要动 Job 状态机 + 渲染 + cancel 通道，单列一批；
+`stalled` 目前是 `Status` 里的既有值，`Job.status` 还没有，加之前先想清"它能不能被自动收尾"）
+
+## 2026-12-10 · 派单的 `verify` 依赖 `/tmp` 下的 venv，被系统清理后 agent 的"验证"全部失真
+
+**现场**（`~/projects/qlchat-wxwork-tool`，run `mxh7i2du-wecom-p1-final2-376e98ca`）：
+
+我在 brief 里写的验收命令是：
+
+```bash
+cd agent-desktop/wecom-auto-sender && /tmp/wvenv/bin/python -m unittest discover -s tests -q
+```
+
+agent 报告：
+
+```
+简报指定全量命令退出 127，指定解释器不存在：/tmp/wvenv/bin/python: No such file or directory
+以当前 Python 执行 → Ran 480 tests，FAILED (failures=14, errors=12, skipped=19)
+另有 3 个测试模块导入错误（运行期 Tab 测试引用未定义的 service）
+```
+
+**而我在同一份代码、同一台机上复跑（重建 venv 后）：**
+
+```
+Ran 549 tests in 92.4s
+FAILED (errors=1, skipped=4)          ← 唯一失败是 Windows-only 的 test_schedule
+```
+
+逐模块导入验证：`test_sidebar_runtime_tab_scan` / `test_sidebar_visual` /
+`test_sidebar_executor` / `test_sidebar_diagnostics` / `test_sidebar_bridge`
+**五个全部导入成功**。它说的"3 个模块导入错误""引用未定义的 service"都不成立。
+
+**根因有两层：**
+
+1. `/tmp` 被系统清理（本次会话内发生 **3 次**），venv 消失 → agent 回落到系统 Python；
+2. 系统 Python 缺 `numpy/pillow/opencv` → 依赖它们的测试模块在**导入期**就失败，
+   unittest 把 import error 计成 `_FailedTest`，于是**用例总数从 549 悄悄掉到 480**。
+
+第 2 层是最坑的：**测试数量变少不会报错**。agent 看到"14 failures 12 errors"，
+会真诚地判断"仓库在这个环境跑不到基线"，然后把这写成风险上报——它在自己的信息范围内是对的。
+
+**影响**：
+- 每次派单我都要人工复跑才能判断真假，等于给"外部 agent 自报测试失败先自己跑一遍"这条
+  经验反复打补丁（这条经验本身就是这个缺口的产物）；
+- 本次会话里环境差异造成的假失败已出现 **3 次**（另两次：loopback socket 权限、
+  codex 沙箱禁 bind），每次都消耗一轮往返 + 一段它的自我怀疑文字。
+
+**建议（按性价比）：**
+
+1. **派单时提示"verify 命令不应依赖临时路径"**：如果 `verify` 里出现 `/tmp/`、`/var/tmp/`，
+   发一条警告（不是硬拦）。这一条能直接消灭本类事故。
+2. **工具侧给一个持久 verify 环境**：例如 `delegate({ verifyEnv: "uv" })`，
+   由工具在仓库外持久位置（`~/.cache/pi-verify-venv`）建好并按 `requirements*.txt` 装依赖，
+   再把 `verify` 里的 `python` 解析到它。这比让每个主 agent 自己发明 venv 路径可靠。
+3. **检测用例数塌陷**：把 `Ran N tests` 与上一次基线对比，数量显著下降时在回执里标黄
+   （"用例数 549 → 480，疑似依赖缺失导致模块导入失败"），而不是只报 failures。
+   这一条通用价值最高：**用例变少比用例失败更危险**。
+4. agent 的报告里应区分"我测到失败"与"我无法测"——本次它把后者混进前者，
+   结论方向就反了。
+
+**当前状态**：`mitigated`（2026-12-10）
+- 已做（建议 1）：`core/brief-lint.ts` 在 `verify` 出现 `/tmp` 或 `/var/tmp` 时给**警告**
+  （不硬拦，确实有人只能这么写），文案说明"清理后结论会失真、用例数会悄悄变少"。
+  用例：`core/brief-lint.test.ts`「verify 依赖 /tmp 时给出警告」。
+- 未做（建议 2/3，都需要新契约）：持久 verify 环境（`~/.cache/pi-verify-venv`）与
+  **用例数塌陷检测**（对比上一次 `Ran N tests`，数量显著下降时回执标黄）。
+  后者价值最高（用例变少比失败更危险），单列一批。
+
+## 2026-12-10 · 项目「双仓库提交」规则被逐轮部分同步放大成半同步状态
+
+**现场**（`~/projects/qlchat-wxwork-tool`，run `mxh8abdq-wecom-p2-alias-81d01e48`）：
+
+agent 第 5 次因白名单停工，理由很具体：
+
+```
+仓库要求同步更新公司镜像和规格 19，但简报第 3 节的具体路径未包含这些文件
+阻断：请 Pi 确认是否将 wecom-auto-sender/ 下对应的 Python 源码和测试，
+以及主项目的 docs/spec/19-sidebar-send-plan-protocol.md 加入白名单
+```
+
+它是对的——项目 `AGENTS.md` 规定"每个 Python 改动都要导出到公司镜像并提交"。
+但**这条规则在逐轮派单下是有害的**：
+
+**这条规则在逐轮派单下的实际后果**（本次会话累积）：
+
+| 轮次 | 镜像发生了什么 |
+|---|---|
+| D1 | 同步了 diag/executor/calibration/desktop/navigation + 测试 |
+| D2/D3 | 同步了 executor/state/messages + 测试 |
+| D4 | 同步了 executor/desktop/messages + 测试 |
+| v176 批 | 又同步了 executor/sidebar_visual/messages/state/diag + 3 个测试 |
+
+而镜像 **HEAD 是 `0.163.0`，主项目是 `0.174.0`**（落后 11 个版本），
+且 agent 明确记录过它为迁就镜像旧结构做过**适配式**修改：
+
+> 「公司镜像缺少主项目的运行时探针配置回退分支，按镜像现有磁盘和学习框分支埋点」
+
+结果：镜像里一部分文件是 0.174 的内容、一部分是 0.163 的，部分是**为 0.163 结构适配过的**
+0.174 逻辑 —— 既不能编译验证，也不能整树对比，更没法判断差什么。
+
+**根因**：把「仓库级不变式」（镜像必须与主项目一致）交给**每个战术任务**去局部维护。
+局部同步永远无法达成全局一致，只会让"差多少"越来越难算。
+
+**影响**：
+1. 每轮都要为镜像路径扩白名单（本次 5 次停工里有 2 次是它）；
+2. 镜像从"落后 11 版"变成"半同步"，后续要同步时已无法用 diff 判断；
+3. 白名单被迫膨胀，进一步抬高了"漏列就停工"的概率。
+
+**建议**：
+- 派单时支持 `excludePaths`（或让 `constraints` 里的"不要改 X"参与白名单裁剪），
+  这样我可以写"不要碰镜像"，而不必为了满足 AGENTS.md 去扩白名单；
+- 对「必须全局一致」的动作（镜像导出、版本登记、格式化），
+  文档/工具应引导成**批次收尾的一次性动作**，而不是每任务义务；
+- 若工具能识别项目 `AGENTS.md` 里的"多仓库同步"条款，派发时应提示
+  "该规则建议在批次末尾统一执行，是否排除本轮"。
+
+**当前状态**：`mitigated`（2026-12-10）
+- brief §3 增加一条硬规则：「跨仓库/镜像同步、版本登记、全量格式化这类全局一致动作：
+  **本轮不要做**（除非任务明确要求）；它属于批次收尾，Pi 统一处理」——
+  agent 因此有明确的"可以不做"授权，不必为满足项目 AGENTS.md 而停工。
+- 用例：`ui/brief.test.ts`「跨仓库/镜像同步属于批次收尾，不是单任务义务」。
+- 未做：`excludePaths` 参数（黑名单式裁剪）——现在验收已是拒绝表，这条路收益下降；
+  若还有项目靠"白名单强制"，再补。
