@@ -105,7 +105,7 @@ export async function probeCodexQuota(options: {
 	configDir?: string;
 	timeoutMs?: number;
 }): Promise<QuotaSnapshot | undefined> {
-	const timeoutMs = options.timeoutMs ?? 12_000;
+	const timeoutMs = options.timeoutMs ?? 5_000;
 	const env = { ...process.env } as NodeJS.ProcessEnv;
 	if (options.configDir) env.CODEX_HOME = options.configDir;
 	const child = spawn(options.bin, ["app-server"], {
@@ -157,6 +157,12 @@ export async function probeCodexQuota(options: {
 	child.once("error", (error) => {
 		spawnFailed = error instanceof Error ? error : new Error(String(error));
 		for (const waiter of pending.values()) waiter.reject(spawnFailed);
+		pending.clear();
+	});
+	// 进程提前退出（例如 bin 根本不是 codex）：立刻放掉等待者，
+	// 否则每个调用都要白等到超时才返回（实测让一次派发多花 12 秒）。
+	child.once("exit", () => {
+		for (const waiter of pending.values()) waiter.reject(new Error("app-server exited before replying"));
 		pending.clear();
 	});
 	const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs + 3_000);

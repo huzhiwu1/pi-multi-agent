@@ -1365,3 +1365,18 @@ $ cat ~/.pi/agent/quota-cooldown.json → codex 冷却至 2026-12-14 00:06
 **连带修复（真机反馈）**：面板的"静默 Ns"改为「无输出 Ns」，45~300s 只是提示，
 >300s 才 `⚠ 疑似卡死`——实测 qoder 有一次 137s 无增量后照常完成（`events.jsonl` 当时还缺时间戳，
 现在落盘统一注入 `ts`，事后能按时间核对）。
+
+## 2026-12-10 I-034（prefer=qoder 仍撞 codex 额度）按 SOP 收口
+
+**根因澄清**：不是选路函数的问题——`resolveAgent(undefined, {prefer:"qoder"})` 本来就返回 qoder。
+真正的原因是模型把 `agent:"codex"` **写进了参数**（会话开始时冻结的 schema 文案还写着"默认 codex"），
+而代码的"显式请求优先"照办了。这类"历史惯性 + 冻结文案"改措辞治不了。
+
+**兜底（窄规则）**：`routing.prefer` 已配置 + 目标 agent 的默认账户**已知在额度冷却** + 非 `force`
+→ 改走 `prefer`，并在结果里说明。三条缺一不动，避免"替模型做所有选路决定"。
+
+**连带修**：额度探测在 bin 不是 codex 时要白等 12 秒（进程起了但不回 JSON-RPC）——
+现在监听 `exit` 立刻放行，超时也从 12s 降到 5s。这条是在写回归用例时被实测出来的。
+
+**验证**：`regressions/20261211-prefer-rescue-cooling.test.ts` 2 条（改走 + 不改写）；
+`check:fast` 全绿；`verify-by-name` 无新增失败。

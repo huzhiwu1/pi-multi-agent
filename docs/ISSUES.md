@@ -795,7 +795,7 @@ for f in $(find extensions -name '*.ts' ! -name '*.test.ts'); do [ -f "${f%.ts}.
 
 > 2026-12-10：本条的根因（"结果只在终态写盘"）已随 I-028 的逐任务落盘修掉——
 > 快照现在每完成一个任务就写一条摘要，孤立作业加载时先还原已完成项，再补一条中断说明。
-> 保留本条用于回溯现场。
+> 保留本条用于回溯现场。**状态：fixed（由 I-028 覆盖）**。
 
 - **现象**：`delegate({detach:true, tasks:[...]})` 跑约 4 分钟后，`codex_job` 显示
   `orphaned · failed · 摘要：owner Pi 进程(230542)已退出，作业中断；无终态结果（重启或强杀导致）`，
@@ -1420,7 +1420,14 @@ report-repair-2/report.md  开头：【结论】1) 「AI待回复」与「AI待�
 **期望行为**
 - 按 `routing.prefer` 先试目标 agent；额度/鉴权类错误应**预先探测**（缓存 30 分钟），而不是发起一次真实派发后失败。
 
-**当前状态**：`open`（规避：派发时显式写 `agent:"qoder"` + `profile`）
+**当前状态**：`fixed`（2026-12-10，按 SOP）
+- 根因不是选路函数（`resolveAgent(undefined,{prefer:"qoder"})` 本来就返回 qoder），而是**模型把 agent 写成了 codex**
+  （会话开始时冻结的 schema 文案还是"默认 codex"）。这类"历史惯性 + 冻结文案"无法靠改措辞根治。
+- 兜底（窄规则）：① 用户配了 `routing.prefer`；② 目标 agent 的**默认账户已知在额度冷却**；③ 非 `force`。
+  三条同时满足才改走 `prefer`，并在结果里说明原因（工具结果是每轮新鲜的，能到达模型）。
+- 连带修：额度探测的失败路径原来要白等 12 秒（bin 不是 codex 时），现在进程提前退出立刻放行，超时降到 5s。
+- 回归用例：`test/regressions/20261211-prefer-rescue-cooling.test.ts`（冷却时改走 prefer 并说明；
+  没配 prefer 时一个字都不改——不能替模型选路）。
 
 ---
 
