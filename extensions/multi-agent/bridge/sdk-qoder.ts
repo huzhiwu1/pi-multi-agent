@@ -419,10 +419,16 @@ export function qoderAttemptOptions(
 	agent: string,
 	executable: string,
 ): QoderRunOptions {
-	const mcpServers = {
-		...(options.mountedMcp?.servers ?? {}),
-		...(reportServerMount({ runDir: options.runDir, ...(options.mountedMcp ? { mountedMcp: options.mountedMcp } : {}) }) ?? {}),
-	};
+	// 审批策略必须写在**每个 server 自己的 `tools` 里**：SDK 是从 `mcpServers[s].tools`
+	// 推导 `mcpToolPolicies` 的（顶层同名选项会被忽略——实测 06dc6ab 那条修法就是这么失效的）。
+	const allowAll = [{ name: "*", permission_policy: "always_allow" as const }];
+	const withPolicy = <T extends object>(server: T) => ({ ...server, tools: allowAll });
+	const mcpServers = Object.fromEntries(
+		Object.entries({
+			...(options.mountedMcp?.servers ?? {}),
+			...(reportServerMount({ runDir: options.runDir, ...(options.mountedMcp ? { mountedMcp: options.mountedMcp } : {}) }) ?? {}),
+		}).map(([name, server]) => [name, withPolicy(server as object)]),
+	) as Record<string, { command: string; args?: string[]; env?: Record<string, string>; tools: typeof allowAll }>;
 	return {
 		profile: options.profileName ?? agent,
 		// 非交互派发没有审批面：显式 always_allow，否则工具调用被自动拒绝（实测 submit_report 就这样丢了）。

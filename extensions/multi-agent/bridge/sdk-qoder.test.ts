@@ -108,3 +108,27 @@ test("qoder 派发时为每个 MCP server 写入 always_allow 策略", async () 
 		"工具要显式放行",
 	);
 });
+
+/**
+ * 审批策略必须写在**每个 server 的 tools 里**（2026-12-10 真机第二次失败的原因）。
+ *
+ * qoder SDK 的实现是：`for (const [name, server] of Object.entries(mcpServers)) Qe[name] = server.tools`，
+ * 然后 `mcpToolPolicies: mi ? Qe : undefined` —— 也就是说**顶层 mcpToolPolicies 会被忽略**。
+ * 上一轮只加了顶层选项，于是 `submit_report` 仍被判"需要审批、但本会话没有审批面"。
+ */
+test("每个 MCP server 自带 tools: always_allow（顶层选项不被 SDK 采用）", async () => {
+	const { qoderAttemptOptions } = await import("./sdk-qoder.js");
+	const options = qoderAttemptOptions(
+		{
+			profileName: "qoder-be",
+			runDir: "/tmp/does-not-matter",
+			mountedMcp: { servers: { "chrome-devtools": { command: "/bin/true", args: [] } } },
+		} as never,
+		"qoder",
+		"/bin/qoderclicn",
+	);
+	const servers = options.mcpServers as Record<string, { tools?: { name: string; permission_policy: string }[] }>;
+	assert.ok(servers["chrome-devtools"]?.tools?.length, "策略必须在 server 内部");
+	assert.equal(servers["chrome-devtools"].tools?.[0]?.permission_policy, "always_allow");
+	assert.ok(servers["pi-report"]?.tools?.length, "报告通道同样要放行");
+});

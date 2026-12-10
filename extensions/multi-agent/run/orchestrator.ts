@@ -58,6 +58,7 @@ import { planDag, runDag } from "./dag.js";
 import { runSelectedAttempt } from "./orchestrator/sdk-attempt.js";
 import { finalizeSpawnPhase } from "./orchestrator/finalize.js";
 import { recoverTransportAndReport } from "./orchestrator/recovery.js";
+import { traceMcpMount } from "./orchestrator/mcp-trace.js";
 import { resolveDispatchIntent, type SandboxKey } from "../core/sandbox.js";
 import { findThreadCheckpoint, prepareCheckpointPrompts } from "../store/checkpoint.js";
 import { MAX_STEERING_MESSAGES, runTaskSession } from "./session-loop.js";
@@ -392,6 +393,7 @@ export function createOrchestrator(
 				if (!repairing && budget && !budget.take(kind)) return skipResult(p.name, "attempt-cap");
 				// Pin the MCP artifact after admission so cancelled queue entries leave no mount output.
 				const mountedMcp = agent === "qoder" ? prepareQoderMcp(AGENT_DIR, prof.name, attemptDir) : undefined;
+				if (agent === "qoder") traceMcpMount(p.runDir, mountedMcp);
 				const built = buildArgv(agent, {
 					mountedMcpConfig: mountedMcp?.path,
 					roots: spec.roots,
