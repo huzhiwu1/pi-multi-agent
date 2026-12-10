@@ -189,10 +189,8 @@ test("面板行用符号表示能力：⌁常驻 ⇄可插话 ⚡热启动 ○�
 	assert.match(row, /⌁/u, "常驻要有符号");
 	assert.match(row, /⇄/u, "可插话要有符号");
 	assert.match(row, /⚡/u, "热启动命中要有符号");
-	assert.ok(
-		lines.some((line: string) => line.includes("⌁常驻")),
-		"符号要有图例，否则没人知道 ⌁ 是什么",
-	);
+	// 图例行已按用户反馈删掉（"显示太拥挤"）：符号本身够了，图例不进面板
+	assert.ok(!lines.some((line: string) => line.includes("⌁常驻")), "不要再渲染图例行");
 	// 一次性传输不能写 ⇄（会骗人）
 	board.boardAdd("b", "codex", "exec 任务", "codex · gpt-6.2-sol", "exec");
 	board.boardDraw();

@@ -140,8 +140,8 @@ export function createBoard(getCtx: () => ExtensionContext | undefined, store: B
 			const undecided = progress.undecided ? [paint("warn", `   ! ${progress.undecided}`)] : [];
 			return [`${title} · 一致 ${progress.agree}/${progress.total}`, ...rows, ...undecided];
 		});
-		const legend = lines.some((line) => /[⌁⇄⚡○]/u.test(line)) ? [paint("dim", "⌁常驻 ⇄可插话 ⚡热启动 ○一次性")] : [];
-		ui.setWidget("agents", [head, ...lines, ...discussionLines, ...legend], { placement: "belowEditor" });
+		// 不再单独渲染图例：一行符号已经够挤，用户明确说"显示太拥挤"。
+		ui.setWidget("agents", [head, ...lines, ...discussionLines], { placement: "belowEditor" });
 	}
 
 	function boardFlush(): void {

@@ -121,6 +121,10 @@ function dispatchPosition(
 				profile: request.participant.profile,
 				model: request.participant.model,
 				sandbox: "read",
+				// 立场 JSON 必须覆盖通用报告契约：两者同时在场时模型只会照抄后者
+				// （实测两个参与方都按 `{status,summary,report,…}` 回答，立场解析必然失败）。
+				respondWith:
+					'只输出一个 JSON 对象，不要代码块、不要任何解释：\n{"claim":"某个可选项的原文，或 reject-all","evidence":["e1"],"risks":["一句话风险"],"verdict":"agree|disagree|uncertain","confidence":0.0,"answered":[{"qid":"q1","answer":"…"}]}\nclaim 必须是 options 里的一项原文；evidence 只能引用下面列出的证据编号；answered 必须覆盖全部 must_answer。',
 				structured: false,
 			},
 			baseCwd,

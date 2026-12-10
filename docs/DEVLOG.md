@@ -1048,3 +1048,24 @@ T21 待裁决、对账、默认关、入口模型校验）。
 自由描述不匹配候选时**抛错不落盘、问题保持待答**。
 
 **验证**：`check:fast` 全绿（退出码如实判断）；`verify-by-name` 无新增失败。
+
+## 2026-12-10 真机验证 discuss：发现两个真 bug + 可发现性补齐
+
+**第一次真跑（2 方 × 1 轮，qoder-fe DeepSeek-V4-Pro / qoder-be Qwen3.8-Flash）→ `blocked`**：
+两边都报「报告里没有找到立场 JSON」。查磁盘现场（`<run>/discussion/r1.jsonl` + 参与方 run 的 `last.md`）定位到根因：
+
+1. **契约冲突（真 bug）**：brief 同时含「第 1 节：只输出立场 JSON」与「第 7/7.1 节：必须是
+   `{status,summary,report,changedFiles,…}`」——模型只照抄后者，立场 JSON 从未出现。
+   修法：`TaskSpec.respondWith` 让调用方**覆盖**整节报告契约（通用契约一句不留），讨论的参与方用它。
+2. **UI 拥挤（用户反馈）**：能力符号下的图例行删掉，`⌁常驻 ⇄可插话 ⚡热启动 ○一次性` 不再渲染。
+
+**可发现性（用户要求：宿主要知道有这功能、怎么用）**：注入文案新增
+「## 多 agent 讨论（discuss）」——本机开关状态（未开时明说会被拒）、可照抄的调用形状、
+参与者必须两两模型不同、成本 N×R、**拿到纪要后必须调 discuss_decide**、不裁决会停在
+`awaiting-decision` 并由规则聚合接管、转录只在磁盘。
+
+**用例**：`prompts.test` 新增 1 条（文案含开关状态/用法/必须裁决/规则聚合）；`board.test` 改成反向断言
+（不许再渲染图例）。
+
+**验证**：`check:fast` 全绿；`prompts.test` 15/15 中相关全绿；`verify-by-name` 无新增失败。
+**注意**：`respondWith` 与提示词改动要**重新 reload** 才作用于工具处理器，下一次 discuss 才算真验证。

@@ -95,3 +95,20 @@ test("要求跨过判据时主动提议派发，而不是默默自己干", async
 	assert.match(section, /用户点头就派|明确说"自己做"就自己做|自己做就自己做/, "要写清用户否决时怎么办");
 	assert.match(section, /不要反复提议/, "不允许反复纠缠");
 });
+
+/**
+ * 新能力的可发现性：宿主必须知道"有这个东西、什么时候用、怎么用"。
+ *
+ * 用户要求：功能实现了就要让宿主知道。讨论默认关，所以提示词必须同时说清
+ * **本机是否开启**（否则 Pi 会一头撞在拒绝上）与**拿到结果后必须裁决**（否则讨论挂住没人结案）。
+ */
+test("讨论能力写进注入文案：本机开关状态、用法、以及'必须裁决'", async () => {
+	const section = await readSection();
+	assert.match(section, /## 多 agent 讨论（discuss）/);
+	assert.match(section, /本机状态：/, "必须告诉宿主本机开没开");
+	assert.match(section, /discuss\(\{ problem, options, criteria, must_answer/, "要给可照抄的调用形状");
+	assert.match(section, /两两模型不同/, "要说明参与者约束");
+	assert.match(section, /discuss_decide/, "必须说明拿到纪要后要落盘裁决");
+	assert.match(section, /awaiting-decision/, "要说明不裁决会停在待裁决");
+	assert.match(section, /规则聚合/, "要说明超时会由规则聚合接管");
+});

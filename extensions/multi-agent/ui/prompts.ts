@@ -6,7 +6,9 @@ export function registerPrompts(pi: ExtensionAPI, _state: ExtensionState) {
 	pi.on("before_agent_start", async (event) => {
 		// 用户配置的选路策略（agents.json 的 routing）：这是**用户设定**，不是本扩展的推荐，
 		// 所以原样转述并标明出处——模型照它执行即可，不必每轮猜"该不该多用另一个账户"。
-		const routing = loadAgentsConfig().routing;
+		const config = loadAgentsConfig();
+		const routing = config.routing;
+		const discussOn = config.discuss?.enabled === true;
 		const routingRule = routing
 			? [
 					"- 本机配置（用户在 agents.json 里设的，不是本扩展的推荐）：",
@@ -47,6 +49,17 @@ export function registerPrompts(pi: ExtensionAPI, _state: ExtensionState) {
 			"用户没提「用多 agent」不代表不想用。任务一旦跨过上面的判据（多文件/多仓库/多端同时改、要跑好几轮验证、明显超过 2 分钟），**先给一句话**再动手：",
 			"- 「这活适合派给 `<agent>`（默认 `<profile>`），要我派吗？」——一句话即可，不要长篇解释；用户点头就派，明确说「自己做」就自己做。",
 			"- 反过来：用户已经说了「自己做/别派」，就不要再提议；同一个任务不要反复提议。",
+			"",
+			"## 多 agent 讨论（discuss）——决策型问题才用",
+			`本机状态：${discussOn ? "已开启" : "**未开启**（要 `agents.json` 的 discuss.enabled=true 才可用；未开时 discuss 会直接拒绝）"}`,
+			"什么时候用：问题是**决策型**（必须选 A/B、有硬判据、一个模型可能想漏），而不是实现类任务。",
+			"用法：`discuss({ problem, options, criteria, must_answer, participants:[{profile,lens}], evidence:[{id,ref}], rounds })`",
+			"- participants 至少 2 方且**两两模型不同**（同模型是自问自答）；默认 2 方、上限 4；lens 也要不同",
+			"- rounds 默认 2、上限 3；成本 = 参与方数 × 轮数 次派发（2×2=4），通常 1.5~2.5 分钟",
+			"- evidence 是事实包：立场与裁决都只能用这里的 `id` 引用，**不许引新事实**",
+			"拿到返回后：它给的是 L1 纪要（极简，不是全文转录），你必须调 `discuss_decide({ run_id, decision, rationale, disagreements, flip_conditions })` 落盘——**裁判是主 agent，讨论不会自己结案**。",
+			"不裁决的后果：讨论停在 `awaiting-decision`，footer 显示 `⚖N 待裁决 · ctrl+q`，超时后由规则聚合接管（decidedBy=rule-based）。用户也可以自己从选项或自由描述作答，作答即落盘（decidedBy=user）。",
+			"完整转录只在磁盘（`<run>/discussion/r<n>.jsonl`），不要读它进上下文——需要细节时用 `read` 取指定行。",
 			"",
 			"## 什么时候自己做",
 			"- 单文件小改、一次 grep/read 能答、纯问答、要快速试一个假设；",

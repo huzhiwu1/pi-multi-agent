@@ -256,6 +256,12 @@ export interface TaskSpec {
 	resume?: string;
 	inlineBriefing?: boolean;
 	worktree?: boolean;
+	/**
+	 * 自定义输出契约：给出时**替换** brief 第 7/7.1 节的通用报告格式。
+	 * 用途：讨论的参与方要交"立场 JSON"，而通用契约要求 `{status,summary,report,…}`——
+	 * 两者同时在场时模型只会听后者（实测：两个参与方都按报告格式回答，立场解析必然失败）。
+	 */
+	respondWith?: string;
 	/** 要求结构化最终答复（默认 true） */
 	structured?: boolean;
 	/** 只出可执行计划、不改文件（两阶段派发的第一阶段；sandbox 强制 read） */
