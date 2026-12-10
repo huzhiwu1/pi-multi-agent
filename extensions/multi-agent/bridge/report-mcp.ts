@@ -11,6 +11,7 @@
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { loadAgentsConfig } from "../core/agents-config.js";
 import { RESULT_SCHEMA } from "../core/report.js";
 import type { MountedMcpServers } from "../core/mount.js";
 
@@ -118,7 +119,12 @@ export function reportServerMount(options: {
 	mountedMcp?: { servers?: MountedMcpServers };
 	enabled?: boolean;
 }): MountedMcpServers | undefined {
-	if (!(options.enabled ?? process.env.PI_REPORT_MCP === "1")) return undefined;
+	// 配置优先；环境变量只在显式设置时作为排障覆盖（0 关、1 开）。
+	// 默认**开**：功能装完就该能用，而不是让用户先去设一个环境变量（用户明确要求）。
+	const env = process.env.PI_REPORT_MCP;
+	const configured = options.enabled ?? loadAgentsConfig().reportTool ?? true;
+	const enabled = env === undefined ? configured : env === "1";
+	if (!enabled) return undefined;
 	if (!options.runDir || options.sandbox === "read" || options.readOnly) return undefined;
 	// 已经有人挂了同名 server 时不覆盖用户的选择。
 	if (options.mountedMcp?.servers?.["pi-report"]) return undefined;

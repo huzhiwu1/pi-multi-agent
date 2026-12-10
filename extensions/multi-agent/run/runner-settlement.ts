@@ -5,8 +5,9 @@
  */
 import { createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Board, ReportEnvelope, RunResult } from "../core/types.js";
+import type { AgentReport, Board, ReportEnvelope, RunResult } from "../core/types.js";
 import { STRUCTURED } from "../core/config.js";
+import { acceptReportPayload } from "../core/report-tool.js";
 import { parseAgentReport } from "../core/report.js";
 import type { AgentExit } from "../bridge/agent-spawn.js";
 import type { RunnerHooks, RunnerLifecycle } from "../bridge/runner-hooks.js";
@@ -88,7 +89,14 @@ function finishRun(context: RunnerLifecycle, exit: AgentExit, log: (text: string
 		result.status = "failed";
 		result.error = "lease persistence failed";
 	}
-	if (!a.validation && STRUCTURED && result.lastMessage) result.structured = parseAgentReport(result.lastMessage);
+	// 报告通道优先（ISSUES 2026-12-10）：MCP `submit_report` 落下的 report.json 是**结构化的真数据**，
+	// 比从散文里抠 JSON 可靠得多。没有它才回落到老路径（散文解析 + 返工）。
+	const submitted = readSubmittedReport(a.runDir);
+	if (submitted) {
+		result.structured = submitted;
+		// 让下游（validation/spill）看到同一份文本：否则"报告里有 changedFiles"和"正文里没有"会打架。
+		if (!result.lastMessage) result.lastMessage = JSON.stringify(submitted);
+	} else if (!a.validation && STRUCTURED && result.lastMessage) result.structured = parseAgentReport(result.lastMessage);
 	stopWatching();
 	if (!questions && !bridgeEvents) board.boardDone(result.id, result.status, result.durationMs);
 	const streamResponse = result.lastMessage;
@@ -246,6 +254,16 @@ function writeRunReceipts(context: RunnerLifecycle): void {
 		} catch {
 			/* Preserve the existing receipt failure behavior. */
 		}
+	}
+}
+
+/** 读 MCP 提交的报告（若有且合法）。读失败/不合法一律当没提交——回落路径不变。 */
+function readSubmittedReport(runDir: string): AgentReport | undefined {
+	try {
+		const verdict = acceptReportPayload(JSON.parse(readFileSync(join(runDir, "report.json"), "utf8")));
+		return verdict.ok ? verdict.report : undefined;
+	} catch {
+		return undefined;
 	}
 }
 

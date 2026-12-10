@@ -49,6 +49,7 @@ let cfg = {};
 try { cfg = JSON.parse(fs.readFileSync(file, "utf8")); } catch { cfg = {}; }
 const before = JSON.stringify(cfg.questions);
 if (cfg.questions === undefined) cfg.questions = true;
+if (cfg.reportTool === undefined) cfg.reportTool = true;
 if (before === JSON.stringify(cfg.questions)) process.exit(0);
 fs.mkdirSync(path.dirname(file), { recursive: true });
 fs.writeFileSync(file, `${JSON.stringify(cfg, null, 2)}\n`);

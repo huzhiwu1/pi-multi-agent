@@ -192,6 +192,9 @@
 		},
 		"questions": {
 			"type": "boolean"
+		},
+		"reportTool": {
+			"type": "boolean"
 		}
 	},
 	"additionalProperties": false

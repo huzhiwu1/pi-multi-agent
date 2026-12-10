@@ -96,7 +96,7 @@ test("合法报告落盘；非法报告 isError 且不落盘", async (t) => {
  * 挂载规则要窄：默认关、只读任务不挂、用户已挂同名 server 时不覆盖。
  * 这三条都是"挂错了会静默改变别人的行为"，所以必须有断言。
  */
-test("挂载规则：默认关；只读不挂；已有同名不覆盖", async () => {
+test("挂载规则：显式关时不挂；只读不挂；已有同名不覆盖", async () => {
 	const { reportServerMount } = await import("./report-mcp.js");
 	const dir = mkdtempSync(join(tmpdir(), "report-mount-"));
 	try {
@@ -107,6 +107,26 @@ test("挂载规则：默认关；只读不挂；已有同名不覆盖", async ()
 		const mounted = reportServerMount({ runDir: dir, enabled: true, sandbox: "workspace" });
 		assert.ok(mounted?.["pi-report"], "工作区任务 + 显式开启时应挂上");
 	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+/**
+ * 默认开：用户不该为了"报告能用"去设环境变量（用户明确要求）。
+ * 环境变量只在显式设置时作为排障覆盖。
+ */
+test("reportTool 默认开（不配就是开）；env=0 可临时关", async () => {
+	const { reportServerMount } = await import("./report-mcp.js");
+	const dir = mkdtempSync(join(tmpdir(), "report-default-"));
+	const before = process.env.PI_REPORT_MCP;
+	try {
+		delete process.env.PI_REPORT_MCP;
+		assert.ok(reportServerMount({ runDir: dir, sandbox: "workspace" })?.["pi-report"], "默认必须挂上");
+		process.env.PI_REPORT_MCP = "0";
+		assert.equal(reportServerMount({ runDir: dir, sandbox: "workspace" }), undefined, "排障时能立刻关");
+	} finally {
+		if (before === undefined) delete process.env.PI_REPORT_MCP;
+		else process.env.PI_REPORT_MCP = before;
 		rmSync(dir, { recursive: true, force: true });
 	}
 });

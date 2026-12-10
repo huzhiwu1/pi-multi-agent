@@ -1432,3 +1432,17 @@ $ cat ~/.pi/agent/quota-cooldown.json → codex 冷却至 2026-12-14 00:06
 提示词写明「派发后直接结束这一轮」。用例：`regressions/20261211-wake-on-done.test.ts`。
 
 **验证**：`check:fast` 全绿；新增用例 4 条；`verify-by-name` 无新增失败。
+
+## 2026-12-10 报告通道改成"装完就能用"：`reportTool` 默认开
+
+**用户反馈**："这些都应该是扩展默认配置的，不要让用户有那么多需要配置的。" —— 对。
+`PI_REPORT_MCP=1` 这种要求是设计缺陷：功能默认就该生效，环境变量只留作排障开关。
+
+**改动**
+- `agents.json` 新增 `reportTool`（**默认 true**，schema 同步）；`install.sh` 安装时补写；
+  README 功能开关表加一行。环境变量 `PI_REPORT_MCP=0/1` 仍可覆盖（排障/迁移用）。
+- **消费端接通**：`run/runner-settlement.ts` 结算时优先读 `<runDir>/report.json`（MCP 提交的产物），
+  合法就用它当 `structured`，没有才回落到"散文解析 + 返工"。没有这一步，工具收下的报告根本没人用。
+- 用例：`report-mcp.test.ts` 新增"默认开、env=0 可关"；挂载规则三条仍绿。
+
+**验证**：`check:fast` 全绿；`verify-by-name` 无新增失败。

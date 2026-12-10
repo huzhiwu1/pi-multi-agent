@@ -247,6 +247,7 @@ codex 一侧直接读 app-server 的 `account/rateLimits/read`（与交互式 `/
 | 字段 | 默认 | 说明 |
 |---|---|---|
 | `questions` | **true** | 交互式提问通道：外部 agent 停下来问人时进 `?N 待答` 列表、讨论的待裁决可 `ctrl+q` 作答。装完即可用，没有常驻成本（没人提问就不写盘）。`PI_CODEX_QUESTIONS=0/1` 可强制覆盖（排障/迁移用）。 |
+| `reportTool` | **true** | 报告提交通道：给 qoder 挂一个 `submit_report` 的 MCP 工具，字段由函数调用强制（`status` 只能是 completed/partial/blocked…），不再靠提示词祈祷。只读任务不挂；关掉即回到"散文解析 + 返工"。`PI_REPORT_MCP=0` 可临时关（排障用）。 |
 | `discuss.enabled` | false | 多 agent 讨论（成本 = 参与方数 × 轮数 次派发，默认关）。开启后功能是完整的：立场、裁决、待裁决、磁盘产物、恢复都在。 |
 
 `install.sh` 会在安装时把 `questions` 补成 `true`（只补缺失键，不覆盖你已有的选择）。

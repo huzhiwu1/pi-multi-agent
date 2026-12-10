@@ -109,6 +109,12 @@ export interface AgentsConfig {
 	 * 环境变量 `PI_CODEX_QUESTIONS=0/1` 优先于这里（迁移与排障用）。
 	 */
 	questions?: boolean;
+	/**
+	 * 报告提交通道（MCP `submit_report`）：默认 **开**——让"报告形状"由函数调用强制，
+	 * 而不是靠提示词祈祷。代价是 qoder 侧每次派发多一个极小的 stdio 子进程（用完即退）。
+	 * 关掉即回到"散文解析 + 返工"的老路径（也用于排障）。
+	 */
+	reportTool?: boolean;
 	/** 用户设定的选路策略（不指定 agent/profile 时怎么选）；不设则沿用历史默认。见 core/routing.ts */
 	routing?: { prefer?: AgentName; rotate?: string[]; note?: string; enforce?: boolean };
 	/** 每个 agent 的默认模型档位（/agent model 写入；优先级：任务 > profile > 这里 > 环境变量 > CLI 自身配置） */
