@@ -11,7 +11,8 @@ import {
 	saveAgentsConfig,
 } from "../core/agents-config.js";
 import { profileUsage } from "../store/recent-runs.js";
-import { describeCooldown } from "../core/quota-cooldown.js";
+import { describeCooldown, renderQuotaReport } from "../core/quota-cooldown.js";
+import { describeWindow, probeCodexQuotaCached } from "../bridge/quota-probe.js";
 import { join, resolve } from "node:path";
 import { registerCleanupCommand } from "./cleanup-command.js";
 import { registerParallelCommand } from "./parallel-command.js";
@@ -298,6 +299,35 @@ export function registerAgentCommands(router: CommandRegistrar, state: Extension
 			}
 
 			ctx.ui.notify("子命令：list | use <名> | add <名> <codex|qoder> | set <名> | rm <名> | detect [--save]", "warning");
+		},
+	});
+
+	router.addCommand("quota", {
+		description: "看各账户额度：codex 走 app-server 的 account/rateLimits/read（等价于 /status 的两行），qoder 无接口只显示账号信息",
+		handler: async (_args, ctx) => {
+			const cfg = loadAgentsConfig();
+			const lines = ["额度（codex 来自 account/rateLimits/read，与交互式 /status 同源）"];
+			for (const [name, profile] of Object.entries(cfg.profiles ?? {})) {
+				if (profile.agent !== "codex") {
+					lines.push(`  ${name}（qoder）：额度未知——qoder 没有查询接口（status 只给账号/邮箱，看控制台）`);
+					continue;
+				}
+				const bin = profile.bin ?? "codex";
+				const snapshot = await probeCodexQuotaCached({ bin, ...(profile.configDir ? { configDir: profile.configDir } : {}) });
+				if (!snapshot) {
+					lines.push(`  ${name}（codex）：查询失败（app-server 起不来或版本不支持 account/rateLimits/read）`);
+					continue;
+				}
+				const parts = [
+					snapshot.planType ? `plan=${snapshot.planType}` : "",
+					snapshot.credits?.balance !== undefined ? `credits=${snapshot.credits.balance}` : "",
+					describeWindow("5h", snapshot.primary) ?? "",
+					describeWindow("weekly", snapshot.secondary) ?? "",
+				].filter(Boolean);
+				lines.push(`  ${name}（codex）：${parts.join(" · ") || "没有可用的额度窗口数据"}`);
+			}
+			lines.push("", ...renderQuotaReport(cfg.profiles ?? {}));
+			ctx.ui.setWidget?.("agent-quota", lines, { placement: "aboveEditor" });
 		},
 	});
 

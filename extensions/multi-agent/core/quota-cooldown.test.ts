@@ -3,7 +3,14 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { availableProfiles, coolingUntil, describeCooldown, markQuotaExhausted, parseResetAt } from "./quota-cooldown.js";
+import {
+	availableProfiles,
+	coolingUntil,
+	describeCooldown,
+	markQuotaExhausted,
+	parseResetAt,
+	renderQuotaReport,
+} from "./quota-cooldown.js";
 
 /**
  * 额度冷却的三个性质：只延长不缩短、过期自动恢复、全冷却时不要把人卡死。
@@ -55,4 +62,27 @@ test("从 provider 原文解析恢复时间；解析不出来就不猜", () => {
 	assert.equal(new Date(at!).getUTCMonth(), 11, "解析出来应该是 12 月");
 	assert.equal(parseResetAt("quota exceeded", now), undefined, "没有时间就不猜");
 	assert.equal(parseResetAt("try again at sometime soon", now), undefined, "不可解析的写法也退回默认");
+});
+
+/**
+ * `/agent quota` 的价值在于**不假装能查到额度**：codex 没有 usage 子命令（`doctor` 只看环境、
+ * `login status` 只看登录），qoder 的 `status` 只给账号类型。能给的是"本地记录 + 手动入口"。
+ */
+test("额度报告：区分可用/冷却，并给出两家各自的手动查询入口", (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "quota-3-"));
+	const original = process.env.PI_AGENT_DIR;
+	process.env.PI_AGENT_DIR = dir;
+	t.after(() => {
+		rmSync(dir, { recursive: true, force: true });
+		if (original === undefined) delete process.env.PI_AGENT_DIR;
+		else process.env.PI_AGENT_DIR = original;
+	});
+	markQuotaExhausted("codex", { retryAfterMs: 3600_000, reason: "You've hit your usage limit" });
+	const lines = renderQuotaReport({ codex: { agent: "codex" }, "qoder-be": { agent: "qoder" } });
+	const text = lines.join("\n");
+	assert.match(text, /codex（codex）：⏳ 冷却至/);
+	assert.match(text, /原因：You've hit your usage limit/);
+	assert.match(text, /qoder-be（qoder）：可用/);
+	assert.match(text, /chatgpt\.com\/settings\/usage/, "要给出 codex 的手动入口");
+	assert.match(text, /qoderclicn status/);
 });

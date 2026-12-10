@@ -81,3 +81,28 @@ export function describeCooldown(profile: string, now = Date.now()): string | un
 	const at = new Date(until).toTimeString().slice(0, 5);
 	return `${profile}（额度冷却至 ${at}）`;
 }
+
+/** `/agent quota` 的渲染：把"本地冷却表"和"怎么手动查额度"摆在一起。 */
+export function renderQuotaReport(profiles: Record<string, { agent?: string }>, now = Date.now()): string[] {
+	const store = load();
+	const lines = ["额度状态（本地记录：来自 provider 的拒绝 + 它给的恢复时间）"];
+	for (const [name, profile] of Object.entries(profiles)) {
+		const entry = store[name];
+		const cooling = entry && entry.until > now;
+		const agents = profile.agent ?? "?";
+		if (!cooling) {
+			lines.push(`  ${name}（${agents}）：可用（本地没记录到额度拒绝）`);
+			continue;
+		}
+		const at = new Date(entry.until).toLocaleString();
+		lines.push(`  ${name}（${agents}）：⏳ 冷却至 ${at}`);
+		if (entry.reason) lines.push(`      原因：${entry.reason.replace(/\s+/g, " ").slice(0, 120)}`);
+	}
+	lines.push(
+		"手动查额度的入口（两家都没有可靠的命令，只能看网页/诊断）：",
+		"  codex：https://chatgpt.com/settings/usage ；`codex doctor` 只看环境与登录，不看额度",
+		"  qoder：`qoderclicn status` 只显示账号类型（企业/个人），额度看 Qoder 控制台",
+		"本地记录不可靠时会自动过期（默认 30 分钟；provider 给了恢复时间就按它算）。",
+	);
+	return lines;
+}

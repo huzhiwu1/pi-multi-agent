@@ -76,6 +76,7 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 		const overridden = p.force ? undefined : agentOverride(p.agent, routing);
 		// 轮转只在本 agent 名下进行：配置里写的是 qoder 账户时，不能因为默认 agent 是 codex
 		// 就把 codex 派发挂到 qoder profile 上（那会直接报 profile 不存在或跑错账户）。
+		// 先看有没有"已知额度耗尽"的账户：有就把它从前排挪走（用缓存，不额外起进程）。
 		const rotateAll = (routing?.rotate ?? []).filter((name) => cfg.profiles?.[name]?.agent === agent);
 		// 额度冷却中的账户先跳过；全在冷却就照原列表选（不能让"全部冷却"变成"派不出去"）。
 		const warmed = availableProfiles(rotateAll);

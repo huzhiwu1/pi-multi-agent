@@ -405,3 +405,14 @@ network_access = true
 
 或者把这类测试在 brief 里列为"允许失败"，让 agent 别把它当回归。
 
+
+## 额度用尽（usage limit / 429）
+
+**先看** `/agent quota`：codex 会显示 `5h`/`weekly` 剩余百分比与重置时间（同 `/status`）；qoder 无接口。
+
+**回执特征**（已实现）：`额度用尽（不是代码问题）：重试 N 次无意义，请换 agent/账户或等额度重置（provider 说 <时间> 恢复）。原文：…`
+
+处理顺序：
+1. 换账户：`routing.rotate` 会自动跳过冷却中的；要指定就 `delegate({ profile: "qoder-be" })`；
+2. 换 agent：`delegate({ agent: "qoder" })`（codex 周额度用尽时这是唯一出路）；
+3. 等重置：回执里有 provider 给的时间；本地冷却表到期自动恢复（`~/.pi/agent/quota-cooldown.json`，可删）。

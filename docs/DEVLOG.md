@@ -1245,3 +1245,35 @@ README 文档地图与 TECHNICAL-DESIGN 都指向该文件。
 - `RunResult.profile` 记录实际账户；`/agent profile list` 显示 `⏳额度冷却至 HH:MM`。
 
 **验证**：`check:fast` 全绿；`job-health.test` 4/4、`quota-cooldown.test` 2/2；`verify-by-name` 无新增失败。
+
+## 2026-12-10 第三次同型流程失误：`;` 让红灯继续提交
+
+`pnpm run check:fast > log; echo $?; node scripts/verify-by-name.mjs > log2; echo $?; tail -2 log2; git add -A && git commit …`
+——`tail` 的退出码是 0，接着用 `;` 串起来就照样提交了，尽管 verify 当时是红的（`wakeOn=never` 两个变体在 CI 并发下偶发失败）。
+
+**规则（这次写死，不再靠记性）**：闸门与提交必须在**两条命令**里，中间不许出现 `;`、`|tail`、`|| true`。
+最稳的做法：`verify` 跑完先看退出码，绿灯后再单独下一条命令提交。
+
+## 2026-12-10 额度可查询：codex 有 `account/rateLimits/read`，qoder 没有
+
+**用户提示**：codex 交互式 `/status` 里能看 5h / weekly 额度条。核对 codex 二进制后确认
+app-server 有 RPC **`account/rateLimits/read`** 与通知 `account/rateLimits/updated`——`/status` 显示的就是它。
+
+**实测（本机 codex 账户）**：
+```
+probeCodexQuota → plan=plus · 5h: 65% left (resets 12/10 19:30) · weekly: 0% left (resets 12/14 00:06) · credits=0
+```
+与用户贴的 `/status` 完全一致（weekly 0%）。
+
+**落地**
+- `bridge/quota-probe.ts`：起 app-server → `initialize`/`initialized` → `account/rateLimits/read` → 解析
+  （兼容 snake_case/camelCase、秒/毫秒重置时间）；失败一律返回 `undefined`（查额度不该让命令或派发失败）。
+  带 5 分钟 TTL、上限 8 条的缓存（模块级缓存必须有界）。
+- `/agent quota`：codex 显示 `plan · credits · 5h · weekly`（同 `/status`）；qoder 明说"额度未知，
+  没有查询接口"，不猜。
+- `core/quota-cooldown.ts` 继续负责"运行时信号"（provider 拒绝 + 恢复时间），两者互补：
+  查询给"现在还剩多少"，冷却表给"刚才撞过墙、什么时候再试"。
+- 用例：`bridge/quota-probe.test.ts` 4 条（解析/异常空快照/探测失败不抛/缓存命中）。
+
+**qoder 侧结论（有实测依据）**：`qoderclicn status --output json` 只返回
+`logged_in/version/account_type/username/email/user_type`，没有额度字段 → 不做假接口，只显示未知。

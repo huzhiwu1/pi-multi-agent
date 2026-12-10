@@ -225,6 +225,21 @@ codex（codex · gpt-6.2-sol · effort low）；默认 qoder→qoder-fe、codex�
 用户点名了模型/账户就照用；同一条传输或账户连续失败两次就换另一个，并在回执里说明原因。
 
 
+#### 额度：`/agent quota`
+
+codex 一侧直接读 app-server 的 `account/rateLimits/read`（与交互式 `/status` 的两行进度条同源）：
+
+```
+/agent quota
+  额度（codex 来自 account/rateLimits/read，与交互式 /status 同源）
+  codex（codex）：plan=plus · credits=0 · 5h: 65% left resets 12/10 19:30 · weekly: 0% left resets 12/14 00:06
+  qoder-be（qoder）：额度未知——qoder 没有查询接口（status 只给账号/邮箱，看控制台）
+```
+
+- **qoder 没有额度查询接口**（`qoderclicn status --output json` 只返回账号类型/邮箱），所以那里只显示"未知"，不猜。
+- 派发时若某个账户被判"额度用尽"，会记入本地冷却表（默认 30 分钟；provider 给了恢复时间就按它算），
+  `routing.rotate` 选账户时跳过它；**全部在冷却时仍然照选**（不让"都没额度"变成"派不出去"）。
+
 #### 功能开关
 
 | 字段 | 默认 | 说明 |
