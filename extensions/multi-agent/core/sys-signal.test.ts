@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { test } from "node:test";
-import { processAlive, processStart, signalProcessGroupVerified } from "./sys.js";
+import { identityAlive, processAlive, processStart, signalProcessGroupVerified } from "./sys.js";
 
 /** 起一个独立进程组的睡觉进程，模拟"我们派发出去的 agent" */
 function spawnGrouped(): { pid: number; kill: () => void } {
@@ -32,4 +33,27 @@ test("组长身份不匹配时拒绝发信号（迟到的 kill(-pgid) 会误杀�
 	} finally {
 		kill();
 	}
+});
+
+/**
+ * 最后一道护栏：绝不向**本进程所在的进程组**发信号。
+ *
+ * 现场（I-004 的同源风险）：子进程若没有 detached，pgid 计算一旦出错，`kill(-pgid)` 打中的
+ * 就是终端自己那一组——用户看到"终端被关掉"，不可恢复。这条护栏比"能不能清理干净"更优先：
+ * 残留子进程会随管道关闭自行退出，误杀别的组不会自己恢复。
+ */
+test("pgid 等于本进程组时直接拒绝（即使组长身份对得上）", () => {
+	const pgrp = (() => {
+		const stat = readFileSync("/proc/self/stat", "utf8");
+		const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+		return Number(fields[2]);
+	})();
+	const start = processStart(pgrp) ?? "";
+	assert.equal(signalProcessGroupVerified(pgrp, "SIGTERM", start), false, "自己的进程组绝不允许被 signal");
+});
+
+test("identityAlive：pid 活着但启动标识不匹配 → 判死（pid 复用）", () => {
+	assert.equal(identityAlive({ pid: process.pid, processStart: "definitely-wrong" }), false);
+	assert.equal(identityAlive({ pid: process.pid, processStart: processStart(process.pid)! }), true);
+	assert.equal(identityAlive({ pid: 99_999_999, processStart: "x" }), false, "不存在的 pid 直接 false");
 });

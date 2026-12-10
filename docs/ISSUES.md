@@ -748,6 +748,11 @@ for f in $(find extensions -name '*.ts' ! -name '*.test.ts'); do [ -f "${f%.ts}.
 **规则执行**：新增源文件仍然必须有同名测试（`check:comments` 管注释，这条靠 review + 本清单递减）；
 本清单数字只允许下降，改动相关文件时顺带补测试并把该文件从清单里划掉。
 
+**递减记录**：54 → **52**（2026-12-10）
+- `store/run-meta.ts`：新增同名测试（必填字段、长 argv 截断、updateMeta 只合并、leaseMeta）。
+- `core/sys.ts`：同族已有 `sys-signal.test.ts`，本轮补了两条——"pgid 等于本进程组时拒绝发信号"
+  （最后一道护栏）与 `identityAlive` 的 pid 复用判定。
+
 **当前状态**：`open`（存量债务，已登记；每个文件被改到时补）
 
 ## I-020 chrome-devtools CLI 默认去找 Linux Chrome，不认 9222 上已连的浏览器
