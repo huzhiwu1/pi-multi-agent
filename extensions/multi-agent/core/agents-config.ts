@@ -75,7 +75,8 @@ export function formatProfileHint(cfg: CheckedAgentsConfig, usage: Record<string
 		.map(([agent, count]) => `${agent} ${count} 个账户`);
 	return [
 		`本机已注册：${rows.join("、") || "无"}${defaults ? `；默认 ${defaults}` : ""}。`,
-		shared.length ? `${shared.join("、")}：用 profile 指定账户，并行批次请分账户，不要都堆给默认那个。` : "",
+		// 只陈述机制，不给建议：用哪个账户由调用方按任务需要判断，这里不做倾向性引导。
+		shared.length ? `${shared.join("、")}：同 agent 的多个账户各自独立额度与限流，用 profile 指定。` : "",
 	]
 		.filter(Boolean)
 		.join("");

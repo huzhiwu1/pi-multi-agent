@@ -41,40 +41,35 @@ test("section 写明提问不阻塞、可搁置", async () => {
 	assert.match(section, /不阻塞|一直搁置|放很久/, "必须告诉模型：等待答复不阻塞它继续干活");
 });
 /**
- * 选路规则必须写进注入文案。
+ * 选路要**给事实，不给倾向**。
  *
- * 现场（用户反馈）：本机 multi-agent「一天都没派过 qoder」。原因是 section 里只提了一句
- * `agent:"codex" 或 agent:"qoder"`，没有任何"什么时候用哪个"的判据，而 schema 写的是
- * `codex (default)`——模型自然永远选 codex，三个 qoder 账户的订阅额度一直空转。
+ * 现场（用户反馈两轮）：
+ * ①「一天没派过 qoder」——文案只列了两个 agent 名字，schema 又写 codex(default)，模型自然回归默认；
+ * ② 我给的第一版修法又写死了「并行批次请分账户」，用户明确否掉：账户怎么分由模型自己按上下文判断，
+ *    文档不该替它做决定。
+ * 这条用例锁的是：能力差异与已知限制必须在场（否则模型无从判断），倾向性指令必须不在场。
  */
-test("写明 codex / qoder 的选路判据，而不是只列两个名字", async () => {
+test("写明 agent 能力面与账户机制的事实，但不替模型做决定", async () => {
 	const section = await readSection();
-	assert.match(section, /## 用哪个 agent/, "缺选路小节");
-	// 两个方向都要有，否则等于没判据
-	assert.match(section, /qoder 更适合/, "缺「qoder 什么时候用」");
-	assert.match(section, /别用 qoder 干/, "缺「qoder 不适合什么」（它的失败模式是格式不守规矩）");
-	assert.match(section, /codex（默认）/, "要害任务仍应默认 codex");
-	// 失败即换：不允许在同一个 qoder profile 上反复重试
-	assert.match(section, /失败即换|不要在同一 profile 上连试/, "缺失败即换规则");
-	// 用户点名优先
+	assert.match(section, /## 用哪个 agent \/ 哪个账户/, "缺选路小节");
+	// 事实：能力面与已知限制
+	assert.match(section, /1M 上下文/, "缺 qoder 的上下文事实");
+	assert.match(section, /工具调用上限/, "缺 qoder 的工具上限事实");
+	assert.match(section, /重报 3 次/, "缺实测的格式失败事实（这是模型判断的依据）");
+	// 机制：不写 profile = 默认账户
+	assert.match(section, /不写 `profile` = 用该 agent 的默认账户/, "缺默认账户机制说明");
+	// 明确表态：不给倾向，由模型判断
+	assert.match(section, /只给事实，不给倾向/, "必须写明这节不替模型做决定");
+	assert.match(section, /你自己判断/, "账户怎么分要交给模型");
+	// 反向断言：不许出现指令性的分摊要求
+	assert.doesNotMatch(section, /请分账户|不要都堆给默认那个/, "不许替模型规定账户分配");
+	assert.doesNotMatch(section, /qoder 更适合|别用 qoder 干/, "不许写倾向性措辞");
+	// 仍然保留用户优先与失败即换
 	assert.match(section, /用户点名/, "缺「用户指定以用户为准」");
+	assert.match(section, /不要在同一 profile 上连试三次/, "缺失败即换规则");
 });
+
 test("选路判据只写一次（避免与 schema description 打架）", async () => {
 	const section = await readSection();
 	assert.equal((section.match(/## 用哪个 agent/g) ?? []).length, 1);
-});
-
-/**
- * 多账户必须分账户，不是只写 `agent:"qoder"`。
- *
- * 现场（用户反馈）：本机注册了 3 个 qoder 账户，但模型只写 `agent:"qoder"`（= 默认账户），
- * 另外两个账户的订阅额度从来没动过。只加"什么时候用 codex / qoder"还不够——
- * 同一 agent 内部也得说清「用 profile 摊开」。
- */
-test("写明同 agent 多账户要分账户，而不是只写 agent 名", async () => {
-	const section = await readSection();
-	assert.match(section, /用 `profile` 选，且要分账户|分账户/, "缺「分账户」这条");
-	assert.match(section, /并行批次：不同 task 显式给不同/, "缺并行时按 task 分配账户");
-	assert.match(section, /上下文窗口最大/, "缺「大仓库按上下文窗口选」");
-	assert.match(section, /不写 `profile`/.source ? /不写 `profile`/ : /不写 `profile`/, "缺「只写 agent 等于永远用默认账户」的解释");
 });

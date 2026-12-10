@@ -530,3 +530,17 @@ schema 写的是 `codex (default)`；`<codex-delegation>` 整个 section 都是 
 qoder 3 个账户：用 profile 指定账户，并行批次请分账户…` —— 失衡一眼可见。
 
 **验证**：`check:fast` 全绿；新增 3 个测试文件/用例组全过；`verify-by-name` 无新增失败。
+
+## 2026-12-10 选路第三版：只给事实，决定权交回模型
+
+**用户裁决**：「账户分配还是让模型自己决定吧，让 agent 在正确合理的上下文中自己给出判定，你不要有偏向。」
+
+**改了什么**（把上一版的指令性文案改回事实陈述）
+- `ui/prompts.ts`：「用哪个 agent / 哪个账户」——只保留能力面、已知限制（实测）、账户机制
+  （不写 profile = 默认账户；同 agent 多账户各自独立额度），并明说"要不要分摊、分给谁，你自己判断，
+  不这么做也不算错"。删掉"并行批次请分账户""不要都堆给默认那个"。
+- `core/agents-config.ts`：`formatProfileHint` 尾部从"请分账户"改为"同 agent 的多个账户各自独立额度与限流，用 profile 指定"。
+- 测试：正向断言事实在场 + **反向断言**（`doesNotMatch`）倾向性措辞不在场，防止以后有人把规则加回去。
+- `README §7`、`docs/DELEGATION-POLICY.md` 同步为同一口径（含"为什么最后是这个口径"的三次反馈）。
+
+**验证**：`check:fast` 全绿；`agents-config.test` 3/3、`prompts.test` 8/8；`verify-by-name` 无新增失败。

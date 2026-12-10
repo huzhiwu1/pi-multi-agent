@@ -21,29 +21,27 @@
 用户 `AGENTS.md` 里若另有派单规则，两份判据会同时在场、可能互相稀释——这是用户自己的文档选择，扩展不替他们改文件。
 需要统一口径时，本文件下半部分的判据可作为对照（改判据请改 `ui/prompts.ts`，那才是运行时唯一来源）。
 
-## 选路：用哪个 agent、用哪个账户（2026-12-10 新增）
+## 选路：给事实，不给倾向（2026-12-10）
 
-用户反馈过两次，都是"选路缺判据"的同一类问题：
+用户反馈过三次，最终口径是第三条：
 
 1. **一天没派过 qoder** —— 因为注入文案只写了 `agent:"codex" 或 agent:"qoder"`，
    而 schema 写的是 `codex (default)`，模型自然回归默认值。
-2. **三个 qoder 账户只动了一个** —— 只写 `agent:"qoder"` 等于永远用 `defaults.qoder`，
-   另外两个账户的订阅额度一直空转。
+2. **三个 qoder 账户只动了一个** —— 只写 `agent:"qoder"` 等于永远用 `defaults.qoder`。
+3. **不要替模型做决定** —— 第一版修法写死了"并行批次请分账户"，被用户否掉：
+   账户怎么分应由模型在正确上下文里自己判断。
 
-现在的口径：
+现在的做法：**把判断所需的数字摆出来，把决定权留给模型**。
 
-| 维度 | 判据 |
+| 提供什么 | 在哪 |
 |---|---|
-| agent | codex：多文件重构、跨模块契约、严格 JSON 回执、长工具链、让它评审你；qoder：大范围搜索摘要（1M 上下文）、并行小任务、第二模型独立意见、codex 额度紧张 |
-| 账户（profile） | 工具 schema 的「本机已注册」逐个列出模型 / 上下文窗口 / **近 24h 使用次数**；默认账户用得最多 = 瓶颈 |
-| 并行批次 | 不同 task 显式给不同 `profile`（同 agent 内摊开）：避开单账户限流，也让独立子任务拿到不同模型 |
-| 快速小改 | 选轻量模型，把强推理留给难活 |
-| 严格格式任务 | 避开回执里出现过 `report-not-completed` 的模型（实测 DeepSeek-V4-Pro 会把 JSON 写成散文） |
-| 失败即换 | qoder 首次失败（未登录/额度/daemon）就换 codex 并说明，不在同一 profile 上连试三次 |
+| 每个 profile 的 agent / 模型 / effort / 上下文窗口 / 近 24h 使用次数 | `core/agents-config.ts` 的 `formatProfileHint()`（纯函数，有单测） |
+| 近 24h 使用次数的数据源 | `store/recent-runs.ts` 的 `profileUsage()`（读各 run 的 `meta.json`） |
+| 能力面与已知限制（codex 长于重构/严格回执；qoder 1M 上下文、约 40 次工具上限；DeepSeek-V4-Pro 曾重报 3 次不过 schema） | `ui/prompts.ts` 的「用哪个 agent / 哪个账户」小节 |
+| 明确的边界：不分摊也不算错；用户点名优先；失败即换 | 同上 |
 
-**数据来源**：`core/agents-config.ts` 的 `formatProfileHint()`（纯函数，有单测）拼文案，
-`store/recent-runs.ts` 的 `profileUsage()` 从各 run 的 `meta.json` 数使用次数——
-不靠模型猜"哪个账户闲着"，直接把数字摆给它。
+**不写什么**：不写"必须分账户""不要都堆给默认那个"这类指令——测试里有反向断言
+（`ui/prompts.test.ts` 的 `doesNotMatch`）拦住它们回来。
 
 ## 注入的判据（当前版本，供对照）
 
