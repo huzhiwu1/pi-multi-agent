@@ -9,26 +9,20 @@ import { Type } from "typebox";
 // 约定：function-calling 的参数 schema 只用 enum/array/object 这些"老"构造。
 // Union[Literal] 展开成 anyOf + const、Tuple 展开成数组式 items（Draft-04）——
 // 火山 Ark 的 kimi-k3.1-pro 实测对两者都返回 400（no-tools 成功、带 tools 必败）。
-import { loadAgentsConfig } from "../core/agents-config.js";
+import { formatProfileHint, loadAgentsConfig } from "../core/agents-config.js";
+import { profileUsage } from "../store/recent-runs.js";
 import { MAX_STEERING_MESSAGES } from "../run/session-loop.js";
 import { DEFAULT_TIMEOUT_SEC, MAX_CONTEXT_CHARS, MAX_TASK_CHARS, OUTPUT_CHARS, QODER_MAX_TOOLS } from "../core/config.js";
 import type { DelegationPreflightOptions } from "../core/brief-lint.js";
 import type { TaskSpec } from "../core/types.js";
 
-/** 把本机已注册的 profile 写进工具 schema：Pi 每轮都能看到「这台机器能叫什么」——
+/** 把本机已注册的账户写进工具 schema：Pi 每轮都能看到「这台机器能叫什么」——
  * 否则它只知道 agents.json 存在，派发时又不敢猜 profile 名，结果只会用默认 codex。
- * 家机没有 qoder profile 时这里如实写「无」，也就不会误派。 */
+ * 家机没有 qoder profile 时这里如实写「无」，也就不会误派。
+ * 格式与"多账户要分摊"的提示在 `formatProfileHint`（纯函数，有单测）。 */
 export function profileHint(): string {
 	try {
-		const cfg = loadAgentsConfig();
-		const rows = Object.entries(cfg.profiles ?? {}).map(([name, p]) => {
-			const bits = [p.agent, p.model, p.effort ? `effort ${p.effort}` : ""].filter(Boolean).join(" · ");
-			return `${name}${bits ? `（${bits}）` : ""}`;
-		});
-		const defaults = Object.entries(cfg.defaults ?? {})
-			.map(([agent, name]) => `${agent}→${name}`)
-			.join("、");
-		return `本机已注册：${rows.join("、") || "无"}${defaults ? `；默认 ${defaults}` : ""}。`;
+		return formatProfileHint(loadAgentsConfig(), profileUsage());
 	} catch {
 		return "";
 	}

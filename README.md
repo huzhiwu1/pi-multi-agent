@@ -219,6 +219,18 @@ delegate({
 不填 `agent` 时默认 `codex`；用户点名了模型/账户就照用。qoder 首次失败（未登录、额度、daemon 起不来）
 直接换 codex 并说明，不要在同一 profile 上连试三次。
 
+**同 agent 多个账户要分账户**：只写 `agent: "qoder"` 等于永远用 `defaults.qoder` 那一个账户。
+`delegate` 的账户清单会把每个 profile 的模型 / 上下文窗口 / **近 24h 使用次数**一并交给模型：
+
+```
+本机已注册：qoder-fe（qoder · DeepSeek-V4-Pro · 1M 上下文 · 近 24h 1 次）、
+qoder-be（qoder · Qwen3.8-Flash · effort max · 近 24h 3 次）、
+codex（codex · gpt-6.2-sol · effort low · 近 24h 27 次）；
+默认 qoder→qoder-fe、codex→codex。qoder 3 个账户：用 profile 指定账户，并行批次请分账户，不要都堆给默认那个。
+```
+
+并行批次就把独立任务分给不同 profile：既避开单账户限流，也让子任务拿到不同模型的独立判断。
+
 ## 配置
 
 配置在 `~/.pi/agent/agents.json`。用 `permissions.roots` 声明额外可写根，每项须为绝对路径。有额外根的写任务走 exec，回执记录 `transportFallback`。用 `permissions.protected` 添加受保护模式，用 `permissions.protectedAllow` 为结构化写入审计配置逐路径例外。配置细节见 [SPEC-007](docs/specs/SPEC-007-permissions.md)。

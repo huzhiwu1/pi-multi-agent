@@ -508,3 +508,25 @@ schema 写的是 `codex (default)`；`<codex-delegation>` 整个 section 都是 
 
 **新记录**：`docs/ISSUES.md`「跑全量测试期间终端整个退出」——按 `uptime`/swap/`shutdown-trace.log`
 三样取证，判定是实例级重启（I-008 同类），并写了我的行为修正（只跑单文件用例、不在用户终端里连跑重活）。
+
+## 2026-12-10 选路第二版：账户级分摊（用户指出：三个 qoder 账户只用了一个）
+
+**用户反馈**：只写"什么时候用 codex / qoder"仍是错的——他注册了 3 个 qoder 账户，
+规则还是会让模型只写 `agent:"qoder"`（= `defaults.qoder`），另外两个账户永远空转。
+
+**改了什么**
+- `core/agents-config.ts`：新增纯函数 `formatProfileHint(cfg, usage)`——逐个 profile 列
+  agent / 模型 / effort / 上下文窗口 / **近 24h 使用次数**，同 agent 多账户时显式提示
+  「用 profile 指定账户，并行批次请分账户」。有单测（`core/agents-config.test.ts`）。
+- `store/recent-runs.ts`：新增 `profileUsage()`，从各 run 的 `meta.json` 按窗口统计；
+  有单测（`store/recent-runs.test.ts`，同时补上该文件此前没有同名测试的缺口）。
+- `ui/delegate-schema.ts`：`profileHint()` 改为 `formatProfileHint(loadAgentsConfig(), profileUsage())`。
+- `ui/prompts.ts`：账户维度规则——并行分批给不同 profile / 大仓库选大上下文窗口 /
+  小改选轻量模型 / 严格格式避开重报过的模型 / 只写 agent 等于永远用默认账户。
+- `README.md` §7、`docs/DELEGATION-POLICY.md` 同步。
+
+**本机实测输出**（真实 agents.json + 真实 run 台账）：
+`…qoder-fe（… 1M 上下文 · 近 24h 1 次）、qoder-agent（… 1 次）、qoder-be（… 3 次）、codex（… 27 次）；
+qoder 3 个账户：用 profile 指定账户，并行批次请分账户…` —— 失衡一眼可见。
+
+**验证**：`check:fast` 全绿；新增 3 个测试文件/用例组全过；`verify-by-name` 无新增失败。

@@ -63,3 +63,18 @@ test("选路判据只写一次（避免与 schema description 打架）", async 
 	const section = await readSection();
 	assert.equal((section.match(/## 用哪个 agent/g) ?? []).length, 1);
 });
+
+/**
+ * 多账户必须分账户，不是只写 `agent:"qoder"`。
+ *
+ * 现场（用户反馈）：本机注册了 3 个 qoder 账户，但模型只写 `agent:"qoder"`（= 默认账户），
+ * 另外两个账户的订阅额度从来没动过。只加"什么时候用 codex / qoder"还不够——
+ * 同一 agent 内部也得说清「用 profile 摊开」。
+ */
+test("写明同 agent 多账户要分账户，而不是只写 agent 名", async () => {
+	const section = await readSection();
+	assert.match(section, /用 `profile` 选，且要分账户|分账户/, "缺「分账户」这条");
+	assert.match(section, /并行批次：不同 task 显式给不同/, "缺并行时按 task 分配账户");
+	assert.match(section, /上下文窗口最大/, "缺「大仓库按上下文窗口选」");
+	assert.match(section, /不写 `profile`/.source ? /不写 `profile`/ : /不写 `profile`/, "缺「只写 agent 等于永远用默认账户」的解释");
+});

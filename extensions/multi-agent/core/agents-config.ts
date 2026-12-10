@@ -38,6 +38,49 @@ export function loadAgentsConfig(): CheckedAgentsConfig {
 	return checkAgentsConfig().config;
 }
 
+/**
+ * 把本机账户清单写成一行提示（进 delegate 的工具 schema）。
+ *
+ * 为什么不能只列 profile 名：多账户机器上"默认那个"会被无限重复使用——用户注册了
+ * 3 个 qoder 账户，模型却只写 `agent:"qoder"`（= 默认账户），另外两个账户的额度从来没动过。
+ * 所以这里把「模型 / 上下文窗口 / 最近 24h 用了几次」一起摊开，并显式提示多账户要分摊；
+ * 模型有了这些数字才可能真的去分配，而不是每次回归默认值。
+ *
+ * @param usage 近 24h 各 profile 的派发次数（profile 名 → 次数），来自 run 的 meta.json。
+ */
+export function formatProfileHint(cfg: CheckedAgentsConfig, usage: Record<string, number> = {}): string {
+	const entries = Object.entries(cfg.profiles ?? {});
+	const rows = entries.map(([name, profile]) => {
+		const bits = [profile.agent, profile.model, profile.effort ? `effort ${profile.effort}` : ""].filter(Boolean);
+		// 1M 比 "1000k" 好读；其余按 k 取整（qoder 的窗口通常 128k~1M）。
+		if (profile.contextWindow)
+			bits.push(
+				profile.contextWindow >= 1_000_000
+					? `${profile.contextWindow / 1_000_000}M 上下文`
+					: `${Math.round(profile.contextWindow / 1000)}k 上下文`,
+			);
+		if (usage[name] !== undefined) bits.push(`近 24h ${usage[name]} 次`);
+		return `${name}${bits.length ? `（${bits.join(" · ")}）` : ""}`;
+	});
+	const defaults = Object.entries(cfg.defaults ?? {})
+		.map(([agent, name]) => `${agent}→${name}`)
+		.join("、");
+	const perAgent = entries.reduce<Record<string, number>>((acc, [, profile]) => {
+		const agent = profile.agent ?? "codex";
+		acc[agent] = (acc[agent] ?? 0) + 1;
+		return acc;
+	}, {});
+	const shared = Object.entries(perAgent)
+		.filter(([, count]) => count > 1)
+		.map(([agent, count]) => `${agent} ${count} 个账户`);
+	return [
+		`本机已注册：${rows.join("、") || "无"}${defaults ? `；默认 ${defaults}` : ""}。`,
+		shared.length ? `${shared.join("、")}：用 profile 指定账户，并行批次请分账户，不要都堆给默认那个。` : "",
+	]
+		.filter(Boolean)
+		.join("");
+}
+
 export function resolveBriefLimits(config: CheckedAgentsConfig): BriefLimits {
 	return { ...DEFAULT_BRIEF_LIMITS, ...config.limits };
 }

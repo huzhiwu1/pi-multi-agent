@@ -49,3 +49,40 @@ export function recentRuns(withinMs: number, limit = 40): RecentRunSummary[] {
 	}
 	return out.sort((a, b) => b.startedAt - a.startedAt);
 }
+
+/**
+ * 近 `withinMs` 内各账户（profile）的派发次数。
+ *
+ * 用途是让"账户额度有没有被用起来"可见：`delegate` 的账户清单会带上这个数字，
+ * 模型才看得到"默认账户被用了 12 次、另外两个 0 次"，越用越偏的情况才有机会自纠。
+ * 只读 meta.json（一次派发一个文件），不读回执与报告，几十个目录的量级可以接受。
+ */
+export function profileUsage(withinMs = 24 * 60 * 60_000, limit = 200): Record<string, number> {
+	const since = Date.now() - Math.max(0, withinMs);
+	const counts: Record<string, number> = {};
+	let dirs: string[] = [];
+	try {
+		dirs = (readdirSync(RUNS_DIR, { withFileTypes: true }) as any[])
+			.filter((entry: any) => entry.isDirectory())
+			.map((entry: any) => entry.name)
+			.sort()
+			.reverse();
+	} catch {
+		return counts;
+	}
+	let seen = 0;
+	for (const dir of dirs) {
+		let meta: Record<string, any>;
+		try {
+			meta = JSON.parse(readFileSync(join(RUNS_DIR, dir, "meta.json"), "utf8"));
+		} catch {
+			continue;
+		}
+		const startedAt = Number(meta?.startedAt ?? 0);
+		if (!Number.isFinite(startedAt) || startedAt < since) continue;
+		const profile = String(meta?.profile ?? "").trim();
+		if (profile) counts[profile] = (counts[profile] ?? 0) + 1;
+		if (++seen >= limit) break;
+	}
+	return counts;
+}
