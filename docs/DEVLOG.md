@@ -1501,3 +1501,16 @@ $ cat ~/.pi/agent/quota-cooldown.json → codex 冷却至 2026-12-14 00:06
    → 只读 run 跳过该检查（与 `validateReport` 的 read-only 并发豁免同口径）。用例：`validation.test.ts`。
 
 **验证**：`check:fast` 全绿；`verify-by-name` 无新增失败（连续两次，个别子进程用例在满负载下偶发）。
+
+## 2026-12-10 测试并发上限（治"同一份代码随机红两三条"）
+
+**现象**：这一周 CI 与本地反复出现"某条子进程/计时用例红，单跑又全绿"——
+`transport failure then format repair…`、`wakeOn=done/fail` 变体、`meta 记录派发瞬间的基线 commit`…
+每次都要人工判真假，最后只能往 `test-baseline.json` 里加条目（那是漂移，不是修复）。
+
+**根因**：`node --test` 默认按 CPU 核数并行，而本仓有大量"真起子进程 + 精确计时"的用例；
+满核并行时互相抢 CPU，断言里的时间窗被挤爆。
+
+**修法**：`scripts/test.mjs` 加 `--test-concurrency`，默认 `min(4, max(2, 核数/2))`，
+可用 `PI_TEST_CONCURRENCY` 调。整套仍在 38s 量级（原 ~37s，代价可忽略），
+连续两次全量均无新增失败，且不再需要往基线里加新条目。

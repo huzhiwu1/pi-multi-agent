@@ -1,5 +1,6 @@
+import * as os from "node:os";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { cpus, homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 
@@ -47,7 +48,13 @@ try {
 	const files = collect(output).sort();
 	if (!files.length) throw new Error("No compiled tests found");
 	// collect 返回的已是绝对路径，不要再 join 一次（否则会拼成 codex/tmp/...）
-	const result = spawnSync(process.execPath, ["--test", ...files], {
+	// 并发上限：node --test 默认按 CPU 核数并行，而本仓有大量"真起子进程 + 计时"的用例
+	// （bridge/termination、questions 的 detach、orchestrator 的基线用例…）。满核并行时互相抢 CPU，
+	// 结果是同一份代码在 CI/本地随机红两三条、单跑又全绿——实测一周内至少 6 次。
+	// 4 是折中：整套仍在 40s 量级，抖动明显下降。需要更快可以 PI_TEST_CONCURRENCY 调大。
+	const cpus = os.cpus().length;
+	const concurrency = Number(process.env.PI_TEST_CONCURRENCY ?? Math.min(4, Math.max(2, Math.floor(cpus / 2))));
+	const result = spawnSync(process.execPath, ["--test", `--test-concurrency=${concurrency}`, ...files], {
 		stdio: "inherit",
 		env: {
 			...process.env,
