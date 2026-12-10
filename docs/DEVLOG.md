@@ -1326,3 +1326,21 @@ reload 后实测：
 **顺带修掉一个刚暴露的时间 bug**：拒派时写冷却表用的是默认 30 分钟（`2026-12-10 17:16`），
 而 provider 说的是 12/14。`isExhausted` 现在把 `resetsAt` 一起带出来，冷却到期时间用它——
 "冷却提前结束继续撞墙"这个坑就此关掉。用例已加断言。
+
+## 2026-12-10 整理：额度案例入库 + 两条新硬规则
+
+**入库**
+- `docs/PRODUCTION-CASES.md` 新增案例「额度用尽——从"猜措辞"到"结构化判定"」：现场、
+  五次定位四层根因、最终三层判据、真机证据、复盘（哪一环本可拦住）。
+- `docs/PI-INTEGRATION.md` 新增「决策点」表：`isTransportFailure` / `feedback` 输入 /
+  `trackAdmission` / `isQuotaExhaustedText` / 重试预算——这几个函数决定整条链走哪条路，
+  改错不报错只出错结论。
+- `AGENTS.md` 新增「分类/判定类用例：从原始输入走一遍」：反例就是这次连踩四次
+  （单测都构造 `feedback:{quotaExhausted:true}`，测的是消费者，没测分类本身）。
+
+**真机收尾证据**
+```
+$ delegate({agent:"codex", task:"只回复两个字：OK"})
+没有派发：codex 的额度已用尽。weekly 额度已用尽（100% 已用，12/14/2026 12:06:37 AM 恢复）
+$ cat ~/.pi/agent/quota-cooldown.json → codex 冷却至 2026-12-14 00:06
+```

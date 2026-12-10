@@ -53,7 +53,19 @@
 | P4 | `state.lastCtx` 是"最近一次事件"的快照，异步路径用它渲染可能已经过期 | S3 | **已修**：`ui/agent-status.ts` 的 `render` 在 `ctx` 缺失或不带 `ui.setStatus` 时直接返回（宁可这一帧不画，也不要拿旧 ctx 写别人的状态栏） |
 | P5 | 讨论的 `awaiting-decision` 依赖我们的 questions 队列；若通道关掉则静默跳过 | S2 | **已修**：通道默认开；未开时 discuss 返回里明确提示"不会出现在 ctrl+q，请直接裁决或等超时" |
 
-## 四、新增能力时的自检（照抄即可）
+## 四、决策点（改这些函数前先读这一段）
+
+这几个函数决定"后面整条链走哪条路"，改错不会报错，只会出错结论。改动必须跑全量用例。
+
+| 决策点 | 位置 | 决定什么 | 踩过的坑 |
+|---|---|---|---|
+| `isTransportFailure` | `bridge/termination.ts` | 这次失败要不要重试 | `if (!lastMessage) return true` 排在额度判断之前，把额度用尽当成网络抖动，重试 3 次 |
+| `failureFeedback` 的输入 | `run/runner-settlement.ts` | 分类看哪些文本 | 只喂 `stderrTail`（尾部 2KB 截断）→ 关键字被切掉；必须加 `result.error` |
+| `trackAdmission` | `bridge/runner.ts` | 上游错误要不要收集 | 它绑在 scheduler 开关上，导致默认路径**从不分类** |
+| `isQuotaExhaustedText` | `core/quota-signal.ts` | 什么算"额度用尽" | 自创措辞（`try again at`）会误伤普通 429；判据要有出处 |
+| 重试预算 | `run/orchestrator/recovery.ts` | 最多重试几次 | 额度类失败重试纯浪费，必须在决策点前拦掉 |
+
+## 五、新增能力时的自检（照抄即可）
 
 1. 这件事 Pi 有没有原语？（查 `core/extensions/types.ts` 的 ExtensionAPI + 事件列表）
 2. 没有的话，绕行是"Pi 没这个能力"还是"我没找到"？（后者不许绕行）

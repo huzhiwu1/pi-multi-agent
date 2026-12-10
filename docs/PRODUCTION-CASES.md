@@ -376,3 +376,72 @@ P0 涉及秘密、授权或主仓完整性，P1 影响完成、恢复或成本�
 | 9 | 提供交接产物清单、持久化索引和有引用产物的保留策略（M4.4／M5.4／M5.5／M5.8）。 |
 | 10 | 验证 app-server 接入并单列 qoder daemon 握手、版本兼容与本轮送达（M2.17／M3.9／建议 M3.10）。 |
 | 11 | 为跨重启重复派发提供幂等请求键和查询能力（建议 M4.6）。 |
+
+---
+
+## 案例：额度用尽——从"猜措辞"到"结构化判定"
+
+> 这是本项目第一个完整走完"产品视角 → 研发视角 → 测试计划 → 实现 → 真机验证 → 复盘"的案例。
+> 它的价值不在结论，而在**前四次都是错的**，以及每次错在哪一层。
+
+### 现场（用户视角）
+
+派一轮 codex 任务，回执只有：
+
+```
+[x] failed · 4.3s · codex ↑0k(cached 0k 0%) ↓0
+摘要：已自动重试 3 次后放弃
+```
+
+4.3 秒、0 token、0 命令——和真实的代码问题在回执上长得一样。用户只能去翻
+`codex-runs/<run>/events.jsonl` 才看到真实原因：
+`You've hit your usage limit ... try again at Dec 14th, 2026 12:06 AM`。
+
+### 五次定位，四层根因
+
+| 轮次 | 我改的 | 为什么还是错 | 证据 |
+|---|---|---|---|
+| 1 | `policies.shouldRetryTransport` + 回执文案 | `result.feedback` **从未被赋值**：`if (a.trackAdmission)` 只在开 scheduler 时为真 | `runner-settlement.ts:111`（改前） |
+| 2 | 让 `feedback` 始终计算 | 喂给分类的文本里没有 "usage limit" | `stderrTail` 被截断成 `it. Upgrade to Pro…` |
+| 3 | 分类输入加 `result.error`；`turn.failed` 标记 upstreamError | 仍然重试 3 次 | `meta.json` 里 `attempts:1 / automaticRetries:3` |
+| 4 | — | **真正的闸门在最上游**：`isTransportFailure` 里 `if (!r.lastMessage) return true` 排在额度判断之前，而额度被拒时 agent 一个字都没回 | 读 `bridge/termination.ts:142-149` |
+| 5 | 派发前用**结构化数据**拦（见下） | 通过 | 见下方真机输出 |
+
+### 最终设计：判据必须有出处
+
+| 层 | 依据 | 为什么可信 |
+|---|---|---|
+| 1️⃣ 结构化（主判据） | codex app-server `account/rateLimits/read`：`primary/secondary.usedPercent`、`resets_at`、`credits` | 交互式 `/status` 显示的就是它；provider 自报的数字 |
+| 2️⃣ 上游登记的终止性清单 | `~/workspace/pi/packages/ai/src/utils/retry.ts:8-27`（`insufficient_quota` / `quota exceeded` / `GoUsageLimitError` / `subscription_sharing_usage_limit_exceeded` …） | Pi 代码里有明确定义的那份，**照抄**而非自创 |
+| 3️⃣ 实测原文（补充） | codex `You've hit your usage limit`、qoder `Weekly quota included` / `quota exceeded: used …` | 观测到的具体措辞，注释注明来源与观察日期 |
+
+**曾经加过又被删掉的判据**：`try again at`。它会把普通 429 限流误判成"额度用尽"，
+于是一次可重试的抖动变成了"换账户"建议。这类"看起来对、实际有害"的规则必须有反向断言兜着
+（`core/quota-signal.test.ts` 里那条 `rate limit: too many requests` 就是为此存在）。
+
+### 真机证据（2026-12-10）
+
+```
+$ delegate({ agent: "codex", task: "只回复两个字：OK" })
+没有派发：codex 的额度已用尽。
+weekly 额度已用尽（100% 已用，12/14/2026, 12:06:37 AM 恢复）
+换账户（profile）或换 agent（qoder），或等它恢复。
+
+$ delegate({ task: "只回复两个字：OK" })      # 不指定 agent
+状态：completed · agent=qoder · 结论：OK
+
+$ cat ~/.pi/agent/quota-cooldown.json
+codex → 冷却至 2026-12-14 00:06      # 用 provider 的 resets_at，不是默认 30 分钟
+```
+
+### 复盘：哪一环本可拦住
+
+1. **单元测试测了消费者，没测生产者。** 前四轮我的用例都是 `feedback: { quotaExhausted: true }` 直接构造，
+   于是"分类是否真的算出来"根本没被测到。**新规矩**：涉及"分类/判定"的用例，必须从**原始输入**
+   （真实文本 / 真实快照）走一遍。
+2. **`isTransportFailure` 这种"闸门函数"没有清单。** 它决定了后面所有重试逻辑走哪条路，
+   却藏在 bridge 里。**新规矩**：写进 `docs/PI-INTEGRATION.md` 的"决策点"表，改动它要跑全量用例。
+3. **回执缺少现场。** 连续三轮我只能靠"回执文案里有没有某个词"判断，直到把 `feedback` 写进 `meta.json`
+   才一眼看出分类结果。**新规矩**：凡是"要不要重试/要不要收尾"的判断，结果都留痕。
+4. **qoder 侧的额度只能交互式看**（`-p "/usage"` 被明确拒绝：`not supported in non-interactive mode`），
+   这条写进了 README 与 `/agent quota` 的提示——**不做假能力**比"看起来支持"更重要。

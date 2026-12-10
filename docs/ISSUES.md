@@ -997,6 +997,11 @@ for f in $(find extensions -name '*.ts' ! -name '*.test.ts'); do [ -f "${f%.ts}.
   `routing.rotate` 选账户时**跳过冷却中的**；**全在冷却时仍照原列表选**（不能让"全部冷却"变成"派不出去"）。
   `RunResult.profile` 记录实际账户，`/agent profile list` 显示 `⏳额度冷却至 HH:MM`。
   用例：`core/quota-cooldown.test.ts`（只延长不缩短 / 到点恢复 / 全冷却不报错）。
+- 2026-12-10 收口（真机五轮，详见 `docs/PRODUCTION-CASES.md`「额度用尽」案例）：
+  判据改为**结构化优先**——codex `account/rateLimits/read`（同 `/status`）在**派发前**判定，
+  已用尽直接拒派；文本判据照抄上游 `packages/ai/src/utils/retry.ts:8-27` 的终止性清单。
+  四层根因分别是：`trackAdmission` 挡住分类 → 喂的文本被截断 → 没算 `turn.finished.reason`
+  → `isTransportFailure` 的"空回话=传输失败"排在额度之前。
 
 ## 2026-12-10 · 同一晚第 2 次因「task 正文提到的文件不在 files」被停工
 
