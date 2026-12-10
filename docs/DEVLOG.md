@@ -1154,3 +1154,27 @@ T21 待裁决、对账、默认关、入口模型校验）。
 
 **诚实的补充**：前台派发没有"暂停中轮"能力——工具调用是同步的，所以只能靠"别在前台等"来达成。
 这也解释了为什么我这几轮会 `sleep 90`：那是我在替代一个本该由唤醒机制负责的动作。
+
+## 2026-12-10 与 Pi 对齐：审计所有能力 → Pi 原语（新增 docs/PI-INTEGRATION.md）
+
+**用户要求**：所有能力都要适配 Pi 和 Pi 的 loop，不要自己瞎写；issue 处理要走 AGENTS.md 的流程。
+
+**做法**：去 `~/workspace/pi` 源码核对事实，而不是凭我们自己的实测印象：
+- `core/agent-session.ts:2280-2320`：`sendCustomMessage` 的**四种投递语义**（streaming 排队 /
+  streaming 且不触发 / 空闲且触发即开新一轮 / 空闲不触发只追加），以及 `isIdle` / `waitForIdle`。
+- `core/extensions/types.ts:1564+`：`ExtensionAPI` 全量能力（工具、命令、事件、`sendMessage`、
+  `appendEntry`、`ctx.ui.*`、`setActiveTools`、`getAllTools` 等）。
+
+**产出 `docs/PI-INTEGRATION.md`**：
+1. 抄录四种投递语义，并推出三条硬规则（长任务 detach+wakeOn=done、主 agent 不许 sleep 轮询、
+   前台派发天然阻塞所以 >2 分钟必须转后台）。
+2. 能力→原语→判定表：✅ 原生（工具/命令/注入/回传/appendEntry/状态栏/询问）、
+   ⚠ 必要绕行（ticker、`state.lastCtx`、questions 队列、外部 CLI 的 steering、run 目录），
+   每条都写了"为什么 Pi 做不到"与"它凭什么不和 loop 打架"。
+3. 已知偏差 P1~P5（P1/P2/P5 本轮已修，P3/P4 待办并写明动作）。
+4. 新增能力自检五问（先找原语 → 绕行必须登记 → 依赖 Pi 行为要引源码 → 落一条"依赖语义"用例）。
+
+**AGENTS.md** 增「与 Pi 对齐」小节：能力先找原语，绕行必须登记，等待一律走 `sendMessage({triggerTurn})`。
+README 文档地图与 TECHNICAL-DESIGN 都指向该文件。
+
+**验证**：`check:fast` 全绿（README 守门 12→13 个文档链接都能解析）。

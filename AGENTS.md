@@ -218,6 +218,15 @@ test/regressions/<八位日期或 issue>-<一句话>.test.ts
 
 禁止事项：没有用例的"顺手修"；把"以后再说"当结论；只在 CI 才红的闸门；改了用户可见行为却不改 README。
 
+## 与 Pi 对齐：能力先找原语，绕行必须登记
+
+**所有能力都适配 Pi 与 Pi 的 loop，不准自己发明一套。** 开工前先读 `docs/PI-INTEGRATION.md`：
+
+1. 先查 Pi 有没有原语（`ExtensionAPI`、事件钩子、`sendMessage` 的四种投递语义、`appendEntry`、`ctx.ui.*`）。
+2. 没有原语才允许绕行，且必须在 `docs/PI-INTEGRATION.md` 的表里写明**为什么 Pi 做不到**与**它不会和 loop 打架**。
+3. 依赖 Pi 行为的假设（schema 冻结、投递分支、idle/等待）**引用源码位置**，不凭一次实测下结论。
+4. 能力里的"等待/唤醒"一律走 Pi 的 `sendMessage({triggerTurn})`：主 agent 不自建 sleep/轮询。
+
 ## 产品视角：这是给很多人用的工具，不是给一个人定制的
 
 每个功能改动、规则调整、默认值调整，**先回答下面四条**，答案写进 PR 描述 / 报告 / DEVLOG。
