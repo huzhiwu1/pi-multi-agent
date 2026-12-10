@@ -30,6 +30,7 @@ import {
 import { join, resolve } from "node:path";
 import { isGitRepo } from "../core/shell.js";
 import { RESULT_SCHEMA, parseAgentReport, reportContractViolations } from "../core/report.js";
+import { readSubmittedReport } from "../core/report-tool.js";
 import { pool, skipResult } from "./report.js";
 import { readSteeringHistory, recordSkippedReceipt, writeHandoff } from "../store/receipt.js";
 import { readLedger } from "../store/ledger.js";
@@ -281,7 +282,11 @@ export function createOrchestrator(
 			updateMeta: (patch) => updateMeta(p.runDir, patch as Parameters<typeof updateMeta>[1]),
 		});
 		const useV2 = STRUCTURED && phase.repairReports;
+		// 已经通过 MCP `submit_report` 提交过合法报告 = 终态：正文只是附带说明，没有"格式待修"这回事
+		// （实测：SDK 传输的返工走的是 repairReport 这条，不是 recoverTransportAndReport）。
+		const alreadySubmitted = readSubmittedReport(p.runDir) !== undefined;
 		/* A report rewrite cannot restore a shifted comparison baseline or undo a path violation. */ if (
+			!alreadySubmitted &&
 			(useV2 || current.validation?.repairable) &&
 			!current.validation?.errors.some(({ code }) => ["escape-repo", "protected-path", "base-drift"].includes(code))
 		)

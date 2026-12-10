@@ -74,3 +74,23 @@ test("没有 report.json 时仍然按原逻辑返工（回落路径不能丢）"
 	);
 	assert.equal(repaired, true, "没有提交时该修格式还是要修");
 });
+
+/**
+ * 两条返工路径都要尊重"已提交"：`recoverTransportAndReport`（exec）与 orchestrator 直接调用的
+ * `repairReport`（SDK，qoder 走这条）。
+ *
+ * 现场（2026-12-10 真机第二次）：只补了前者，qoder 任务仍然多出 `report-repair-1/`——
+ * 因为 SDK 路径压根不经过 recovery。这里的用例锁住"orchestrator 有 alreadySubmitted 短路"，
+ * 写法上直接验证 `readSubmittedReport` 的判定（短路条件本身）。
+ */
+test("SDK 返工路径的短路条件：有合法 report.json 才跳过", async () => {
+	const { readSubmittedReport } = await import("../../core/report-tool.js");
+	const dir = mkdtempSync(join(tmpdir(), "sdk-repair-"));
+	try {
+		assert.equal(readSubmittedReport(dir), undefined, "没提交 → orchestrator 会照旧返工");
+		writeFileSync(join(dir, "report.json"), JSON.stringify(report));
+		assert.ok(readSubmittedReport(dir), "提交了 → orchestrator 跳过 repairReport");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});

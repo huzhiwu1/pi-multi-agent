@@ -1530,3 +1530,12 @@ $ cat ~/.pi/agent/quota-cooldown.json → codex 冷却至 2026-12-14 00:06
   （已提交不返工 + 没有提交时**仍然**返工，回落路径不能丢）。
 
 **验证**：`check:fast` 全绿；`verify-by-name` 无新增失败。
+
+## 2026-12-10 返工短路只修了一半（SDK 传输走另一条路径）
+
+真机第二次验证：`report-repair-1/` 还是出现，时间戳在 `report.json` 之后 18 秒。
+根因是**两条返工路径**：exec 走 `recoverTransportAndReport`，SDK（qoder / app-server）在
+`run/orchestrator.ts` 里直接调 `repairReport`。我只补了前者。
+
+已补 `alreadySubmitted` 短路；用例三条。这条记进 ISSUES，作为「改一处要查全局视角清单」的实例：
+本次就是漏了"传输路径"这一维。

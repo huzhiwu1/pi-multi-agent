@@ -1504,6 +1504,26 @@ report-repair-2/report.md  开头：【结论】1) 「AI待回复」与「AI待�
 - 未做（需要一次真实 qoder 派发验证）：确认模型确实会调用 `submit_report`，以及未调用时回落到
   散文解析 + 返工（回落路径由现有用例覆盖）。
 
+## 2026-12-10 · 「已提交报告仍返工」修了一半：SDK 传输走的是另一条返工路径
+
+**现场**：给 `recoverTransportAndReport` 加了"有 `report.json` 就别返工"之后，真机再跑 qoder 任务，
+`report-repair-1/` 仍然出现（时间戳在 `report.json` 之后 18 秒）。
+
+**分级**：S3（多花一轮 3~5 credits，不出错结论）。
+
+**根因**：本仓有**两条**返工路径——
+| 传输 | 返工入口 |
+|---|---|
+| exec | `run/orchestrator/recovery.ts`（`recoverTransportAndReport`） |
+| **SDK（qoder / codex app-server）** | `run/orchestrator.ts` 直接调 `repairReport`，**不经过 recovery** |
+
+只补了前者，等于只修了一半。这正是 AGENTS.md「全局视角清单」要防的：改一处必须回答"别的路径会不会同样错"。
+
+**修法**：`run/orchestrator.ts` 在调 `repairReport` 前先 `readSubmittedReport(p.runDir)`，
+命中就短路。用例：`recovery.test.ts` 三条（exec 路径不返工 / 没提交仍返工 / SDK 短路条件）。
+
+**当前状态**：`fixed`（2026-12-10）
+
 ## 2026-12-10 · 页脚显示「?1 待答 · ctrl+q」，按 ctrl+q 没反应
 
 **现场**：用户按页脚提示按 ctrl+q，界面毫无变化；待答问题（run `mxhed2p1-审计-前台与鼠标`）
