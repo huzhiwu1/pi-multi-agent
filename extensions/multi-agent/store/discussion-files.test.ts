@@ -5,7 +5,16 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Position } from "../core/discussion.js";
-import { appendPosition, discussionDir, positionKey, readDecision, readDiscussionManifest, readRoundPositions, writeDecision, writeDiscussionManifest } from "./discussion-files.js";
+import {
+	appendPosition,
+	discussionDir,
+	positionKey,
+	readDecision,
+	readDiscussionManifest,
+	readRoundPositions,
+	writeDecision,
+	writeDiscussionManifest,
+} from "./discussion-files.js";
 
 /**
  * 存储层的用例只锁三件会丢数据的事：幂等键、原子写、半截行。
@@ -53,7 +62,12 @@ test("T6b 写到一半被杀：jsonl 末尾的半截行不算一条立场，恢�
 		["codex"],
 	);
 	assert.equal(appendPosition(dir, 1, position("qoder")), true);
-	assert.equal(readFileSync(join(dir, "r1.jsonl"), "utf8").split("\n").filter((line) => line.trim()).length, 2);
+	assert.equal(
+		readFileSync(join(dir, "r1.jsonl"), "utf8")
+			.split("\n")
+			.filter((line) => line.trim()).length,
+		2,
+	);
 });
 
 test("manifest 与 decision 都是原子写：写完不留 .tmp，读回的内容与写入一致", (t) => {
@@ -63,14 +77,14 @@ test("manifest 与 decision 都是原子写：写完不留 .tmp，读回的内�
 	assert.equal(readDiscussionManifest(dir), undefined, "还没有讨论时返回 undefined");
 	assert.equal(readDecision(dir), undefined);
 	const manifest = {
-		schemaVersion: 1,
+		schemaVersion: 1 as const,
 		runId: "run-9",
 		agenda: { problem: "要不要引入状态机", options: ["引入状态机"], criteria: ["一周内可上线"], mustAnswer: ["回滚成本？"] },
 		factPack: { evidence: [{ id: "e1", ref: "src/a.ts:12" }] },
-		participants: [{ profile: "codex", model: "m-1", lens: "implementer" }],
+		participants: [{ profile: "codex", model: "m-1", lens: "implementer" as const }],
 		limits: { maxRounds: 2, decideDeadlineSec: 600 },
 		round: 1,
-		state: "round1",
+		state: "round1" as const,
 		createdAt: 1,
 		updatedAt: 1,
 		dispatches: 1,

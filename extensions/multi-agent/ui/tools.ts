@@ -7,7 +7,7 @@ import { lintDelegateTasks } from "../core/brief-lint.js";
 import { modelCatalogRefusal } from "../core/model-guard.js";
 import { parallelBudget } from "../core/memory-guard.js";
 import { markModelUnavailable } from "../core/model-catalog.js";
-import { pickProfile } from "../core/agents-config.js";
+import { loadAgentsConfig, pickProfile } from "../core/agents-config.js";
 import { PROVIDERS } from "../core/providers.js";
 import { questionJobStatus } from "./questions.js";
 import { startDetachedJob } from "../run/detach-job.js";
@@ -27,16 +27,15 @@ import { renderDelegateReceipts, type ReceiptDetail } from "./receipt-view.js";
 import { recordSkippedReceipt } from "../store/receipt.js";
 import { pruneWorktrees } from "../bridge/git.js";
 import { pruneRuns } from "../store/runs.js";
-import { recentRuns } from "../store/recent-runs.js";
+import { profileUsage, recentRuns } from "../store/recent-runs.js";
 import { duplicateRunWarning } from "../core/dispatch-guard.js";
 import { resolveDispatchIntent, resolveTaskDispatch, sandboxFor } from "../core/sandbox.js";
 import { withPlanFirst } from "../core/chain-plan.js";
 import { mergeDispatchStep } from "../core/dispatch-defaults.js";
 import { agentOverride, nextProfile, preferMismatchNote, resolveAgent } from "../core/routing.js";
-import { loadAgentsConfig } from "../core/agents-config.js";
-import { profileUsage } from "../store/recent-runs.js";
 import { registerAnswerTool, registerAskUserTool } from "./questions.js";
 import { registerAnswerShortcut } from "./answer-ui.js";
+import { registerDiscussTools } from "./discuss-decide.js";
 export function registerTools(pi: ExtensionAPI, state: ExtensionState) {
 	const { runBatch, spawnOne } = createOrchestrator(state.board, state);
 	pi.registerTool({
@@ -44,6 +43,7 @@ export function registerTools(pi: ExtensionAPI, state: ExtensionState) {
 		execute: createDelegateExecutor(pi, state, runBatch),
 	});
 	registerJobTool(pi, state);
+	registerDiscussTools(pi, state, runBatch);
 	// awaiting 的回答通道：主 agent 能自己答，不必只能建议用户敲 /codex answer。
 	registerAnswerTool(pi, state, (spec, cwd) => spawnOne(spec, cwd, undefined, undefined, () => state.delegations++));
 	// 答不了的问题要能直接问人：没有它，主 agent 只能把问题贴进回复里干等。

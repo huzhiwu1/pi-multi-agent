@@ -927,3 +927,26 @@ TUI 常驻、降级=单方结论 + 标「非共识」）。
 
 **下一步 P3**：`run/discussion.ts` 编排（并行轮次 + 逐条落盘 + 幂等键 + 恢复）+ `discuss_decide`
 工具（机械校验后落盘）+ T3/T6/T7/T21。
+
+## 2026-12-10 P3 落地（qoder-agent 外派）+ 一次流程事故复盘
+
+**外派**：P3（编排 + 持久化 + 裁决入口）派给 `qoder-agent`（GLM-5.4/effort max），
+brief 指向 `docs/specs/SPEC-DISCUSS.md`，constraints 明确"不改 orchestrator 主流程/默认关/单文件 ≤450 行/
+新增源文件必须有同名测试"。产出：`run/discussion.ts`、`store/discussion-files.ts`、`ui/discuss-decide.ts`
++ 三份同名测试，全部通过（26 条讨论相关用例绿）。
+
+**我犯的流程事故（记下来，别重犯）**
+1. `pnpm run check:fast | tail -2` —— **管道吞掉了退出码**，闸门红了却继续执行后面的 `git add/commit/push`。
+2. `git add -A` 把外派任务**正在写的 WIP 文件**一起提交了，于是 main 上出现了编译不过的中间态（CI 红 20s）。
+   修法：外派任务运行期间**只提交明确路径**，绝不 `git add -A`；闸门命令不许接管道。
+
+**对账与待裁决已写进契约（用户要求）**
+- SPEC §4.1：`dispatches == 成功条目 + 失败条目`，不等即 `blocked`（T22 已实现并通过：
+  「对账：发起多少次派发，磁盘上就有多少条立场（失败也算）」）。
+- 待裁决必须落成 Question（`kind:"decision"` + `options`），重启后仍在待答列表；
+  作答支持**选项 + 自由描述**（选项里永远有「其他（自己描述）」），`decidedBy` 增加 `user`。
+- `TECHNICAL-DESIGN` §3.4 把"对账"提升为横切契约，列出四个现有落点；
+  `AGENTS.md` 的 DoD 与全局视角清单加了这条硬判据——**新功能必须回答"它的发起在磁盘上的结果是什么"**。
+
+**验证**：`check:fast` 五项全绿；讨论相关用例 26/26（含 T6 幂等、T6b 半截行、T7 恢复、T14/T15 超时聚合、
+T21 待裁决、对账、默认关、入口模型校验）。

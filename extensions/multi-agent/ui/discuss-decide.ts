@@ -23,7 +23,15 @@ import {
 } from "../core/discussion.js";
 import type { ExtensionState } from "../core/types.js";
 import type { createOrchestrator } from "../run/orchestrator.js";
-import { buildPositionPrompt, decideDiscussion, parsePositionReport, runDiscussion, type DiscussionDispatch, type DiscussionRun } from "../run/discussion.js";
+import {
+	buildPositionPrompt,
+	decideDiscussion,
+	parsePositionReport,
+	resumeDiscussion,
+	runDiscussion,
+	type DiscussionDispatch,
+	type DiscussionRun,
+} from "../run/discussion.js";
 import { discussionDir } from "../store/discussion-files.js";
 
 /** 没指定 lens 时按参与顺序分配的视角；四种视角各说一遍，比两方用同一视角有用。 */
@@ -46,6 +54,9 @@ export interface DiscussEntry {
 	limits: { maxRounds: number; decideDeadlineSec: number };
 }
 
+/** 入口校验的结果：用 ok 区分成败，调用方不必靠"有没有 error 字段"来猜。 */
+export type DiscussEntryResolution = ({ ok: true } & DiscussEntry) | { ok: false; error: string };
+
 /** 讨论开关没打开时的拒绝文案；返回 undefined 表示已开启。 */
 export function requireDiscussEnabled(config: CheckedAgentsConfig): string | undefined {
 	if (config.discuss?.enabled === true) return undefined;
@@ -54,14 +65,17 @@ export function requireDiscussEnabled(config: CheckedAgentsConfig): string | und
 }
 
 /** 把工具参数变成一次可执行的讨论：profile → 模型、参与方上限、两两模型不同。不通过就给出人话原因。 */
-export function resolveDiscussEntry(request: DiscussEntryRequest, config: CheckedAgentsConfig): DiscussEntry | { error: string } {
+export function resolveDiscussEntry(request: DiscussEntryRequest, config: CheckedAgentsConfig): DiscussEntryResolution {
 	const participants: Participant[] = [];
 	for (const [index, entry] of request.participants.entries()) {
 		const picked = pickProfile(entry.profile, config);
-		if (picked.error) return { error: `参与方 ${entry.profile} 不可用：${picked.error}` };
+		if (picked.error) return { ok: false, error: `参与方 ${entry.profile} 不可用：${picked.error}` };
 		// 没写 model 的 profile 用的是 CLI 自己的默认模型，无法证明两两不同；模型不同是讨论的硬前提，所以要求显式配置。
 		if (!picked.profile.model)
-			return { error: `参与方 ${entry.profile} 没有配置 model，无法确认它与其他方模型不同。先用 /agent model 给它指定模型。` };
+			return {
+				ok: false,
+				error: `参与方 ${entry.profile} 没有配置 model，无法确认它与其他方模型不同。先用 /agent model 给它指定模型。`,
+			};
 		participants.push({
 			profile: picked.name,
 			model: picked.profile.model,
@@ -70,8 +84,9 @@ export function resolveDiscussEntry(request: DiscussEntryRequest, config: Checke
 	}
 	const maxParticipants = config.discuss?.maxParticipants ?? LIMITS.participants.max;
 	const checked = validateParticipants(participants, maxParticipants);
-	if (!checked.ok) return { error: `${checked.error} 本机已配置模型的 profile：${listConfiguredModels(config)}。` };
+	if (!checked.ok) return { ok: false, error: `${checked.error} 本机已配置模型的 profile：${listConfiguredModels(config)}。` };
 	return {
+		ok: true,
 		agenda: { problem: request.problem, options: request.options, criteria: request.criteria, mustAnswer: request.mustAnswer },
 		participants,
 		evidence: request.evidence,
@@ -111,12 +126,12 @@ function dispatchPosition(
 			baseCwd,
 			signal,
 		});
-		const position = parsePositionReport(result?.report ?? "");
+		const position = parsePositionReport(result?.lastMessage ?? "");
 		if (position) return position;
 		throw new Error(
 			result?.status === "completed"
 				? "报告里没有找到立场 JSON（需要一个带 claim 字段的 JSON 对象）。"
-				: `派发没有完成（${result?.status ?? "没有结果"}）：${(result?.report ?? "").slice(0, 300)}`,
+				: `派发没有完成（${result?.status ?? "没有结果"}）：${(result?.lastMessage ?? "").slice(0, 300)}`,
 		);
 	};
 }
@@ -180,18 +195,33 @@ export function registerDiscussTools(
 			const refusal = requireDiscussEnabled(config);
 			if (refusal) return { content: [{ type: "text" as const, text: refusal }], details: { skipped: true }, isError: true };
 			if (params.resume_run_id) {
-				const resumed = await runDiscussion({
+				const resumed = await resumeDiscussion({
 					runsDir: state.runsDir,
 					resumeRunId: params.resume_run_id,
 					dispatch: dispatchPosition(runBatch, config, ctx.cwd ?? process.cwd(), signal),
 					signal,
 				});
-				return { content: [{ type: "text" as const, text: renderDiscussionRun(resumed) }], details: { runId: resumed.runId, state: resumed.manifest.state } };
+				return {
+					content: [{ type: "text" as const, text: renderDiscussionRun(resumed) }],
+					details: { runId: resumed.runId, state: resumed.manifest.state },
+				};
 			}
 			// schema 把这些字段设成可选，是为了让"续跑"不必重抄议程；新开一场讨论时它们缺一不可。
-			if (!params.problem?.trim() || !params.options || !params.criteria || !params.must_answer || !params.participants || !params.evidence)
+			if (
+				!params.problem?.trim() ||
+				!params.options ||
+				!params.criteria ||
+				!params.must_answer ||
+				!params.participants ||
+				!params.evidence
+			)
 				return {
-					content: [{ type: "text" as const, text: "参数错误：新开讨论必须给 problem、options、criteria、must_answer、participants、evidence（续跑才只需 resume_run_id）。" }],
+					content: [
+						{
+							type: "text" as const,
+							text: "参数错误：新开讨论必须给 problem、options、criteria、must_answer、participants、evidence（续跑才只需 resume_run_id）。",
+						},
+					],
 					details: { skipped: true },
 					isError: true,
 				};
@@ -207,14 +237,17 @@ export function registerDiscussTools(
 				},
 				config,
 			);
-			if ("error" in entry) return { content: [{ type: "text" as const, text: entry.error }], details: { skipped: true }, isError: true };
+			if (!entry.ok) return { content: [{ type: "text" as const, text: entry.error }], details: { skipped: true }, isError: true };
 			const run = await runDiscussion({
 				runsDir: state.runsDir,
 				...entry,
 				dispatch: dispatchPosition(runBatch, config, ctx.cwd ?? process.cwd(), signal),
 				signal,
 			});
-			return { content: [{ type: "text" as const, text: renderDiscussionRun(run) }], details: { runId: run.runId, state: run.manifest.state } };
+			return {
+				content: [{ type: "text" as const, text: renderDiscussionRun(run) }],
+				details: { runId: run.runId, state: run.manifest.state },
+			};
 		},
 	});
 	pi.registerTool({
@@ -226,10 +259,10 @@ export function registerDiscussTools(
 		parameters: Type.Object({
 			run_id: Type.String({ description: "discuss 返回的讨论 run id" }),
 			decision: Type.String({ description: "采纳的可选项原文，或 no-decision" }),
-			rationale: Type.Array(
-				Type.Object({ text: Type.String(), evidence_id: Type.String({ description: "事实包里的证据编号" }) }),
-				{ minItems: 1, maxItems: 3 },
-			),
+			rationale: Type.Array(Type.Object({ text: Type.String(), evidence_id: Type.String({ description: "事实包里的证据编号" }) }), {
+				minItems: 1,
+				maxItems: 3,
+			}),
 			disagreements: Type.Array(
 				Type.Object({ agent_id: Type.String(), point: Type.String(), needs_human: Type.Optional(Type.Boolean()) }),
 				{ maxItems: LIMITS.maxDisagreements },
@@ -242,8 +275,15 @@ export function registerDiscussTools(
 				dir: discussionDir(state.runsDir, params.run_id),
 				input: {
 					decision: params.decision,
-					rationale: params.rationale.map((entry) => ({ text: entry.text, evidenceId: entry.evidence_id })),
-					disagreements: params.disagreements.map((entry) => ({ agentId: entry.agent_id, point: entry.point, needsHuman: Boolean(entry.needs_human) })),
+					rationale: params.rationale.map((entry: { text: string; evidence_id: string }) => ({
+						text: entry.text,
+						evidenceId: entry.evidence_id,
+					})),
+					disagreements: params.disagreements.map((entry: { agent_id: string; point: string; needs_human?: boolean }) => ({
+						agentId: entry.agent_id,
+						point: entry.point,
+						needsHuman: Boolean(entry.needs_human),
+					})),
 					flipConditions: params.flip_conditions,
 				},
 			});

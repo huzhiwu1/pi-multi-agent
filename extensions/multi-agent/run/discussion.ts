@@ -49,20 +49,22 @@ export interface PositionRequest {
 }
 export type DiscussionDispatch = (request: PositionRequest) => Promise<Position>;
 
-export interface RunDiscussionOptions {
+/** 新开一场讨论：议程、参与方、事实包缺一不可。 */
+type NewDiscussion = { agenda: DiscussAgenda; participants: Participant[]; evidence: EvidenceRef[] };
+/** 续跑一场讨论：议程与事实包以磁盘上的 manifest 为准，讨论中途不可改（要改就重开）。 */
+type ResumedDiscussion = { resumeRunId: string };
+
+interface DiscussionOptions {
 	runsDir: string;
-	agenda: DiscussAgenda;
-	/** 已经通过 validateParticipants 的参与方（模型两两不同、lens 两两不同）。 */
-	participants: Participant[];
-	evidence: EvidenceRef[];
 	dispatch: DiscussionDispatch;
-	/** 恢复已有讨论：给出 runId 则读它的 manifest 续跑，不重跑已到货的立场。 */
-	resumeRunId?: string;
 	limits?: { maxRounds?: number; decideDeadlineSec?: number };
 	signal?: AbortSignal;
 	/** 裁决时限的计时器。生产环境是 setTimeout；用例注入假的，避免真的等 600 秒。 */
 	setDeadline?: (callback: () => void, delayMs: number) => unknown;
 }
+
+export type RunDiscussionOptions = DiscussionOptions & NewDiscussion;
+export type ResumeDiscussionOptions = DiscussionOptions & ResumedDiscussion;
 
 export interface DiscussionRun {
 	runId: string;
@@ -109,7 +111,9 @@ export function buildPositionPrompt(request: PositionRequest): string {
 		.map(
 			(entry) =>
 				`- ${entry.agentId}（第 ${entry.round} 轮）：${
-					entry.status === "failed" ? `失败（${entry.reason ?? "无原因"}）` : `${entry.verdict}，主张「${entry.claim}」，依据 ${entry.evidence.join(",")}`
+					entry.status === "failed"
+						? `失败（${entry.reason ?? "无原因"}）`
+						: `${entry.verdict}，主张「${entry.claim}」，依据 ${entry.evidence.join(",")}`
 				}`,
 		)
 		.join("\n");
@@ -121,7 +125,9 @@ export function buildPositionPrompt(request: PositionRequest): string {
 		`事实包（立场只能引用这里的证据编号）：\n${evidence}`,
 		`必答项（answered 的 qid 用下面的编号，必须全部回答）：\n${questions}`,
 		round > 1 ? `其他方上一轮的立场：\n${peers}` : "",
-		round > 1 ? "如果你改变了上一轮的立场，必须加上 changedFrom:{verdict:上一轮的 verdict,why:原因,newEvidence:事实包里的新证据编号}。" : "",
+		round > 1
+			? "如果你改变了上一轮的立场，必须加上 changedFrom:{verdict:上一轮的 verdict,why:原因,newEvidence:事实包里的新证据编号}。"
+			: "",
 		"只输出下面这一个 JSON 对象，不要输出其他文字：",
 		'{"claim":"某个可选项的原文，或 reject-all","evidence":["e1"],"risks":["一句话风险"],"verdict":"agree|disagree|uncertain","confidence":0.0到1.0,"answered":[{"qid":"q1","answer":"…"}]}',
 		"verdict 表示你是否支持采纳自己 claim 指向的选项；risks 最多 3 条。",
@@ -246,6 +252,21 @@ function armDecisionDeadline(
 }
 
 export async function runDiscussion(options: RunDiscussionOptions): Promise<DiscussionRun> {
+	return executeDiscussion({
+		...options,
+		source: { kind: "new", ...options },
+	});
+}
+
+/** 续跑被中断的讨论：读 manifest 与已落盘的立场，只补派还没到货的 `(round, agentId)`。 */
+export async function resumeDiscussion(options: ResumeDiscussionOptions): Promise<DiscussionRun> {
+	return executeDiscussion({ ...options, source: { kind: "resume", runId: options.resumeRunId } });
+}
+
+// 用字面量 kind 区分两种来源：按 resumeRunId 的真假分不开联合类型，取 agenda 时拿不到收窄结果。
+type DiscussionSource = ({ kind: "new" } & NewDiscussion) | { kind: "resume"; runId: string };
+
+async function executeDiscussion(options: DiscussionOptions & { source: DiscussionSource }): Promise<DiscussionRun> {
 	const maxRounds = Math.min(Math.max(options.limits?.maxRounds ?? LIMITS.rounds.default, 1), LIMITS.rounds.hardMax);
 	// 时限必须是有限正数：配置成 0 或非数字时 setTimeout 会立刻触发，等于"一到裁决阶段就被规则聚合接管"。
 	const requestedDeadline = options.limits?.decideDeadlineSec;
@@ -255,18 +276,18 @@ export async function runDiscussion(options: RunDiscussionOptions): Promise<Disc
 			: DEFAULT_DECIDE_DEADLINE_SEC;
 	const dirOf = (runId: string) => discussionDir(options.runsDir, runId);
 	let manifest: DiscussionManifest;
-	if (options.resumeRunId) {
-		const existing = readDiscussionManifest(dirOf(options.resumeRunId));
-		if (!existing) throw new Error(`找不到讨论 ${options.resumeRunId}：没有 manifest.json`);
+	if (options.source.kind === "resume") {
+		const existing = readDiscussionManifest(dirOf(options.source.runId));
+		if (!existing) throw new Error(`找不到讨论 ${options.source.runId}：没有 manifest.json`);
 		manifest = existing;
 	} else {
 		const now = Date.now();
 		manifest = {
 			schemaVersion: DISCUSSION_SCHEMA_VERSION,
 			runId: randomUUID().slice(0, 8),
-			agenda: options.agenda,
-			factPack: { evidence: options.evidence },
-			participants: options.participants,
+			agenda: options.source.agenda,
+			factPack: { evidence: options.source.evidence },
+			participants: options.source.participants,
 			limits: { maxRounds, decideDeadlineSec },
 			round: 1,
 			state: "prepared",
@@ -281,7 +302,7 @@ export async function runDiscussion(options: RunDiscussionOptions): Promise<Disc
 		writeDiscussionManifest(dir, manifest);
 	};
 	// 先落 manifest 再派发：派发中途被杀时，磁盘上已经有"这场讨论进行到哪一轮"的记录可供恢复。
-	if (!options.resumeRunId) save({});
+	if (options.source.kind === "new") save({});
 	// 决策卡已存在就直接返回，不重跑（SPEC §6 规则 3）。
 	const recorded = readDecision(dir);
 	if (recorded) return { runId: manifest.runId, dir, manifest, decision: recorded, aborted: false };
@@ -316,7 +337,13 @@ export async function runDiscussion(options: RunDiscussionOptions): Promise<Disc
 			// 存活方不足：结论直接由规则聚合给出并标"非共识"；全员失败则是 blocked，但同样留下一张决策卡。
 			const everyoneFailed = positions.every((entry) => entry.status === "failed");
 			const decision = aggregateByRule(positions, manifest.agenda, budgetOf(manifest, Date.now()));
-			manifest = writeDecisionCard(dir, manifest, decision, everyoneFailed ? "blocked" : "decided", everyoneFailed ? "所有参与方都失败了" : undefined);
+			manifest = writeDecisionCard(
+				dir,
+				manifest,
+				decision,
+				everyoneFailed ? "blocked" : "decided",
+				everyoneFailed ? "所有参与方都失败了" : undefined,
+			);
 			return { runId: manifest.runId, dir, manifest, decision, aborted: false };
 		}
 		save({ state: "awaiting-decision", awaitingSince: Date.now() });
@@ -353,7 +380,15 @@ export function decideDiscussion(options: { dir: string; input: DecisionInput; n
 	const now = options.now ?? Date.now();
 	const dir = options.dir;
 	const recorded = readDecision(dir);
-	if (recorded) return { ok: false, error: "这场讨论已经有决策卡，不能重复裁决。", decision: recorded };
+	if (recorded)
+		return {
+			ok: false,
+			error:
+				recorded.decidedBy === "rule-based"
+					? "裁决已超时：这场讨论已由规则聚合裁决并落盘，不能再重复裁决。"
+					: "这场讨论已经有主 agent 的决策卡，不能重复裁决。",
+			decision: recorded,
+		};
 	const manifest = readDiscussionManifest(dir);
 	if (!manifest) return { ok: false, error: `没有找到这场讨论：${dir} 下没有 manifest.json。` };
 	if (manifest.state !== "awaiting-decision" || manifest.awaitingSince === undefined)
@@ -378,16 +413,21 @@ export function decideDiscussion(options: { dir: string; input: DecisionInput; n
 		decisionSource: converged(positions) ? "consensus" : "judge",
 	};
 	const errors = validateDecision(proposal, manifest.agenda, new Set(evidenceIds), positions);
-	if (errors.length)
+	if (errors.length) {
+		// 只回显"还没被收录"的反对点：已经写进 disagreements 的再列一遍，主 agent 会以为没生效。
+		const recordedDissents = new Set(options.input.disagreements.map((entry) => entry.agentId));
 		return {
 			ok: false,
 			errors,
 			evidenceIds,
-			missingMinority: dissentingPositions(positions).map((entry) => ({ agentId: entry.agentId, point: entry.claim })),
+			missingMinority: dissentingPositions(positions)
+				.filter((entry) => !recordedDissents.has(entry.agentId))
+				.map((entry) => ({ agentId: entry.agentId, point: entry.claim })),
 		};
+	}
 	const writeCard = (card: Decision) => {
 		try {
-			manifest = writeDecisionCard(dir, manifest, card, "decided");
+			writeDecisionCard(dir, manifest, card, "decided");
 			return true;
 		} catch {
 			return false;
@@ -399,7 +439,9 @@ export function decideDiscussion(options: { dir: string; input: DecisionInput; n
 	const persisted = writeCard(fallback);
 	return {
 		ok: false,
-		error: persisted ? "决策卡落盘失败（已重试一次），已改用规则聚合的结论。" : "决策卡落盘失败（已重试一次），规则聚合的结论也没能写入磁盘。",
+		error: persisted
+			? "决策卡落盘失败（已重试一次），已改用规则聚合的结论。"
+			: "决策卡落盘失败（已重试一次），规则聚合的结论也没能写入磁盘。",
 		decision: fallback,
 	};
 }
