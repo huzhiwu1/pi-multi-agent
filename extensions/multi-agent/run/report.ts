@@ -11,6 +11,7 @@ import { readReportArtifact, readVerifiedArtifact } from "../store/runs.js";
 import { resolve } from "node:path";
 
 import { parseAgentReport } from "../core/report.js";
+import { sandboxNetworkHint } from "../core/sandbox-diagnosis.js";
 
 // 合成结果的构造器下沉到 core（`core/report-result.ts`）：core/store 也要用它们，
 // 但两层都不许反向依赖 run。这里保留再导出，既有调用点无需改动。
@@ -132,6 +133,10 @@ function reportWarnings(result: RunResult, envelope: ReportEnvelope, source: Ret
 function renderEvidence(result: RunResult, envelope: ReportEnvelope, budget: number): string {
 	// worktree 会被 prune 掉；报一个不存在的目录等于告诉人"改动丢了"（实测因此白跑一轮）。
 	const worktreeExists = Boolean(result.worktree && existsSync(result.worktree));
+	// 沙箱拒网会成片报"Operation not permitted"，看着像 25 个回归——先给一句可操作提示。
+	const sandboxHint = sandboxNetworkHint(
+		[...(result.messages ?? []), result.lastMessage ?? "", String((result as { error?: string }).error ?? "")].join("\n"),
+	);
 	const evidence = [
 		result.structured?.tests ? `验证：${result.structured.tests}` : "",
 		result.structured?.changedFiles?.length ? `改动：${result.structured.changedFiles.map((file) => file.path).join(", ")}` : "",
@@ -143,6 +148,7 @@ function renderEvidence(result: RunResult, envelope: ReportEnvelope, budget: num
 		// 路径不存在时按"没有 worktree"处理：回执必须能回答"改动到底在哪"。
 		!worktreeExists && (result.structured?.changedFiles?.length ?? 0) > 0 ? "改动直接落在主工作区（本轮未使用 worktree）" : "",
 		result.patchStat ?? "",
+		sandboxHint ?? "",
 	]
 		.filter(Boolean)
 		.join("\n");

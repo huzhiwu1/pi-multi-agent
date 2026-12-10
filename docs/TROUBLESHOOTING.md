@@ -382,3 +382,26 @@ daemon 58089：alive = false     ← daemon 自己死了
 踩过的坑（已修）：`isBareQoder` 曾要求"命令行只有一个词"，而 SDK 实际起的是
 `qoderclicn --dangerously-skip-permissions --sdk` → pid 永远匹配不上 → **登记表从来没被写过**。
 现在判据是"首词以 `qoderclicn` 结尾 且 含 `--sdk`"（交互式会话没有 `--sdk`，不会误登记）。
+
+## agent 报几十个 `Operation not permitted`：先怀疑沙箱拒网，不要当成回归
+
+**现象**：外部 agent 自报「Ran 538 tests … 25 × PermissionError: [Errno 1] Operation not permitted」，
+而你在同一台机、同一个 venv 复跑全过。
+
+**根因**：codex 的 `workspace-write` 沙箱默认不允许 bind/listen。任何用 `http.server`、
+`uvicorn`、本地端口 fixture 的测试都会成片失败——**这不是代码回归**。
+
+**现在的行为**（2026-12-10）：回执里会自动追加一句提示（`core/sandbox-diagnosis.ts`），
+说明"很可能是沙箱不允许 bind/listen，先用本机复跑再判断"。判据是"≥2 处权限错误 + 端口上下文"，
+单条无关的 EPERM 不会触发（避免噪音）。
+
+**真要跑端口测试时**（默认关，代价自付：等于给任务开网络出口）：
+
+```jsonc
+// ~/.codex/config.toml —— 仅影响 codex 自己的 sandbox，不是本扩展的配置
+[sandbox_workspace_write]
+network_access = true
+```
+
+或者把这类测试在 brief 里列为"允许失败"，让 agent 别把它当回归。
+

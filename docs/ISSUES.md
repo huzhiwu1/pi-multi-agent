@@ -635,7 +635,13 @@ OK
 - 把"网络/端口测试受限"作为**派发前自动探测项**：发现仓库有 socket 测试就自动在 brief 里
   标注允许失败的用例名，避免 agent 把它当回归。
 
-**当前状态**：`open`
+**当前状态**：`fixed`（2026-12-10，按"只诊断、不放权"的方案）
+- 新增 `core/sandbox-diagnosis.ts`：判据是「≥2 处权限错误 + 端口上下文」，命中时回执自动追加
+  "很可能是沙箱不允许 bind/listen，先用本机复跑再判断"，并指向 TROUBLESHOOTING 的放开方法；
+  单条无关 EPERM 不触发（避免变成噪音）。
+- **不默认放开网络**：那等于给所有任务开出口，代价由全部用户承担（产品视角）。需要的人按
+  `docs/TROUBLESHOOTING.md` 在 codex 自己的 `config.toml` 里显式开 `sandbox_workspace_write.network_access`。
+- 用例：`core/sandbox-diagnosis.test.ts`（1 正 + 3 反：单条 EPERM、无端口上下文、空输入）。
 
 ## 2026-12-10 · `files/creates` 校验按字面字符串比对，产生"假警告"
 

@@ -769,3 +769,25 @@ owner Pi 被强杀时终态永远到不了 → 快照里没有任何结果 → �
 `ISSUES`「架构地图与代码漂移」→ `fixed`，附四条边的拆法。
 
 **回滚**：revert 本次提交即可；文件移动与再导出都是机械改动，无状态迁移。
+
+## 2026-12-10 沙箱拒网：只做诊断，不默认放开（S3 高频）
+
+**现场**：`qlchat-wxwork-tool` 里 agent 每轮自报「25 × PermissionError: [Errno 1] Operation not permitted」，
+本机复跑全过——真实基线只有 1 个 Windows-only 失败。主 agent 每轮人工复跑，等于在给这个缺口打补丁。
+
+**产品视角**：默认放开 `network_access` 会让**所有任务**都能出网，代价由全部用户承担；而多数仓库
+根本不需要端口测试。所以只做"把假失败翻译成人话"，放开交给需要的人在自己的 `config.toml` 里显式开。
+
+**改动**
+- 新增 `core/sandbox-diagnosis.ts`：`sandboxNetworkHint(text)` —— 判据是「≥2 处权限错误 + 端口上下文」，
+  单条无关 EPERM / 无端口上下文一律不提示（防止退化成噪音，和"假警告"是同一个失败模式）。
+- `run/report.ts`：证据区追加该提示（前台回执与 detach 报告共用同一渲染路径）。
+- `docs/TROUBLESHOOTING.md`：新增一节，写清"先本机复跑 → 真要跑端口测试时怎么开"。
+- 用例：`core/sandbox-diagnosis.test.ts`（1 正 + 3 反）。
+
+**全局视角**：提示挂在 `renderEvidence`，所以三种派发形态、`detach` 与前台都能看到；
+不触碰沙箱参数、不改 argv，对既有行为零影响（仅多一行文本，且只在命中判据时出现）。
+
+**验证**：`check:fast` 全绿；新用例 2/2；`verify-by-name` 无新增失败。
+
+**回滚**：revert 提交即可，无状态迁移；提示是纯文本。
