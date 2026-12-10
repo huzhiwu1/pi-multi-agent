@@ -10,7 +10,7 @@ import { writeRunEvent } from "../../bridge/event-log.js";
 import { noteRunEnded, noteRunResumeId, noteRunStarted } from "../../core/active-runs.js";
 import { loadCodexSdk, runCodexSdk } from "../../bridge/sdk-codex.js";
 import { loadQoderSdk, runQoderSdk } from "../../bridge/sdk-qoder.js";
-import { AppServerExitError, runAppServerTurn, startAppServer, steerTurn } from "../../bridge/app-server.js";
+import { AppServerExitError, releaseThread, runAppServerTurn, startAppServer, steerTurn } from "../../bridge/app-server.js";
 import { appServerConnectionKey, type AppServerPool } from "../../bridge/app-server-pool.js";
 import { eventToolCommand } from "../../bridge/state-machine.js";
 import { appServerLaunch, selectTransport, type Sandbox, type SdkRunSpec, type TransportOptions } from "../../bridge/transport.js";
@@ -476,6 +476,12 @@ export async function runSdkAttempt(
 			const connection = await appServerStartup.catch(() => undefined);
 			if (connection && pool && poolKey !== undefined) {
 				connection.setSignal(undefined);
+				// turn 结束后主动退订 thread：`thread/unsubscribe` 是**连接级**的，
+				// 只要池里这个连接还订阅着，daemon 的 ad-store writer 就不会释放，
+				// 下一次 `thread/resume` 必然撞 `already has an active writer`
+				// （实测 3 小时内 2 次 failed，都是问答恢复/续跑时撞的）。
+				// 连接本身保留（热启动仍在），只把 writer 交还。
+				if (result.threadId && !result.bridgeError && !stop.signal.aborted) await releaseThread(connection, result.threadId);
 				pool.releaseAfterTurn(poolKey, connection, { keepForResume: !result.bridgeError && !stop.signal.aborted });
 			} else {
 				connection?.close();

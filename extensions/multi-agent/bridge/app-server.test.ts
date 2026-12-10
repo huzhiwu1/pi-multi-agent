@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { createAppServerPool } from "./app-server-pool.js";
-import { runAppServerTurn, startAppServer, steerTurn, interruptTurn } from "./app-server.js";
+import { releaseThread, runAppServerTurn, startAppServer, steerTurn, interruptTurn } from "./app-server.js";
 import { consumeAgentEvents } from "./state-machine.js";
 import { selectTransport } from "./transport.js";
 import type { DelegationPreflightOptions } from "../core/brief-lint.js";
@@ -365,4 +365,29 @@ test("模型不可用由 turn/completed 通知带回时也要重开（公司机 
 	assert.equal(fallbacks.length, 1, "通知形式的拒绝也要触发退回");
 	assert.match(fallbacks[0], /model_not_in_accessible_catalog/);
 	assert.equal(events.at(-1)?.kind, "turn.finished");
+});
+
+/**
+ * turn 结束后必须退订 thread。
+ *
+ * 现场（a-share，3 小时内 2 次）：问答答复后 resume 报
+ * `ad-store conflict: thread ... already has an active writer`。
+ * 根因是 `thread/unsubscribe` 只在**新连接**上调用过——旧连接仍在池里订阅着，
+ * daemon 就不会释放 writer。所以 turn 一结束就要退订（连接保留，热启动不丢）。
+ */
+test("releaseThread 调 thread/unsubscribe；老版本不认该方法时不阻塞", async () => {
+	const calls: { method: string; params: unknown }[] = [];
+	const ok = {
+		request: async (method: string, params: unknown) => {
+			calls.push({ method, params });
+			return { status: "unsubscribed" };
+		},
+	};
+	await releaseThread(ok as never, "thread-1");
+	assert.deepEqual(calls, [{ method: "thread/unsubscribe", params: { threadId: "thread-1" } }]);
+
+	// 不支持该方法：必须在 1s 内放弃，不能把整轮卡住
+	const started = Date.now();
+	await releaseThread({ request: () => Promise.reject(new Error("Unsupported server request")) } as never, "thread-2");
+	assert.ok(Date.now() - started < 2_000, "不支持时要快速放弃");
 });

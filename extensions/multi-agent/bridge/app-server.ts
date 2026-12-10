@@ -498,3 +498,19 @@ export async function* runAppServerTurn(
 		}
 	}
 }
+
+/**
+ * 释放一个 thread 的 ad-store writer（连接级退订）。
+ *
+ * `thread/unsubscribe` 是**订阅级**动作：连接还在池里订阅着，daemon 就不会释放 writer，
+ * 下一次 `thread/resume` 必然报 `already has an active writer`。所以 turn 结束时就退订，
+ * 连接本身保留（热启动不丢）。
+ *
+ * 1 秒超时保护：老版本 daemon 不认这个方法时不能让整轮卡住。
+ */
+export async function releaseThread(connection: Pick<AppServerConnection, "request">, threadId: string): Promise<void> {
+	await Promise.race([
+		connection.request("thread/unsubscribe", { threadId }).catch(() => undefined),
+		new Promise<void>((resolve) => setTimeout(resolve, 1_000)),
+	]);
+}

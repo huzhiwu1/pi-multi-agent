@@ -454,3 +454,31 @@ export const RUNS_DIR = process.env.PI_CODEX_RUNS_DIR || join(AGENT_DIR, "codex-
 **判定**：接受这个缺口，改用「端到端人工确认」——
 派一个会提问的任务，看面板是否出现 `❓等回答`、答完 footer 是否归零。
 验证记录写在这里，下一个人不用重新试 mock。
+
+## 2026-12-10 · ad-store writer 冲突仍有 2 次（退订只做了一半）
+
+**现场**（a-share，`mxgvasnx` 09:28 / `mxgj68k0` 03:44）：
+
+```
+report-not-completed: codex 退出码 1：ad-store conflict: thread 01a25d87-… already has an active writer
+Error: thread/resume: thread/resume failed: ... (code -32600)
+```
+
+两条都是**问答答复后的 resume**（`answered/rev1,answered/rev2`）。
+
+**根因**：`thread/unsubscribe` 是**订阅级**动作，不是全局释放。
+
+之前的修复只在 `startThread` 撞锁时、在**新连接**上调用 unsubscribe —— 但旧连接
+（turn 结束后 `releaseAfterTurn` 保留下来的那个）仍在池里订阅着，daemon 因此
+一直认为该 thread 有活跃 writer。
+
+**方案**：turn 一结束就退订（连接保留）。
+
+| 取舍 | 说明 |
+|---|---|
+| 退订时机 | `sdk-attempt` 的 finally，turn 正常结束后、`releaseAfterTurn` 之前 |
+| 连接 | 保留（热启动不丢） |
+| 失败处理 | 1s 超时放弃——老版本 daemon 不认 `thread/unsubscribe` 时不能卡住整轮 |
+
+**修复**：`bridge/app-server.ts` 导出 `releaseThread(connection, threadId)`，
+`sdk-attempt` 在 finally 里调用。测试锁住「确实发 unsubscribe」+「不支持时快速放弃」。
