@@ -110,7 +110,9 @@ function finishRun(context: RunnerLifecycle, exit: AgentExit, log: (text: string
 		result.error = runError(result.status, a, exit);
 	// feedback 里只有分类结果（额度/限流/传输），没有成本：无论调不调度都要算，
 	// 否则 `quotaExhausted` 永远是 undefined，重试策略就看不到额度。
-	result.feedback = failureFeedback([...context.upstreamErrors, exit.stderrTail]);
+	// 三条来源都要参与分类：上游事件、stderr 尾部、以及**本次 turn 的失败原因**
+	// （app-server 把真实原因放在 `turn.finished.reason` → `result.error`，stderr 里往往已被截断）。
+	result.feedback = failureFeedback([...context.upstreamErrors, exit.stderrTail, result.error ?? ""]);
 	if (attempt && !attempt.end(result)) {
 		result.bridgeError = "bridge persistence failed";
 		result.status = "failed";

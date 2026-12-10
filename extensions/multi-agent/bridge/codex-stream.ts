@@ -49,6 +49,9 @@ export function parseCodexStream(input: unknown, state: StreamState, reportOnly 
 		case "turn.failed": {
 			const message = String(event.error?.message ?? "turn failed");
 			update.errorKind = "turn";
+			// 必须作为上游错误交出去：额度/限流分类靠它，而 stderrTail 只有尾部 2KB
+			// （实测额度文案被截断成 "it. Upgrade to Pro…"，正则再也看不到 "usage limit"）。
+			update.upstreamError = event;
 			update.effects.push(
 				{ type: "error", text: message.slice(0, 600) },
 				{ type: "log", text: `[turn.failed] ${message.slice(0, 180)}` },
