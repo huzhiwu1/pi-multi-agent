@@ -197,7 +197,12 @@ export function parseAgentReport(text: string): AgentReport | undefined {
 	if (!t) return undefined;
 	const start = t.indexOf("{");
 	const end = t.lastIndexOf("}");
-	if (start < 0 || end <= start) return undefined;
+	// 没有 JSON 外壳但有文本内容 → 按散文提取摘要（qoder/DeepSeek 常输出散文，
+	// 不像 codex 有 --output-schema。不判 invalid-json，白花了一轮额度）。
+	// null / [] / '{"status":"completed"}' 这类无有效内容的仍然返回 undefined。
+	if (start < 0 || end <= start) {
+		return t.length > 20 && !/^[\[\s]*[\]\s]*$/.test(t) ? proseFallback(t) : undefined;
+	}
 	try {
 		const o = JSON.parse(t.slice(start, end + 1));
 		if (!o || typeof o !== "object" || Array.isArray(o)) return undefined;
@@ -220,4 +225,20 @@ export function parseAgentReport(text: string): AgentReport | undefined {
 	} catch {
 		return undefined;
 	}
+}
+
+function proseFallback(text: string): AgentReport {
+	const lines = text.split("\n").filter(Boolean);
+	const summary = lines
+		.slice(0, 3)
+		.map((l) => l.replace(/^#+\s*/, ""))
+		.join(" ")
+		.slice(0, 200);
+	const report = text.slice(0, 4000);
+	return {
+		status: "completed",
+		summary: summary || report.slice(0, 80),
+		report,
+		changedFiles: [],
+	};
 }

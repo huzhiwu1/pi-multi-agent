@@ -33,7 +33,15 @@ test("parseAgentReport coerces off-contract field types", () => {
 test("parseAgentReport retains report-only fallback", () => {
 	assert.deepEqual(parseAgentReport('{"report":"details"}'), { report: "details" });
 });
-for (const invalid of ["", "plain text", "{bad json}", '{"status":"completed"}', "null", "[]", '[{"summary":"nested"},{"report":"two"}]']) {
+const proseFallbackInputs = ["plain text with enough characters to pass the length threshold"];
+for (const input of proseFallbackInputs) {
+	test(`parseAgentReport returns prose fallback for: ${input.slice(0, 20)}...`, () => {
+		const parsed = parseAgentReport(input);
+		assert.ok(parsed, `expected fallback object for: "${input}"`);
+		assert.equal(typeof parsed.summary, "string");
+	});
+}
+for (const invalid of ["", "null", "[]", "{bad json}", '{"status":"completed"}', "ab", '[{"summary":"nested"}]']) {
 	test(`parseAgentReport falls back for ${invalid || "empty text"}`, () => {
 		assert.equal(parseAgentReport(invalid), undefined);
 	});
