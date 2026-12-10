@@ -22,7 +22,8 @@
   而 `delegate` 工具写的是 `agent-run`，两者并存。
 - **证据**：`ui/commands.ts` 曾用 `setStatus("codex", …)`；`ui/agent-status.ts` 用 `AGENT_RUN_STATUS_KEY`。
 - **影响**：同一件事两条状态行；用户无法从 footer 判断"哪个 agent、什么模型、什么强度、在做什么、怎么调的"。
-- **当前状态**：`open`（本轮已把 key 统一为 `agent-run`，并按"一视同仁"重写渲染，待验证与最终形态确认）。
+- **当前状态**：`fixed`（2026-12-10 复核）——`ui/agent-status.ts:19` 只有一个键 `agent-run`，
+  `ui/commands.ts` 全部走它；两条状态行已不存在。
 
 ## I-003 DeepSeek-V4-Pro 不遵守报告 JSON 契约
 
@@ -67,7 +68,8 @@
 - **现象**：`MEM-PROBE-OK` 那轮被判 `report-not-completed: Format repair changed the workspace`——
   格式修复阶段 agent 动了工作区，触发漂移检查。
 - **影响**：纯问答任务也可能因为"修报告"改文件而失败。
-- **当前状态**：`open`（待定：修复阶段是否应强制只读）。
+- **当前状态**：`fixed`（2026-12-10 复核）——`core/report-repair.ts` 明确"重报以只读运行且跳过 verify"，
+  并新增拒绝码 `repair-changed-workspace` 兜住"修复阶段动了工作区"。
 ## I-008 终端退出 = WSL 整个实例被重启（已定位，非进程误杀）
 
 - **现象**：多 agent 并行派发数次之后，用户终端"自动退出"；不是某个任务报错，也不是 Pi 进程崩。
@@ -137,7 +139,9 @@
   （之前我把 exec 的 OK 判成"静默回退"，那个结论错了：exec 的 rollout 里记录的就是 `gpt-6.2-sol`。）
 - **附带发现（待查）**：那轮派发前 `agents.json` 里 codex 的 `transport` 已设为 `"exec"`，但实际走的是 app-server → **profile.transport 可能没被这条 detached 路径采纳**（`run/orchestrator/sdk-attempt.ts:74` 是 `context.spec.transport ?? options.transport`，需要确认 spec 里是否残留了别的值）。
 - **当前处置**：`app-server` 的 `thread/start` 已有"去掉 model 重试"的兜底；但本次失败发生在 `turn/start`，所以兜底没触发 → 需要把兜底扩展到 turn 级，或直接 `app-server → exec` 降级重跑一次。
-- **状态**：`open`。用户将在家里电脑复核 exec / app-server 两条路；本机结论是"exec 可用、app-server 被拒"，与"家里能用"一致。
+- **状态**：`fixed`（2026-12-10 复核）——`bridge/app-server.ts` 把"开会话 + 跑 turn"合成一次尝试，
+  从**通知**（`turn/completed{status:failed}`）里取失败原因，命中模型不可用就整体重开一次"不带 model"的会话，
+  并写 `modelFallback`。I-015 指出的"兜底挂错层级"因此一并解决。
 - **交叉引用**：[codex 报 model_not_in_accessible_catalog](TROUBLESHOOTING.md#codex-报-model_not_in_accessible_catalog)。
 
 ## I-015 模型退回兜底挂错了层级：拒绝是**通知**不是 RPC 错误
@@ -154,7 +158,7 @@
   命中后抛一个带类型的 `ModelUnavailableError`，由外层重开一次"不带 model"的 thread+turn，并把原因写进 `modelFallback`。
   当前实现只在 RPC 拒绝路径有效，属层级放错。
 - **当下处置**：公司机 codex 固定 `gpt-6-luna`（实测可用），`/agent model codex gpt-6-luna`；家机可继续用 sol。
-
+- **状态**：`fixed`（2026-12-10 复核）——2026-12-10 复核：判定移到通知消费处，见 I-014 的修复说明。
 ## I-016 定案：sol 不可用是「缓存版本 ≠ 二进制版本 + 刷新超时」，不是账号权限
 
 - **公司机实测（16:04，对齐版本后）**：`~/.codex/models_cache.json` 的 `client_version` 为 **0.175.0**（`fetched_at` 刚刷新，含 `gpt-6.2-sol`），
@@ -177,7 +181,7 @@
 - **处置**：loader 增加 volta / `npm root -g` / `/usr/local` / `/usr/lib` 四个候选路径；
   typebox 走 `pnpm add -g typebox`（已装）。
 - **验证**：`bash scripts/smoke.sh` → `ok: 2 tools + 18 commands`。
-
+- **状态**：`fixed`（2026-12-10 复核）——`scripts/smoke.sh` 现在按 pnpm 全局 / volta / `npm root -g` / `/usr/local` 四条候选找 loader。
 ## I-018 我的判定类错误：两次"看起来成立"的结论被 agent 推翻
 
 同类事故一天内两次，都是**结论下得比证据快**，记下来改成硬流程。
@@ -197,7 +201,7 @@
 1. 结论里有"没有/不能/不存在"这类否定判断时，**必须附可复核命令与输出**，并确认搜索范围覆盖入口（`extensions/*.ts` 与 `scripts/`）；
 2. 否定判断先说"当前实现做不到"，再说"能不能做到"——两件事分开写；
 3. **功能批次结束后固定派独立 review**（用户要求）：至少一个查代码、一个查"文档/结论 vs 代码"，review 结论落 `docs/review-ledger.json`。
-
+- **状态**：`record`（2026-12-10 复核）——流程性结论（搜索范围/否定判断的写法），不需要代码动作。
 ## I-019 常驻传输落地后的一轮实测结论（含两个反直觉事实）
 
 时间：2026-12-09 晚。范围：默认常驻、热启动、退出结账、回收。
@@ -234,7 +238,7 @@ qoder（sdk daemon） | 12.1s · `warm:false` · `handshakeMs 410ms` | **11.0s**
 - 影响：并行数 ≥2 且任一 run 需要重报时，该 run 可能被误判失败，回执带 `report-not-completed`。
 - 方向：把 `already has an active writer` 归入可重试错误（与 429 同策略：指数退避 + 有限次），
   重试放 transport 层而非 repair 层，让所有 resume 路径都受益。
-
+- **状态**：`record`（2026-12-10 复核）——实测数据与两个反直觉事实，作为后续决策依据保留。
 ## 2026-12-09 · CI(Linux) 与本地(macOS) 两条用例结果不同
 
 **现象**：GitHub Actions 上两条稳定失败，本地 macOS 全绿。
@@ -245,7 +249,7 @@ qoder（sdk daemon） | 12.1s · `warm:false` · `handshakeMs 410ms` | **11.0s**
 
 **处置**：先登记进 `scripts/test-baseline.json` 的 `knownFlaky` 让 CI 转绿；
 需要单独在 Linux 容器里复现后再判断是真 bug 还是断言过严。
-
+- **状态**：`mitigated`（2026-12-10 复核）——两条用例已登记 `scripts/test-baseline.json`；未在 Linux 容器复现，判定不了是真 bug 还是断言过严。
 ## 2026-12-09 · 测试单跑仍会写真实 runs 目录（未完全修复）
 
 **现象**：`node --test` 单跑 `ui/questions.test.ts` 时，fixture 的 `Which option?` 假问题
@@ -269,7 +273,7 @@ qoder（sdk daemon） | 12.1s · `warm:false` · `handshakeMs 410ms` | **11.0s**
 thread checkpoint、跳过回执三处改用 `services.runsDir`（缺省回退模块常量，老调用点不受影响）。
 用例：`run/orchestrator-invariants.test.ts`「state.runsDir 决定 run 产物根」——
 断言 runDir 落在注入的根下且目录真实存在（修复前该断言必红）。
-
+- **状态**：`fixed`（2026-12-10 复核）——2026-12-10：`ExtensionState.runsDir` 成为唯一来源（见同文件 runsDir 条目）。
 ## 2026-12-09 · 火山 Ark coding plan + kimi-k3.1-pro：带 tools 就 400
 
 **现场**（`~/workspace/a-share-kronos-smc-trading` 会话 2026-12-09T17-33）：
@@ -316,7 +320,7 @@ Error: 400: {"code":"InvalidParameter","message":"A parameter specified in the r
 不是修复的必要条件——文档不要把它写成根因（否则以后有人为了"兼容"乱改联合类型）。
 
 回归用例：`test/regressions/20261210-ark-tool-schema.test.ts`（只禁真正被拒的构造）。
-
+- **状态**：`fixed`（2026-12-10 复核）——唯一元凶是 tuple 写法；回归用例 `test/regressions/20261210-ark-tool-schema.test.ts`。
 ## 2026-12-10 · `partial` + blocker 被判 failed，用户的答复等于白给
 
 **现场**（`~/workspace/a-share-kronos-smc-trading`，run `mxgfaqxz-research-eval-t1-t3`）：
@@ -360,7 +364,7 @@ if (report?.status !== "blocked" || !report.blocker?.trim() || !report.nextStep?
 - 需要保证：partial 但没有 blocker 的 run 仍然 failed（已由 `!report.blocker?.trim()` 拦住）
 
 **修复**：`finish()` 的判定改为 `blocked || partial`。
-
+- **状态**：`fixed`（2026-12-10 复核）——`ui/questions.ts` 的 `finish()` 判定改为 `blocked \|\| partial`（提交 971ba92）。
 ## 2026-12-10 · brief 说"仓库内任意改"，验收却按 files+creates 白名单拒绝
 
 **现场**（`~/workspace/a-share-kronos-smc-trading`，run `mxgfs5rh-forward-capture-and-batc`）：
@@ -414,7 +418,7 @@ for (const [i, path] of safe.entries()) if (!path || !permitted(path)) error("ou
 
 **验证**：`verify-by-name` 5 个失败全在已知集合，新增 0；
 `validation.test.ts` 的 whitelist 用例已按新口径改写。
-
+- **状态**：`fixed`（2026-12-10 复核）——验收改拒绝表（提交 c0347f4）：仓内任意改动放行，`.git`/`node_modules`/`.env*` 仍拒。
 ## 2026-12-10 · 测试把 fixture 写进真实 runs 目录（近 6 小时 127/200 个假 run）
 
 **现场**：`~/.pi/agent/codex-runs` 近 6 小时 200 个 run，其中 **127 个是测试产生的**
@@ -444,7 +448,7 @@ export const RUNS_DIR = process.env.PI_CODEX_RUNS_DIR || join(AGENT_DIR, "codex-
 就抛错并说明改用 `pnpm test`。验证：直跑 `node --test` 报错、`node scripts/test.mjs` 正常。
 
 **清理**：删除 127 个假 run（只删名字匹配且 cwd 在临时目录/已失效的），释放 9MB，剩 73 个真实 run。
-
+- **状态**：`fixed`（2026-12-10 复核）——`core/config.ts` 在 `RUNS_DIR` 前加测试环境闸门（提交 4d6190c），直跑 `node --test` 会报错。
 ## 2026-12-10 · UI 渲染层没有自动化验证（已知缺口）
 
 **现状**：footer 与 agents 面板的**渲染输出**无法自动化验证。
@@ -456,6 +460,8 @@ export const RUNS_DIR = process.env.PI_CODEX_RUNS_DIR || join(AGENT_DIR, "codex-
 原因是 `render()` 是 `registerAgentStatus` 的内部函数，验证它需要 mock 整条 Pi 事件流
 （`session_start` → `state.liveSessions.subscribe` 立即回调 → `ctx.ui.setStatus`），
 试过一次：mock 里 `ctx` 的作用域链对不上，测试比被测代码更长。
+
+**状态**：`mitigated`（接受缺口，改人工端到端确认；判据与理由见下）
 
 **判定**：接受这个缺口，改用「端到端人工确认」——
 派一个会提问的任务，看面板是否出现 `❓等回答`、答完 footer 是否归零。
@@ -488,7 +494,7 @@ Error: thread/resume: thread/resume failed: ... (code -32600)
 
 **修复**：`bridge/app-server.ts` 导出 `releaseThread(connection, threadId)`，
 `sdk-attempt` 在 finally 里调用。测试锁住「确实发 unsubscribe」+「不支持时快速放弃」。
-
+- **状态**：`fixed`（2026-12-10 复核）——turn 结束即 `thread/unsubscribe`（`releaseThread`）+ 撞锁退避重试（提交 0bab36b）。
 ## 2026-12-10 · `files` 相对路径按 session cwd 解析，而非传入的 `cwd`
 
 **现场**（`~/projects/qlchat-wxwork-tool`，job `mxg4u5ze-7hr`）：
