@@ -331,7 +331,18 @@ export async function runSdkAttempt(
 			const executable = resolveBin(agent, options.binPath);
 			if (!executable || basename(executable) !== "qoderclicn") throw new Error("Qoder SDK requires a qoderclicn executable");
 			// 参数映射（含报告通道挂载）在 sdk-qoder 里，这里只拿结果。
-			const session = await runQoderSdk(sdk, sdkSpec, qoderAttemptOptions(options, agent, executable));
+			const qoderOptions = qoderAttemptOptions(options, agent, executable);
+			// 把 CLI 的 stderr 接进 run 的进度日志：MCP server 启动失败只在这里留痕，
+			// 不接住的话"配置里有、会话里没有"永远无法定位（实测为此多跑了两轮）。
+			const stderrSink = (data: string) => {
+				const line = data.trim();
+				if (line)
+					writeRunEvent(
+						{ a: { runDir: options.runDir }, result: {}, eventBytes: 0, eventSegments: 0 } as never,
+						JSON.stringify({ kind: "cli.stderr", text: line.slice(0, 400) }),
+					);
+			};
+			const session = await runQoderSdk(sdk, sdkSpec, { ...qoderOptions, stderr: stderrSink });
 			close = session.close;
 			cancel = session.cancel;
 			// 暖启动证据：qoder 的复用判定来自"命中一个已起好的 daemon"，与 codex app-server 同口径

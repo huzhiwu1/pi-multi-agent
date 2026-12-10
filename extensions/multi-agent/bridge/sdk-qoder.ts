@@ -51,6 +51,8 @@ export interface QoderSdkLike {
 			 * 实测：`submit_report` 与 `chrome-devtools` 的工具全被拒（"this session has no approval surface"）。
 			 */
 			mcpToolPolicies?: Record<string, { name: string; permission_policy: "always_allow" | "always_ask" | "always_deny" }[]>;
+			/** CLI 的 stderr：MCP server 起不来只在这里说，必须接住（否则只能靠回执反推）。 */
+			stderr?: (data: string) => void;
 			strictMcpConfig?: boolean;
 			extraArgs?: Record<string, string | null>;
 			allowedTools?: string[];
@@ -75,6 +77,8 @@ export interface QoderRunOptions {
 	mcpServers?: MountedMcpServers;
 	/** 额外环境变量（不覆盖 configDir 推导出的 QODERCN_CONFIG_DIR） */
 	envExtra?: Record<string, string>;
+	/** CLI 的 stderr：MCP server 起不来只在这里说，必须接住（否则只能靠回执反推）。 */
+	stderr?: (data: string) => void;
 	/** 推理强度：走 extraArgs 的 --reasoning-effort（官方 CLI flag） */
 	effort?: string;
 	/** 上下文窗口：同样走官方 CLI flag --context-window（正整数） */
@@ -415,6 +419,7 @@ export function qoderAttemptOptions(
 		sandbox?: string;
 		runDir?: string;
 		mountedMcp?: { servers?: MountedMcpServers };
+		stderr?: (data: string) => void;
 	},
 	agent: string,
 	executable: string,
@@ -446,6 +451,7 @@ export function qoderAttemptOptions(
 		...(options.configDir ? { configDir: options.configDir } : {}),
 		...(Object.keys(mcpServers).length ? { mcpServers } : {}),
 		...(options.envExtra ? { envExtra: options.envExtra } : {}),
+		...(options.stderr ? { stderr: options.stderr } : {}),
 		...(options.modelSpec?.effort ? { effort: options.modelSpec.effort } : {}),
 		...(options.modelSpec?.contextWindow ? { contextWindow: options.modelSpec.contextWindow } : {}),
 		...(options.maxTools ? { maxTurns: options.maxTools } : {}),

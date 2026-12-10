@@ -428,6 +428,22 @@ network_access = true
 | codex | 自己 `config.toml` 里已有 `chrome-devtools`（经 `~/.codex/chrome-devtools-mcp.sh` 连本地 CDP relay） | 直接派 |
 | qoder | 走本仓挂载：`~/.pi/agent/mounts/<profile>.qoder-mcp.json`，派发时作为 `mcpServers` / `--mcp-config` 传入 | 直接派（已挂好） |
 
+**⚠ MCP server 的启动命令必须是"绝对 node + 绝对 entry"**
+
+实测（2026-12-10，连续四轮才定位）：用 shell 包装脚本（`#!/usr/bin/env bash` + `npx` 查缓存）在
+qoder daemon 环境下**起不来**，且失败被静默吞掉——表现是"配置里有 `MCP: chrome-devtools` 写进日志了，
+但会话的 `mcp_list` 里只有 `pi-report`"。改成与 `pi-report` 同形态后立刻连通：
+
+```json
+{ "command": "/home/administrator/.volta/bin/node",
+  "args": ["<绝对路径>/chrome-devtools-mcp.js", "--browserUrl=http://127.0.0.1:9222", "--no-usage-statistics"] }
+```
+
+排查顺序（别再靠猜）：
+1. `progress.log` 里的 `MCP: …` 行 → 配置有没有下发；
+2. CLI 的 **stderr**（现在会进 run 日志）→ server 起不来的真实原因；
+3. `mcp_list` 的工具面 → 有没有连上。
+
 **两个坑**
 1. `sandbox: read` 可能拒绝 **loopback** 连接（CDP 在 `127.0.0.1:9222`）→ 症状是成片
    `Operation not permitted` / `ECONNREFUSED`。要真的操作页面，任务用 `sandbox: workspace`。

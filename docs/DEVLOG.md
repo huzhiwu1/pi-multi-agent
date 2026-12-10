@@ -1567,3 +1567,19 @@ $ cat ~/.pi/agent/quota-cooldown.json → codex 冷却至 2026-12-14 00:06
 - 提示词补一条：能自己答的一律自己答，别推给人；页脚只为显式标记为人的问题显示计数。
 
 **验证**：`check:fast` 全绿；`verify-by-name` 无新增失败。
+
+## 2026-12-10 浏览器能力打通（第四轮，终局）
+
+真机：`mcp__chrome-devtools__list_pages` 返回 **16 个页面标题**（选中页「兴趣岛测试工具平台」），
+`submit_report` 同时走通（report.json 齐全）。10.9 credits / 77s。
+
+**根因**：MCP server 的**启动命令形态**。shell 包装脚本（`#!/usr/bin/env bash` + npx 查缓存）
+在 qoder daemon 环境下起不来，且失败被静默吞掉。改成与 `pi-report` 同形态
+（绝对 `node` + 绝对 entry + 绝对 args）后立刻连通。
+
+**过程教训（写进 TROUBLESHOOTING）**：前三轮分别猜了 npx 冷启动超时、`mcpToolPolicies` 位置、
+挂载文件缺失——都是"看起来成立"。真正终结问题的是两步：
+1. 把 qoder CLI 的 **stderr 接进 run 日志**（MCP 失败只在那里说话）；
+2. 换掉启动形态，每次只改一个变量。
+
+排查顺序固定：`progress.log` 的 `MCP: …`（配置有没有下发）→ CLI stderr（为什么没起来）→ `mcp_list`（连上没）。
