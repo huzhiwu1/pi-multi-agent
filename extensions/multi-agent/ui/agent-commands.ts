@@ -309,7 +309,9 @@ export function registerAgentCommands(router: CommandRegistrar, state: Extension
 			const lines = ["额度（codex 来自 account/rateLimits/read，与交互式 /status 同源）"];
 			for (const [name, profile] of Object.entries(cfg.profiles ?? {})) {
 				if (profile.agent !== "codex") {
-					lines.push(`  ${name}（qoder）：额度未知——qoder 没有查询接口（status 只给账号/邮箱，看控制台）`);
+					// 实测：`qoderclicn -p "/usage"` 直接拒绝（"Exiting due to command result that is not supported
+					// in non-interactive mode"），所以只能提示用户去交互式看。
+					lines.push(`  ${name}（qoder）：额度要在 qoder 交互式里输入 /usage 看（非交互被拒）；关注 Org Resource Package`);
 					continue;
 				}
 				const bin = profile.bin ?? "codex";

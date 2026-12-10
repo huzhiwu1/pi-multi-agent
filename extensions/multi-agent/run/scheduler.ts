@@ -44,7 +44,12 @@ export function failureFeedback(value: unknown): Feedback {
 			/ECONNRESET|ECONNREFUSED|EPIPE|ETIMEDOUT|fetch failed|connection (?:reset|closed)|stream disconnected|transport error/i.test(
 				text,
 			),
-		quotaExhausted: /insufficient_quota|quota (?:exhausted|exceeded)|usage limit|credits? (?:exhausted|depleted)/i.test(text),
+		// qoder 的措辞与 OpenAI 不同（实测二进制里有 `quota exceeded: used …`、`Weekly quota included`），
+		// 只认 OpenAI 的话额度失败在 qoder 上会被当成"普通失败"，于是照旧重试三次。
+		quotaExhausted:
+			/insufficient_quota|quota (?:exhausted|exceeded)|usage limit|credits? (?:exhausted|depleted)|weekly quota|resource package/i.test(
+				text,
+			),
 		retryAfterMs: retryAfterMs(retry),
 	};
 }

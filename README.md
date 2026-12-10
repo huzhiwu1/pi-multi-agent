@@ -236,7 +236,9 @@ codex 一侧直接读 app-server 的 `account/rateLimits/read`（与交互式 `/
   qoder-be（qoder）：额度未知——qoder 没有查询接口（status 只给账号/邮箱，看控制台）
 ```
 
-- **qoder 没有额度查询接口**（`qoderclicn status --output json` 只返回账号类型/邮箱），所以那里只显示"未知"，不猜。
+- **qoder 的额度只能交互式看**：在 qoder 里输入 `/usage`，关注 `Org Resource Package: 已用/总量`。
+  非交互调用会被明确拒绝（实测：`Exiting due to command result that is not supported in non-interactive mode`），
+  `qoderclicn status --output json` 也只有账号类型/邮箱——所以这里只显示"未知"，不猜。
 - 派发时若某个账户被判"额度用尽"，会记入本地冷却表（默认 30 分钟；provider 给了恢复时间就按它算），
   `routing.rotate` 选账户时跳过它；**全部在冷却时仍然照选**（不让"都没额度"变成"派不出去"）。
 

@@ -1277,3 +1277,17 @@ probeCodexQuota → plan=plus · 5h: 65% left (resets 12/10 19:30) · weekly: 0%
 
 **qoder 侧结论（有实测依据）**：`qoderclicn status --output json` 只返回
 `logged_in/version/account_type/username/email/user_type`，没有额度字段 → 不做假接口，只显示未知。
+
+## 2026-12-10 qoder 额度：只有交互式 `/usage`，非交互被拒（实测）
+
+**实测证据**
+- `qoderclicn -p "/usage"` → `Exiting due to command result that is not supported in non-interactive mode`
+- `qoderclicn status --output json` → 只有 `logged_in/version/account_type/username/email/user_type`，无额度字段
+- 交互式 `/usage` 里有 `Org Resource Package : 9068/40000`（这才是 qoder 的额度口径）
+
+**结论（不做假能力）**：`/agent quota` 对 qoder 只显示"要在交互式 `\u002fusage` 看，关注 Org Resource Package"，
+不编造数字。codex 一侧已经是真数据（`account/rateLimits/read`）。
+
+**顺带修一个真 bug**：`failureFeedback` 的额度正则只认 OpenAI 的措辞（`usage limit`），
+而 qoder 说的是 `quota exceeded: used …` / `Weekly quota included` → qoder 的额度失败会被当成普通失败，
+照旧重试三次。正则已扩到两家措辞，并加反向断言（普通测试失败不能被当成额度问题）。

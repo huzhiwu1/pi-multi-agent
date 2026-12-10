@@ -84,5 +84,6 @@ test("额度报告：区分可用/冷却，并给出两家各自的手动查询�
 	assert.match(text, /原因：You've hit your usage limit/);
 	assert.match(text, /qoder-be（qoder）：可用/);
 	assert.match(text, /chatgpt\.com\/settings\/usage/, "要给出 codex 的手动入口");
-	assert.match(text, /qoderclicn status/);
+	assert.match(text, /\/usage/, "qoder 只能交互式看（这是实测结论，不是猜）");
+	assert.match(text, /Org Resource Package/, "要指出看哪个数字");
 });

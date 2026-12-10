@@ -101,7 +101,7 @@ export function renderQuotaReport(profiles: Record<string, { agent?: string }>, 
 	lines.push(
 		"手动查额度的入口（两家都没有可靠的命令，只能看网页/诊断）：",
 		"  codex：https://chatgpt.com/settings/usage ；`codex doctor` 只看环境与登录，不看额度",
-		"  qoder：`qoderclicn status` 只显示账号类型（企业/个人），额度看 Qoder 控制台",
+		"  qoder：交互式输入 /usage（非交互会被拒：'not supported in non-interactive mode'）；看 Org Resource Package 用量",
 		"本地记录不可靠时会自动过期（默认 30 分钟；provider 给了恢复时间就按它算）。",
 	);
 	return lines;

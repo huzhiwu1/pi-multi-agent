@@ -408,7 +408,9 @@ network_access = true
 
 ## 额度用尽（usage limit / 429）
 
-**先看** `/agent quota`：codex 会显示 `5h`/`weekly` 剩余百分比与重置时间（同 `/status`）；qoder 无接口。
+**先看** `/agent quota`：
+- codex：显示 `5h`/`weekly` 剩余百分比与重置时间（读 app-server 的 `account/rateLimits/read`，与 `/status` 同源）；
+- qoder：没有非交互接口（`-p "/usage"` 会被拒），要在 qoder 交互式里 `/usage` 看 `Org Resource Package`。
 
 **回执特征**（已实现）：`额度用尽（不是代码问题）：重试 N 次无意义，请换 agent/账户或等额度重置（provider 说 <时间> 恢复）。原文：…`
 

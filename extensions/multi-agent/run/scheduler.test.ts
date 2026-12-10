@@ -238,3 +238,16 @@ test("额度耗尽只封锁到冷却期结束，不会永久卡死这个进程",
 	clock = 2000;
 	assert.equal(await scheduler.run({ quotaGroup: "codex", cwd: "/tmp", queueTimeoutMs: 50 }, async () => "recovered"), "recovered");
 });
+
+/**
+ * 两家的额度措辞不同：OpenAI 说 `usage limit`，qoder 说 `quota exceeded: used …`。
+ * 只认前者会让 qoder 的额度失败被当成普通失败——于是照旧重试三次，每次都白花一轮。
+ */
+test("failureFeedback 同时识别 OpenAI 与 qoder 的额度措辞", async () => {
+	const { failureFeedback } = await import("./scheduler.js");
+	assert.equal(failureFeedback("You've hit your usage limit. Upgrade to Pro").quotaExhausted, true);
+	assert.equal(failureFeedback("quota exceeded: used 40000/40000").quotaExhausted, true);
+	assert.equal(failureFeedback("Weekly quota included").quotaExhausted, true);
+	// 反向：普通失败不该被当成额度问题（否则会把正常任务放进冷却）
+	assert.equal(failureFeedback("tests failed: 3 assertions").quotaExhausted, false);
+});
