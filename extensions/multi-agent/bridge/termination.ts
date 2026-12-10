@@ -138,7 +138,8 @@ export function runStatus(exit: AgentExit & { capped: boolean; stalled: boolean;
 export function runError(status: Status, args: SpawnArgs, exit: AgentExit): string {
 	switch (status) {
 		case "capped":
-			return `工具调用超过上限 ${args.maxTools} 次（防跑飞），已中止；半成品在 last.md / progress.log 里`;
+			// 说清"东西还在、怎么接着干"，否则用户只会看到"失败"两个字的等价物。
+			return `工具调用超过上限 ${args.maxTools} 次（你显式设的），已中止；半成品在 last.md / progress.log 里，可 resume 继续或用 resumeRun 续跑同一会话`;
 		case "stalled":
 			return `静默超过 ${IDLE_STALL_SEC}s（上游卡住/网络断），已中止并保留半成品`;
 		case "timeout":

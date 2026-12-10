@@ -141,7 +141,14 @@ export const IDLE_STALL_SEC = num(process.env.PI_CODEX_IDLE_STALL_SEC, 600);
 /** 传输层失败（无最终答复的退出 / 卡住 / 超时）自动重试一次（复用同一 thread，缓存全中） */
 export const RETRY_TRANSPORT = process.env.PI_CODEX_RETRY !== "0";
 /** 工具调用上限：qoder 实测跑到 218 次工具 / 799s 才被 SIGTERM，必须硬性截断 */
-export const QODER_MAX_TOOLS = num(process.env.PI_QODER_MAX_TOOLS, 40);
+/** 工具调用上限：**默认 0 = 不限**。
+ *
+ * 为什么改（2026-12-10）：原来 qoder 默认 40 次，结果"正经的活干到一半被掐断"——
+ * 实测一次浏览器调试任务第 41 条命令时被判 `capped`，222 秒的工作变成半成品。
+ * 防跑飞该用**墙钟时间**（`DEFAULT_TIMEOUT_SEC`=900s）来兜，而不是数工具调用：
+ * 有的任务 5 次就够，有的（浏览器抓包、多文件重构）50 次才起步。
+ * 需要硬上限时显式传 `maxTools` 或设 `PI_QODER_MAX_TOOLS`。 */
+export const QODER_MAX_TOOLS = num(process.env.PI_QODER_MAX_TOOLS, 0);
 /** 结构化最终答复（codex 用 --output-schema 强约束；qoder 无此选项，解析兜底） */
 export const STRUCTURED = process.env.PI_CODEX_STRUCTURED !== "0";
 /** 实时看板：Pi TUI 编辑器下方的 agent 活动面板 */

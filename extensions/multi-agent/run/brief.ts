@@ -117,7 +117,10 @@ export function buildBriefing(spec: TaskSpec, cwd: string, resumeThread?: string
 			...(spec.agent === "qoder"
 				? [
 						"- 不要派生子 agent",
-						`- 工具调用超过 ${spec.maxTools ?? QODER_MAX_TOOLS} 次就停下来，写下「未确证」并回报（超了会被硬性中止）`,
+						// 只在真有上限时才写这句：默认不限，写出来会让模型自我限速（实测它会提前收工）。
+						...(spec.maxTools || QODER_MAX_TOOLS
+							? [`- 工具调用超过 ${spec.maxTools ?? QODER_MAX_TOOLS} 次就停下来，写下「未确证」并回报（超了会被硬性中止）`]
+							: []),
 					]
 				: []),
 		])

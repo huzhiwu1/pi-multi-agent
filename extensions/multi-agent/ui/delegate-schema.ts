@@ -256,7 +256,9 @@ export function delegateDefinition() {
 				}),
 			),
 			maxTools: Type.Optional(
-				Type.Number({ description: `工具调用上限，超过即中止并回收半成品（默认 qoder ${QODER_MAX_TOOLS}、codex 不限）` }),
+				Type.Number({
+					description: `工具调用上限（默认不限：防跑飞靠墙钟超时 timeoutSec）。只有明确需要"抓包/多文件重构"这类长任务时才不用管它；设了就超限即中止并保留半成品${QODER_MAX_TOOLS ? `（本机默认 ${QODER_MAX_TOOLS}）` : ""}`,
+				}),
 			),
 			force: Type.Optional(Type.Boolean({ description: "Bypass the small-task guard and the per-session delegation cap" })),
 			inlineBriefing: Type.Optional(
