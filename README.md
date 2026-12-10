@@ -484,7 +484,7 @@ node scripts/diagnose-codex-model.mjs --model gpt-6.2-sol
 | `/agent profile` | 账户/实例注册 |
 | `/codex <任务>` | 直接派发 Codex 任务（首词匹配子命令时执行对应命令） |
 | `/qoder <任务>` | 直接派发 Qoder 任务 |
-| `/codex jobs [--status running\|done\|failed]` | 后台任务；超过 24h 的旧记录自动归档到 `~/.pi/agent/codex-jobs/archive/` |
+| `/codex jobs [--status running\|done\|failed]` | 后台任务；超过 24h 的旧记录自动归档到 `~/.pi/agent/codex-jobs/archive/`。作业中断（owner Pi 退出/被强杀）时，**已完成的任务会逐个列出来并带上 run 目录**，未完成的显示为一条中断说明 |
 | `/codex log` | 查看派发日志 |
 | `/codex runs` | 查看历史与运行目录占用 |
 | `/codex open` | 查看回执和产物目录 |

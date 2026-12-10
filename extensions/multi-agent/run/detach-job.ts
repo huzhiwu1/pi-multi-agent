@@ -88,7 +88,16 @@ export function startDetachedJob({
 		refreshAgentRunStatus(state);
 	};
 
-	void runBatch({ ...opts, signal: controller.signal, jobId })
+	// 每结算一个任务就落盘：owner Pi 被强杀时，已完成的部分仍然可查（I-024/I-028 三次复现的根因）。
+	// 只写摘要（id/name/status/runDir），不写报告正文——快照是索引，正文本就在 run 目录里。
+	const onResult = (result: RunResult): void => {
+		if (job.status !== "running") return;
+		if (job.results.some((entry) => entry.id === result.id)) return;
+		job.results = [...job.results, result];
+		job.runDirs = job.results.map((r) => r.id).filter((id) => id && id !== "n/a");
+		persistJobSnapshot(join(AGENT_DIR, "codex-jobs"), job, job.runDirs);
+	};
+	void runBatch({ ...opts, signal: controller.signal, jobId, onResult })
 		.then((results) => {
 			finish(
 				state.questions ? questionJobStatus(results) : results.every((r) => r.status === "completed") ? "done" : "failed",

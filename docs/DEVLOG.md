@@ -713,3 +713,31 @@ Rust RFC、"每个 bug 配回归用例"、Keep a Changelog、SRE/AWS COE 无责�
 | I-021 evaluate_script 30s 硬超时 | 属 chrome-devtools MCP，不在本仓 |
 
 **验证**：`check:fast` 全绿；统计脚本输出 `{fixed:22, mitigated:13, open:9, record:2}`。
+
+## 2026-12-10 I-024 / I-028：detach 作业逐任务落盘（第三次复现后修）
+
+**分级**：S2（用户拿到的是一条"零产出"，会误判"改动丢了"，且重派要重付整段前缀）。
+
+**产品视角**：服务谁——所有用 `detach` 跑并行/长任务的人（本机是常态用法）；默认值安全性——
+前台派发不传 `onResult`，行为逐字节不变；代价——每个任务多写一次小 JSON（≤32 条摘要，无线程正文）；
+换环境——快照新增字段对旧版本是未知字段，旧快照没有该字段时按"无已完成"处理。
+
+**研发视角（根因）**：作业结果只在 `runBatch().then` 里拿到，`persistJobSnapshot` 只在开始/终态各写一次；
+owner Pi 被强杀时终态永远到不了 → 快照里没有任何结果 → 恢复时只能合成一条 syntheticFailure。
+
+**全局视角核对**：四条派发路径（单任务 / chain 步 / 并行池 / DAG）都收进 `runOne` 这一个出口
+（原本 DAG 走 `launch`、chain 与单任务各自 await，漏一条就漏落盘）；与 worktree / scheduler 正交；
+持久化契约向后兼容。
+
+**改动**
+- `run/orchestrator.ts`：`BatchOptions.onResult` + 统一 `runOne`（结算即上报；顺带把三处重复的
+  spawnOne 包装合并，文件从 622 行降到 643 物理行但逻辑行合规，lint max-lines 通过）。
+- `run/detach-job.ts`：`onResult` → 追加 `job.results` + 写快照（按 id 判重）。
+- `store/job-snapshots.ts`：快照记录 `results` 摘要（id/name/status/runDir/threadId/durationMs，
+  上限 32）；孤立作业加载时先还原摘要，再补一条「已完成 N 个、其余未完成」。
+- 文档：README（`/codex jobs` 行为）、TECHNICAL-DESIGN（快照是索引不是正文）、ISSUES（I-028 → fixed）。
+
+**验证**：`check:fast` 全绿；`job-snapshots.test` 18/18（新增 2 条）、`orchestrator-invariants.test` 6/6
+（新增 onResult 契约一条）；`verify-by-name` 失败 1 个在已知集合。
+
+**回滚**：revert 本次提交即可；已写出的快照多一个 `results` 字段，旧版本忽略它。

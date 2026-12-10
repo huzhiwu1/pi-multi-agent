@@ -5,6 +5,18 @@ import { identityAlive, processStart } from "../core/sys.js";
 import type { Job } from "../core/types.js";
 import { syntheticFailure } from "../run/report.js";
 
+/** 把快照里的摘要还原成可展示的结果条目（只保留指针，不含报告正文）。 */
+function revivedResult(entry: SnapshotResult): Job["results"][number] {
+	return {
+		id: entry.id,
+		name: entry.name,
+		status: entry.status as Job["results"][number]["status"],
+		...(entry.runDir ? { runDir: entry.runDir } : {}),
+		...(entry.threadId ? { threadId: entry.threadId } : {}),
+		...(typeof entry.durationMs === "number" ? { durationMs: entry.durationMs } : {}),
+	} as Job["results"][number];
+}
+
 // The disk index lets job listings survive the owning Pi process.
 // Results stay in the run directory so listing jobs remains a bounded read.
 export interface JobSnapshotLoad {
@@ -13,6 +25,36 @@ export interface JobSnapshotLoad {
 }
 export let jobSnapshotWriteFailures = 0;
 export const JOB_SNAPSHOT_LIST_LIMIT = 20;
+
+/**
+ * 快照里带上"已完成任务"的摘要。
+ *
+ * 为什么：老实现只在**终态**写 results，owner Pi 中途死掉时快照里没有任何结果，
+ * 恢复时只能合成一条「无终态结果」——用户看到"零产出"（实测三次，其中一次三个任务全部丢失）。
+ * 现在每个任务结算就落一条摘要（只存指针与状态，不存正文），恢复页至少能告诉人
+ * "哪几个做完了、产物在哪个 run 目录"。
+ */
+const MAX_SNAPSHOT_RESULTS = 32;
+
+function summarizeResults(results: readonly Job["results"][number][]): SnapshotResult[] {
+	return results.slice(0, MAX_SNAPSHOT_RESULTS).map((result) => ({
+		id: result.id,
+		name: result.name,
+		status: result.status,
+		...(result.runDir ? { runDir: result.runDir } : {}),
+		...(result.threadId ? { threadId: result.threadId } : {}),
+		...(typeof result.durationMs === "number" ? { durationMs: result.durationMs } : {}),
+	}));
+}
+
+export interface SnapshotResult {
+	id: string;
+	name: string;
+	status: string;
+	runDir?: string;
+	threadId?: string;
+	durationMs?: number;
+}
 
 export function persistJobSnapshot(root: string, job: Job, runDirs: string[] = job.runDirs ?? []): void {
 	try {
@@ -30,6 +72,8 @@ export function persistJobSnapshot(root: string, job: Job, runDirs: string[] = j
 			hostname: hostname(),
 			runDirs,
 			...(job.cwd ? { cwd: job.cwd } : {}),
+			// 已完成/已结算的任务：orphan 时靠它告诉人"做完的是什么"
+			...(job.results.length ? { results: summarizeResults(job.results) } : {}),
 		};
 		const path = join(root, `${job.id}.json`),
 			tmp = `${path}.tmp`;
@@ -105,10 +149,20 @@ export function loadJobSnapshots(root: string): JobSnapshotLoad {
 			}
 			// 孤立作业也必须有结果：否则 /codex jobs 里是一条"失败但什么都没有"的记录，
 			// 用户只能看到"还在跑/在收尾"这类没有内容的状态。
+			// 孤立作业优先还原"已完成的部分"；一条都没有时才合成失败结果。
+			const saved = Array.isArray(r.results) ? (r.results as SnapshotResult[]).filter((entry) => entry && entry.id) : [];
 			const results =
-				status === "orphaned"
-					? [syntheticFailure(r.label, `owner Pi 进程(${r.ownerPid ?? "?"})已退出，作业中断；无终态结果（重启或强杀导致）`)]
-					: [];
+				status !== "orphaned"
+					? []
+					: saved.length
+						? [
+								...saved.map((entry) => revivedResult(entry)),
+								syntheticFailure(
+									r.label,
+									`owner Pi 进程(${r.ownerPid ?? "?"})已退出；已完成 ${saved.length} 个任务（上面那些），其余未完成`,
+								),
+							]
+						: [syntheticFailure(r.label, `owner Pi 进程(${r.ownerPid ?? "?"})已退出，作业中断；无终态结果（重启或强杀导致）`)];
 			jobs.push({
 				id: r.id,
 				label: r.label,

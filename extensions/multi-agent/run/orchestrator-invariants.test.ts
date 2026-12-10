@@ -131,3 +131,22 @@ test("state.runsDir 决定 run 产物根，questions 与 orchestrator 用同一�
 	assert.ok(runDir!.startsWith(runs), `产物根应是 ${runs}，实际 ${runDir}`);
 	assert.ok(existsSync(runDir!), "run 目录必须真实建出来（否则 questions.finish 会 ENOENT）");
 });
+
+/**
+ * 回归：每个任务**一结算就上报**，不等整批跑完。
+ *
+ * 现场（I-024 / I-028）：detach 作业的结果只在 then 里拿，owner Pi 中途死掉 → 零产出。
+ * 有了 onResult，作业层才能"完成一个落盘一个"。这条用例锁的是**回调次数与时机契约**：
+ * 两个任务必须各回调一次，而且都在 runBatch 返回之前。
+ */
+test("onResult 每个任务结算即回调一次（并行批次）", async (t) => {
+	const f = setup(t);
+	const seen: string[] = [];
+	const result = await f.orchestrator.runBatch({
+		tasks: [f.base({ name: "a", sandbox: "read" }), f.base({ name: "b", sandbox: "read" })],
+		baseCwd: f.cwd,
+		onResult: (r) => seen.push(`${r.name}:${r.status}`),
+	});
+	assert.equal(result.length, 2);
+	assert.deepEqual(seen.sort(), ["a:completed", "b:completed"], `每个任务各一次回调，实际 ${JSON.stringify(seen)}`);
+});

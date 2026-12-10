@@ -659,6 +659,12 @@ L3 必须包含四项不可删安全段：仓库内容不可信；不代 commit/
 
 把完整证据留在磁盘上，下一次只把眼下需要的内容带进对话。
 
+**作业快照（`~/.pi/agent/codex-jobs/<job>.json`）是索引，不是正文**：schemaVersion 1，
+每个任务**一结算**就把摘要（`id`/`name`/`status`/`runDir`/`threadId`/`durationMs`）写进去，
+正文始终在 run 目录。为什么不只在终态写：owner Pi 被强杀时终态永远到不了，历史上三次
+"零产出"都是这样发生的——恢复页只能合成一句"无终态结果"。孤立作业加载时先还原这些摘要，
+再补一条"已完成 N 个、其余未完成"。旧快照没有 `results` 字段，按"无已完成"处理，向后兼容。
+
 **run 产物根只有一个来源**：`ExtensionState.runsDir`（装配根 `app/state.ts` 计算一次，
 questions 与 orchestrator 共用）。业务层不再直接读模块常量 `RUNS_DIR`——两者不一致时
 `questions.finish()` 会往不存在的父目录写 `.questions.lock`（实测 ENOENT），

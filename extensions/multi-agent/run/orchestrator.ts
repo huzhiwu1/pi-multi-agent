@@ -74,6 +74,8 @@ type BatchOptions = {
 	signal?: AbortSignal;
 	onProgress?: (t: string) => void;
 	onStarted?: () => void;
+	/** 每个任务一结算就回调（不等整批）：detach 作业靠它逐个落盘，owner 死掉也有已完成的部分。恰好一次。 */
+	onResult?: (result: RunResult) => void;
 };
 
 export function createOrchestrator(
@@ -561,24 +563,29 @@ export function createOrchestrator(
 		);
 	};
 	const runBatch = async (opts: BatchOptions): Promise<RunResult[]> => {
-		const { task, tasks, chain, baseCwd, name, jobId, signal, onProgress, serialize, onStarted } = opts;
+		const { task, tasks, chain, baseCwd, name, jobId, signal, onProgress, serialize, onStarted, onResult } = opts;
 		const batchId = bridgeEvents ? randomUUID() : undefined;
 		const tagged = (sp: TaskSpec): TaskSpec => (jobId ? { ...sp, jobId } : sp);
+		// 四条派发路径共用这一出口：结算即上报（detach 靠它逐个落盘）。
+		const runOne = async (sp: TaskSpec, id?: string): Promise<RunResult> => {
+			const result = await spawnOne(tagged(sp), baseCwd, signal, onProgress, onStarted, id);
+			try {
+				onResult?.(result);
+			} catch {
+				/* 上报失败不影响派发 */
+			}
+			return result;
+		};
 		const plan = planDag(tasks ?? [], dagEnabled, !!scheduler && validationEnabled);
 		if (plan.error) return plan.tasks.map((sp) => skipResult(sp.name ?? sp.id, plan.error!));
 		if ([task, ...(chain ?? [])].some((sp) => sp?.needs !== undefined || sp?.id !== undefined))
 			return [skipResult("run", "id/needs are only supported in tasks")];
 		if (plan.hasEdges) {
-			const results = await runDag(plan, {
-				baseCwd,
-				batchId,
-				signal,
-				launch: (sp, id) => spawnOne(tagged(sp), baseCwd, signal, onProgress, onStarted, id),
-			});
+			const results = await runDag(plan, { baseCwd, batchId, signal, launch: (sp, id) => runOne(sp, id) });
 			questions?.settleDag(results);
 			return results;
 		}
-		if (task) return [await spawnOne(tagged(task), baseCwd, signal, onProgress, onStarted, batchId)];
+		if (task) return [await runOne(task, batchId)];
 		if (chain?.length) {
 			const out: RunResult[] = [];
 			let prev = "";
@@ -597,7 +604,7 @@ export function createOrchestrator(
 					sandbox: dispatchIntent.intent.sandbox,
 					planOnly: dispatchIntent.intent.planOnly,
 				};
-				const r = await spawnOne(tagged(spec), baseCwd, signal, onProgress, onStarted, batchId);
+				const r = await runOne(spec, batchId);
 				out.push(r);
 				prev = r.lastMessage || prev;
 				if (r.status !== "completed") break;
@@ -622,16 +629,12 @@ export function createOrchestrator(
 		const useWorktree = !serialize && writers > 1 && isGitRepo(baseCwd);
 		const limit = serialize ? 1 : writers > 1 ? (useWorktree ? MAX_PARALLEL : 1) : MAX_PARALLEL;
 		return pool(list, scheduler && limit > 1 ? Math.max(1, list.length) : limit, (spec, i) =>
-			spawnOne(
-				tagged({
+			runOne(
+				{
 					...spec,
 					name: spec.name ?? `task-${i + 1}`,
 					worktree: serialize ? false : (spec.worktree ?? (useWorktree && (spec.sandbox ?? "workspace") !== "read")),
-				}),
-				baseCwd,
-				signal,
-				onProgress,
-				onStarted,
+				},
 				batchId,
 			),
 		);

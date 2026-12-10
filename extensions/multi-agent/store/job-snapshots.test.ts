@@ -220,3 +220,63 @@ test("从磁盘恢复的作业保留 cwd 与 owner，否则列表会显示目录
 		f.done();
 	}
 });
+
+/**
+ * 回归：owner Pi 中途死掉时，**已完成的部分必须还在**。
+ *
+ * 现场（I-024 / I-028，三次复现，最后一次是 3 个并行任务全部零产出）：作业结果原先只在
+ * 终态写盘，进程被强杀就等于一条都没有；用户只能看到「无终态结果」，也无法判断到底谁做完了。
+ * 现在每个任务一结算就写一条摘要，恢复时要还原它们。
+ */
+test("orphan 作业还原已完成的条目，而不是只合成一条失败", () => {
+	const f = fixture();
+	try {
+		mkdirSync(f.root, { recursive: true });
+		writeFileSync(
+			join(f.root, "job-a.json"),
+			JSON.stringify({
+				schemaVersion: 1,
+				...job(),
+				ownerPid: 99999999,
+				ownerStart: "dead",
+				hostname: hostname(),
+				runDirs: ["run-1"],
+				results: [{ id: "run-1", name: "dm-be-impl", status: "completed", runDir: "/runs/run-1" }],
+			}),
+		);
+		const loaded = loadJobSnapshots(f.root);
+		const results = loaded.jobs[0].results;
+		assert.equal(loaded.jobs[0].status, "orphaned");
+		assert.equal(results[0].status, "completed", "已完成的条目要还原");
+		assert.equal(results[0].runDir, "/runs/run-1", "产物指针要保留");
+		assert.equal(results.length, 2, "已完成 + 一条说明中断的结果");
+		assert.match(String((results[1] as { error?: string }).error ?? ""), /已完成 1 个任务/);
+	} finally {
+		f.done();
+	}
+});
+
+test("persistJobSnapshot 会把 job.results 摘要写进快照（供 orphan 还原）", () => {
+	const f = fixture();
+	try {
+		persistJobSnapshot(
+			f.root,
+			job({
+				results: [
+					{ id: "run-1", name: "a", status: "completed", runDir: "/runs/run-1", durationMs: 1200 },
+					{ id: "run-2", name: "b", status: "failed" },
+				] as Job["results"],
+			}),
+		);
+		const raw = JSON.parse(readFileSync(join(f.root, "job-a.json"), "utf8"));
+		assert.deepEqual(
+			raw.results.map((r: { id: string; status: string }) => [r.id, r.status]),
+			[
+				["run-1", "completed"],
+				["run-2", "failed"],
+			],
+		);
+	} finally {
+		f.done();
+	}
+});

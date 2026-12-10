@@ -857,10 +857,15 @@ for f in $(find extensions -name '*.ts' ! -name '*.test.ts'); do [ -f "${f%.ts}.
 - **绕过**：改成**一个任务一个 detach job**（本次 3 个独立 job），至少失败面收敛到单个任务；
   `/tmp` 这类非 git 目录要在 `cwd` 指向仓库 + `roots:["/tmp"]`，否则直接拒派。
 - **建议**：job 落盘"wip 快照"（每完成一个任务就写 patch/文件清单），orphan 时至少能捞回已完成部分。
-- **现状**：`open`（第三次复现，仍未修）
-- **本轮裁决（2026-12-10）**：值得修，但不塞进这批。落点已明确：`run/detach-job.ts` 已有
-  `persistJobSnapshot`（job 开始写一次、终态写一次），缺的是**每个任务 settle 后增量落盘**——
-  需要编排层暴露 per-result 回调（`onResult`），改动跨 orchestrator/detach-job 两个模块，单列一批。
+- **现状**：`fixed`（2026-12-10）
+  - 编排层 `BatchOptions.onResult`：单任务 / chain 步 / 并行池 / DAG 四条路径共用 `settle` 包装，
+    每个任务结算即回调（恰好一次）。
+  - `run/detach-job.ts` 用它在**每个任务完成时**写快照；`store/job-snapshots.ts` 的快照
+    新增可选 `results` 摘要，孤立作业加载时先还原这些摘要，再补一条"已完成 N 个、其余未完成"。
+  - 用例：`store/job-snapshots.test.ts`「orphan 作业还原已完成的条目」「persistJobSnapshot 会把
+    job.results 摘要写进快照」；`run/orchestrator-invariants.test.ts`「onResult 每个任务结算即回调一次」。
+  - 全局视角：前台派发不传 `onResult`，行为不变；快照多出的字段对旧版本是未知字段（向后兼容）；
+    与 worktree / scheduler 正交。
 
 ## I-029 `resumeRun` 传不进去：routing.enforce 校验报"期望已知配置键，实际 true"
 
