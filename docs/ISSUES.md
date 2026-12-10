@@ -681,3 +681,29 @@ job 确实被取消了（随后 `codex_job` 显示 `failed / stalled`），但**
 - 取消无论成败都打印一行结果（`cancelled <job>` / `not-found <job>`），不要静默 + 137。
 
 **当前状态**：`open`（待确认是否 I-004 的遗漏分支）
+
+## 2026-12-10 · 架构地图与代码漂移：曾断言「0 反向依赖」，实测 4 条
+
+**现象**：`docs/ARCH-MAP.md` 里写明"反向依赖：无"，`docs/TRACEABILITY.md` 的 G10 也标 ✅ 0/0。
+重跑 `node scripts/arch-map.mjs` 后得到 4 条反向依赖 + 9 个目录环。
+
+**实测（去掉 `.test.ts` 后仍存在）**
+
+| 边 | 现场 |
+|---|---|
+| `core` → `store` | `core/reconcile-runs.ts:21-22` 直接 import `store/heartbeat`、`store/receipt` |
+| `core` → `run` | 同文件 `:23` import `run/report` 的 `syntheticFailure` |
+| `run` → `ui` | `run/detach-job.ts:9` import `ui/agent-status` 的 `refreshAgentRunStatus`（另 `run/runner-settlement.ts:14` 是纯类型，不算违规） |
+| `store` → `run` | `store/job-snapshots.ts:6` import `run/report` 的 `syntheticFailure` |
+
+**判断**：错在文档（映射文件没重新生成），不在"要不要守单向依赖"这条规则——四条都是运行时 import，
+不是类型契约。所以先把地图改回事实，再按下面的顺序拆。
+
+**处置**
+1. 本次已重生成 `docs/ARCH-MAP.md`，G10 状态从 ✅ 改为 🔨 并写明 4 条边的具体位置（不再让下一个人以为已经 0）。
+2. 拆解顺序（下一批）：
+   - `syntheticFailure` / `skipResult` 这类纯构造函数下沉到 `core/report-result.ts`，`core` 与 `store` 都不再 import `run`；
+   - `reconcile-runs` 的落盘动作改为由调用方注入（装配根给 store 函数），`core` 只留类型；
+   - `detach-job` 的 `refreshAgentRunStatus` 改为依赖注入（`services.refreshAgentStatus` 已经在 state 里）。
+
+**当前状态**：`open`（文档已回填，代码待拆）

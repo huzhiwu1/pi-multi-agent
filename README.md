@@ -168,6 +168,27 @@ delegate({
 
 规则是硬的：`verified` 但既无 `evidence` 也无 `repro` → **直接拒绝**；正文超 2000 token → 拒绝并让你改成指针。
 
+### 6. 批量任务与多步链
+
+`tasks`（并行）和 `chain`（串行同会话）共享一批"对整批生效"的字段，写在顶层即可：
+
+```ts
+delegate({
+  cwd: "/repo/pkgs/sender",          // 每个任务都跑在这里
+  files: ["src/executor.py", "logs/DEVLOG.md"],  // 每个任务的重点文件（相对 cwd）
+  tasks: [
+    { task: "改一：修 executor 的等待逻辑" },
+    { task: "改二：补它引用的调用点", files: ["src/caller.py"] }  // 这一步覆盖顶层 files
+  ]
+})
+```
+
+- 顶层 `cwd` / `files` / `creates` / `acceptance` / `context` / `verify` 会进**每一个** `task` / `chain` 步骤；
+  步骤里写同名键就覆盖它。
+- `files` 的相对路径按该步骤的 `cwd` 解析；`src/a.ts:120-180` 的行区间、以及仓库外绝对路径（如 `/tmp/brief.md`）都可以。
+- `task` 超过 2000 字符会被拒，但**不会让你重写**：全文自动落到 `<tmp>/pi-agent-task/task-<hash>.md`，
+  错误信息直接给出 `files:["<该路径>"]` 的写法。
+
 ## 配置
 
 配置在 `~/.pi/agent/agents.json`。用 `permissions.roots` 声明额外可写根，每项须为绝对路径。有额外根的写任务走 exec，回执记录 `transportFallback`。用 `permissions.protected` 添加受保护模式，用 `permissions.protectedAllow` 为结构化写入审计配置逐路径例外。配置细节见 [SPEC-007](docs/specs/SPEC-007-permissions.md)。

@@ -196,6 +196,25 @@ argv  exec -C ~/workspace/pi-multi-agent -s read-only --json …
 2. **JSON 原子写**（`.tmp` + rename），**JSONL 只追加**；持久化失败不许伪报成功。
 3. **每个终态都可被机器消费**：`done|blocked|failed|stalled|cancelled` + `reason` + `next`，禁止只留一句人话。
 
+### 4.3.1 范围口径只有一份：顶层默认值 + 步骤覆盖
+
+`task` / `tasks` / `chain` 是三种派发形态，但"这批活在哪跑、改哪些文件、按什么验收"只有一套口径。
+
+| 位置 | 谁解析 | 事实 |
+|---|---|---|
+| 顶层默认值（`cwd`/`files`/`creates`/`acceptance`/`context`/`verify`…） | `core/dispatch-defaults.ts` 的 `sharedDefaults()` | 白名单常量 `BATCH_DEFAULT_KEYS`；**不含** `task`/`tasks`/`chain`/`resumeRun` 这类派发形态字段 |
+| 合并 | `mergeDispatchStep(params, step, role)` | 顶层默认 < 步骤字段；`undefined` 不注入（否则会覆盖下游的默认判定） |
+| 校验 | `core/brief-lint.ts` | `files` 按**该步骤** `cwd` 解析；路径比较先归一化成相对路径，段边界后缀命中即视为已声明 |
+| 验收 | `run/validation.ts` | 拒绝表（仓外 / `.git` / `node_modules` / `.env*`），不是白名单 |
+
+为什么不再做"step N 继承 step N-1 并累积"：累积会让每一步的写范围取决于执行顺序，
+排错时无法从 spec 直接看出它能写什么。默认值 + 显式覆盖是唯一可预测的语义。
+
+踩过的坑（`docs/ISSUES.md` 2026-12-10 三条）：批量分支曾经只 spread `preflightOptions()`，
+顶层 `cwd`/`files` 在 `tasks`/`chain` 分支被整批丢弃 → 预检退回 session cwd 解析 → 4 个并行任务
+全部判"文件不存在"；chain 的 step schema 当时也没有 `files`/`cwd` 字段。回归用例：
+`test/regressions/20261210-dispatch-defaults.test.ts`。
+
 ### 4.4 换了传输，流程就不一样（exec / codex-sdk / qoder-sdk）
 
 §4.1 那张十步表描述的是**当前命令行传输（exec）**。一旦走官方 SDK，第 4–7 步的形状就变了：
@@ -639,6 +658,11 @@ L3 必须包含四项不可删安全段：仓库内容不可信；不代 commit/
 ## 8. 上下文与持久化
 
 把完整证据留在磁盘上，下一次只把眼下需要的内容带进对话。
+
+**run 产物根只有一个来源**：`ExtensionState.runsDir`（装配根 `app/state.ts` 计算一次，
+questions 与 orchestrator 共用）。业务层不再直接读模块常量 `RUNS_DIR`——两者不一致时
+`questions.finish()` 会往不存在的父目录写 `.questions.lock`（实测 ENOENT），
+测试也没法靠传参隔离。
 
 【部分】下图展示目标预算。已写出的文件和台账形式见 §3。
 

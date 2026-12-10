@@ -450,3 +450,22 @@
 **改了什么**：`scripts/quick-check.mjs` 增加 `prettier --check .`，并对 5 个文件跑了 `--write`。
 
 **验证**：`pnpm run check:fast` 五项全绿；`verify-by-name` 失败 1 个（已知集合）。
+
+## 2026-12-10 文档同步规则落地 + 架构地图回填
+
+**意图**：用户要求「技术文档与 README 必须跟着更新」。查了一遍 `AGENTS.md`：只有 README 守门
+与 DEVLOG/TRACEABILITY 的记录要求，**没有**「改了结构就必须改哪份技术文档」的规则——已补。
+
+**改了什么**
+- `AGENTS.md`：新增「技术文档同步（与 README 同级，同一个 PR）」——改什么 → 必须更新哪份文档的对照表。
+- `README.md`：新增「批量任务与多步链」一节（顶层默认值、步骤覆盖、路径基准、超长 task 自动落盘）。
+- `docs/TECHNICAL-DESIGN.md`：§4.3.1 范围口径单源（sharedDefaults / mergeDispatchStep / 拒绝表），
+  §8 补 `ExtensionState.runsDir` 单源。
+- `docs/ARCH-MAP.md`：重跑脚本，**如实回填** 4 条反向依赖 + 9 个环（此前写的是 0/0）。
+- `docs/TRACEABILITY.md`：G10 从 ✅ 改 🔨，写明四条边的位置。
+- `docs/ISSUES.md`：新增「架构地图与代码漂移」条目，含拆解顺序。
+
+**偏离与裁决**：架构漂移没有当场改代码——四条都是运行时 import，要动 `reconcile-runs` /
+`detach-job` 的依赖注入，属于单独一轮的契约改动。先把地图改回事实，避免下一个人按 0/0 做决策。
+
+**验证**：`pnpm run check:fast` 五项全绿（含 README 守门 3 命令 / 4 工具 / 10 文档链接）。
