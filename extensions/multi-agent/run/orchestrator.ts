@@ -59,6 +59,7 @@ import { runSelectedAttempt } from "./orchestrator/sdk-attempt.js";
 import { finalizeSpawnPhase } from "./orchestrator/finalize.js";
 import { recoverTransportAndReport } from "./orchestrator/recovery.js";
 import { traceMcpMount } from "./orchestrator/mcp-trace.js";
+import { leftoverNotesFor } from "./stale-worktree.js";
 import { resolveDispatchIntent, type SandboxKey } from "../core/sandbox.js";
 import { findThreadCheckpoint, prepareCheckpointPrompts } from "../store/checkpoint.js";
 import { MAX_STEERING_MESSAGES, runTaskSession } from "./session-loop.js";
@@ -246,6 +247,8 @@ export function createOrchestrator(
 			answerWorktree: questions ? spec.answer?.worktree : undefined,
 		});
 		if (ws.error !== undefined) return { error: ws.error };
+		// 续跑复用 worktree 时显性化上一轮残留（I-031）：导出补丁 + 写进 brief，不自动清理。
+		spec.leftoverNotes = leftoverNotesFor(ws.wt, p.runDir);
 		const runSpec = resolveRunSpec(spec, p, prof, ws.wt, agent);
 		if (runSpec.error !== undefined) return { error: runSpec.error };
 		const prompts = preparePrompts(spec, p, ws.runCwd, ws.wt, agent, role);

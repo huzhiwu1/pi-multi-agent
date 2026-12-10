@@ -194,6 +194,7 @@ export function buildBriefing(spec: TaskSpec, cwd: string, resumeThread?: string
 			// 这类条目已经内联在下面，agent 不该再去打开原路径——否则整轮白跑。
 			"- 若某条目位于工作目录之外，而你的 CLI 打不开它（需要审批 / 被拒绝）：**直接用这里的摘录**，不要重试打开原路径，也不要把「读不到」当成理由停工。",
 			files.length ? files.join("\n\n") : "（未指定文件；按目标自行定位，先 grep 再读）",
+			...(spec.leftoverNotes?.length ? [...spec.leftoverNotes, ""] : []),
 			"",
 			spec.respondWith ? "## 7 报告格式（本次由调用方覆盖，优先于通用契约）" : "## 7 报告格式（必须严格遵守）",
 			// 自定义契约必须**独占**这一节：通用契约留一句都不行（模型会挑那个更像"报告"的照抄）。

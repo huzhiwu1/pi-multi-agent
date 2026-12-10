@@ -277,6 +277,11 @@ export interface TaskSpec {
 	 * 两者同时在场时模型只会听后者（实测：两个参与方都按报告格式回答，立场解析必然失败）。
 	 */
 	respondWith?: string;
+	/**
+	 * 派发方注入的临时提示（例：续跑时工作区里有上一轮残留）。**不是调用方契约**，
+	 * 只由 `run/brief.ts` 渲染到 brief 里；放这里是为了让 brief 构建（另一个闭包）读得到。
+	 */
+	leftoverNotes?: string[];
 	/** 要求结构化最终答复（默认 true） */
 	structured?: boolean;
 	/** 只出可执行计划、不改文件（两阶段派发的第一阶段；sandbox 强制 read） */

@@ -31,7 +31,7 @@
   不输出 schema v2 的 JSON，重报 3 次仍失败；同样的 prompt 下 GLM-5.4、Qwen3.8-Flash 重试 1~2 次即通过。
 - **证据**：`codex-runs/mxfp81uz-…/report.md` 为散文；`report-repair-1..3` 目录存在但内容仍是散文。
 - **影响**：该模型上的正式评审/实现任务容易在"格式"上被判失败，浪费额度与时间。
-- **当前状态**：`open`（已把最终契约块 `FINAL_CONTRACT` 对**所有** agent 追加，位置在 prompt 尾部；需实测是否足够）。
+- **当前状态**：`mitigated`（2026-12-10：MCP submit_report 成为主路径，形状由工具 schema 强制；散文回落仍可用，且已提交则免返工）
 
 ## I-004 进程组信号误杀终端（已修）
 
@@ -806,6 +806,8 @@ for f in $(find extensions -name '*.ts' ! -name '*.test.ts'); do [ -f "${f%.ts}.
 - **建议**：① 作业独立于 Pi 生命周期（脱离 owner 进程组）或定义明确的重启后 resume 语义；
   ② orphaned 时保留已收到的部分输出路径，并区分"未开始/跑到一半/已出报告"三态。
 
+**当前状态**：`fixed`（2026-12-10，由 I-028 的逐任务落盘覆盖）
+
 ## 2026-12-10 · 跑全量测试期间终端整个退出（I-008 同类，第二次可复现签名）
 
 **现场**：本地连续跑两次 `node scripts/verify-by-name.mjs`（内含 `pnpm test` 全量+真实子进程夹具），
@@ -1381,9 +1383,18 @@ report-repair-2/report.md  开头：【结论】1) 「AI待回复」与「AI待�
 - `delegate` 取消/失败后应打印一份 **dirty files 清单**（哪些路径是本次 agent 写的），供人决定 `git clean` 范围。
 - 建议默认给写任务分配**独立 worktree**（现在只在 `tasks` 并行时默认开），单任务重派时显式提示「目标 worktree 仍可能被上一轮进程持有」。
 
-**当前状态**：`open`（规避：重派前先 `ps aux | grep <job>` + `git clean -fd`，并在 brief 里要求 agent 先 `git status` 自检）
+**当前状态**：`fixed`（2026-12-10）（规避：重派前先 `ps aux | grep <job>` + `git clean -fd`，并在 brief 里要求 agent 先 `git status` 自检）
 
 ---
+
+**修复记录**（2026-12-10，SOP）
+- **产品视角**：不能靠"删掉残留"解决——残留可能是人手工救过的半成品，删掉不可逆；也不该让所有人默认进 worktree。
+  所以选"**显性化 + 可复查**"：导出补丁、写进 brief，让人和 agent 都能看见"哪些不是这一轮的"。
+- **实现**：`run/stale-worktree.ts` —— 续跑复用 worktree 时 `git status --porcelain --untracked-files=all`，
+  有残留就导出 `worktree-leftover.patch`（含未跟踪清单），并在 brief §6 追加两行
+  「⚠ 有上一次的未提交改动（N 项，补丁在 …）；不要把无关残留算进你的 changedFiles」。
+- **边界**：只读、不改写 worktree；非 git/目录不存在时静默返回 undefined（不打扰干净续跑）。
+- **用例**：`run/stale-worktree.test.ts` 三条（干净不报 / 导出补丁与说明 / 目录不存在静默）。
 
 ## I-032 · `delegate` 的 `creates` 命中"已存在文件"会直接拒绝派发，且报错不区分「上次残留」与「真的已存在」
 
@@ -1581,7 +1592,7 @@ report-repair-2/report.md  开头：【结论】1) 「AI待回复」与「AI待�
 - `delegate({ session: "browser" | "cookie:<name>" })`：让 agent 复用主会话的浏览器/凭证通道（只读优先，写操作显式声明）。
 - 或者内置一个 `cdp-eval` 工具给外部 agent：`<page-match> <expr>`，主 agent 只需传页面标识。
 
-**当前状态**：`open`（规避：手工导出 cookie + 在目标仓库放 `.pi-tmp/cdp-eval.js`，并在 brief 里写明用法）
+**当前状态**：`fixed`（2026-12-10，真机验证：list_pages 返回 16 个页面标题，submit_report 同时走通）
 
 ---
 
@@ -1626,7 +1637,7 @@ report-repair-2/report.md  开头：【结论】1) 「AI待回复」与「AI待�
 - 写任务（sandbox=workspace）默认 `worktree:true`；单任务重派时若检测到目标仓库有活动 agent，给出显式警告。
 - 或者 `delegate` 返回时给出「本次 run 写过的文件清单」，便于主 agent 精确提交。
 
-**当前状态**：`open`（规避：一次只派一个写任务到同一个目录；提交前 `git status` 逐个确认来源）
+**当前状态**：`mitigated`（2026-12-10 决定不改默认：worktree 会引入合并步骤、让所有人付代价；已有 worktree:true 可显式开启，tasks 内多写任务本就自动隔离）
 
 ---
 
@@ -1732,4 +1743,4 @@ report-repair-2/report.md  开头：【结论】1) 「AI待回复」与「AI待�
 3. run 结束时自动回收它打开的标签页（现在会残留十几个 tab）
 4. 敏感凭证（cookie）自动注入、agent 不可读原文（现在它是从文件读的）
 
-**当前状态**：`open`（规避：手工 cookie + 脚手架脚本 + brief 里写清 pageMatch）
+**当前状态**：`fixed`（2026-12-10，与 I-036 同一修复：chrome-devtools MCP 已挂到 qoder 三 profile）
