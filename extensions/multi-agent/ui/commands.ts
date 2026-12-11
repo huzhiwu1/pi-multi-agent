@@ -11,6 +11,7 @@ import type { MergeOutcome } from "./merge-action.js";
 import { createControlService } from "../run/control-service.js";
 import { readDagManifest, renderTaskBoard, summarizeTaskBoard } from "./tasks-view.js";
 import { renderTimeline, unansweredCount } from "./messages-view.js";
+import { renderLogTimeline } from "./log-view.js";
 import { registerDiscussCommand } from "./discuss-view.js";
 
 /** 按前缀找 run 目录（与 /codex merge 的匹配口径一致：包含即命中，取最新一个）。 */
@@ -267,9 +268,20 @@ function registerLogCommand(router: CommandRegistrar, state: ExtensionState) {
 			} catch {
 				/* ignore */
 			}
+			// 时间线来自 events.jsonl：progress.log 对 SDK 传输几乎为空（实测 1 行），
+			// 真正能回答"它在做什么"的是事件流（阶段 / 心跳 / 工具调用）。
+			const viewed = renderLogTimeline(runDir);
 			ctx.ui.notify(
-				[`${which}  ${status}${head}`, "", tail, "", `实时跟：tail -f ${join(runDir, "progress.log")}${native}`].join("\n"),
-				"info",
+				[
+					`${which}  ${status}${head}`,
+					"",
+					...viewed.lines,
+					"",
+					tail,
+					"",
+					`实时跟：tail -f ${join(runDir, "progress.log")}${native}`,
+				].join("\n"),
+				viewed.stalled ? "warning" : "info",
 			);
 		},
 	});

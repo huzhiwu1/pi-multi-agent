@@ -45,16 +45,43 @@ export function readHeartbeat(runDir: string): RunHeartbeat | undefined {
 	}
 }
 
-export function refreshRunHeartbeat(runDir: string, currentPhase: RunPhase, line: string): RunPhase {
-	let phase = currentPhase;
+/**
+ * 从一条已落盘的事件推出相位。
+ *
+ * 为什么改这一处（2026-12-11 实测）：旧实现读 `event.type`，而 events.jsonl 里写的是
+ * `kind` —— `event.type` 恒为 undefined，两个判定永不成立，相位永远落到兜底的
+ * `thinking`。也就是说这条映射**对 codex 与 qoder 都是死代码**，不是"只支持 codex"。
+ */
+export function phaseForEvent(line: string): RunPhase | undefined {
 	try {
-		const event = JSON.parse(line);
-		if (event?.type === "turn.started" || event?.type === "assistant") phase = "thinking";
-		if (event?.type === "item.started" && event.item?.type === "command_execution") phase = "tool";
-		if (phase === "spawn") phase = "thinking";
+		const event = JSON.parse(line) as { kind?: unknown };
+		switch (event.kind) {
+			case "session.started":
+				return "spawn";
+			case "turn.started":
+			case "thinking.delta":
+			case "message.delta":
+			case "message.completed":
+				return "thinking";
+			case "tool.call":
+			case "tool.result":
+				return "tool";
+			case "turn.finished":
+				return "finalizing";
+			default:
+				return undefined;
+		}
 	} catch {
-		if (phase === "spawn") phase = "thinking";
+		return undefined; // 半截行（崩溃）不该改变相位
 	}
-	beat(runDir, phase);
+}
+
+export function refreshRunHeartbeat(runDir: string, currentPhase: RunPhase, line: string): RunPhase {
+	const phase = phaseForEvent(line) ?? currentPhase;
+	try {
+		beat(runDir, phase);
+	} catch {
+		/* 观测失败不能拖垮派发：心跳写不进去就跳过这一次 */
+	}
 	return phase;
 }

@@ -8,6 +8,7 @@ import { qoderAttemptOptions } from "../../bridge/sdk-qoder.js";
 import type { Board, RunResult, SpawnArgs, TaskSpec } from "../../core/types.js";
 import { cancellationReason } from "../../bridge/termination.js";
 import { writeRunEvent } from "../../bridge/event-log.js";
+import { refreshRunHeartbeat, type RunPhase } from "../../store/heartbeat.js";
 import { noteRunEnded, noteRunResumeId, noteRunStarted } from "../../core/active-runs.js";
 import { loadCodexSdk, runCodexSdk } from "../../bridge/sdk-codex.js";
 import { loadQoderSdk, runQoderSdk } from "../../bridge/sdk-qoder.js";
@@ -354,9 +355,13 @@ export async function runSdkAttempt(
 			return session.events;
 		};
 		let delta = "";
+		let currentPhase: RunPhase = "spawn";
 		let confirmPrompt = options.onPromptAccepted;
 		for await (const event of await openEvents()) {
 			if (stop.signal.aborted) continue;
+			// 心跳必须跟着每个事件走：SDK 路径（qoder / codex-sdk）此前**从不刷新心跳**，
+			// 于是 run 目录里没有 heartbeat.json，判活与"卡住"判定全部失效（实测）。
+			currentPhase = refreshRunHeartbeat(runDir, currentPhase, JSON.stringify(event));
 			writeRunEvent(log, JSON.stringify(event));
 			if (
 				event.kind === "turn.started" ||

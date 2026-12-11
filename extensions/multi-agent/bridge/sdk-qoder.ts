@@ -18,13 +18,51 @@ interface UserMessage {
 	parent_tool_use_id: null;
 }
 
+interface QoderBlock {
+	type: string;
+	text?: string;
+	thinking?: string;
+	/** tool_use：调用名与入参 */
+	id?: string;
+	name?: string;
+	input?: Record<string, unknown>;
+	/** tool_result：与哪个 tool_use 配对、是否出错、返回内容 */
+	tool_use_id?: string;
+	content?: unknown;
+	is_error?: boolean;
+}
+
 interface QoderMessage {
 	type: string;
 	session_id?: string;
-	message?: { content?: { type: string; text?: string }[] };
+	sessionId?: string;
+	message?: { content?: QoderBlock[] };
 	is_error?: boolean;
 	total_credits?: number;
 	terminal_reason?: string;
+}
+
+/**
+ * 工具调用摘要：只取**定位信息**（路径/命令），不 stringify 整个 input。
+ * 为什么不放全文：input 里可能是写入的文件内容、token、密码，落盘即为泄漏。
+ */
+function toolCallEvent(block: QoderBlock): AgentEvent {
+	const input = block.input ?? {};
+	const locator = input.file_path ?? input.path ?? input.notebook_path ?? input.command ?? input.pattern;
+	const summary = typeof locator === "string" ? locator.slice(0, 120) : undefined;
+	return { kind: "tool.call", id: block.id ?? "", name: block.name ?? "unknown", ...(summary ? { summary } : {}) };
+}
+
+/** 工具结果：实测 `is_error` 常常**不存在**，所以判据是 `!== true` 而不是 `!is_error`。 */
+function toolResultEvent(block: QoderBlock): AgentEvent {
+	const text = typeof block.content === "string" ? block.content : JSON.stringify(block.content ?? "");
+	const summary = text.replace(/\s+/g, " ").trim().slice(0, 120);
+	return {
+		kind: "tool.result",
+		id: block.tool_use_id ?? "",
+		ok: block.is_error !== true,
+		...(summary ? { summary } : {}),
+	};
 }
 
 interface QoderQuery extends AsyncIterable<QoderMessage> {
@@ -361,7 +399,7 @@ export async function runQoderSdk(sdk: QoderSdkLike, spec: SdkRunSpec, options: 
 		}
 	};
 	return {
-		events: mapMessages(query, prompt.close),
+		events: mapQoderMessages(query, prompt.close),
 		steer: prompt.push,
 		deliver: prompt.deliver,
 		cancel,
@@ -371,16 +409,34 @@ export async function runQoderSdk(sdk: QoderSdkLike, spec: SdkRunSpec, options: 
 	};
 }
 
-async function* mapMessages(query: QoderQuery, close: () => void): AsyncIterable<AgentEvent> {
+export async function* mapQoderMessages(query: AsyncIterable<QoderMessage>, close: () => void): AsyncIterable<AgentEvent> {
+	// sessionId 出现在**每条**消息上（实测 2026-12-11），所以只发一次：
+	// 旧实现按 `type:"system"` 判定，一个会话会重复发出 9 条 session.started。
+	let announcedSession: string | undefined;
+	const announce = (id: string | undefined): AgentEvent | undefined => {
+		if (!id || id === announcedSession) return undefined;
+		announcedSession = id;
+		return { kind: "session.started", id };
+	};
 	try {
 		for await (const message of query) {
+			const started = announce(message.session_id ?? (message as { sessionId?: string }).sessionId);
+			if (started) yield started;
 			switch (message.type) {
 				case "system":
-					if (message.session_id) yield { kind: "session.started", id: message.session_id };
 					break;
 				case "assistant":
+					// content block 形状来自实测：thinking / text / tool_use（见 SPEC-OBSERVABILITY §1）
 					for (const block of message.message?.content ?? []) {
 						if (block.type === "text" && block.text !== undefined) yield { kind: "message.delta", text: block.text };
+						else if (block.type === "thinking") yield { kind: "thinking.delta" };
+						else if (block.type === "tool_use") yield toolCallEvent(block);
+					}
+					break;
+				case "user":
+					// user 消息里带的是工具结果：{ tool_use_id, content, is_error? }
+					for (const block of message.message?.content ?? []) {
+						if (block.type === "tool_result") yield toolResultEvent(block);
 					}
 					break;
 				case "result":
@@ -392,7 +448,8 @@ async function* mapMessages(query: QoderQuery, close: () => void): AsyncIterable
 					};
 					break;
 				default:
-					yield { kind: "unknown", rawType: message.type, sample: "" };
+					// 只留类型名与键名，不留值：未知消息可能带正文与凭据。
+					yield { kind: "unknown", rawType: message.type, sample: Object.keys(message).slice(0, 6).join(",") };
 			}
 		}
 	} finally {

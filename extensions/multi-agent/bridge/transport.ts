@@ -16,6 +16,10 @@ export type AgentEvent =
 	| { kind: "session.started"; id: string }
 	| { kind: "turn.started"; turn: number }
 	| { kind: "message.delta"; text: string }
+	/** 思考块到达（**不带正文**）：只用于刷新心跳相位，避免长思考被判卡住。 */
+	| { kind: "thinking.delta" }
+	/** 工具调用开始；summary 只放路径/命令这类定位信息，不放 input 全文（会带出密钥与文件正文）。 */
+	| { kind: "tool.call"; id: string; name: string; summary?: string }
 	| { kind: "message.completed"; text: string }
 	| { kind: "tool.result"; id: string; ok: boolean; summary?: string }
 	| { kind: "usage"; input?: number; cached?: number; output?: number; reasoning?: number; costCredits?: number }

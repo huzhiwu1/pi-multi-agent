@@ -132,3 +132,52 @@ test("每个 MCP server 自带 tools: always_allow（顶层选项不被 SDK 采�
 	assert.equal(servers["chrome-devtools"].tools?.[0]?.permission_policy, "always_allow");
 	assert.ok(servers["pi-report"]?.tools?.length, "报告通道同样要放行");
 });
+
+test("实测报文结构 → tool.call / tool.result / thinking.delta（字段来自真实 qoder 会话）", async () => {
+	const { mapQoderMessages } = await import("./sdk-qoder.js");
+	async function* messages() {
+		yield {
+			type: "assistant",
+			sessionId: "s1",
+			message: {
+				content: [
+					{ type: "thinking", thinking: "很长的推理", signature: "sig" },
+					{ type: "text", text: "读一下文件" },
+					{ type: "tool_use", id: "tu1", name: "Read", input: { file_path: "src/a.ts", limit: 50 } },
+				],
+			},
+		};
+		// 实测：tool_result 的 is_error 常常不存在
+		yield { type: "user", sessionId: "s1", message: { content: [{ type: "tool_result", tool_use_id: "tu1", content: "ok content" }] } };
+		// 协议里 tool_result 在 user 消息里（实测确认）；这里验证 is_error=true 的失败结果
+		yield {
+			type: "user",
+			sessionId: "s1",
+			message: { content: [{ type: "tool_result", tool_use_id: "tu2", content: "boom", is_error: true }] },
+		};
+	}
+	const out: import("./transport.js").AgentEvent[] = [];
+	for await (const event of mapQoderMessages(messages() as never, () => {})) out.push(event);
+	const kinds = out.map((event) => event.kind);
+	assert.equal(kinds.filter((kind) => kind === "session.started").length, 1, "session.started 只能一条（每条消息都带 sessionId）");
+	assert.ok(kinds.includes("thinking.delta"), "thinking block 要映射成 thinking.delta（刷新相位用）");
+	const call = out.find((event) => event.kind === "tool.call") as { name: string; summary?: string } | undefined;
+	assert.equal(call?.name, "Read");
+	assert.equal(call?.summary, "src/a.ts", "summary 只取路径，不 stringify 整个 input");
+	const results = out.filter((event) => event.kind === "tool.result") as { ok: boolean }[];
+	assert.equal(results[0].ok, true, "is_error 缺失要判成功（用 !is_error 会永远 false）");
+	assert.equal(results[1].ok, false);
+});
+
+test("未知消息只留类型与键名（不留值：可能带凭据与正文）", async () => {
+	const { mapQoderMessages } = await import("./sdk-qoder.js");
+	async function* messages() {
+		yield { type: "weird", sessionSecret: "sk-should-not-leak", payload: "正文" };
+	}
+	const out: import("./transport.js").AgentEvent[] = [];
+	for await (const event of mapQoderMessages(messages() as never, () => {})) out.push(event);
+	const unknown = out.find((event) => event.kind === "unknown") as { rawType: string; sample: string };
+	assert.equal(unknown.rawType, "weird");
+	assert.doesNotMatch(unknown.sample, /sk-should-not-leak|正文/);
+	assert.match(unknown.sample, /sessionSecret/);
+});

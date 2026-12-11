@@ -7,6 +7,7 @@ import { dirSize } from "../core/shell.js";
 import { atomicJson, identityAlive, processAlive, processStart, type ProcessIdentity } from "../core/sys.js";
 import type { Job, RunResult, SharedLeases } from "../core/types.js";
 import { recoveredJob } from "./job-record.js";
+import { loadJobSnapshots } from "./job-snapshots.js";
 
 // Existing disk readers keep their import paths while each persisted format has one owner.
 export { readReportArtifact, readVerifiedArtifact, writeReportArtifact } from "./report-artifact.js";
@@ -97,6 +98,15 @@ export function createRunRecovery(
 				rmSync(join(jobsRoot, item.name), { force: true });
 		}
 	}
+	/**
+	 * 判活：pid 优先，其次看作业。
+	 *
+	 * 为什么加第二层（实测）：SDK 传输的 run 目录里没有 heartbeat.json，
+	 * `meta.pid` 也只在旧路径写，于是"作业还在跑"被误标成 orphaned——
+	 * 用户看到的是"没有 agent 在跑，却有个作业在收尾"。
+	 * 顺序固定：子进程活着就是活着（保持旧语义）；否则问作业（内存 → 磁盘快照，
+	 * 快照让 Pi 重启后仍能判）。
+	 */
 	function runAlive(meta: Record<string, any>): boolean | undefined {
 		if (meta.hostname && meta.hostname !== host) return undefined;
 		if (meta.leaseId && leases) {
@@ -108,9 +118,26 @@ export function createRunRecovery(
 			const child = processAlive(meta.pid);
 			if (child !== false || !meta.ownerPid) return child;
 		}
-		return processAlive(meta.ownerPid);
+		const owner = processAlive(meta.ownerPid);
+		if (owner !== false) return owner;
+		if (meta.jobId && jobRunning(meta.jobId)) return true;
+		return owner;
 	}
+	/** 作业是否仍在跑：内存表优先，其次读带校验的磁盘快照（Pi 重启后仍可用）。 */
+	function jobRunning(jobId: string): boolean {
+		for (const job of jobsRef?.values() ?? []) {
+			if (job.id === jobId) return job.status === "running";
+		}
+		try {
+			// 用实例的 jobsRoot（默认 ~/.pi/agent/codex-jobs），不要写死路径：测试与自定义目录都要能用。
+			return loadJobSnapshots(jobsRoot).jobs.some((snapshot) => snapshot.id === jobId && snapshot.status === "running");
+		} catch {
+			return false;
+		}
+	}
+	let jobsRef: Map<string, Job> | undefined;
 	function refresh(jobs: Map<string, Job>) {
+		jobsRef = jobs;
 		const grouped = new Map<string, { meta: Record<string, any>; result: RunResult }[]>();
 		for (const id of entries(root)) {
 			const dir = join(root, id),
