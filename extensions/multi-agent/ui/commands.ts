@@ -7,7 +7,8 @@
  * 3. **答案先落盘再执行**：`/codex answer` 的预检失败必须让问题留在 open 状态，不能吞答复。
  */
 import { createCommandRouter, type CommandRegistrar } from "./command-router.js";
-import { performMerge, type MergeOutcome } from "./merge-action.js";
+import type { MergeOutcome } from "./merge-action.js";
+import { createControlService } from "../run/control-service.js";
 import { readDagManifest, renderTaskBoard, summarizeTaskBoard } from "./tasks-view.js";
 import { renderTimeline, unansweredCount } from "./messages-view.js";
 
@@ -329,7 +330,7 @@ function registerMergeCommand(router: CommandRegistrar, state: ExtensionState) {
 				statusKey: AGENT_RUN_STATUS_KEY,
 				cwd: ctx.cwd,
 			};
-			const outcome: MergeOutcome = await performMerge(args ?? "", ui, state);
+			const outcome: MergeOutcome = await createControlService().merge(args ?? "", ui, state);
 			return void outcome;
 		},
 	});

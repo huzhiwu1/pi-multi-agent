@@ -10,7 +10,8 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import type { ExtensionState } from "../core/types.js";
-import { MERGE_STATUS_KEY, performMerge } from "./merge-action.js";
+import { MERGE_STATUS_KEY } from "./merge-action.js";
+import { createControlService } from "../run/control-service.js";
 
 export function registerMergeTool(pi: ExtensionAPI, state: ExtensionState): void {
 	pi.registerTool({
@@ -35,7 +36,7 @@ export function registerMergeTool(pi: ExtensionAPI, state: ExtensionState): void
 			]
 				.filter(Boolean)
 				.join(" ");
-			const outcome = await performMerge(
+			const outcome = await createControlService().merge(
 				args,
 				{
 					notify: () => {},
