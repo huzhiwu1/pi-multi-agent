@@ -14,6 +14,7 @@ export function leaseMeta(lease?: Lease, startedAt?: number): Record<string, unk
 		: {};
 }
 export function writeRunningMeta(a: SpawnArgs, id: string, questions: boolean): void {
+	const path = join(a.runDir, "meta.json");
 	const meta = {
 		id,
 		name: a.label,
@@ -29,7 +30,6 @@ export function writeRunningMeta(a: SpawnArgs, id: string, questions: boolean): 
 		cwd: a.cwd,
 		argv: a.argv.map((x: string) => (x.length > 200 ? `${x.slice(0, 200)}…` : x)),
 	};
-	const path = join(a.runDir, "meta.json");
 	// Shared-lease readers need atomic publication while older sessions keep their existing write path.
 	if (a.lease) atomicJson(path, meta);
 	else writeFileSync(path, JSON.stringify(meta, null, 2));

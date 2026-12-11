@@ -13,7 +13,7 @@ function runDirWith(t: { after: (fn: () => void) => void }, identity?: unknown) 
 	const dir = mkdtempSync(join(tmpdir(), "ident-"));
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 	mkdirSync(dir, { recursive: true });
-	if (identity) writeFileSync(join(dir, "meta.json"), JSON.stringify(identity));
+	if (identity) writeFileSync(join(dir, "attempt.json"), JSON.stringify(identity));
 	return dir;
 }
 
@@ -61,7 +61,7 @@ test("PID 复用：记录太久远时判定为不同进程，放行", (t) => {
 
 test("readIdentity 对损坏 meta 返回 undefined（当成首次使用，不抛）", (t) => {
 	const dir = runDirWith(t);
-	writeFileSync(join(dir, "meta.json"), "{ broken");
+	writeFileSync(join(dir, "attempt.json"), "{ broken");
 	assert.equal(readIdentity(dir), undefined);
 });
 

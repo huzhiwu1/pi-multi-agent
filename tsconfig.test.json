@@ -4,6 +4,6 @@
 		"outDir": "/tmp/pi-multi-agent-test",
 		"rootDir": "."
 	},
-	"include": ["extensions/**/*.test.ts", "test/regressions/**/*.test.ts"],
+	"include": ["extensions/**/*.test.ts", "test/regressions/**/*.test.ts", "test/*.test.ts"],
 	"exclude": []
 }

@@ -9,8 +9,7 @@ import { readMessages } from "../../core/message-channel.js";
 import { BOUNDARY_CODES, formatBoundaryError, formatBoundaryMeta } from "../../core/boundary-codes.js";
 import { leftoverNotesFor } from "../stale-worktree.js";
 import type { TaskSpec } from "../../core/types.js";
-import { discover, newIdentity, prepareAttemptId, readIdentity } from "../../core/run-identity.js";
-import { updateMeta } from "../../store/run-meta.js";
+import { discover, newIdentity, prepareAttemptId, readIdentity, writeIdentity } from "../../core/run-identity.js";
 import { connectHook, reportHook, spawnHook } from "../../core/boundary-evidence.js";
 
 /** spawn 边界：派发开始。 */
@@ -32,7 +31,7 @@ export function markConnect(runDir: string, servers: string[] | undefined): void
 export function markReport(runDir: string): void {
 	reportHook(runDir, readSubmittedReport(runDir) !== undefined);
 	const identity = readIdentity(runDir);
-	if (identity) updateMeta(runDir, { ...identity, status: "done" });
+	if (identity) writeIdentity(runDir, { ...identity, status: "done" });
 }
 
 /**
@@ -65,7 +64,7 @@ export function fenceRun(runDir: string, attemptId: string): string | undefined 
 	// 身份登记失败 → **拒绝派发**：写不进身份就无法保证单一写者，
 	// 下一轮 discover 会当成"无身份"放行，fencing 直接失明（评审 P1）。
 	const identity = newIdentity(attemptId, process.pid);
-	const written = updateMeta(runDir, { ...identity });
+	const written = writeIdentity(runDir, identity);
 	if (!written) {
 		spawnHook(runDir, `identity-write-failed: attempt=${attemptId}`, null, 0);
 		return `无法登记本次 attempt 的身份（meta.json 写不进去）：fencing 依赖它保证单一写者。先修好 ${runDir}/meta.json 的权限或磁盘，再派发。`;

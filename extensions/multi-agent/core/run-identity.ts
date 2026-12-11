@@ -15,7 +15,7 @@
  * PID 复用防护：额外比对 startedAt——若记录的 startedAt 距现在超过进程最大可能存活时间
  * 且有活进程占用该 PID，判定为不同进程。
  */
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export interface RunIdentity {
@@ -70,15 +70,27 @@ function isAlive(pid: number): boolean {
 }
 
 /** 读 meta.json 里的身份（不存在或损坏都返回 undefined——那不是错误，是"首次使用"）。 */
+/**
+ * 身份存**独立文件** `attempt.json`，不存 meta.json。
+ *
+ * 为什么（场景测试抓出来的真 bug）：meta.json 有多个"整对象覆写"的写者
+ * （writeRunningMeta、结算、result-post…），实测派发结束后 attempt 字段已经不见了 ——
+ * fencing 静默失效。独立文件的写者只有本模块，谁都覆盖不到它。
+ */
 export function readIdentity(runDir: string): RunIdentity | undefined {
 	try {
-		const meta = JSON.parse(readFileSync(join(runDir, "meta.json"), "utf8")) as Partial<RunIdentity>;
-		if (typeof meta.ownerPid === "number" && typeof meta.attemptId === "string" && typeof meta.startedAt === "number")
+		const attempt = JSON.parse(readFileSync(join(runDir, "attempt.json"), "utf8")) as Partial<RunIdentity>;
+		if (
+			attempt &&
+			typeof attempt.ownerPid === "number" &&
+			typeof attempt.attemptId === "string" &&
+			typeof attempt.startedAt === "number"
+		)
 			return {
-				ownerPid: meta.ownerPid,
-				attemptId: meta.attemptId,
-				startedAt: meta.startedAt,
-				status: meta.status === "running" ? "running" : "done",
+				ownerPid: attempt.ownerPid,
+				attemptId: attempt.attemptId,
+				startedAt: attempt.startedAt,
+				status: attempt.status === "running" ? "running" : "done",
 			};
 		return undefined;
 	} catch {
@@ -125,8 +137,27 @@ export function discover(
 }
 
 /** 生成新 attempt 的身份。调用方写进 meta.json（用 updateMeta，保持单一写者）。 */
+/**
+ * 生成身份。`startedAt` 记的是**持有进程的启动时间**（不是派发时刻）——
+ * PID 复用判定拿它和 /proc 里的真实启动时间比对；记成派发时刻会让长跑进程
+ * 永远"对不上"，fencing 直接失效（场景测试抓到的第二个真 bug）。
+ */
 export function newIdentity(attemptId: string, pid = process.pid, now = Date.now()): RunIdentity {
-	return { ownerPid: pid, attemptId, startedAt: now, status: "running" };
+	return { ownerPid: pid, attemptId, startedAt: processStartTime(pid) ?? now, status: "running" };
+}
+
+/** 写身份（独立文件，原子替换）。 */
+export function writeIdentity(runDir: string, identity: RunIdentity): boolean {
+	try {
+		mkdirSync(runDir, { recursive: true });
+		const path = join(runDir, "attempt.json");
+		const tmp = `${path}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
+		writeFileSync(tmp, JSON.stringify(identity, null, 2));
+		renameSync(tmp, path);
+		return true;
+	} catch {
+		return false;
+	}
 }
 
 /**
