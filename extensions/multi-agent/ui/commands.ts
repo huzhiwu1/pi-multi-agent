@@ -9,6 +9,21 @@
 import { createCommandRouter, type CommandRegistrar } from "./command-router.js";
 import { performMerge, type MergeOutcome } from "./merge-action.js";
 import { readDagManifest, renderTaskBoard, summarizeTaskBoard } from "./tasks-view.js";
+import { renderTimeline, unansweredCount } from "./messages-view.js";
+
+/** 按前缀找 run 目录（与 /codex merge 的匹配口径一致：包含即命中，取最新一个）。 */
+function findRunDirByPrefix(ref: string): string | undefined {
+	try {
+		const hit = readdirSync(RUNS_DIR, { withFileTypes: true })
+			.filter((entry) => entry.isDirectory() && entry.name.includes(ref))
+			.map((entry) => entry.name)
+			.sort()
+			.reverse()[0];
+		return hit ? join(RUNS_DIR, hit) : undefined;
+	} catch {
+		return undefined;
+	}
+}
 import { registerResumeCommand } from "./resume-command.js";
 import { AGENT_RUN_STATUS_KEY } from "./agent-status.js";
 import { registerOpenCommand } from "./receipt-view.js";
@@ -279,6 +294,22 @@ function registerBudgetCommand(router: CommandRegistrar, state: ExtensionState) 
 }
 
 function registerMergeCommand(router: CommandRegistrar, state: ExtensionState) {
+	router.addCommand("messages", {
+		description: "看某个 run 的消息时间线：/codex messages [run-id 前缀] [--unanswered]",
+		handler: async (args, ctx) => {
+			const raw = (args ?? "").trim();
+			const onlyUnanswered = /--unanswered/.test(raw);
+			const ref = raw.replace(/--unanswered/g, "").trim();
+			// latestRunDir() 不接受参数：带前缀时自己扫 runs 目录（与 /codex merge 的前缀匹配同口径）。
+			const target = ref ? findRunDirByPrefix(ref) : latestRunDir();
+			if (!target) return ctx.ui.notify(`没找到 run${ref ? `（${ref}）` : ""}`, "warning");
+			const count = unansweredCount(target);
+			ctx.ui.notify(
+				[`${target.split("/").pop()}（未答 ${count}）`, ...renderTimeline(target, { onlyUnanswered })].join("\n"),
+				"info",
+			);
+		},
+	});
 	router.addCommand("tasks", {
 		description: "看 DAG 批次的任务看板：/codex tasks [batch-id 前缀]（状态/依赖/产物）",
 		handler: async (args, ctx) => {
