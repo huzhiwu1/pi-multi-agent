@@ -75,3 +75,18 @@ test("同 runId 的两次派发必须产生不同 attemptId（否则 fencing 永
 	assert.notEqual(a, b, "同一 run 的两次派发不能共用 attemptId");
 	assert.ok(a.startsWith("run-1@"), "attemptId 要能反查所属 run");
 });
+
+test("回归：run 级 meta.status 变化不影响 identity（身份存 attempt.json，不共用键）", async (t) => {
+	const { writeIdentity } = await import("./run-identity.js");
+	const { updateMeta } = await import("../store/run-meta.js");
+	const { mkdtempSync, rmSync } = await import("node:fs");
+	const { tmpdir } = await import("node:os");
+	const { join } = await import("node:path");
+	const dir = mkdtempSync(join(tmpdir(), "ident-status-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+	writeIdentity(dir, { ownerPid: process.pid, attemptId: "a1", startedAt: Date.now(), status: "running" });
+	updateMeta(dir, { status: "completed" }); // run 级状态写入
+	assert.equal(readIdentity(dir)?.status, "running", "run 状态不能污染 attempt 状态");
+	assert.equal(readIdentity(dir)?.attemptId, "a1");
+});

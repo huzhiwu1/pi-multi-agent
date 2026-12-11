@@ -122,9 +122,11 @@ export function discover(
 
 	// PID 复用判定：拿真实启动时间比对（秒级）；拿不到才回落到"超过 7 天"的粗判。
 	const actualStart = startTimeOf(identity.ownerPid);
+	// 容差取 60s：/proc/uptime 推算开机时刻在容器/WSL 里会漂移几百毫秒到数秒，
+	// 5s 曾把"同一个进程"误判成 PID 复用（评审 P1）。超过 60s 才认为是不同进程。
 	const pidReused =
 		actualStart !== undefined
-			? Math.abs(actualStart - identity.startedAt) > 5000 // 5s 容差：jiffies 换算与开机时刻都有误差
+			? Math.abs(actualStart - identity.startedAt) > 60_000
 			: now - identity.startedAt > 7 * 24 * 60 * 60 * 1000;
 	if (pidReused) return { identity, ownerAlive: false, reusable: true };
 

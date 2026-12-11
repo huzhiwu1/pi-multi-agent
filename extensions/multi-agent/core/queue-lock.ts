@@ -22,8 +22,9 @@ function isAlive(pid: number): boolean {
 	try {
 		process.kill(pid, 0);
 		return true;
-	} catch {
-		return false;
+	} catch (error) {
+		// EPERM = 存在但无权限发信号（例如系统进程）——**是活着**。只有 ESRCH 才是死。
+		return (error as NodeJS.ErrnoException).code === "EPERM";
 	}
 }
 
@@ -69,8 +70,11 @@ export function createQueueLock(queueName: string): QueueLock {
 				// （比对式 unlink 只是收窄窗口：重读确认后到 unlink 前，别人仍可能完成回收+取锁。）
 				if (existsSync(lockFile)) {
 					try {
-						const holder = JSON.parse(readFileSync(lockFile, "utf8")) as { pid: number };
-						if (!isAlive(holder.pid)) {
+						const first = readFileSync(lockFile, "utf8");
+						const holder = JSON.parse(first) as { pid: number };
+						// 陈旧读防护：判定"可回收"之后、rename 之前**重读一次**，内容变了就放弃这一轮。
+						// 否则：我读到死 pid → 别人回收并取到新锁 → 我的 rename 抢走了活锁（评审 P1）。
+						if (!isAlive(holder.pid) && readFileSync(lockFile, "utf8") === first) {
 							const doomed = `${lockFile}.dead-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
 							try {
 								renameSync(lockFile, doomed); // 抢到就说明是我回收的
