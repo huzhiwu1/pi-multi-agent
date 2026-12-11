@@ -13,7 +13,7 @@
  * （`dag-artifacts.ts`）。与 `report.json` 的关系：report 是"最终结果"，消息是"过程中的对话"——
  * 一条 blocker 消息会导致 agent 状态转 `awaiting`，但 report.json 仍由 `submit_report` 独占提交。
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export type MessageType = "question" | "answer" | "blocker" | "info" | "discovery";
@@ -37,11 +37,23 @@ export function ensureMessageDir(runDir: string): string {
 	return dir;
 }
 
-/** 推一条消息进队列。去重用 `id`：同 id 的消息不重复写（幂等）。 */
+/** 推一条消息进队列——原子写（temp+rename），防并发覆盖 + 去重。 */
 export function pushMessage(runDir: string, msg: ChannelMessage): string {
 	const dir = ensureMessageDir(runDir);
 	const file = join(dir, `${msg.id}.json`);
-	if (!existsSync(file)) writeFileSync(file, JSON.stringify(msg, null, 2));
+	if (existsSync(file)) return file; // 幂等：已存在的不覆盖
+	const tmp = file + ".tmp";
+	try {
+		writeFileSync(tmp, JSON.stringify(msg, null, 2));
+		renameSync(tmp, file);
+	} catch (e) {
+		try {
+			rmSync(tmp, { force: true });
+		} catch {
+			/* best effort */
+		}
+		throw e;
+	}
 	return file;
 }
 
@@ -63,9 +75,11 @@ export function readMessages(runDir: string): ChannelMessage[] {
 }
 
 /** 给一个待发消息生成 id（去重用）。格式：`msg-<序号>`，序号从已有消息中推断。 */
+/** 生成下一条消息的 id——用目录文件数而非内存计数，防并发。 */
 export function nextMessageId(runDir: string): string {
-	const existing = readMessages(runDir).length;
-	return `msg-${String(existing + 1).padStart(3, "0")}`;
+	const dir = ensureMessageDir(runDir);
+	const count = readdirSync(dir).filter((name) => name.endsWith(".json")).length;
+	return `msg-${String(count + 1).padStart(3, "0")}`;
 }
 
 /** 需要回答的消息（question / blocker 且没有 replyTo 的）。 */
