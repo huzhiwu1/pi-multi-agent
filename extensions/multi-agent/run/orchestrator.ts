@@ -61,6 +61,7 @@ import { recoverTransportAndReport } from "./orchestrator/recovery.js";
 import { traceMcpMount } from "./orchestrator/mcp-trace.js";
 import { leftoverNotesFor } from "./stale-worktree.js";
 import { resolveDispatchRole } from "./orchestrator/roles.js";
+import { spawnHook, connectHook, reportHook } from "../core/boundary-evidence.js";
 import { buildBriefingWithContext } from "./orchestrator/brief-context.js";
 import { resolveDispatchIntent } from "../core/sandbox.js";
 import { findThreadCheckpoint, prepareCheckpointPrompts } from "../store/checkpoint.js";
@@ -393,6 +394,7 @@ export function createOrchestrator(
 				// Pin the MCP artifact after admission so cancelled queue entries leave no mount output.
 				const mountedMcp = agent === "qoder" ? prepareQoderMcp(AGENT_DIR, prof.name, attemptDir) : undefined;
 				if (agent === "qoder") traceMcpMount(p.runDir, mountedMcp);
+				const _spawnStarted = Date.now();
 				const built = buildArgv(agent, {
 					mountedMcpConfig: mountedMcp?.path,
 					roots: spec.roots,
