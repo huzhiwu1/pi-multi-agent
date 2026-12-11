@@ -46,15 +46,23 @@ export function readHeartbeat(runDir: string): RunHeartbeat | undefined {
 }
 
 /**
- * 从一条已落盘的事件推出相位。
+ * 从一条已落盘的事件推出相位。**两种事件形状都要认**（实测）：
  *
- * 为什么改这一处（2026-12-11 实测）：旧实现读 `event.type`，而 events.jsonl 里写的是
- * `kind` —— `event.type` 恒为 undefined，两个判定永不成立，相位永远落到兜底的
- * `thinking`。也就是说这条映射**对 codex 与 qoder 都是死代码**，不是"只支持 codex"。
+ * - SDK 传输（qoder / sdk-codex）：写的是我们的 AgentEvent，字段是 `kind`
+ * - exec 传输：写的是 codex CLI 的**原始 stdout JSON**，字段是 `type`（thread.started / item.started …）
+ *
+ * 旧实现只认 `type`，所以 SDK 路径永远落到兜底 `thinking`；反过来只认 `kind` 又会把
+ * exec 路径的相位判定弄坏（`runner-heartbeat.test.ts` 当场抓到：observed phases 只剩 spawn、tool）。
+ * 因此这里按形状分流，而不是选一个。
  */
 export function phaseForEvent(line: string): RunPhase | undefined {
+	let event: { kind?: unknown; type?: unknown; item?: { type?: unknown } };
 	try {
-		const event = JSON.parse(line) as { kind?: unknown };
+		event = JSON.parse(line) as typeof event;
+	} catch {
+		return undefined; // 半截行（崩溃）不该改变相位
+	}
+	if (typeof event.kind === "string") {
 		switch (event.kind) {
 			case "session.started":
 				return "spawn";
@@ -71,8 +79,22 @@ export function phaseForEvent(line: string): RunPhase | undefined {
 			default:
 				return undefined;
 		}
-	} catch {
-		return undefined; // 半截行（崩溃）不该改变相位
+	}
+	// exec：codex CLI 原始事件
+	switch (event.type) {
+		case "thread.started":
+			return "spawn";
+		case "turn.started":
+		case "item.started":
+		case "item.updated":
+			return event.item?.type === "command_execution" ? "tool" : "thinking";
+		case "item.completed":
+			return event.item?.type === "command_execution" ? "tool" : "thinking";
+		case "turn.completed":
+		case "turn.failed":
+			return "finalizing";
+		default:
+			return undefined;
 	}
 }
 

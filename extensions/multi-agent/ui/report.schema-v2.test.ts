@@ -35,8 +35,14 @@ test("schema v2 round-trips the report index and rejects malformed index fields"
 });
 
 test("report rules require failure evidence and limit pasted logs and total report lines", () => {
-	// blocked 缺 blocker、且属于未完成 → 两条规则都该报
-	assert.equal(validateReportRules({ status: "blocked" }).length, 2);
+	// blocked 缺 blocker → 只报一条（blocker 缺失）。
+	// old: 期望 2 条（blocker + evidence）；new: 1 条。
+	// 改的理由：blocked 是**合法终态**（agent 在等决定），只要求 blocker；要求 evidence 会让
+	// 一条合法的 blocked 报告被判失败并触发无意义重报（实测：report-not-completed 打死正常提问）。
+	assert.equal(validateReportRules({ status: "blocked" }).length, 1);
+	assert.match(validateReportRules({ status: "blocked" })[0], /blocker/);
+	// 反向：blocked 只要给了 blocker 就完全合法（不许因为没 evidence 再报）
+	assert.deepEqual(validateReportRules({ status: "blocked", blocker: "选 A 还是 B？" }), []);
 	// 有失败命令时 firstError 与 evidence 都要报；顺序不作保证，只断言两条都在
 	const failedRules = validateReportRules({ status: "completed", commands: [{ cmd: "test", exit: 1 }] });
 	assert.ok(failedRules.some((rule) => /firstError/.test(rule)) && failedRules.some((rule) => /evidence/.test(rule)));

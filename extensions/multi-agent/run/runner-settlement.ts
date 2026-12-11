@@ -158,7 +158,12 @@ function persistReportArtifacts(context: RunnerLifecycle, streamResponse: string
 	const { a, result } = context;
 	// Preserve legacy structured parsing; derive integrity from the authoritative text separately.
 	const report = parseAgentReport(result.lastMessage) ?? {};
-	const body = typeof report.report === "string" ? report.report : result.lastMessage;
+	// 散文答复（qoder 常见）在结构化解析时会被截断成预览（proseFallback 有上限）；
+	// **产物必须是全文**，否则回执/合并看到的报告是被截过的，而用户以为完整
+	// （实测：4MB 散文落成 32KB 的 report.md，readReportArtifact 与原文对不上）。
+	const proseAnswer =
+		typeof result.lastMessage === "string" && result.lastMessage.trimStart() && !result.lastMessage.trimStart().startsWith("{");
+	const body = proseAnswer ? result.lastMessage! : typeof report.report === "string" ? report.report : result.lastMessage;
 	const envelope: ReportEnvelope = {
 		schemaVersion: 1,
 		status: result.status,

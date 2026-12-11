@@ -27,7 +27,9 @@ test("上一次没走完关闭流程 → 判为非正常退出（带时间与 pi
 	const f = withDir();
 	try {
 		markSessionStart(1000, 111, f.dir); // 上一次：进行中，没等到 clean
-		const { unclean } = markSessionStart(2000, 222, f.dir); // 新进程
+		// 判活必须显式注入：111 在本机可能是真实进程（PID 111 常是内核/系统进程），
+		// 直接依赖 processAlive 会让这条用例随机器而红（实测在本机就是红的）。
+		const { unclean } = markSessionStart(2000, 222, f.dir, () => false); // 新进程
 		assert.equal(unclean?.pid, 111);
 		assert.match(describeUncleanExit(unclean!, 9000), /上次非正常退出/);
 		assert.match(describeUncleanExit(unclean!, 9000), /pid=111/);

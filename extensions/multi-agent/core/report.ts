@@ -175,12 +175,17 @@ export function validateReportRules(report: AgentReport): string[] {
 	if (failedCommand && report.firstError == null) violations.push("有失败命令时必须填写 firstError");
 	// 文本启发式只在"没有明确结论"时兜底：completed 且有结构化状态时，正文里出现 FAIL/exit 1
 	// 往往是在描述已修好的问题，用文本判失败会把它拉回来重报（实测误伤）。
+	// blocked 不参与"失败"判定：它是**合法终态**（agent 在等一个决定），
+	// 只要求 blocker 字段（上面已判），要求它给 evidence 会逼它重报三次然后判失败
+	// （实测：一条完全合法的 blocked 报告被 report-not-completed 打死）。
 	const textSuggestsFailure =
 		report.status !== "completed" &&
+		report.status !== "blocked" &&
 		/^(?:\s*(?:[\w.]*Error:|FAIL(?:ED)?\b)|.*\bexit(?: code)?\s*[:=]?\s*-?[1-9]\d*\b)/im.test(
 			`${report.tests ?? ""}\n${report.report ?? ""}`,
 		);
-	const failed = report.status !== "completed" || report.firstError != null || failedCommand || textSuggestsFailure;
+	const failed =
+		(report.status !== "completed" && report.status !== "blocked") || report.firstError != null || failedCommand || textSuggestsFailure;
 	if (failed && !report.evidence?.length) violations.push("失败报告必须提供 evidence");
 	const lines = (report.report ?? "").split(/\r?\n/);
 	if (lines.length > 400) violations.push("report 超过 400 行");
@@ -199,6 +204,9 @@ export function validateReportRules(report: AgentReport): string[] {
 export function parseAgentReport(text: string): AgentReport | undefined {
 	const t = typeof text === "string" ? text.trim() : "";
 	if (!t) return undefined;
+	// 整段是 JSON 数组 → 不是报告（`[{"summary":"nested"}]` 曾被误当成报告：
+	// 切出里面的 `{...}` 就能过校验，于是外层结构被忽略）。
+	if (t.startsWith("[") && t.endsWith("]")) return undefined;
 	const start = t.indexOf("{");
 	const end = t.lastIndexOf("}");
 	// 没有 JSON 外壳但有文本内容 → 按散文提取摘要（qoder/DeepSeek 常输出散文，
@@ -239,7 +247,10 @@ function proseFallback(text: string): AgentReport {
 		.map((l) => l.replace(/^#+\s*/, ""))
 		.join(" ")
 		.slice(0, 200);
-	const report = text.slice(0, 4000);
+	// 散文兜底保留全文（上限与行内展示预算对齐）：截到 4000 会**静默丢内容**——
+	// 一条 4029 字的散文报告，回执里就少了最后 29 字，而用户看不出被截过
+	// （用例 `full delegate receipt retains the entire report` 抓到的就是这个）。
+	const report = text.length > 32_000 ? `${text.slice(0, 32_000)}\n…（散文超过 32000 字符，已截断；完整正文见 report 产物）` : text;
 	return {
 		status: "completed",
 		summary: summary || report.slice(0, 80),
