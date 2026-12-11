@@ -153,6 +153,15 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 		// 异步路径（detach 完成、ticker）可能拿到过期的 ctx 或 undefined：
 		// 宁可这一帧不画，也不要拿旧 ctx 去写别人的状态栏（Pi 没有 getContext，我们只有事件里存的快照）。
 		if (!ctx || typeof ctx?.ui?.setStatus !== "function") return;
+		// ctx 在 session 切换后失效（Pi 抛 "...is stale after session replacement or reload"）：
+		// 这条路径由事件与定时器共同触发，抛出会掀翻进程、把正在跑的作业全变成假失败（实测）。
+		try {
+			return renderStatus(ctx);
+		} catch (error) {
+			if (/stale/i.test(String((error as Error)?.message ?? error))) stopTicker();
+		}
+	};
+	const renderStatus = (ctx: any) => {
 		// 只数「状态是 running 且进程还活着」的：状态是文件里写死的，Pi 被 kill -9 后会永远停在 running
 		// 内存里的作业是启动那一刻的快照：如果磁盘上早已终态（或别的进程判成孤立），
 		// 就不能继续报"在跑/在收尾"——footer 相信证据，不相信记忆。
@@ -202,8 +211,15 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 			// detach 派发不经过 activeTools，旧逻辑下 footer 会一直停在第一帧（用户看到"收尾中"但面板已有 3 个任务）。
 			const liveRows = [...state.boardRows.values()].some((row) => !row.done);
 			const liveJobs = [...state.jobs.values()].some((job) => job.status === "running" && processAlive(job.ownerPid) !== false);
-			if (activeTools.size || liveRows || liveJobs) render(ctx);
-			else stopTicker();
+			if (activeTools.size || liveRows || liveJobs) {
+				// 会话切换后 ctx 已失效：render 内部写状态栏会抛 stale，
+				// 这里捕获并按"该停了"处理（否则进程被定时器带崩，正在跑的作业全成假失败）。
+				try {
+					render(ctx);
+				} catch (error) {
+					if (/stale/i.test(String((error as Error)?.message ?? error))) stopTicker();
+				}
+			} else stopTicker();
 		}, 1000);
 		// 不要让一个纯展示用的定时器把进程钉住
 		(ticker as unknown as { unref?: () => void }).unref?.();
@@ -224,6 +240,8 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 
 	pi.on("session_shutdown", async () => {
 		unsubscribeSteering?.();
+		// 定时器必须停：session 结束后 ctx 失效，继续跳秒只会在下一次 tick 抛 stale。
+		stopTicker();
 	});
 	pi.on("tool_execution_start", async (event, ctx) => {
 		const entry: any = event;

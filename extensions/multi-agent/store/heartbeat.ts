@@ -98,6 +98,19 @@ export function phaseForEvent(line: string): RunPhase | undefined {
 	}
 }
 
+/**
+ * 收工相位：attempt 结束时落 `ended`。
+ * 为什么需要单独一个函数：meta 已经是 completed 时 heartbeat 可能还停在 finalizing，
+ * `/codex log` 就看起来像"还在跑"（同事真机实测）。观测失败一律吞掉。
+ */
+export function beatEnded(runDir: string, detail = "attempt finished"): void {
+	try {
+		beat(runDir, "ended", detail);
+	} catch {
+		/* 观测失败不影响结果 */
+	}
+}
+
 export function refreshRunHeartbeat(runDir: string, currentPhase: RunPhase, line: string): RunPhase {
 	const phase = phaseForEvent(line) ?? currentPhase;
 	try {

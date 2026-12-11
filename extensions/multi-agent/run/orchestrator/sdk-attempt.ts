@@ -8,7 +8,7 @@ import { qoderAttemptOptions } from "../../bridge/sdk-qoder.js";
 import type { Board, RunResult, SpawnArgs, TaskSpec } from "../../core/types.js";
 import { cancellationReason } from "../../bridge/termination.js";
 import { writeRunEvent } from "../../bridge/event-log.js";
-import { refreshRunHeartbeat, type RunPhase } from "../../store/heartbeat.js";
+import { beatEnded, refreshRunHeartbeat, type RunPhase } from "../../store/heartbeat.js";
 import { noteRunEnded, noteRunResumeId, noteRunStarted } from "../../core/active-runs.js";
 import { loadCodexSdk, runCodexSdk } from "../../bridge/sdk-codex.js";
 import { loadQoderSdk, runQoderSdk } from "../../bridge/sdk-qoder.js";
@@ -452,6 +452,7 @@ export async function runSdkAttempt(
 			deadline,
 			consume().finally(async () => {
 				await cancellation;
+				beatEnded(runDir); // 收工相位（成功/失败/取消都要落，否则 /codex log 看着像还在跑）
 			}),
 		]);
 		stop.signal.throwIfAborted();

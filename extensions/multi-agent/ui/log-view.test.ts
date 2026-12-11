@@ -66,3 +66,18 @@ test("工具失败次数单独计数（扫日志时不用逐条看 ok 字段）"
 	heartbeat(d, "tool", Date.now());
 	assert.match(renderLogTimeline(d).lines.join("\n"), /工具失败 2 次/);
 });
+
+test("exec 路径的工具调用（codex 原始事件 item.completed + command_execution）也要显示", (t) => {
+	const d = dir(t);
+	// exec 路径写的是 codex 原始 JSON：字段 type / item.type
+	events(d, [
+		{ type: "thread.started", ts: 1 },
+		{ type: "item.started", item: { type: "command_execution", command: "cat README.md" }, ts: 2 },
+		{ type: "item.completed", item: { type: "command_execution", command: "cat README.md", exit_code: 0 }, ts: 3 },
+		{ type: "item.completed", item: { type: "command_execution", command: "npm test", exit_code: 1 }, ts: 4 },
+	]);
+	heartbeat(d, "tool", Date.now());
+	const out = renderLogTimeline(d).lines.join("\n");
+	assert.match(out, /Bash cat README\.md/, "exec 路径必须能看到工具调用（只认 kind=tool.call 时这里是空的）");
+	assert.match(out, /工具失败 1 次/, "exit_code !== 0 要计入失败");
+});

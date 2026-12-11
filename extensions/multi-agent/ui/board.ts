@@ -153,14 +153,21 @@ export function createBoard(getCtx: () => ExtensionContext | undefined, store: B
 		if (store.boardTimer) return;
 		store.boardTimer = setTimeout(() => {
 			store.boardTimer = undefined;
-			if (!isolateErrors) boardDraw();
-			else {
-				try {
-					boardDraw();
-				} catch {
-					/* UI failures do not affect execution. */
-				}
+			/**
+			 * 绘制异常**永远**不许掀翻进程：这条定时器在 session teardown 之后仍可能触发，
+			 * 那时 ctx 已失效（Pi 抛 "ctx is stale after session replacement or reload"）。
+			 * 实测（2026-12-11 同事机器）：`pi -p` 无头派发时进程被这一行带崩，
+			 * 正在跑的 run 全成假失败（qoder 卡 running、codex 判 "app-server closed"）。
+			 * isolateErrors 默认关，所以这里不能依赖它——UI 绘制失败与执行成功与否无关。
+			 */
+			let stale = false;
+			try {
+				boardDraw();
+			} catch (error) {
+				// 会话已经换了：停止跳秒。ctx 由 app 层持有，这里只是不再重画（不改别人的状态）。
+				if (/stale/i.test(String((error as Error)?.message ?? error))) stale = true;
 			}
+			if (stale) return;
 			// 有未完成行就继续跳秒：app-server 路径不产生 progress 事件，
 			// 只靠事件驱动会让面板永远停在「启动 0s」，看起来像卡死。
 			if ([...store.boardRows.values()].some((row) => !row.done)) boardFlush();

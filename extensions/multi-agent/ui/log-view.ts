@@ -14,6 +14,9 @@ import { readHeartbeat } from "../store/heartbeat.js";
 
 interface LogEvent {
 	kind?: string;
+	/** exec 路径写的是 codex 原始事件（字段 type + item.type），SDK 路径才是我们的 kind */
+	type?: string;
+	item?: { type?: string; command?: string; exit_code?: number };
 	name?: string;
 	summary?: string;
 	ok?: boolean;
@@ -56,7 +59,21 @@ export function renderLogTimeline(runDir: string, now = Date.now()): LogTimeline
 	const heartbeat = readHeartbeat(runDir);
 	const lines: string[] = [];
 
-	const toolCalls = events.filter((event) => event.kind === "tool.call").slice(-8);
+	// 两种事件形状都要认：exec 路径的工具调用是 `item.completed` + `item.type === "command_execution"`
+	// （字段 type），SDK 路径才是我们自己写的 `tool.call`（字段 kind）。
+	// 只认 kind 会让 exec 用户看到"还没有工具调用记录"，而页脚明明数到了工具次数（实测）。
+	interface ToolLine {
+		at?: number;
+		name: string;
+		summary: string;
+	}
+	const toolCalls: ToolLine[] = [];
+	for (const event of events) {
+		if (event.kind === "tool.call") toolCalls.push({ at: event.ts, name: event.name ?? "?", summary: event.summary ?? "" });
+		else if (event.item?.type === "command_execution" && (event.type === "item.completed" || event.type === "item.started"))
+			toolCalls.push({ at: event.ts, name: "Bash", summary: event.item.command ?? "" });
+	}
+	const recentCalls = toolCalls.slice(-8);
 	const hadOutput = events.some((event) => event.kind === "message.delta");
 
 	if (heartbeat) {
@@ -70,17 +87,21 @@ export function renderLogTimeline(runDir: string, now = Date.now()): LogTimeline
 		lines.push("没有心跳记录（老版本 run，或心跳写入失败）");
 	}
 
-	if (toolCalls.length) {
+	if (recentCalls.length) {
 		lines.push("", "最近工具调用（最多 8 条）");
-		for (const call of toolCalls) {
-			const at = call.ts ? new Date(call.ts).toLocaleTimeString("zh-CN", { hour12: false }) : "--:--:--";
-			lines.push(`  ${at} ${call.name ?? "?"} ${call.summary ?? ""}`.trimEnd());
+		for (const call of recentCalls) {
+			const at = call.at ? new Date(call.at).toLocaleTimeString("zh-CN", { hour12: false }) : "--:--:--";
+			lines.push(`  ${at} ${call.name} ${call.summary}`.trimEnd());
 		}
 	} else if (events.length) {
 		lines.push("", hadOutput ? "还没有工具调用记录（它在输出文字）" : "还没有工具调用记录");
 	}
 
-	const failed = events.filter((event) => event.kind === "tool.result" && event.ok === false).length;
+	const failed =
+		events.filter((event) => event.kind === "tool.result" && event.ok === false).length +
+		events.filter(
+			(event) => event.item?.type === "command_execution" && typeof event.item.exit_code === "number" && event.item.exit_code !== 0,
+		).length;
 	if (failed) lines.push("", `工具失败 ${failed} 次`);
 	return { lines, stalled: heartbeat ? now - heartbeat.at > IDLE_STALL_SEC * 1000 : false };
 }

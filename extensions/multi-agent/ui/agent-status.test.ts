@@ -175,3 +175,29 @@ test("页脚显示正在跑的作业：阶段 + 心跳间隔；静默超阈值�
 		rmSync(runDir, { recursive: true, force: true });
 	}
 });
+
+test("会话切换后 ctx 失效（stale）不能掀翻进程：渲染抛错只停表", async () => {
+	const { registerAgentStatus } = await import("./agent-status.js");
+	const handlers: Record<string, (event: unknown, ctx: unknown) => Promise<void>> = {};
+	const pi = {
+		on: (name: string, handler: (event: unknown, ctx: unknown) => Promise<void>) => {
+			handlers[name] = handler;
+		},
+		registerTool: () => {},
+	} as never;
+	const state = { jobs: new Map(), boardRows: new Map(), questions: { open: () => [] }, uiCtx: undefined } as never;
+	registerAgentStatus(pi, state);
+	// 模拟一个已失效的 ctx：setStatus 抛 stale（与 Pi 的实际报错文案一致）
+	const staleCtx = {
+		ui: {
+			setStatus: () => {
+				throw new Error("This extension ctx is stale after session replacement or reload");
+			},
+		},
+	};
+	await handlers.session_start({}, staleCtx);
+	await handlers.tool_execution_start({ toolName: "delegate", toolCallId: "t1", args: { agent: "qoder", task: "x" } }, staleCtx);
+	// 关键：抛错被吸收，后续 shutdown 仍能正常执行
+	await handlers.session_shutdown({}, staleCtx);
+	assert.ok(true, "走到这里说明 stale ctx 没有把异常抛到事件循环");
+});
