@@ -439,7 +439,7 @@ export function prepareWorkspace(
 		wt = w.path;
 		runCwd = w.path as string;
 		// 装 worktree 门禁：防止 agent 绕过 merge-gate 直接 push
-		installWorktreePrePush(wt, p.runDir);
+		installWorktreePrePush(wt as string, p.runDir);
 	}
 	/* Capture the baseline in the checkout the agent actually uses. */ const validationContext = options.validationEnabled
 		? { spec, permissions: options.permissions, cwd: runCwd, baseline: captureWorkspace(runCwd) }
