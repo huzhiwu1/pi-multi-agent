@@ -26,7 +26,7 @@ export function renderReportServerSource(): string {
 	const schema = JSON.stringify(RESULT_SCHEMA);
 	return `#!/usr/bin/env node
 // 由 pi-multi-agent 生成（勿手改）：MCP stdio server，唯一工具 submit_report。
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -78,9 +78,16 @@ function handle(message) {
 			const target = join(REPORT_DIR, "report.json");
 			try {
 				mkdirSync(dirname(target), { recursive: true });
-				const tmp = target + ".tmp-" + Date.now();
-				writeFileSync(tmp, JSON.stringify(params.arguments, null, 2) + "\\n");
-				renameSync(tmp, target);
+				// 与 core/atomic-write.ts 同语义：随机 tmp 名 + rename + 失败清理。
+				// 子进程不能 import 我们的 TS，所以这里内联实现（保持两边行为一致）。
+				const tmp = target + ".tmp-" + process.pid + "-" + Math.random().toString(36).slice(2, 8);
+				try {
+					writeFileSync(tmp, JSON.stringify(params.arguments, null, 2) + "\\n");
+					renameSync(tmp, target);
+				} catch (writeError) {
+					try { unlinkSync(tmp); } catch { /* best effort */ }
+					throw writeError;
+				}
 			} catch (error) {
 				return reply({ content: [{ type: "text", text: "报告落盘失败：" + String(error) }], isError: true });
 			}

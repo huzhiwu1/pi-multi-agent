@@ -14,7 +14,6 @@ import { AGENT_DIR, RUNS_DIR } from "../core/config.js";
 import { mergeRefusal } from "../core/merge-gate.js";
 import { readMergePatchFacts } from "../bridge/git.js";
 import { prepareMergeReceipt, writeMergeReceipt } from "../store/runs.js";
-import { spawnSync as run } from "node:child_process";
 import { createQueueLock } from "../core/queue-lock.js";
 import type { ExtensionState, MergeReceipt } from "../core/types.js";
 
@@ -136,30 +135,31 @@ async function _applyPatch(
 		try {
 			receipt = prepareMergeReceipt(dir, meta.patch, verifyCmd, verifyExit, () => readMergePatchFacts(meta.worktree, meta.patch));
 		} catch {
-			say(ui, "无法采集合并凭据；本次即使应用成功也不计入 merged", "warning");
+			notify(ui, "无法采集合并凭据；本次即使应用成功也不计入 merged", "warning");
 		}
 	}
 	const applied = spawnSync("git", ["apply", "--3way", meta.patch], { cwd, encoding: "utf8" });
 	if (applied.status !== 0) {
 		const message = `合并失败（冲突？）：\n${(applied.stderr || applied.stdout || "").slice(-600)}\nworktree 保留在 ${meta.worktree}，可手工处理`;
-		say(ui, message, "error");
+		notify(ui, message, "error");
 		return { status: "error", message };
 	}
 	if (receipt) {
 		try {
 			writeMergeReceipt(dir, receipt);
 		} catch {
-			say(ui, "补丁已应用，但 merge.json 写入失败；不计入 merged，请人工核对，勿重复应用补丁", "warning");
+			notify(ui, "补丁已应用，但 merge.json 写入失败；不计入 merged，请人工核对，勿重复应用补丁", "warning");
 		}
 	}
 	if (state.memory) await state.memory.merge(cwd, basename(dir), meta.patch, verifyCmd, verifyExit);
-	if (meta.worktree) run("git", ["worktree", "remove", "--force", meta.worktree], { cwd, timeout: 20_000 });
+	if (meta.worktree) spawnSync("git", ["worktree", "remove", "--force", meta.worktree], { cwd, timeout: 20_000 });
 	const message = `已合并 ${meta.patch}\n${meta.patchStat ?? ""}\n（worktree 已拆除；不放心就 git diff 看一眼）`;
-	say(ui, message, "info");
+	notify(ui, message, "info");
 	return { status: "merged", message };
 }
 
-function say(ui: MergeUi, message: string, level: "info" | "warning" | "error") {
+/** 模块级通知（闭包外）——与 performMerge 内的局部 say 区分命名，避免同名重载误读。 */
+function notify(ui: MergeUi, message: string, level: "info" | "warning" | "error") {
 	ui.notify(message, level);
 }
 
