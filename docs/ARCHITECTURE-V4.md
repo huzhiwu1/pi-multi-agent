@@ -691,3 +691,128 @@ pnpm run check:fast
 node scripts/verify-by-name.mjs   # 新增失败 = 0
 bash scripts/smoke.sh
 ```
+
+---
+
+## 8. 源码借鉴：从 cc-fleet 与 merge-queue 的具体落地模式
+
+> 来源：`github.com/ethanhq/cc-fleet`（Apache 2.0）· `github.com/funador/claude-code-merge-queue`（MIT）
+> 取回：2026-12-11，读实际 Go/TS 源码，非 README 摘要
+
+### 8.1 atomic-write：从 cc-fleet 的 `internal/fileutil/atomic.go` 移植
+
+**cc-fleet 的做法**（`AtomicWrite`，非 README 描述——读的是源码）：
+
+```go
+// internal/fileutil/atomic.go (Apache 2.0)
+// 1. CreateTemp in filepath.Dir(path) → same-directory temp（保证 rename 原子性）
+// 2. Chmod temp to exactly mode（不管 umask）
+// 3. Write data, Close, Rename（失败跳 cleanup）
+// 4. defer os.Remove(temp) —— 成功后 temp 已不存在，Remove 是 no-op
+//
+// A partial/failed write never truncates an existing file at path —
+// the old file stays intact until os.Rename swaps in the replacement.
+```
+
+**我们的移植**（`core/atomic-write.ts`，已实现）：same-directory temp + rename 原子写。
+与 cc-fleet 的三点一致：① 同目录建 temp ② 写→close→rename ③ 失败时清理 temp，target 不变。
+
+**与 message-channel 的接线**：`pushMessage` 改用 `atomicWrite` 替代原来的 `existsSync + writeFileSync`。
+
+### 8.2 forward-fail：cc-fleet 的结构化错误码
+
+**cc-fleet 的做法**（`internal/teammate/types.go:38-50`）：
+
+```go
+// 每个失败场景对应一个结构化错误码——不是字符串，是枚举常量
+const (
+    CodeLaneUnavailable     = "TEAMMATE_LANE_UNAVAILABLE"
+    CodeSetupRequired       = "TEAMMATE_SETUP_REQUIRED"
+    CodeLeadRestart         = "LEAD_RESTART_REQUIRED"
+    CodeBadAgentCall        = "BAD_AGENT_CALL"
+    CodeClaudeNotFound      = "CLAUDE_NOT_FOUND"
+    // ... 共 11 个
+)
+```
+
+**与我们的 boundary-evidence 的差异**：我们的钩子只写 `meta.json`（事后取证、旁路），
+cc-fleet 是**同步返回**给调用方（`exit 1` + 结构化 JSON）。spawn/connect 失败时 Pi 立刻知道，
+不需要去翻 meta.json。
+
+**移植策略**：在现有 `boundary-evidence`（事后取证）之上，**spawn/connect 边界**增加
+forward-fail 通道——launch 失败/MCP 缺失时返回结构化错误码给 Pi（如 `SPAWN_FAILED` / `MCP_MISSING`），
+取证钩子降级为补充记录。
+
+### 8.3 queue-lock：merge-queue 的跨 worktree FIFO 锁
+
+**merge-queue 的做法**（`src/lib/queue-lock.ts`，读源码）：
+
+```typescript
+// 一个队列名 = 一个仓库级互斥锁，所有 worktree 共享
+// - FIFO：每个 waiter 登记时间戳票据，只和"最老的存活票据"竞争
+// - Crash-safe：无超时——锁持有者 PID 不再存活时，下一个 waiter 自动回收
+// - 存活但卡住的 holder：每 5 分钟警告一次，**不自动接管**
+//   原则："A held-but-alive lock is never force-released"
+const STUCK_HOLDER_WARN_AFTER_MS = 5 * 60 * 1000;
+```
+
+**关键设计决策**：merge-queue 的 land 操作在**失败时释放锁，不持有**——"that keeps one broken lane from blocking every OTHER lane's unrelated, ready-to-land work"。
+
+**我们的移植**：`core/queue-lock.ts`（待实现）。用于 merge 操作的跨 worktree 串行化——
+替代当前 `performMerge` 内联的 `git apply` 并发竞争风险。
+
+接口：
+```typescript
+interface QueueLock {
+  acquire(options?: { label?: string }): Promise<void>;
+  release(): void;
+  readonly held: boolean;
+}
+// repoKey() 通过 git common dir 哈希，跨 worktree 共享一个队列
+```
+
+### 8.4 pre-push hook：git 层门禁（比应用层门禁更难绕过）
+
+**merge-queue 的做法**（`hooks/pre-push`）：
+
+```sh
+#!/usr/bin/env sh
+# Claude Code Local Merge — landing-queue enforcement + your checks
+# 1. 拦截未走 landing queue 的直接 push
+# 2. 跑 checkCommand（lint/typecheck/test/build）
+if ! npx claude-code-merge-queue check-push; then
+  exit 1
+fi
+```
+
+**与我们的 merge-gate 的差异**：我们的三道门禁（状态/验证/漂移）全部在 `performMerge` 内部，
+只约束"走 `/codex merge` 或 `codex_merge` 工具"这一条路。agent 在 worktree 里可以自己
+`git push` 或手工 `git apply`，完全不经过门禁。
+
+**移植策略**：创建 worktree 时**自动安装 pre-push hook**（fail-closed）。
+hook 检查 `PI_MERGE_TOKEN` 环境变量——只有 `performMerge` 才会设这个 token。
+没有 token 的 push 一律拒绝。
+
+### 8.5 shim contract：cc-fleet 的 marker-based 契约
+
+**cc-fleet 的做法**：
+
+```go
+const ShimMarker = "managed-by: cc-fleet (shim protocol 1)"   // shim 文件的第一行
+const AgentDefMarker = "<!-- managed-by: cc-fleet agentdefs v1 -->"  // agent 定义的 body
+```
+
+任何不带这个 marker 的同名文件**不会被覆盖**——契约只认 marker。
+
+**我们已有的对应**：`report-mcp.ts` 生成 MCP server 时写 `_piManaged: true` 到 `mcp.json`，
+以及 mount 文件（`qoder-be.qoder-mcp.json`）的 `_piManaged` 标记。这正是 shim contract 的同构物——
+两者都是"我能认出这是我管理的，不是我管理的我不碰"。
+
+### 8.6 实施优先级（按源码借鉴的 ROI 排）
+
+| 优先级 | 借鉴来源 | 改什么 | 预计行数 | 防止什么 |
+|---|---|---|---|---|
+| P0 | cc-fleet atomic-write | message-channel 改用 atomic-write（✅ 已实现） | ~10 | 并发撞 id、静默丢消息 |
+| P1 | merge-queue pre-push hook | worktree 建时自动装 pre-push hook | ~30 | agent 绕过 merge-gate |
+| P2 | cc-fleet forward-fail | spawn/connect 返回结构化错误码 | ~40 | 第四轮猜 MCP 起不来 |
+| P3 | merge-queue queue-lock | merge 操作跨 worktree FIFO 锁 | ~60 | 两个 agent 同时 git apply |

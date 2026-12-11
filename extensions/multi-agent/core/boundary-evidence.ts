@@ -10,7 +10,7 @@
  *
  * 边界：只写 meta.json 的 `boundary` 命名空间；不与 report.json / receipt.json 重叠。
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 interface BoundaryHook {
@@ -65,28 +65,20 @@ export function reportHook(runDir: string, hasReport: boolean): void {
 
 function appendBoundary(runDir: string, hook: BoundaryHook): void {
 	try {
-		const metaPath = join(runDir, "meta.json");
-		let meta: Record<string, unknown> = {};
-		if (existsSync(metaPath)) {
-			try {
-				meta = JSON.parse(readFileSync(metaPath, "utf8"));
-			} catch {
-				meta = {};
-			}
-		}
-		const boundary = (meta.boundary as Record<string, unknown> | undefined) ?? {};
-		const list = (boundary.events as BoundaryHook[]) ?? [];
-		writeFileSync(metaPath, JSON.stringify({ ...meta, boundary: { ...boundary, events: [...list.slice(-19), hook] } }, null, 2));
+		const logPath = join(runDir, "boundary-events.jsonl");
+		appendFileSync(logPath, JSON.stringify(hook) + "\n");
 	} catch {
 		/* 取证失败不阻塞派发 */
 	}
 }
 
-/** 读取证记录（给人看用）。20 条的窗口已经够回溯最近一次完整派发。 */
+/** 读取证记录——读 JSONL，最近 20 条。 */
 export function readBoundaryLog(runDir: string): BoundaryHook[] {
 	try {
-		const meta = JSON.parse(readFileSync(join(runDir, "meta.json"), "utf8"));
-		return (meta?.boundary?.events as BoundaryHook[]) ?? [];
+		const logPath = join(runDir, "boundary-events.jsonl");
+		if (!existsSync(logPath)) return [];
+		const lines = readFileSync(logPath, "utf8").trim().split("\n").filter(Boolean);
+		return lines.slice(-20).map((line) => JSON.parse(line) as BoundaryHook);
 	} catch {
 		return [];
 	}

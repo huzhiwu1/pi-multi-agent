@@ -13,8 +13,9 @@
  * （`dag-artifacts.ts`）。与 `report.json` 的关系：report 是"最终结果"，消息是"过程中的对话"——
  * 一条 blocker 消息会导致 agent 状态转 `awaiting`，但 report.json 仍由 `submit_report` 独占提交。
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { atomicClaim } from "./atomic-write.js";
 
 export type MessageType = "question" | "answer" | "blocker" | "info" | "discovery";
 export type MessageFrom = "agent" | "lead";
