@@ -22,6 +22,8 @@ export interface RunIdentity {
 	ownerPid: number;
 	attemptId: string;
 	startedAt: number;
+	/** running = 这次 attempt 还在写；done = 已结算。只有 running 的 identity 才构成 fencing 障碍。 */
+	status: "running" | "done";
 }
 
 export interface DiscoverResult {
@@ -33,14 +35,37 @@ export interface DiscoverResult {
 	reason?: string;
 }
 
-const MAX_PROCESS_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000; // PID 复用判定的保守上界
+/**
+ * 读进程的真实启动时间（毫秒）。Linux 上取 /proc/<pid>/stat 第 22 字段（starttime，单位 jiffies），
+ * 用它和记录的 startedAt 比对可以把 PID 复用判到**秒级**——原先"超过 7 天"的上界几乎不起作用
+ * （默认 pid_max=32768，繁忙机器几小时就回绕）。
+ *
+ * 拿不到（非 Linux / 进程已死 / 格式变化）返回 undefined，调用方回落到宽松判定。
+ */
+function processStartTime(pid: number): number | undefined {
+	try {
+		const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+		// comm 字段可能含空格与括号，从最后一个 ')' 之后开始切，避免错位。
+		const rest = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+		const startTicks = Number(rest[19]);
+		if (!Number.isFinite(startTicks)) return undefined;
+		const uptime = Number(readFileSync("/proc/uptime", "utf8").split(" ")[0]);
+		if (!Number.isFinite(uptime)) return undefined;
+		const btime = Date.now() - uptime * 1000; // 开机时刻（近似）
+		return btime + (startTicks / 100) * 1000; // USER_HZ 通常 100
+	} catch {
+		return undefined;
+	}
+}
 
 function isAlive(pid: number): boolean {
 	try {
 		process.kill(pid, 0);
 		return true;
-	} catch {
-		return false;
+	} catch (error) {
+		// EPERM = 进程存在但没权限发信号（例如 pid 1）——那**是活着**。
+		// 只有 ESRCH 才代表进程不存在。把 EPERM 当死会让 fencing 对系统进程完全失效。
+		return (error as NodeJS.ErrnoException).code === "EPERM";
 	}
 }
 
@@ -49,7 +74,12 @@ export function readIdentity(runDir: string): RunIdentity | undefined {
 	try {
 		const meta = JSON.parse(readFileSync(join(runDir, "meta.json"), "utf8")) as Partial<RunIdentity>;
 		if (typeof meta.ownerPid === "number" && typeof meta.attemptId === "string" && typeof meta.startedAt === "number")
-			return { ownerPid: meta.ownerPid, attemptId: meta.attemptId, startedAt: meta.startedAt };
+			return {
+				ownerPid: meta.ownerPid,
+				attemptId: meta.attemptId,
+				startedAt: meta.startedAt,
+				status: meta.status === "running" ? "running" : "done",
+			};
 		return undefined;
 	} catch {
 		return undefined;
@@ -59,17 +89,32 @@ export function readIdentity(runDir: string): RunIdentity | undefined {
 /**
  * 复用前的 fence 检查。`attemptId` 是本次要用的 attempt 标识——与记录相同表示"同一 attempt 重试"。
  */
-export function discover(runDir: string, attemptId: string, now = Date.now()): DiscoverResult {
+export function discover(
+	runDir: string,
+	attemptId: string,
+	now = Date.now(),
+	/** 测试注入：某个 pid 的真实启动时间（默认读 /proc）。 */
+	startTimeOf: (pid: number) => number | undefined = processStartTime,
+): DiscoverResult {
 	const identity = readIdentity(runDir);
 	if (!identity) return { ownerAlive: false, reusable: true };
 
 	if (identity.attemptId === attemptId) return { identity, ownerAlive: isAlive(identity.ownerPid), reusable: true };
-
+	// 已结算（done）或**本进程自己**的上一次 attempt 都不构成障碍：
+	// 同一进程内对同一 run 目录的顺序派发（resume / 多 attempt）是正常流程，
+	// fencing 真正要防的是**另一个进程**还在写同一目录（评审 P0 的真实场景）。
 	const alive = isAlive(identity.ownerPid);
+	if (identity.status === "done" || identity.ownerPid === process.pid) return { identity, ownerAlive: alive, reusable: true };
+
 	if (!alive) return { identity, ownerAlive: false, reusable: true };
 
-	// PID 复用：记录的进程早已超过任何进程的合理寿命 → 这个 PID 现在属于别人。
-	if (now - identity.startedAt > MAX_PROCESS_LIFETIME_MS) return { identity, ownerAlive: false, reusable: true };
+	// PID 复用判定：拿真实启动时间比对（秒级）；拿不到才回落到"超过 7 天"的粗判。
+	const actualStart = startTimeOf(identity.ownerPid);
+	const pidReused =
+		actualStart !== undefined
+			? Math.abs(actualStart - identity.startedAt) > 5000 // 5s 容差：jiffies 换算与开机时刻都有误差
+			: now - identity.startedAt > 7 * 24 * 60 * 60 * 1000;
+	if (pidReused) return { identity, ownerAlive: false, reusable: true };
 
 	return {
 		identity,
@@ -81,7 +126,7 @@ export function discover(runDir: string, attemptId: string, now = Date.now()): D
 
 /** 生成新 attempt 的身份。调用方写进 meta.json（用 updateMeta，保持单一写者）。 */
 export function newIdentity(attemptId: string, pid = process.pid, now = Date.now()): RunIdentity {
-	return { ownerPid: pid, attemptId, startedAt: now };
+	return { ownerPid: pid, attemptId, startedAt: now, status: "running" };
 }
 
 /**

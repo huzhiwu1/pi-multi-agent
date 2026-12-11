@@ -10,7 +10,7 @@
  * 2. acquire 必须有超时——持锁者被 SIGSTOP/变僵尸时 `kill(pid,0)` 仍返回 true，无超时会永久挂死。
  * 3. 回收必须**比对式 unlink**——盲删有 ABA：B 读到死锁 → A 抢先替换 → B 删掉 A 的活锁 → 两个 merge 并发。
  */
-import { existsSync, linkSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execSync } from "node:child_process";
@@ -30,7 +30,8 @@ function isAlive(pid: number): boolean {
 function repoKey(): string {
 	try {
 		const d = execSync("git rev-parse --git-common-dir", { encoding: "utf8", timeout: 5000 }).trim();
-		return execSync(`cd "${d}" && pwd -P`, { encoding: "utf8", timeout: 5000 }).trim();
+		// realpathSync 而不是 `cd "…" && pwd -P`：后者把路径拼进 shell，含引号会注入/报错。
+		return realpathSync(d);
 	} catch {
 		return process.cwd();
 	}
@@ -63,12 +64,21 @@ export function createQueueLock(queueName: string): QueueLock {
 						`merge 锁等待超时（${ACQUIRE_TIMEOUT_MS / 60000} 分钟）：${lockFile} 被其他进程持有。先确认那个进程是否卡死，再手工清理锁文件。`,
 					);
 
-				// 回收死锁——比对式 unlink（防 ABA）：读到死 pid 后重读确认内容未变才删。
+				// 回收死锁——**rename 抢占**而不是 unlink：rename 是原子操作，
+				// 谁 rename 成功谁拿到"回收权"，失败者什么都不做 → ABA 窗口闭合。
+				// （比对式 unlink 只是收窄窗口：重读确认后到 unlink 前，别人仍可能完成回收+取锁。）
 				if (existsSync(lockFile)) {
 					try {
-						const first = readFileSync(lockFile, "utf8");
-						const holder = JSON.parse(first) as { pid: number };
-						if (!isAlive(holder.pid) && readFileSync(lockFile, "utf8") === first) unlinkSync(lockFile);
+						const holder = JSON.parse(readFileSync(lockFile, "utf8")) as { pid: number };
+						if (!isAlive(holder.pid)) {
+							const doomed = `${lockFile}.dead-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
+							try {
+								renameSync(lockFile, doomed); // 抢到就说明是我回收的
+								unlinkSync(doomed);
+							} catch {
+								/* 别人先回收了：什么都不做 */
+							}
+						}
 					} catch {
 						/* 解析失败不盲删：留给下一轮，宁等不误删 */
 					}

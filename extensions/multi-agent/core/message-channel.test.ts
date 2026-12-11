@@ -56,10 +56,10 @@ test("replyMessage 自动反向 from/to 并填 replyTo", () => {
 	assert.equal(reply.type, "answer");
 });
 
-test("nextMessageId 用 ts+pid 模式生成唯一 id（防并发竞态）", (t) => {
-	const dir = runDir(t);
-	const id1 = nextMessageId(dir);
-	const id2 = nextMessageId(dir);
+test("nextMessageId 用 ts+pid+seq 生成唯一 id（防并发竞态）", (t) => {
+	runDir(t); // 仅用于构建 fixture 目录
+	const id1 = nextMessageId();
+	const id2 = nextMessageId();
 	// ts+pid+进程内 seq：同毫秒连调也必须不同（评审发现的撞号 bug）
 	assert.match(id1, /^msg-\d+-\d+-\d+$/);
 	assert.match(id2, /^msg-\d+-\d+-\d+$/);

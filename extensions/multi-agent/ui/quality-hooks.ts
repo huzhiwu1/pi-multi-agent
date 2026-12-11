@@ -12,7 +12,7 @@
  * 边界：**只读+记录**，不改派发结果。拒绝完成需要 ControlService 收口（尚未实现），
  * 这里先做到"门禁发现问题时留下可检索的记录"，避免重蹈"门禁只在 merge 时跑"的覆辙。
  */
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionState } from "../core/types.js";
 import type { LifecycleEventBus } from "../core/lifecycle-bus.js";
@@ -23,8 +23,16 @@ export interface QualityFinding {
 	detail: string;
 }
 
-/** 完成门禁：报告自报改了文件但没有 patch/命令佐证时留一条 finding。 */
-export function checkCompleted(event: { runId: string; summary: string; changedFiles: string[] }): QualityFinding | undefined {
+/**
+ * 完成门禁：两条规则，都是"报告自相矛盾"的信号（不是"验收通过"的判据——
+ * 真正的拒绝要 ControlService 收口，见模块头）。
+ * ① 报了 changedFiles 但 summary 是空的；
+ * ② 报了 changedFiles 但工作区里那些路径**不存在**（拼错 / 凭空编 / 只读任务误报）。
+ */
+export function checkCompleted(
+	event: { runId: string; summary: string; changedFiles: string[] },
+	exists: (path: string) => boolean = (path) => existsSync(path),
+): QualityFinding | undefined {
 	if (!event.changedFiles.length) return undefined;
 	if (!event.summary.trim())
 		return {
@@ -32,6 +40,9 @@ export function checkCompleted(event: { runId: string; summary: string; changedF
 			rule: "completed-without-summary",
 			detail: `改动了 ${event.changedFiles.length} 个文件但 summary 为空`,
 		};
+	const missing = event.changedFiles.filter((path) => !exists(path));
+	if (missing.length)
+		return { runId: event.runId, rule: "changed-files-missing", detail: `报告里的改动不存在：${missing.slice(0, 5).join("、")}` };
 	return undefined;
 }
 
@@ -40,8 +51,9 @@ export function recordFinding(runDir: string, finding: QualityFinding): void {
 	try {
 		mkdirSync(runDir, { recursive: true });
 		appendFileSync(join(runDir, "quality-findings.jsonl"), `${JSON.stringify({ ...finding, ts: Date.now() })}\n`);
-	} catch {
-		/* 记录失败不影响派发 */
+	} catch (error) {
+		// 记录失败不影响派发，但必须留痕：quality-findings.jsonl 是门禁唯一输出，写不进去等于门禁静默失效。
+		console.warn(`[pi-multi-agent] quality finding 写入失败（${runDir}）：${error instanceof Error ? error.message : String(error)}`);
 	}
 }
 

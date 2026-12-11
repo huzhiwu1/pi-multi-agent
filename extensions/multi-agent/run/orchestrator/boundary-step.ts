@@ -9,7 +9,7 @@ import { readMessages } from "../../core/message-channel.js";
 import { BOUNDARY_CODES, formatBoundaryError, formatBoundaryMeta } from "../../core/boundary-codes.js";
 import { leftoverNotesFor } from "../stale-worktree.js";
 import type { TaskSpec } from "../../core/types.js";
-import { discover, newIdentity, prepareAttemptId } from "../../core/run-identity.js";
+import { discover, newIdentity, prepareAttemptId, readIdentity } from "../../core/run-identity.js";
 import { updateMeta } from "../../store/run-meta.js";
 import { connectHook, reportHook, spawnHook } from "../../core/boundary-evidence.js";
 
@@ -24,9 +24,15 @@ export function markConnect(runDir: string, servers: string[] | undefined): void
 	connectHook(runDir, actual, actual);
 }
 
-/** report 边界：结算时 report.json 是否真的落盘——对账的"结果在不在"。 */
+/**
+ * report 边界：结算时记录两条事实——
+ * ① report.json 是否真的落盘（对账的"结果在不在"）；
+ * ② 把本次 attempt 的 identity 标成 done（否则 fencing 会把"我自己刚跑完的目录"当成被占用）。
+ */
 export function markReport(runDir: string): void {
 	reportHook(runDir, readSubmittedReport(runDir) !== undefined);
+	const identity = readIdentity(runDir);
+	if (identity) updateMeta(runDir, { ...identity, status: "done" });
 }
 
 /**
@@ -56,13 +62,13 @@ export function spawnFailure(error: string, agent: string, profile: string, sand
 export function fenceRun(runDir: string, attemptId: string): string | undefined {
 	const result = discover(runDir, attemptId);
 	if (!result.reusable) return result.reason ?? "run 目录被另一个仍在运行的 attempt 占用";
-	try {
-		updateMeta(runDir, newIdentity(attemptId, process.pid) as never);
-	} catch (error) {
-		// 身份登记失败要留痕：否则下一轮 discover 看到"无身份"直接放行，
-		// fencing 静默失效（评审 P1：双层静默违反不变量③）。
-		connectHook(runDir, ["identity"], []);
-		spawnHook(runDir, `identity-write-failed: ${error instanceof Error ? error.message : String(error)}`, null, 0);
+	// 身份登记失败 → **拒绝派发**：写不进身份就无法保证单一写者，
+	// 下一轮 discover 会当成"无身份"放行，fencing 直接失明（评审 P1）。
+	const identity = newIdentity(attemptId, process.pid);
+	const written = updateMeta(runDir, { ...identity });
+	if (!written) {
+		spawnHook(runDir, `identity-write-failed: attempt=${attemptId}`, null, 0);
+		return `无法登记本次 attempt 的身份（meta.json 写不进去）：fencing 依赖它保证单一写者。先修好 ${runDir}/meta.json 的权限或磁盘，再派发。`;
 	}
 	return undefined;
 }

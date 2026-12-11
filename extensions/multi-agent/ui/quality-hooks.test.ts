@@ -11,9 +11,16 @@ import { checkCompleted, recordFinding, registerQualityHooks } from "./quality-h
  * 三条要锁住：规则本身、事件驱动、订阅者失败不炸派发。
  */
 test("checkCompleted：改了文件但 summary 为空 → 报 finding；没改文件不报", () => {
-	assert.equal(checkCompleted({ runId: "r1", summary: "", changedFiles: ["a.ts"] })?.rule, "completed-without-summary");
-	assert.equal(checkCompleted({ runId: "r1", summary: "ok", changedFiles: ["a.ts"] }), undefined);
-	assert.equal(checkCompleted({ runId: "r1", summary: "", changedFiles: [] }), undefined);
+	const allExist = () => true;
+	assert.equal(checkCompleted({ runId: "r1", summary: "", changedFiles: ["a.ts"] }, allExist)?.rule, "completed-without-summary");
+	assert.equal(checkCompleted({ runId: "r1", summary: "ok", changedFiles: ["a.ts"] }, allExist), undefined);
+	assert.equal(checkCompleted({ runId: "r1", summary: "", changedFiles: [] }, allExist), undefined);
+	// ② 报告里的改动不存在 → 也是自相矛盾（allExist 全真，所以这条不该报）
+	assert.equal(checkCompleted({ runId: "r1", summary: "ok", changedFiles: ["ghost.ts"] }, allExist), undefined);
+	assert.equal(
+		checkCompleted({ runId: "r1", summary: "ok", changedFiles: ["ghost.ts"] }, (p) => p !== "ghost.ts")?.rule,
+		"changed-files-missing",
+	);
 });
 
 test("订阅 TaskCompleted/TaskFailed → finding 落盘（append-only JSONL）", (t) => {

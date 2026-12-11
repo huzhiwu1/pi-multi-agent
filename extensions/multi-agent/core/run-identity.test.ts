@@ -33,12 +33,25 @@ test("旧 owner 已死（pid 不存在）→ 放行，残留交给 stale-worktre
 	assert.equal(r.ownerAlive, false);
 });
 
-test("旧 owner 活着且 attemptId 不同 → 拒绝，并说清是谁占着", (t) => {
-	const dir = runDirWith(t, newIdentity("a0", process.pid));
-	const r = discover(dir, "a1");
+test("**另一个进程**的 running attempt 且 attemptId 不同 → 拒绝，并说清是谁占着", (t) => {
+	// 用 pid 1（init，必然存活但不是本进程）模拟"另一个 Pi 会话还在写"；
+	// 启动时间用注入函数对齐，避免被 PID 复用判定误放行。
+	const startedAt = Date.now();
+	const dir = runDirWith(t, { ownerPid: 1, attemptId: "a0", startedAt, status: "running" });
+	const r = discover(dir, "a1", Date.now(), () => startedAt);
 	assert.equal(r.reusable, false);
 	assert.match(r.reason ?? "", /仍在运行/);
 	assert.match(r.reason ?? "", /a0/);
+});
+
+test("本进程自己上一次的 running attempt → 放行（同进程顺序派发是正常流程）", (t) => {
+	const dir = runDirWith(t, newIdentity("a0", process.pid));
+	assert.equal(discover(dir, "a1").reusable, true);
+});
+
+test("已结算（done）的旧 attempt 不构成障碍", (t) => {
+	const dir = runDirWith(t, { ownerPid: 1, attemptId: "a0", startedAt: Date.now(), status: "done" });
+	assert.equal(discover(dir, "a1").reusable, true);
 });
 
 test("PID 复用：记录太久远时判定为不同进程，放行", (t) => {

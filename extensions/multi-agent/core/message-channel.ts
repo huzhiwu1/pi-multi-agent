@@ -38,7 +38,6 @@ export function ensureMessageDir(runDir: string): string {
 	return dir;
 }
 
-/** 推一条消息进队列——原子写（temp+rename），防并发覆盖 + 去重。 */
 /** 推一条消息进队列——原子认领（linkSync EEXIST 去重）。返回 claimed=false 时调用方应重试。 */
 export function pushMessage(runDir: string, msg: ChannelMessage): { file: string; claimed: boolean } {
 	const dir = ensureMessageDir(runDir);
@@ -67,7 +66,7 @@ export function readMessages(runDir: string): ChannelMessage[] {
 /** 给一个待发消息生成 id（去重用）。格式：`msg-<序号>`，序号从已有消息中推断。 */
 /** 生成下一条消息的 id——ts+pid 避免目录计数竞态（cc-fleet queue-lock.ts:111-113 做法）。 */
 let _seq = 0;
-export function nextMessageId(_runDir: string): string {
+export function nextMessageId(): string {
 	// 进程内单调 seq：ts+pid 在同一毫秒内会撞号（lead 连发多条答复几乎必然同毫秒），
 	// 撞号后 atomicClaim 返回 claimed=false，那条消息就静默丢了（评审 P1）。
 	return `msg-${Date.now()}-${process.pid}-${++_seq}`;

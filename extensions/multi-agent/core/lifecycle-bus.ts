@@ -30,8 +30,10 @@ export interface LifecycleEventBus {
 	readonly size: number;
 }
 
-export function createLifecycleBus(): LifecycleEventBus {
+export function createLifecycleBus(onError?: (event: LifecycleEvent, error: unknown) => void): LifecycleEventBus {
 	const handlers = new Map<LifecycleEvent["type"], Set<(event: never) => void>>();
+	// 同一订阅者的同类异常只报一次：避免刷屏，也避免"完全没痕迹"（评审 P2）。
+	const reported = new Set<string>();
 
 	return {
 		get size() {
@@ -43,8 +45,18 @@ export function createLifecycleBus(): LifecycleEventBus {
 			for (const handler of handlers.get(event.type) ?? []) {
 				try {
 					(handler as (e: LifecycleEvent) => void)(event);
-				} catch {
-					// 订阅者异常不能连带发布者失败：质控/可见性坏了，派发仍要继续。
+				} catch (error) {
+					// 订阅者异常不能连带发布者失败（质控坏了，派发仍要继续），
+					// 但也不能零痕迹——否则门禁静默失效时无从排查。
+					const key = `${event.type}:${String(handler)}`;
+					if (!reported.has(key)) {
+						reported.add(key);
+						if (onError) onError(event, error);
+						else
+							console.warn(
+								`[pi-multi-agent] ${event.type} 的订阅者抛错：${error instanceof Error ? error.message : String(error)}`,
+							);
+					}
 				}
 			}
 		},
