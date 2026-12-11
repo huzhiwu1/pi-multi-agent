@@ -1,0 +1,54 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { type ChannelMessage, nextMessageId, pushMessage, readMessages, replyMessage, unansweredMessages } from "./message-channel.js";
+
+/**
+ * 消息通道是"唯一通信原语"的基石——所以测试必须锁住：幂等写、时序保序、未答消息只返回 question/blocker。
+ */
+function runDir(t: { after: (fn: () => void) => void }) {
+	const dir = mkdtempSync(join(tmpdir(), "msg-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	return dir;
+}
+
+test("写 → 读 → 保序，且同 id 幂等", (t) => {
+	const dir = runDir(t);
+	const m1: ChannelMessage = { id: "msg-001", from: "agent", to: "lead", type: "question", body: "Q1", ts: 100 };
+	const m2: ChannelMessage = { id: "msg-002", from: "lead", to: "agent", type: "answer", body: "A1", ts: 200, replyTo: "msg-001" };
+	pushMessage(dir, m1);
+	pushMessage(dir, m2);
+	pushMessage(dir, m1); // 幂等：重复写不新增
+	const msgs = readMessages(dir);
+	assert.equal(msgs.length, 2);
+	assert.equal(msgs[0].id, "msg-001");
+	assert.equal(msgs[1].body, "A1");
+});
+
+test("unansweredMessages 只挑 question 和 blocker，不挑 answer/info", (t) => {
+	const dir = runDir(t);
+	pushMessage(dir, { id: "m1", from: "agent", to: "lead", type: "question", body: "?", ts: 1 });
+	pushMessage(dir, { id: "m2", from: "agent", to: "lead", type: "info", body: "ok", ts: 2 });
+	pushMessage(dir, { id: "m3", from: "agent", to: "lead", type: "blocker", body: "block", ts: 3 });
+	pushMessage(dir, { id: "m4", from: "lead", to: "agent", type: "answer", body: "a", ts: 4, replyTo: "m1" });
+	assert.equal(unansweredMessages(dir).length, 1); // 只有 m3 是 blocker 且未答
+	assert.equal(unansweredMessages(dir)[0].id, "m3");
+});
+
+test("replyMessage 自动反向 from/to 并填 replyTo", () => {
+	const original: ChannelMessage = { id: "q1", from: "agent", to: "lead", type: "question", body: "x?", ts: 1 };
+	const reply = replyMessage(original, "yes", "a1");
+	assert.equal(reply.from, "lead");
+	assert.equal(reply.to, "agent");
+	assert.equal(reply.replyTo, "q1");
+	assert.equal(reply.type, "answer");
+});
+
+test("nextMessageId 从已有消息数推断序号", (t) => {
+	const dir = runDir(t);
+	assert.equal(nextMessageId(dir), "msg-001");
+	pushMessage(dir, { id: "msg-001", from: "agent", to: "lead", type: "info", body: "1", ts: 1 });
+	assert.equal(nextMessageId(dir), "msg-002");
+});
