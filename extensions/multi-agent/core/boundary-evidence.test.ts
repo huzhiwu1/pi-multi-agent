@@ -26,3 +26,13 @@ test("spawn/connect/report 三个钩子都写进 meta.boundary.events，且对�
 test("取证失败不抛：空目录也能正常返回", () => {
 	assert.equal(readBoundaryLog("/nonexistent/boundary-dir").length, 0);
 });
+
+test("report 钩子失败时带原因（一条记录要能回答'哪里断的 + 为什么断'）", (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "bound-why-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	reportHook(dir, false, "SDK turn failed");
+	const events = readBoundaryLog(dir);
+	assert.equal(events[0].ok, false);
+	assert.match(events[0].detail, /未收到 report\.json/);
+	assert.match(events[0].detail, /SDK turn failed/, "必须带原因，否则只说了半句话");
+});

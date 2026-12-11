@@ -31,11 +31,11 @@
 ## 0.1 为什么 V3 不够：历史 bug 聚类
 
 ```mermaid
-pie title 四类 bug 的定位轮次分布（共 72 轮）
-    "B：边界静默（11轮）" : 11
-    "A：双路径不一致（5轮）" : 5
-    "C：假设新鲜状态（3轮）" : 3
-    "D：外部契约漂移（3轮）" : 3
+pie title 四类 bug 的定位轮次分布
+    "B 边界静默" : 11
+    "A 双路径不一致" : 5
+    "C 假设新鲜状态" : 3
+    "D 外部契约漂移" : 3
 ```
 
 | 模式 | 轮次 | 事例 | V4 的对策 |
@@ -53,7 +53,7 @@ sequenceDiagram
     participant Pi as Pi 主 agent
     participant BE as 后端 agent
 
-    Note over FE,BE: V3：三端中继（3-4 轮往返）
+    Note over FE,BE: V3 三端中继 往返 3-4 轮
 
     FE->>FE: 遇到后端接口问题
     FE->>Pi: blocker("接口返回什么？")
@@ -62,7 +62,7 @@ sequenceDiagram
     Pi->>FE: codex_answer("/v2/route")
 
     rect rgb(240, 255, 240)
-        Note over FE,BE: V4：共享板直接读（0 轮中继）
+        Note over FE,BE: V4 共享板直接读 零中继
         BE->>Board: pi_report + pi_message(discovery)
         FE->>Board: brief.§2 自动注入
     end
@@ -456,7 +456,7 @@ flowchart TD
 flowchart TD
     ATTEMPT["新 attempt 请求复用 worktree"] --> DISCOVER["CS.discover(runDir)"]
     DISCOVER --> OWNER{"meta.json 有 ownerPid？"}
-    OWNER -->|无| OK["放行（首次使用）"]
+    OWNER -->|无| OK["放行 首次使用"]
     OWNER -->|有| SAME{"attemptId 相同？"}
     SAME -->|是| OK["同一 attempt 的合法重试 放行"]
     SAME -->|否| ALIVE{"ownerPid 进程存活？"}
@@ -518,7 +518,7 @@ sequenceDiagram
     AG->>AG: 遇到未知——但还能继续做别的
     AG->>MC: pi_message({type:"question", body:"preferRescue 的冷却分支？"})
     MC->>Disk: 写 msg-003.json
-    MC-->>AG: "已发送（不阻塞）"
+    MC-->>AG: 已发送 不阻塞
     AG->>AG: 继续做其他能独立完成的部分
 
     PI->>Disk: 读队列 → 未答的 msg-003
@@ -661,27 +661,23 @@ run-3/  meta: { ownerPid: P3, attemptId: "a3", startedAt: T }
 
 ## 7. 实施路线
 
-```mermaid
-gantt
-    title 实施进度（2026-12-11 实测状态）
-    dateFormat YYYY-MM-DD
-    section 第一批：通信 + 边界 + 上下文
-    message-channel（含 markSent/isSent/route）  :done, c1, 2026-12-11, 1d
-    boundary-evidence 三钩子 + JSONL             :done, c2, after c1, 1d
-    context-pack + brief 三层                    :done, c3, after c2, 1d
-    report-mcp pi_message/pi_report + 原子落盘     :done, c4, after c3, 1d
-    section 第二批：fencing + 对账 + 门禁 + 审批
-    run-identity + discover 四分支                :done, x1, after c4, 1d
-    终态对账读 report.status                      :done, x2, after x1, 1d
-    QualityHook（TaskCompleted/TaskFailed）       :done, x3, after x2, 1d
-    计划审批流 plan-approval                      :done, x4, after x3, 1d
-    section 第三批：事件总线 + 可见性 + 收口
-    LifecycleEventBus                            :done, v1, after x4, 1d
-    /codex messages + 页脚 agent 消息计数          :done, v2, after v1, 1d
-    ControlService 收口（5 项操作清单）            :done, v3, after v2, 1d
-    section 待办
-    契约探测进 install.sh --check                 :todo, w1, after v3, 1d
-```
+### 7.1 实施进度（2026-12-11）
+
+| 批次 | 模块 | 状态 |
+|---|---|---|
+| 一 · 通信与上下文 | `message-channel` | ✅ |
+| 一 | `boundary-evidence` | ✅ |
+| 一 | `context-pack` | ✅ |
+| 一 | `report-mcp`（pi_report + pi_message） | ✅ |
+| 二 · 协同与质控 | `run-identity` + fencing | ✅ |
+| 二 | `reconcile`（读 report.status） | ✅ |
+| 二 | `quality-hooks` | ✅ |
+| 二 | `plan-approval` + `codex_plan` 工具 | ✅ |
+| 三 · 可见性与收口 | `lifecycle-bus` | ✅ |
+| 三 | `messages-view`（/codex messages + 页脚） | ✅ |
+| 三 | `control-service`（5 项操作清单） | ✅ |
+| 待办 | 契约探测进 `install.sh --check` | ⬜ |
+| 待办 | `boundary-codes` 其余 9 个码接入各失败分支 | ⬜ |
 
 ### 每批验收
 

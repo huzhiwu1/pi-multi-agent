@@ -54,11 +54,12 @@ export function connectHook(runDir: string, expected: string[], actual: string[]
 }
 
 /** 派生 report 钩子：report.json 到达时的结构完整性。 */
-export function reportHook(runDir: string, hasReport: boolean): void {
+export function reportHook(runDir: string, hasReport: boolean, failure?: string): void {
 	appendBoundary(runDir, {
 		kind: "report",
 		ok: hasReport,
-		detail: hasReport ? "report.json 已到达" : "未收到 report.json",
+		// 失败时带上**原因**：只写"未收到 report.json"等于只说了一半（实测 SDK turn failed 那次）。
+		detail: hasReport ? "report.json 已到达" : `未收到 report.json${failure ? `（${failure.slice(0, 160)}）` : ""}`,
 		ts: Date.now(),
 	});
 }

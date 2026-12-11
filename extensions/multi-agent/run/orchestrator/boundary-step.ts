@@ -34,8 +34,10 @@ export function markConnect(runDir: string, servers: string[] | undefined): void
  * ① report.json 是否真的落盘（对账的"结果在不在"）；
  * ② 把本次 attempt 的 identity 标成 done（否则 fencing 会把"我自己刚跑完的目录"当成被占用）。
  */
-export function markReport(runDir: string): void {
-	reportHook(runDir, readSubmittedReport(runDir) !== undefined);
+export function markReport(runDir: string, failure?: string): void {
+	// 失败时把**原因**一起写进取证：一条记录要能回答"哪里断的 + 为什么断"，
+	// 只写"未收到 report.json"等于说了一半（实测 SDK turn failed 那次就是这种半句话）。
+	reportHook(runDir, readSubmittedReport(runDir) !== undefined, failure);
 	const identity = readIdentity(runDir);
 	if (identity) writeIdentity(runDir, { ...identity, status: "done" });
 }

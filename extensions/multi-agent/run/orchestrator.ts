@@ -510,7 +510,7 @@ export function createOrchestrator(
 					checkRepairWorkspace(result, runCwd, repairBaseline, { readOnly: (spec.sandbox ?? "workspace") === "read" });
 				if (validationContext && !writeValidation({ ...result, runDir: p.runDir }, attemptCount, kind)) scheduler?.stop();
 				scheduler?.observe(quotaGroup, result, result.feedback);
-				markReport(attemptDir); // 边界取证第三点：report.json 是否真的落盘
+				markReport(attemptDir, result.status === "completed" ? undefined : (result.error ?? result.status)); // 边界取证第三点
 				return result;
 			};
 			try {
