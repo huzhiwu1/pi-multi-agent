@@ -1676,3 +1676,38 @@ exec 传输没有输入通道 → 返回 `unsupported` 并解释。用例 3 条�
 仍未工具化的只剩 `/codex merge`（worktree 合并），列为下一步。
 
 **验证**：`check:fast` / `verify-by-name`（无新增失败）/ `smoke.sh`（8 tools + 22 commands）全绿。
+
+## 2026-12-11 对标 Claude Code agent teams：能借什么、不借什么
+
+来源：https://code.claude.com/docs/en/agent-teams（2026-12-11 取回，正文 19 万字符）。
+
+**它的核心机制**（六条）
+1. **teammates ≠ subagents**：teammate 是独立会话，能**互相直接发消息**、共享任务列表、自己认领任务；
+   subagent 只把结果交回调用方。
+2. **共享任务列表**：pending / in progress / completed 三态 + 依赖（未完成的显示 blocked），
+   **认领用文件锁**防并发抢同一任务。
+3. **lead 可直达任一 teammate**：面板里选中就能看它的 transcript、发消息、按 x 停掉；Ctrl+T 切任务列表。
+4. **先计划后实现**：teammate 先出计划、lead 批准后才动手。
+5. **质量门禁用 hooks**：`TeammateIdle`（退出码 2 = 继续干）、`TaskCreated`、`TaskCompleted`（退出码 2 = 不许完成 + 反馈）。
+6. **worktree 隔离**、interactive-only（`-p` 非交互起不了 teammate）。
+
+**我们已有的对应物**（不需要"抄"）
+| 它的机制 | 我们的对应 | 差距 |
+|---|---|---|
+| 独立会话 + 直达消息 | `codex_steer`（2026-12-11 补） | 只 lead→worker，**没有 worker↔worker** |
+| 共享任务列表 | `run/dag.ts` 的 `dag.json`（id/needs/status/runId） | 状态在盘上，但**没有给人看的视图**（I-040）→ 本轮补 `/codex tasks` |
+| 认领 + 文件锁 | `SharedLeases` + scheduler 租约 | 我们是**调度器分配**，不是 agent 自认领；量级不需要自认领 |
+| 先计划后实现 | `plan:true` + 人审 | 一致 |
+| 完成时门禁 | `verify`（合并前跑）+ 报告校验 + 返工 | 我们的门禁在**合并**，它在**完成**；两种都合理 |
+| worktree 隔离 | `worktree:true` + worktree 残留显性化（I-031） | 一致 |
+| 可视化面板 | board（一行动态） + 本轮 `/codex tasks` | 它还能"看 transcript 并直接搭话"，我们靠 `codex_job` + 读 run 目录 |
+
+**本轮落地**：`/codex tasks`（`ui/tasks-view.ts`）——渲染 `dag.json`：状态图标、正在跑的 runId、
+**被依赖卡住时写"等谁"**、依赖指向不存在的任务要报警。用例 4 条。
+
+**明确不照搬的两条**（产品视角）
+- **agent 自认领任务**：我们的派发是"主 agent 决定谁做什么"，自认领会把决定权交给 worker，
+  与"主 agent 是裁判"的设计冲突；而且我们有租约/并发上限，不需要靠抢。
+- **worker↔worker 直接消息**：值得做，但代价是消息通道 + 幂等 + 审计（谁在什么时候对谁说了什么），
+  属于新契约，需要单独 SPEC；当前用 lead 中转（`codex_answer`/`codex_steer`）够用，
+  等真的出现"三端互相等答案"的频次再上。

@@ -8,6 +8,7 @@
  */
 import { createCommandRouter, type CommandRegistrar } from "./command-router.js";
 import { performMerge, type MergeOutcome } from "./merge-action.js";
+import { readDagManifest, renderTaskBoard, summarizeTaskBoard } from "./tasks-view.js";
 import { registerResumeCommand } from "./resume-command.js";
 import { AGENT_RUN_STATUS_KEY } from "./agent-status.js";
 import { registerOpenCommand } from "./receipt-view.js";
@@ -278,6 +279,15 @@ function registerBudgetCommand(router: CommandRegistrar, state: ExtensionState) 
 }
 
 function registerMergeCommand(router: CommandRegistrar, state: ExtensionState) {
+	router.addCommand("tasks", {
+		description: "看 DAG 批次的任务看板：/codex tasks [batch-id 前缀]（状态/依赖/产物）",
+		handler: async (args, ctx) => {
+			const { manifest, batch, error } = readDagManifest((args ?? "").trim() || undefined);
+			if (error || !manifest) return ctx.ui.notify(error ?? "读不到任务清单", "warning");
+			ctx.ui.notify([summarizeTaskBoard(manifest), ...renderTaskBoard(manifest)].join("\n"), "info");
+			return void batch;
+		},
+	});
 	router.addCommand("merge", {
 		description: "把某次 worktree 运行的补丁合并回当前工作区：/codex merge [run-id 前缀] [--force] [--verify <cmd>]",
 		handler: async (args, ctx) => {
