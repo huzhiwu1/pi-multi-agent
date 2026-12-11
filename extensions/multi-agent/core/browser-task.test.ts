@@ -27,6 +27,9 @@ test("契约要求：先探登录态、只做可逆操作、证据落盘、不�
 	assert.match(text, /不要提交表单/);
 	assert.match(text, /拦截提示原文写进 `blocker`/, "防重拦截要有处置口径");
 	assert.match(text, /不要复述 brief 的指令/, "I-049：报告里别把指令当结论");
+	// 2026-12-11 真机暴露：截图写到 /tmp，隔天复核就没了 → 证据必须落在 run 目录
+	assert.match(text, /存到本次 run 目录下/);
+	assert.match(text, /不要只写 \/tmp/);
 });
 
 test("浏览器任务自动用 qa-browser 角色；显式角色优先；只读沙箱不自动换角色", async () => {
