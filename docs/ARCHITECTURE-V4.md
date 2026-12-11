@@ -663,25 +663,24 @@ run-3/  meta: { ownerPid: P3, attemptId: "a3", startedAt: T }
 
 ```mermaid
 gantt
-    title 实施计划
+    title 实施进度（2026-12-11 实测状态）
     dateFormat YYYY-MM-DD
     section 第一批：通信 + 边界 + 上下文
-    message-channel + relay     :done, c1, 2026-12-11, 1d
-    report-mcp 加 pi_message    :done, c2, after c1, 1d
-    boundary-evidence 钩子       :done, c3, after c2, 1d
-    context-pack + brief 集成    :done, c4, after c3, 1d
-    
-    section 第二批：fencing + 终态对账 + 门禁 + 审批
-    discover + fencing           :x1, after c4, 1d
-    reconcile 终态对账           :x2, after x1, 1d
-    QualityHook + AgentIdle      :x3, after x2, 1d
-    计划审批状态机 + plan.json   :x4, after x3, 1d
-    
-    section 第三批：事件总线 + 可见性 + 契约
-    LifecycleEventBus            :v1, after x4, 1d
-    端口切换(裸string→ContextPack):v2, after v1, 1d
-    /codex messages + 页脚       :v3, after v2, 1d
-    contract-checks + 版本探测   :v4, after v3, 1d
+    message-channel（含 markSent/isSent/route）  :done, c1, 2026-12-11, 1d
+    boundary-evidence 三钩子 + JSONL             :done, c2, after c1, 1d
+    context-pack + brief 三层                    :done, c3, after c2, 1d
+    report-mcp pi_message/pi_report + 原子落盘     :done, c4, after c3, 1d
+    section 第二批：fencing + 对账 + 门禁 + 审批
+    run-identity + discover 四分支                :done, x1, after c4, 1d
+    终态对账读 report.status                      :done, x2, after x1, 1d
+    QualityHook（TaskCompleted/TaskFailed）       :done, x3, after x2, 1d
+    计划审批流 plan-approval                      :done, x4, after x3, 1d
+    section 第三批：事件总线 + 可见性 + 收口
+    LifecycleEventBus                            :done, v1, after x4, 1d
+    /codex messages + 页脚 agent 消息计数          :done, v2, after v1, 1d
+    ControlService 收口（5 项操作清单）            :done, v3, after v2, 1d
+    section 待办
+    契约探测进 install.sh --check                 :todo, w1, after v3, 1d
 ```
 
 ### 每批验收
@@ -816,3 +815,52 @@ const AgentDefMarker = "<!-- managed-by: cc-fleet agentdefs v1 -->"  // agent �
 | P1 | merge-queue pre-push hook | worktree 建时自动装 pre-push hook | ~30 | agent 绕过 merge-gate |
 | P2 | cc-fleet forward-fail | spawn/connect 返回结构化错误码 | ~40 | 第四轮猜 MCP 起不来 |
 | P3 | merge-queue queue-lock | merge 操作跨 worktree FIFO 锁 | ~60 | 两个 agent 同时 git apply |
+---
+
+## 9. 落地状态（2026-12-11 实测，按代码而非文档）
+
+### 9.1 模块清单与接线点
+
+| 模块 | 文件 | 生产接线点 | 用例 |
+|---|---|---|---|
+| 消息队列 | `core/message-channel.ts` | orchestrator（`applyResumeNotes` 读 discovery/blocker） | 7 |
+| 原子写 | `core/atomic-write.ts` | message-channel（`atomicClaim`）、plan-approval（`atomicWrite`）、reconcile | 4 |
+| 边界取证 | `core/boundary-evidence.ts` + `run/orchestrator/boundary-step.ts` | orchestrator 三钩子（spawn/connect/report） | 2+ |
+| 结构化错误码 | `core/boundary-codes.ts` | `spawnFailure()` → spawn 失败路径 | 3 |
+| 上下文采集 | `core/context-pack.ts` | `run/orchestrator/brief-context.ts` → brief §1 | 3 |
+| 互斥锁 | `core/queue-lock.ts` | `ui/merge-action.ts`（applyPatchWithLock） | 2 |
+| 运行身份 | `core/run-identity.ts` | `prepareRunDir()` → fencing | 9 |
+| 计划审批 | `run/plan-approval.ts` | `ControlService.{submit,approve,reject,cancel}Plan` | 5 |
+| 事件总线 | `core/lifecycle-bus.ts` | `app/state.ts` 注入 → `ui/quality-hooks.ts` 订阅 | 3 |
+| 质量门禁 | `ui/quality-hooks.ts` | `registerTools` 里 `attachQualityHooks(state)` | 3 |
+| 终态对账 | `store/reconcile-runs.ts` | 会话启动 `reconcileQuietly()` | 5 |
+| 消息视图 | `ui/messages-view.ts` | `/codex messages`、页脚 `✉N` | 4 |
+| 任务看板 | `ui/tasks-view.ts` | `/codex tasks` | 4 |
+| 控制收口 | `run/control-service.ts` | merge 命令 + `codex_merge` 工具 | 4 |
+| **未接线（有意）** | `core/worktree-gate.ts` | — | 2 |
+
+### 9.2 worktree-gate 为何不接（评审后主动撤回）
+
+本仓 merge 走 `git apply`，**全仓没有 `git push`**（`rg '"push"' extensions --glob '!*.test.ts'` → 0 命中）。
+装 fail-closed pre-push hook 却没有 token 注入点，agent 任何正常 push 都会被拒——只接一端的反噬大于收益。
+将来要接必须**两端同接**：worktree 创建时装 hook + `performMerge` 给 git 操作注入一次性 `PI_MERGE_TOKEN`，
+并先补一条"合法 merge 的 push 不被拒"的用例。
+
+### 9.3 仍未完成
+
+| 项 | 原因 | 下一步 |
+|---|---|---|
+| 契约探测进 `install.sh --check` | 需改安装脚本 + CI 断言（键位表 parse、pi-tui 解析、`--output-schema` 存在性） | 独立改动，不混进本批 |
+| worker↔worker 直连消息 | 需要消息通道 + 幂等 + 审计三件套，属新契约 | 等"三端互相卡在对方答案上"成为常态再上 |
+| agent 自认领任务 | 与"主 agent 是裁判"的产品口径冲突 | 不做 |
+
+### 9.4 六条不变量的实际证据（不是声明）
+
+| # | 证据 |
+|---|---|
+| ① 单一业务写路径 | `CONTROL_OPERATIONS` 五项清单；merge 命令与 `codex_merge` 工具都调 `createControlService().merge` |
+| ② 全操作边界证据 | orchestrator 在 spawn/connect/report 三点调 `markSpawn/markConnect/markReport`；JSONL append + 逐行容错 |
+| ③ 资源发现 + fencing | `discover()` 四分支（无身份/同 attempt/本进程/旧 owner 死 → 放行；他进程 running → 拒）；`prepareAttemptId` 每次唯一；PID 秒级判定 |
+| ④ 版本化契约探测 | `BOUNDARY_CODES` 10 枚举 + detail 词表（CI 断言见 9.3） |
+| ⑤ 终态对账 | `readReportStatus()` 照 report.status 记，不再一律 failed |
+| ⑥ 机器执行授权 | sandbox 枚举 + merge-gate fail-closed（散文 brief 不作边界） |
