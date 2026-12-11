@@ -63,6 +63,7 @@ import { leftoverNotesFor } from "./stale-worktree.js";
 import { readMessages } from "../core/message-channel.js";
 import { resolveDispatchRole } from "./orchestrator/roles.js";
 import { spawnHook, connectHook, reportHook } from "../core/boundary-evidence.js";
+import { BOUNDARY_CODES, formatBoundaryError, formatBoundaryMeta } from "../core/boundary-codes.js";
 import { buildBriefingWithContext } from "./orchestrator/brief-context.js";
 import { resolveDispatchIntent } from "../core/sandbox.js";
 import { findThreadCheckpoint, prepareCheckpointPrompts } from "../store/checkpoint.js";
