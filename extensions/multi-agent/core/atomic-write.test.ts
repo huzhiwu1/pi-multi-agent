@@ -13,13 +13,23 @@ test("新文件写入正常", (t) => {
 	assert.equal(readFileSync(path, "utf8"), '{"ok":true}');
 });
 
-test("已存在文件不覆盖（幂等）", (t) => {
+test("已存在文件会被原子替换（更新状态文件靠它；认领语义在 atomicClaim）", (t) => {
 	const dir = mkdtempSync(join(tmpdir(), "aw2-"));
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 	const path = join(dir, "out.json");
 	writeFileSync(path, "original");
-	atomicWrite(path, "new"); // 应该不覆盖
-	assert.equal(readFileSync(path, "utf8"), "original");
+	atomicWrite(path, "new");
+	assert.equal(readFileSync(path, "utf8"), "new");
+});
+
+test("atomicClaim 才是「只写一次」语义：目标已存在返回 false 且不覆盖", async (t) => {
+	const { atomicClaim } = await import("./atomic-write.js");
+	const dir = mkdtempSync(join(tmpdir(), "aw-claim-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const path = join(dir, "claim.json");
+	assert.equal(atomicClaim(path, "first"), true);
+	assert.equal(atomicClaim(path, "second"), false);
+	assert.equal(readFileSync(path, "utf8"), "first");
 });
 
 test("写入失败时旧文件不受影响", (t) => {

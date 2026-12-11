@@ -19,11 +19,13 @@ import { writeFileSync, linkSync, renameSync, rmSync, existsSync } from "node:fs
 import { dirname, join } from "node:path";
 
 /**
- * 原子写 data 到 path。父目录必须存在。
- * 同 id 的消息不重复写（幂等——已存在就不覆盖，和 cc-fleet 的"旧文件保留"一致）。
+ * 原子写 data 到 path——**总是覆盖**（与 cc-fleet `AtomicWrite` 语义一致）。
+ *
+ * 为什么不带"已存在就不写"：那是**认领**语义，属于 `atomicClaim`（linkSync EEXIST）。
+ * 混在一起会让"更新一份已存在的状态文件"变成静默 no-op——实测把 plan.json 的
+ * 状态机卡死在 awaitingApproval：写 approved 时被当成重复写直接返回。
  */
 export function atomicWrite(path: string, data: string): void {
-	if (existsSync(path)) return; // 幂等
 	const dir = dirname(path);
 	const tmp = join(dir, `.tmp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
 	try {
