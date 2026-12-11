@@ -1,0 +1,35 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { createLifecycleBus } from "../core/lifecycle-bus.js";
+import { checkCompleted, recordFinding, registerQualityHooks } from "./quality-hooks.js";
+
+/**
+ * 门禁通过事件订阅，而不是塞进 orchestrator（评审 D：质控是横切能力）。
+ * 三条要锁住：规则本身、事件驱动、订阅者失败不炸派发。
+ */
+test("checkCompleted：改了文件但 summary 为空 → 报 finding；没改文件不报", () => {
+	assert.equal(checkCompleted({ runId: "r1", summary: "", changedFiles: ["a.ts"] })?.rule, "completed-without-summary");
+	assert.equal(checkCompleted({ runId: "r1", summary: "ok", changedFiles: ["a.ts"] }), undefined);
+	assert.equal(checkCompleted({ runId: "r1", summary: "", changedFiles: [] }), undefined);
+});
+
+test("订阅 TaskCompleted/TaskFailed → finding 落盘（append-only JSONL）", (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "qh-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const bus = createLifecycleBus();
+	const off = registerQualityHooks(bus, dir);
+	bus.emit({ type: "TaskCompleted", runId: "run-1", summary: "", changedFiles: ["a.ts"] });
+	bus.emit({ type: "TaskFailed", runId: "run-2", code: "SPAWN_FAILED", error: "boom" });
+	off();
+	const findings = readFileSync(join(dir, "run-1", "quality-findings.jsonl"), "utf8");
+	assert.match(findings, /completed-without-summary/);
+	const failed = readFileSync(join(dir, "run-2", "quality-findings.jsonl"), "utf8");
+	assert.match(failed, /SPAWN_FAILED/);
+});
+
+test("recordFinding 写盘失败不抛（门禁不能拖垮派发）", () => {
+	assert.doesNotThrow(() => recordFinding("/nonexistent/\u0000bad", { runId: "r", rule: "x", detail: "y" }));
+});

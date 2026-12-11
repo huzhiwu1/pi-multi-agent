@@ -9,6 +9,7 @@ import { createQuestions } from "../ui/questions.js";
 import type { Board, ExtensionState } from "../core/types.js";
 import { createBoard, subscribeBoard } from "../ui/board.js";
 import type { RunnerHooks } from "../bridge/runner-hooks.js";
+import { createLifecycleBus } from "../core/lifecycle-bus.js";
 import { createRunnerSettlement } from "../run/runner-settlement.js";
 import { createScheduler } from "../run/scheduler.js";
 import { createBridgeEvents } from "../bridge/bridge-events.js";
@@ -37,6 +38,7 @@ export function createExtensionState(leaseService?: SharedLeases, options: { run
 	const envQuestions = process.env.PI_CODEX_QUESTIONS;
 	const questionsOn = options.questions ?? (envQuestions === undefined ? (loadAgentsConfig().questions ?? true) : envQuestions === "1");
 	const state: ExtensionState & { runnerHooks: RunnerHooks } = {
+		lifecycle: createLifecycleBus(),
 		runnerHooks: createRunnerSettlement(),
 		runsDir,
 		liveSessions: createLiveSessions(),

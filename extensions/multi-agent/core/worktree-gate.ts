@@ -19,7 +19,7 @@
  * 「合法 merge 的 push 不被拒」的用例。
  */
 import { execSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const HOOK_CONTENT = `#!/usr/bin/env sh

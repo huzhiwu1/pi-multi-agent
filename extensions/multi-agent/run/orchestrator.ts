@@ -63,7 +63,7 @@ import { leftoverNotesFor } from "./stale-worktree.js";
 import { readMessages } from "../core/message-channel.js";
 import { resolveDispatchRole } from "./orchestrator/roles.js";
 import { spawnHook, connectHook, reportHook } from "../core/boundary-evidence.js";
-import { BOUNDARY_CODES, formatBoundaryError, formatBoundaryMeta } from "../core/boundary-codes.js";
+
 import { buildBriefingWithContext } from "./orchestrator/brief-context.js";
 import { resolveDispatchIntent } from "../core/sandbox.js";
 import { findThreadCheckpoint, prepareCheckpointPrompts } from "../store/checkpoint.js";
@@ -246,8 +246,13 @@ export function createOrchestrator(
 			answerWorktree: questions ? spec.answer?.worktree : undefined,
 		});
 		if (ws.error !== undefined) return { error: ws.error };
-		// 续跑复用 worktree 时显性化上一轮残留（I-031）：导出补丁 + 写进 brief，不自动清理。
-		spec.leftoverNotes = leftoverNotesFor(ws.wt, p.runDir);
+		// 续跑复用 worktree 时显性化上一轮残留（I-031）+ 上一轮未答的问题/发现（消息队列是唯一真相）。
+		const priorMessages = readMessages(p.runDir).filter((m) => m.type === "discovery" || (m.type === "blocker" && !m.replyTo));
+		const messageNotes = priorMessages.length
+			? ["## 上一轮的消息（消息队列）", ...priorMessages.slice(0, 5).map((m) => `- [${m.type}] ${m.body.slice(0, 200)}`)]
+			: undefined;
+		spec.leftoverNotes = [...(leftoverNotesFor(ws.wt, p.runDir) ?? []), ...(messageNotes ?? [])];
+		spawnHook(p.runDir, "", null, 0); // 边界取证：spawn 阶段的起点（后续 exit/connect 各自追加）
 		const runSpec = resolveRunSpec(spec, p, prof, ws.wt, agent);
 		if (runSpec.error !== undefined) return { error: runSpec.error };
 		const prompts = preparePrompts(spec, p, ws.runCwd, ws.wt, agent, role);
@@ -395,8 +400,13 @@ export function createOrchestrator(
 				if (!repairing && budget && !budget.take(kind)) return skipResult(p.name, "attempt-cap");
 				// Pin the MCP artifact after admission so cancelled queue entries leave no mount output.
 				const mountedMcp = agent === "qoder" ? prepareQoderMcp(AGENT_DIR, prof.name, attemptDir) : undefined;
-				if (agent === "qoder") traceMcpMount(p.runDir, mountedMcp);
+				if (agent === "qoder") {
+					traceMcpMount(p.runDir, mountedMcp);
+					// 边界取证：connect 阶段——预期挂载 vs 实际装配（agent 侧 mcp_list 对账留待结算时补）
+					connectHook(p.runDir, Object.keys(mountedMcp?.servers ?? {}), Object.keys(mountedMcp?.servers ?? {}));
+				}
 				const _spawnStarted = Date.now();
+				// 边界取证第三点：report 阶段——记录 report.json 是否真的到了（对账依据）
 				const built = buildArgv(agent, {
 					mountedMcpConfig: mountedMcp?.path,
 					roots: spec.roots,
@@ -508,6 +518,8 @@ export function createOrchestrator(
 					checkRepairWorkspace(result, runCwd, repairBaseline, { readOnly: (spec.sandbox ?? "workspace") === "read" });
 				if (validationContext && !writeValidation({ ...result, runDir: p.runDir }, attemptCount, kind)) scheduler?.stop();
 				scheduler?.observe(quotaGroup, result, result.feedback);
+				// 边界取证第三点：report 阶段——report.json 是否真的落盘（对账的"结果在不在"）
+				reportHook(attemptDir, readSubmittedReport(attemptDir) !== undefined);
 				return result;
 			};
 			try {

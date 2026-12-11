@@ -75,7 +75,7 @@ test("markSent / isSent：投递标记幂等，不影响消息本身", (t) => {
 	assert.equal(readMessages(dir).length, 1, "标记不该新增消息");
 });
 
-test("route：task-<id> 通过 lookup 解析到目标 runDir；非 task 前缀返回 undefined", (t) => {
+test("route：task-<id> 通过 lookup 解析到目标 runDir；非 task 前缀返回 undefined", () => {
 	const lookup = (id: string) => (id === "fix-api" ? "/runs/run-api" : undefined);
 	assert.equal(route("task-fix-api", lookup), "/runs/run-api");
 	assert.equal(route("task-ghost", lookup), undefined);

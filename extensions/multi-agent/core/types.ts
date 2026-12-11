@@ -533,6 +533,8 @@ export interface ExtensionState extends BoardState {
 	leases?: SharedLeases;
 	runRecovery?: RunRecovery;
 	questions?: Questions;
+	/** 生命周期事件总线：Quality/Visibility 订阅它，而不是被 orchestrator import */
+	lifecycle?: import("./lifecycle-bus.js").LifecycleEventBus;
 	/**
 	 * run 产物根目录。由装配根注入（测试传临时目录），业务层不再直接读模块常量——
 	 * 两者不一致时 questions 与 orchestrator 会写到不同根，finish() 因 .questions.lock
