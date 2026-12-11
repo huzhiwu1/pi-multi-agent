@@ -1,4 +1,5 @@
 import { createWorktree } from "../bridge/git.js";
+import { installWorktreePrePush } from "../core/worktree-gate.js";
 import { processStart, signalProcessGroupVerified } from "../core/sys.js";
 import { createAttemptBudget } from "../bridge/termination.js";
 import type { PermissionsConfig } from "../core/permissions.js";
@@ -437,6 +438,8 @@ export function prepareWorkspace(
 		if (w.error) return { error: w.error };
 		wt = w.path;
 		runCwd = w.path as string;
+		// 装 worktree 门禁：防止 agent 绕过 merge-gate 直接 push
+		installWorktreePrePush(wt, p.runDir);
 	}
 	/* Capture the baseline in the checkout the agent actually uses. */ const validationContext = options.validationEnabled
 		? { spec, permissions: options.permissions, cwd: runCwd, baseline: captureWorkspace(runCwd) }
