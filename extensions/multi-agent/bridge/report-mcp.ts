@@ -78,7 +78,9 @@ function handle(message) {
 			const target = join(REPORT_DIR, "report.json");
 			try {
 				mkdirSync(dirname(target), { recursive: true });
-				writeFileSync(target, JSON.stringify(params.arguments, null, 2) + "\\n");
+				const tmp = target + ".tmp-" + Date.now();
+				writeFileSync(tmp, JSON.stringify(params.arguments, null, 2) + "\\n");
+				renameSync(tmp, target);
 			} catch (error) {
 				return reply({ content: [{ type: "text", text: "报告落盘失败：" + String(error) }], isError: true });
 			}
