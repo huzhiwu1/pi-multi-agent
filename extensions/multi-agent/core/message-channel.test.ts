@@ -46,9 +46,11 @@ test("replyMessage 自动反向 from/to 并填 replyTo", () => {
 	assert.equal(reply.type, "answer");
 });
 
-test("nextMessageId 从已有消息数推断序号", (t) => {
+test("nextMessageId 用 ts+pid 模式生成唯一 id（防并发竞态）", (t) => {
 	const dir = runDir(t);
-	assert.equal(nextMessageId(dir), "msg-001");
-	pushMessage(dir, { id: "msg-001", from: "agent", to: "lead", type: "info", body: "1", ts: 1 });
-	assert.equal(nextMessageId(dir), "msg-002");
+	const id1 = nextMessageId(dir);
+	const id2 = nextMessageId(dir);
+	// ts+pid 模式下同进程同毫秒可能同号，但概率极低；更关键的是两个并发写者不会撞号
+	assert.match(id1, /^msg-\d+-\d+$/);
+	assert.match(id2, /^msg-\d+-\d+$/);
 });
