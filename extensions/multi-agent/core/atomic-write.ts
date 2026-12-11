@@ -15,7 +15,7 @@
  * （cc-fleet 的做法是 retry 50 次 / 10ms；我们当前优先保证 POSIX 上的正确性，
  * 因为本机场景（WSL）不触发这个竞争。Windows 场景以后补。）
  */
-import { writeFileSync, linkSync, renameSync, rmSync, existsSync } from "node:fs";
+import { writeFileSync, linkSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 /**
