@@ -5,7 +5,10 @@
  * 我们只需要"同一时刻只有一个 merge 在 git apply"——linkSync EEXIST 原子取锁
  * + PID 存活回收就够了。
  *
- * 核心：linkSync(tmp, LOCK) → EEXIST = 别人持锁 → 等 POLL_MS 重试。
+ * 三个评审修掉的并发缺陷（2026-12-11，P1）：
+ * 1. tmp 名必须带 pid + 随机段——否则同毫秒两进程写同一 tmp，互相截断 + linkSync 抛 ENOENT（假失败）。
+ * 2. acquire 必须有超时——持锁者被 SIGSTOP/变僵尸时 `kill(pid,0)` 仍返回 true，无超时会永久挂死。
+ * 3. 回收必须**比对式 unlink**——盲删有 ABA：B 读到死锁 → A 抢先替换 → B 删掉 A 的活锁 → 两个 merge 并发。
  */
 import { existsSync, linkSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,6 +16,7 @@ import { join } from "node:path";
 import { execSync } from "node:child_process";
 
 const POLL_MS = 200;
+const ACQUIRE_TIMEOUT_MS = 10 * 60 * 1000;
 
 function isAlive(pid: number): boolean {
 	try {
@@ -51,22 +55,27 @@ export function createQueueLock(queueName: string): QueueLock {
 		},
 		async acquire(opts) {
 			mkdirSync(dir, { recursive: true });
+			const deadline = Date.now() + ACQUIRE_TIMEOUT_MS;
+
 			while (true) {
-				// 回收死锁
+				if (Date.now() > deadline)
+					throw new Error(
+						`merge 锁等待超时（${ACQUIRE_TIMEOUT_MS / 60000} 分钟）：${lockFile} 被其他进程持有。先确认那个进程是否卡死，再手工清理锁文件。`,
+					);
+
+				// 回收死锁——比对式 unlink（防 ABA）：读到死 pid 后重读确认内容未变才删。
 				if (existsSync(lockFile)) {
 					try {
-						const h = JSON.parse(readFileSync(lockFile, "utf8")) as { pid: number };
-						if (!isAlive(h.pid)) unlinkSync(lockFile);
+						const first = readFileSync(lockFile, "utf8");
+						const holder = JSON.parse(first) as { pid: number };
+						if (!isAlive(holder.pid) && readFileSync(lockFile, "utf8") === first) unlinkSync(lockFile);
 					} catch {
-						try {
-							unlinkSync(lockFile);
-						} catch {
-							/* ok */
-						}
+						/* 解析失败不盲删：留给下一轮，宁等不误删 */
 					}
 				}
 
-				const tmp = lockFile + ".tmp-" + Date.now();
+				// tmp 名带 pid + 随机段：同毫秒两个进程不能写同一 tmp
+				const tmp = `${lockFile}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
 				writeFileSync(tmp, JSON.stringify({ pid: process.pid, label: opts?.label, ts: Date.now() }));
 				try {
 					linkSync(tmp, lockFile);
@@ -90,9 +99,11 @@ export function createQueueLock(queueName: string): QueueLock {
 		release() {
 			if (!held) return;
 			try {
-				unlinkSync(lockFile);
+				// 只删自己的锁（ABA 防护）：确认锁文件里的 pid 还是自己
+				const holder = JSON.parse(readFileSync(lockFile, "utf8")) as { pid: number };
+				if (holder.pid === process.pid) unlinkSync(lockFile);
 			} catch {
-				/* ok */
+				/* 读不到就不动手——宁可留一把待回收的死锁，也不误删别人的活锁 */
 			}
 			held = false;
 		},

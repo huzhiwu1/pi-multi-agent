@@ -66,8 +66,11 @@ export function readMessages(runDir: string): ChannelMessage[] {
 
 /** 给一个待发消息生成 id（去重用）。格式：`msg-<序号>`，序号从已有消息中推断。 */
 /** 生成下一条消息的 id——ts+pid 避免目录计数竞态（cc-fleet queue-lock.ts:111-113 做法）。 */
+let _seq = 0;
 export function nextMessageId(_runDir: string): string {
-	return `msg-${Date.now()}-${process.pid}`;
+	// 进程内单调 seq：ts+pid 在同一毫秒内会撞号（lead 连发多条答复几乎必然同毫秒），
+	// 撞号后 atomicClaim 返回 claimed=false，那条消息就静默丢了（评审 P1）。
+	return `msg-${Date.now()}-${process.pid}-${++_seq}`;
 }
 
 /** 需要回答的消息（question / blocker 且没有 replyTo 的）。 */

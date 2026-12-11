@@ -6,6 +6,7 @@
  */
 import { readSubmittedReport } from "../../core/report-tool.js";
 import { readMessages } from "../../core/message-channel.js";
+import { BOUNDARY_CODES, formatBoundaryError, formatBoundaryMeta } from "../../core/boundary-codes.js";
 import { leftoverNotesFor } from "../stale-worktree.js";
 import type { TaskSpec } from "../../core/types.js";
 import { connectHook, reportHook, spawnHook } from "../../core/boundary-evidence.js";
@@ -35,4 +36,12 @@ export function applyResumeNotes(spec: TaskSpec, worktree: string | undefined, r
 	const notes = leftoverNotesFor(worktree, runDir) ?? [];
 	if (prior.length) notes.push("## 上一轮的消息", ...prior.slice(0, 5).map((m) => `- [${m.type}] ${m.body.slice(0, 200)}`));
 	spec.leftoverNotes = notes;
+}
+
+/**
+ * spawn 阶段失败的**结构化错误**——Pi 拿到的不是一句中文，而是 `CODE: 说明: agent=… profile=…`。
+ * 为什么收在这里：orchestrator 已顶到 eslint 行数上限；而且"失败怎么说"本来就属于边界取证这一层。
+ */
+export function spawnFailure(error: string, agent: string, profile: string, sandbox: string | undefined): string {
+	return formatBoundaryError(BOUNDARY_CODES.SPAWN_FAILED, `${error} ${formatBoundaryMeta(agent, profile, sandbox ?? "workspace")}`);
 }

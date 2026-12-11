@@ -78,7 +78,17 @@ export function readBoundaryLog(runDir: string): BoundaryHook[] {
 		const logPath = join(runDir, "boundary-events.jsonl");
 		if (!existsSync(logPath)) return [];
 		const lines = readFileSync(logPath, "utf8").trim().split("\n").filter(Boolean);
-		return lines.slice(-20).map((line) => JSON.parse(line) as BoundaryHook);
+		// 逐行容错：崩溃可能留半截行，一行坏不该让整份证据变成"读不到"——
+		// 那恰好在最需要取证的时候失灵（评审 P1）。
+		const out: BoundaryHook[] = [];
+		for (const line of lines.slice(-20)) {
+			try {
+				out.push(JSON.parse(line) as BoundaryHook);
+			} catch {
+				/* 坏行跳过 */
+			}
+		}
+		return out;
 	} catch {
 		return [];
 	}

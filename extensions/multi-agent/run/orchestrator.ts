@@ -60,7 +60,7 @@ import { finalizeSpawnPhase } from "./orchestrator/finalize.js";
 import { recoverTransportAndReport } from "./orchestrator/recovery.js";
 import { traceMcpMount } from "./orchestrator/mcp-trace.js";
 import { resolveDispatchRole } from "./orchestrator/roles.js";
-import { applyResumeNotes, markConnect, markReport, markSpawn } from "./orchestrator/boundary-step.js";
+import { applyResumeNotes, markConnect, markReport, markSpawn, spawnFailure } from "./orchestrator/boundary-step.js";
 
 import { buildBriefingWithContext } from "./orchestrator/brief-context.js";
 import { resolveDispatchIntent } from "../core/sandbox.js";
@@ -243,7 +243,7 @@ export function createOrchestrator(
 			permissions,
 			answerWorktree: questions ? spec.answer?.worktree : undefined,
 		});
-		if (ws.error !== undefined) return { error: ws.error };
+		if (ws.error !== undefined) return { error: spawnFailure(ws.error, agent, prof.name, spec.sandbox) };
 		applyResumeNotes(spec, ws.wt, p.runDir);
 		markSpawn(p.runDir); // 边界取证三钩子之一：派发起点
 		const runSpec = resolveRunSpec(spec, p, prof, ws.wt, agent);

@@ -60,9 +60,10 @@ test("nextMessageId 用 ts+pid 模式生成唯一 id（防并发竞态）", (t) 
 	const dir = runDir(t);
 	const id1 = nextMessageId(dir);
 	const id2 = nextMessageId(dir);
-	// ts+pid 模式下同进程同毫秒可能同号，但概率极低；更关键的是两个并发写者不会撞号
-	assert.match(id1, /^msg-\d+-\d+$/);
-	assert.match(id2, /^msg-\d+-\d+$/);
+	// ts+pid+进程内 seq：同毫秒连调也必须不同（评审发现的撞号 bug）
+	assert.match(id1, /^msg-\d+-\d+-\d+$/);
+	assert.match(id2, /^msg-\d+-\d+-\d+$/);
+	assert.notEqual(id1, id2, "同毫秒两次调用不能撞号——撞了 claimed=false 会静默丢消息");
 });
 
 test("markSent / isSent：投递标记幂等，不影响消息本身", (t) => {
