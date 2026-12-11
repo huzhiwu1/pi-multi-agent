@@ -46,9 +46,11 @@ export interface Position {
 	answered: { qid: string; answer: string }[];
 	/** R2 专用：改立场必须带新证据，否则该立场无效 */
 	changedFrom?: { verdict: Verdict; why: string; newEvidence: string };
-	/** 失败方也写一条，让裁决知道缺了谁 */
-	status?: "failed";
+	/** 失败与未解析都占一条立场：前者没有可用报告，后者保留报告原文供裁判阅读。 */
+	status?: "failed" | "unparsed";
 	reason?: string;
+	/** 非结构化报告最多保留 800 字符；完整内容仍在参与方自己的 run 目录里。 */
+	rawText?: string;
 }
 
 export interface Decision {
@@ -118,7 +120,7 @@ export function validatePosition(position: Position, agenda: DiscussAgenda, evid
 
 /** 收敛：全员 verdict 一致即视为收敛（`uncertain` 不算一致，否则"都不知道"会被当成共识）。 */
 export function converged(positions: readonly Position[]): boolean {
-	const alive = positions.filter((entry) => entry.status !== "failed");
+	const alive = positions.filter((entry) => entry.status === undefined);
 	if (alive.length < 2) return false;
 	const first = alive[0].verdict;
 	return first !== "uncertain" && alive.every((entry) => entry.verdict === first);
@@ -132,7 +134,7 @@ export function shouldStop(
 	options: { quorum?: number } = {},
 ): { stop: boolean; reason: "converged" | "max-rounds" | "degraded" | "continue" } {
 	const quorum = options.quorum ?? 2;
-	const alive = positions.filter((entry) => entry.status !== "failed");
+	const alive = positions.filter((entry) => entry.status === undefined);
 	if (alive.length < quorum) return { stop: true, reason: "degraded" };
 	if (converged(positions)) return { stop: true, reason: "converged" };
 	if (round >= maxRounds) return { stop: true, reason: "max-rounds" };
@@ -146,8 +148,9 @@ export function shouldStop(
 export function projectDigest(positions: readonly Position[], agenda: DiscussAgenda): string {
 	const lines = [`问题：${agenda.problem}`];
 	for (const entry of positions) {
-		if (entry.status === "failed") {
-			lines.push(`- ${entry.agentId}：失败（${entry.reason ?? "无原因"}）`);
+		if (entry.status) {
+			lines.push(`- ${entry.agentId}：${entry.status === "unparsed" ? "未解析" : "失败"}（${entry.reason ?? "无原因"}）`);
+			if (entry.rawText) lines.push(`  原文：${entry.rawText}`);
 			continue;
 		}
 		const evidence = entry.evidence.slice(0, 2).join(",");
@@ -168,7 +171,7 @@ export function projectDigest(positions: readonly Position[], agenda: DiscussAge
 
 /** 少数派：与多数 verdict 不同的存活方（裁决必须收录它们，T20）。 */
 function minority(positions: readonly Position[]): Position[] {
-	const alive = positions.filter((entry) => entry.status !== "failed");
+	const alive = positions.filter((entry) => entry.status === undefined);
 	if (!alive.length) return [];
 	const counts = new Map<Verdict, number>();
 	for (const entry of alive) counts.set(entry.verdict, (counts.get(entry.verdict) ?? 0) + 1);
@@ -219,7 +222,7 @@ export function validateDecision(
  * 它永远给得出结论，所以系统不存在"讨论完了没人拍板"的状态。
  */
 export function aggregateByRule(positions: readonly Position[], agenda: DiscussAgenda, budget: Decision["budget"]): Decision {
-	const alive = positions.filter((entry) => entry.status !== "failed");
+	const alive = positions.filter((entry) => entry.status === undefined);
 	const counts = new Map<Verdict, number>();
 	for (const entry of alive) counts.set(entry.verdict, (counts.get(entry.verdict) ?? 0) + 1);
 	const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1]);
@@ -243,7 +246,7 @@ export function aggregateByRule(positions: readonly Position[], agenda: DiscussA
 				: ["所有参与方都失败，需要重新派发讨论"],
 		participants: positions.map((entry) => ({
 			agentId: entry.agentId,
-			verdict: entry.status === "failed" ? "failed" : entry.verdict,
+			verdict: entry.status ? "failed" : entry.verdict,
 		})),
 		budget,
 		decidedBy: "rule-based",

@@ -86,6 +86,6 @@
 |---|---|---|---|---|
 | 纯逻辑层：收敛、停轮、立场与裁决校验、规则聚合、参与者校验 | SPEC-DISCUSS §5/§9 | `core/discussion.ts` | ✅ | `core/discussion.test.ts` |
 | 编排 + 持久化 + 恢复：按轮并行、逐条落盘、幂等键、杀进程后不重跑、单方失败不阻塞、对账 | SPEC-DISCUSS §4/§4.1/§6 | `run/discussion.ts`、`store/discussion-files.ts` | 🔨 用例全绿；真实派发（假 CLI 跑通 2 轮）未做端到端验证 | `run/discussion.test.ts`（T3/T3b/T7/T21/T22 与对账）、`store/discussion-files.test.ts`（T6/T6b、原子写） |
-| 裁决入口（默认关）：`discuss` / `discuss_decide` 工具，超时由规则聚合接管 | SPEC-DISCUSS §5.0/§10/§11 | `ui/discuss-decide.ts`、`ui/tools.ts`、`core/schema/config.schema.json` | ✅ | `ui/discuss-decide.test.ts`（默认关、模型两两不同、拒绝回显）；`run/discussion.test.ts` T15 与时限计时器 |
+| 裁决入口（默认关）：`discuss` 默认后台启动、完成唤醒，`discuss_decide` 落盘，超时由规则聚合接管 | SPEC-DISCUSS §5.0/§10/§11 | `ui/discuss-decide.ts`、`run/discussion-job.ts`、`ui/tools.ts`、`core/schema/config.schema.json` | 🔨 代码与用例已补；本轮验证命令被权限层拒绝 | `run/discussion-job.test.ts`（立即返回与唤醒）；`ui/discuss-decide.test.ts`（默认关、模型两两不同、拒绝回显）；`run/discussion.test.ts` T15 与时限计时器 |
 | 待裁决落成 Question（`kind:"decision"` + `options`，可点选也可自由描述，`decidedBy:"user"`） | SPEC-DISCUSS §4.1/§10.1（T23/T24） | — | ⏳ 未实现：待裁决只落 `manifest.state`，不在 `?N 待答` 列表里 | — |
-| 讨论面板与 `/codex discuss` | SPEC-DISCUSS §10（T10/T11） | — | ⏳ 未实现 | — |
+| 讨论面板与 `/codex discuss` | SPEC-DISCUSS §10（T10/T11） | `ui/discuss-view.ts`、`ui/commands.ts` | 🔨 逐轮只读视图与命令已实现；本轮验证命令被权限层拒绝 | `ui/discuss-view.test.ts`（立场/原文/路径、无讨论、latest 选择） |

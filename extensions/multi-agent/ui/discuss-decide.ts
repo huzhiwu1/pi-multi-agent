@@ -8,6 +8,7 @@
  * 分层：这里只做"参数 → 入口校验 → 调用 run/discussion.ts"，收敛与裁决的判据都不在这里实现。
  */
 import { Type } from "typebox";
+import { randomUUID } from "node:crypto";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { loadAgentsConfig, pickProfile, type CheckedAgentsConfig } from "../core/agents-config.js";
 import { AGENTS_FILE } from "../core/config.js";
@@ -23,10 +24,11 @@ import {
 } from "../core/discussion.js";
 import type { ExtensionState } from "../core/types.js";
 import type { createOrchestrator } from "../run/orchestrator.js";
+import { startDetachedDiscussion } from "../run/discussion-job.js";
+import { parsePositionReport } from "../run/position-report.js";
 import {
 	buildPositionPrompt,
 	decideDiscussion,
-	parsePositionReport,
 	resumeDiscussion,
 	runDiscussion,
 	type DiscussionDispatch,
@@ -130,13 +132,9 @@ function dispatchPosition(
 			baseCwd,
 			signal,
 		});
-		const position = parsePositionReport(result?.lastMessage ?? "");
-		if (position) return position;
-		throw new Error(
-			result?.status === "completed"
-				? "报告里没有找到立场 JSON（需要一个带 claim 字段的 JSON 对象）。"
-				: `派发没有完成（${result?.status ?? "没有结果"}）：${(result?.lastMessage ?? "").slice(0, 300)}`,
-		);
+		if (result?.status !== "completed")
+			throw new Error(`派发没有完成（${result?.status ?? "没有结果"}）：${(result?.lastMessage ?? "").slice(0, 300)}`);
+		return parsePositionReport(result.lastMessage);
 	};
 }
 
@@ -198,7 +196,7 @@ export function registerDiscussTools(
 		name: "discuss",
 		label: "Run a multi-agent discussion",
 		description:
-			"Ask several agents with different models for structured positions on one decision, in parallel rounds. Off by default: needs agents.json discuss.enabled=true. Returns a digest and waits for discuss_decide.",
+			"Ask several agents with different models for structured positions on one decision, in parallel rounds. Off by default: needs agents.json discuss.enabled=true. Starts in the background, returns its runId immediately, and sends the digest when ready for discuss_decide.",
 		promptSnippet: "Use discuss to collect independent positions on a decision, then discuss_decide to record it",
 		parameters: Type.Object({
 			problem: Type.Optional(Type.String({ description: "要决定的问题（必须能写成「是否采纳某个可选项」）" })),
@@ -225,22 +223,46 @@ export function registerDiscussTools(
 			),
 			rounds: Type.Optional(Type.Integer({ minimum: 1, maximum: LIMITS.rounds.hardMax, description: "默认 2" })),
 			resume_run_id: Type.Optional(Type.String({ description: "续跑被中断的讨论：已完成的立场不会重新派发" })),
+			detach: Type.Optional(Type.Boolean({ description: "默认 true；false 仅是 PI_ALLOW_FOREGROUND=1 时启用的同步测试通道" })),
 		}),
 		async execute(_id, params, signal, _onUpdate, ctx) {
 			const config = loadAgentsConfig();
 			const refusal = requireDiscussEnabled(config);
 			if (refusal) return { content: [{ type: "text" as const, text: refusal }], details: { skipped: true }, isError: true };
 			if (params.resume_run_id) {
-				const resumed = await resumeDiscussion({
-					runsDir: state.runsDir,
-					resumeRunId: params.resume_run_id,
-					dispatch: dispatchPosition(runBatch, config, ctx.cwd ?? process.cwd(), signal),
-					signal,
+				const resume = (resumeSignal?: AbortSignal) =>
+					resumeDiscussion({
+						runsDir: state.runsDir,
+						resumeRunId: params.resume_run_id!,
+						dispatch: dispatchPosition(runBatch, config, ctx.cwd ?? process.cwd(), resumeSignal),
+						signal: resumeSignal,
+					});
+				if (params.detach === false && process.env.PI_ALLOW_FOREGROUND === "1") {
+					const resumed = await resume(signal);
+					registerDecisionQuestion(state, resumed);
+					return {
+						content: [{ type: "text" as const, text: renderDiscussionRun(resumed, state) }],
+						details: { runId: resumed.runId, state: resumed.manifest.state },
+					};
+				}
+				const started = startDetachedDiscussion({
+					pi,
+					state,
+					runId: params.resume_run_id,
+					label: `续跑讨论 ${params.resume_run_id}`,
+					cwd: ctx.cwd ?? process.cwd(),
+					execute: resume,
+					render: renderDiscussionRun,
+					onSettled: (run) => registerDecisionQuestion(state, run),
 				});
-				registerDecisionQuestion(state, resumed);
 				return {
-					content: [{ type: "text" as const, text: renderDiscussionRun(resumed, state) }],
-					details: { runId: resumed.runId, state: resumed.manifest.state },
+					content: [
+						{
+							type: "text" as const,
+							text: `讨论已启动 runId=${started.runId}（jobId=${started.jobId}），完成后会通知你。查看：/codex discuss ${started.runId}`,
+						},
+					],
+					details: started,
 				};
 			}
 			// schema 把这些字段设成可选，是为了让"续跑"不必重抄议程；新开一场讨论时它们缺一不可。
@@ -275,16 +297,41 @@ export function registerDiscussTools(
 				config,
 			);
 			if (!entry.ok) return { content: [{ type: "text" as const, text: entry.error }], details: { skipped: true }, isError: true };
-			const run = await runDiscussion({
-				runsDir: state.runsDir,
-				...entry,
-				dispatch: dispatchPosition(runBatch, config, ctx.cwd ?? process.cwd(), signal),
-				signal,
+			const runId = randomUUID().slice(0, 8);
+			const start = (discussionSignal?: AbortSignal) =>
+				runDiscussion({
+					runsDir: state.runsDir,
+					runId,
+					...entry,
+					dispatch: dispatchPosition(runBatch, config, ctx.cwd ?? process.cwd(), discussionSignal),
+					signal: discussionSignal,
+				});
+			if (params.detach === false && process.env.PI_ALLOW_FOREGROUND === "1") {
+				const run = await start(signal);
+				registerDecisionQuestion(state, run);
+				return {
+					content: [{ type: "text" as const, text: renderDiscussionRun(run, state) }],
+					details: { runId: run.runId, state: run.manifest.state },
+				};
+			}
+			const started = startDetachedDiscussion({
+				pi,
+				state,
+				runId,
+				label: `讨论 ${params.problem.slice(0, 40)}`,
+				cwd: ctx.cwd ?? process.cwd(),
+				execute: start,
+				render: renderDiscussionRun,
+				onSettled: (run) => registerDecisionQuestion(state, run),
 			});
-			registerDecisionQuestion(state, run);
 			return {
-				content: [{ type: "text" as const, text: renderDiscussionRun(run, state) }],
-				details: { runId: run.runId, state: run.manifest.state },
+				content: [
+					{
+						type: "text" as const,
+						text: `讨论已启动 runId=${started.runId}（jobId=${started.jobId}），完成后会通知你。查看：/codex discuss ${started.runId}`,
+					},
+				],
+				details: started,
 			};
 		},
 	});

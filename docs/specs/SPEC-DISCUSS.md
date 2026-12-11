@@ -74,8 +74,8 @@ stateDiagram-v2
 
 | 发起 | 对应结果（必须存在） | 缺失时 |
 |---|---|---|
-| 一轮讨论（第 n 轮） | `discussion/r<n>.jsonl` 里**每个参与方一条**（含 `status:"failed"`） | 该轮判未完成，不许进下一轮 |
-| 某个参与方的派发 | 该方一条立场（成功）或 `{status:"failed", reason}` | manifest 的 `dispatches` 与 jsonl 行数**必须相等**，不等即 `blocked` |
+| 一轮讨论（第 n 轮） | `discussion/r<n>.jsonl` 里**每个参与方一条**（含 `status:"failed"` / `"unparsed"`） | 该轮判未完成，不许进下一轮 |
+| 某个参与方的派发 | 该方一条立场（成功）、`{status:"failed", reason}`，或 `{status:"unparsed", rawText}` | manifest 的 `dispatches` 与 jsonl 行数**必须相等**，不等即 `blocked` |
 | 进入「待裁决」 | 一条 **Question**（`kind:"decision"`，带 `options`，可答、可超时、可取消） | 不许只存在内存状态：进程一重启就没人知道有东西等人决定 |
 | 裁决（Pi 或人） | `decision.json`（原子写）+ 回执里的 `decisionSource/decidedBy` | 缺则 `blocked`，并在 footer 常驻「待裁决」 |
 | 讨论终态 | 回执（五态）里必带讨论摘要与 `discussion` 目录指针 | 违反 SPEC-001 的 call/receipt 成对契约 |
@@ -99,8 +99,10 @@ stateDiagram-v2
 
 取舍已定：**要上下文完整度**。偏袒风险用"机械校验"压住（不是靠提示词）：
 
-**裁决入口**：讨论跑完后工具结果返回 **L1 纪要 + 判据 + 证据清单**，并明确要求 Pi 调用
+**裁决入口**：`discuss` 默认登记后台作业并立即返回 `runId`，讨论跑完后通过 `pi.sendMessage({ triggerTurn: true })`
+唤醒主 agent，消息带 **L1 纪要 + 判据 + 证据清单**，明确要求 Pi 调用
 `discuss_decide({ runId, decision, rationale, disagreements, flipConditions })` 落盘。
+`detach:false` 只在 `PI_ALLOW_FOREGROUND=1` 时提供同步测试通道，不改变默认后台语义。
 `decision` 只能由这个工具写；扩展侧做机械校验，不通过就**拒绝落盘并回显可用的 `evidenceId` 清单**。
 
 **机械校验（纯函数，用例可验）**
@@ -136,6 +138,8 @@ stateDiagram-v2
 | `confidence` | 0..1 | 凭信心度，用于权重展示，不作为裁决依据 |
 | `answered[]` | `{qid, answer}[]` | 必须覆盖 `agenda.mustAnswer` 全部条目，缺一判该立场无效 |
 | `changedFrom` | object? | R2 专用：`{verdict, why, newEvidence: evidenceId}`；**无 `newEvidence` 的改立场判无效** |
+| `status` | `failed` \| `unparsed`? | 派发失败 / 完成但未解析出立场；两者都不参与 quorum、收敛与多数派 |
+| `rawText` | string? | `unparsed` 时保留报告前 800 字符，供后续轮次、裁判与查看命令阅读 |
 
 ### 5.2 决策卡（唯一进入主上下文的内容）
 
@@ -258,7 +262,8 @@ R2/2 ⏱1m12s · 一致 2/3 · 预算 62%
 - 行结构：`参与者 · lens · verdict · 依据编号 [· 新证据 N]`
 - 收敛：`一致 2/3`；`!` 行 = 需要人定的岔路
 - 结束后 widget 收起，只留一行结论 + `/codex discuss <run>` 可回看
-- `/codex discuss <run-id>`：面板（每方 claim/risks、证据指向 `path:line`、逐轮 diff）
+- `/codex discuss [runId|latest]`：按轮列出每方 claim/risks/evidence 与解析状态，附 `r<n>.jsonl` 路径；
+  未解析方展示最多 800 字符原文，缺省 `latest` 按 manifest 的 `createdAt` 选最新一场
 - `awaiting` 时复用现有 `?N 待答 · ctrl+q`
 
 ## 10.1 「待裁决」的交互：选项 + 自由描述

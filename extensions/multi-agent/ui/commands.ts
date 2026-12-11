@@ -11,6 +11,7 @@ import type { MergeOutcome } from "./merge-action.js";
 import { createControlService } from "../run/control-service.js";
 import { readDagManifest, renderTaskBoard, summarizeTaskBoard } from "./tasks-view.js";
 import { renderTimeline, unansweredCount } from "./messages-view.js";
+import { registerDiscussCommand } from "./discuss-view.js";
 
 /** 按前缀找 run 目录（与 /codex merge 的匹配口径一致：包含即命中，取最新一个）。 */
 function findRunDirByPrefix(ref: string): string | undefined {
@@ -99,6 +100,7 @@ export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
 	};
 
 	registerJobsCommand(codex, state);
+	registerDiscussCommand(codex, state);
 	registerRunsCommand(codex);
 	registerLogCommand(codex, state);
 	registerSteerCommand(codex, state.liveSessions);

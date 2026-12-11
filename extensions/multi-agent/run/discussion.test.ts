@@ -8,13 +8,13 @@ import type { EvidenceRef, Participant, Position } from "../core/discussion.js";
 import {
 	resumeDiscussion,
 	decideDiscussion,
-	parsePositionReport,
 	runDiscussion,
 	settleDiscussion,
 	type DiscussionDispatch,
 	type PositionRequest,
 } from "./discussion.js";
 import { readDecision, readDiscussionManifest, readRoundPositions, writeDiscussionManifest } from "../store/discussion-files.js";
+import { parsePositionReport } from "./position-report.js";
 
 /**
  * 编排层的用例全部用注入的假派发：这里要验的是"谁先到、谁失败、被杀之后怎么办"这些顺序问题，
@@ -376,5 +376,32 @@ test("立场解析：取报告里最后一个带 claim 的 JSON 对象，忽略�
 		confidence: 0.6,
 		answered: [{ qid: "q1", answer: "低" }],
 	});
-	assert.equal(parsePositionReport("报告里没有 JSON"), undefined);
+	const unparsed = parsePositionReport("报告里没有 JSON");
+	assert.equal(unparsed.status, "unparsed");
+	assert.equal(unparsed.rawText, "报告里没有 JSON");
+});
+
+test("立场解析降级：支持 json 代码块，散文保留 800 字符原文且不参与多数派", async (t) => {
+	const fenced = parsePositionReport(
+		'```json\n{"claim":"引入状态机","evidence":["e1"],"risks":[],"verdict":"agree","confidence":0.8,"answered":[{"qid":"q1","answer":"低"}]}\n```',
+	);
+	assert.equal(fenced.status, undefined, "正常结构化立场不能被误判成 unparsed");
+	assert.equal(fenced.claim, "引入状态机");
+	const prose = `我支持引入状态机，因为回滚成本低。${"细".repeat(900)}`;
+	const runsDir = makeRunsDir(t);
+	const run = await runDiscussion({
+		runsDir,
+		agenda,
+		participants,
+		evidence,
+		limits: { maxRounds: 1 },
+		dispatch: async (request) =>
+			request.participant.profile === "qoder" ? parsePositionReport(prose) : position("codex", request.round),
+	});
+	const unparsed = readRoundPositions(run.dir, 1).find((entry) => entry.agentId === "qoder");
+	assert.equal(unparsed?.status, "unparsed");
+	assert.equal(unparsed?.rawText?.length, 800);
+	assert.match(unparsed?.rawText ?? "", /我支持引入状态机/);
+	assert.equal(run.decision?.participants.find((entry) => entry.agentId === "qoder")?.verdict, "failed");
+	assert.equal(run.decision?.decision, "引入状态机");
 });

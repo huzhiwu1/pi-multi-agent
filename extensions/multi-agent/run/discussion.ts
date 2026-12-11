@@ -51,7 +51,7 @@ export interface PositionRequest {
 export type DiscussionDispatch = (request: PositionRequest) => Promise<Position>;
 
 /** 新开一场讨论：议程、参与方、事实包缺一不可。 */
-type NewDiscussion = { agenda: DiscussAgenda; participants: Participant[]; evidence: EvidenceRef[] };
+type NewDiscussion = { agenda: DiscussAgenda; participants: Participant[]; evidence: EvidenceRef[]; runId?: string };
 /** 续跑一场讨论：议程与事实包以磁盘上的 manifest 为准，讨论中途不可改（要改就重开）。 */
 type ResumedDiscussion = { resumeRunId: string };
 
@@ -112,8 +112,8 @@ export function buildPositionPrompt(request: PositionRequest): string {
 		.map(
 			(entry) =>
 				`- ${entry.agentId}（第 ${entry.round} 轮）：${
-					entry.status === "failed"
-						? `失败（${entry.reason ?? "无原因"}）`
+					entry.status
+						? `${entry.status === "unparsed" ? "未解析" : "失败"}（${entry.reason ?? "无原因"}）${entry.rawText ? `；原文：${entry.rawText}` : ""}`
 						: `${entry.verdict}，主张「${entry.claim}」，依据 ${entry.evidence.join(",")}`
 				}`,
 		)
@@ -135,44 +135,6 @@ export function buildPositionPrompt(request: PositionRequest): string {
 	]
 		.filter(Boolean)
 		.join("\n\n");
-}
-
-function jsonObjectAt(text: string, start: number): string | undefined {
-	let depth = 0;
-	let inString = false;
-	for (let index = start; index < text.length; index++) {
-		const character = text[index];
-		if (inString) {
-			if (character === "\\") index++;
-			else if (character === '"') inString = false;
-			continue;
-		}
-		if (character === '"') inString = true;
-		else if (character === "{") depth++;
-		else if (character === "}" && --depth === 0) return text.slice(start, index + 1);
-	}
-	return undefined;
-}
-
-/**
- * 从参与方的报告文本里取出立场 JSON，取**最后一个**带 claim 的对象（结论通常在报告末尾）。
- * 这里只认得出 claim 字段；其余字段是否齐全由 validatePosition 在落盘前判定。
- */
-export function parsePositionReport(text: string): Position | undefined {
-	let found: Position | undefined;
-	for (let start = text.indexOf("{"); start !== -1; start = text.indexOf("{", start + 1)) {
-		const candidate = jsonObjectAt(text, start);
-		if (candidate === undefined) continue;
-		try {
-			const value: unknown = JSON.parse(candidate);
-			// 类型系统表达不了"JSON.parse 的结果里有字符串 claim"这个运行时判断，所以在判断之后才收窄类型。
-			if (typeof value === "object" && value !== null && typeof (value as { claim?: unknown }).claim === "string")
-				found = value as Position;
-		} catch {
-			/* 花括号片段不是 JSON（比如报告里的代码示例）：跳过 */
-		}
-	}
-	return found;
 }
 
 function roundState(round: number): DiscussionState {
@@ -236,6 +198,8 @@ async function collectPosition(
 	});
 	try {
 		const position = await dispatch(request);
+		// 未解析立场没有结构化字段可校验；保留 rawText，且不参与 quorum、收敛或规则多数派。
+		if (position.status === "unparsed") return { ...position, agentId: request.participant.profile, round: request.round };
 		// 派发结果是外部 agent 的输出（从报告文本解析而来），是不可信输入：落盘前过一遍立场校验。
 		const errors = validatePosition(position, request.agenda, evidenceIds);
 		return errors.length ? failed(errors.join("；")) : { ...position, agentId: request.participant.profile, round: request.round };
@@ -306,7 +270,7 @@ async function executeDiscussion(options: DiscussionOptions & { source: Discussi
 		const now = Date.now();
 		manifest = {
 			schemaVersion: DISCUSSION_SCHEMA_VERSION,
-			runId: randomUUID().slice(0, 8),
+			runId: options.source.runId ?? randomUUID().slice(0, 8),
 			agenda: options.source.agenda,
 			factPack: { evidence: options.source.evidence },
 			participants: options.source.participants,
@@ -379,7 +343,7 @@ async function executeDiscussion(options: DiscussionOptions & { source: Discussi
 		}
 		if (stop.reason === "degraded") {
 			// 存活方不足：结论直接由规则聚合给出并标"非共识"；全员失败则是 blocked，但同样留下一张决策卡。
-			const everyoneFailed = positions.every((entry) => entry.status === "failed");
+			const everyoneFailed = positions.every((entry) => entry.status !== undefined);
 			const decision = aggregateByRule(positions, manifest.agenda, budgetOf(manifest, Date.now()));
 			manifest = writeDecisionCard(
 				dir,
@@ -455,7 +419,7 @@ export function decideDiscussion(options: {
 		participants: positions.map((entry) => ({
 			agentId: entry.agentId,
 			model: models.get(entry.agentId),
-			verdict: entry.status === "failed" ? "failed" : entry.verdict,
+			verdict: entry.status ? "failed" : entry.verdict,
 		})),
 		budget: budgetOf(manifest, now),
 		decidedBy: options.decidedBy ?? "main-agent",
@@ -510,7 +474,7 @@ export function buildUserDecision(
 	const manifest = readDiscussionManifest(dir);
 	if (!manifest) return { error: `没有找到这场讨论：${dir} 下没有 manifest.json。` };
 	const positions = latestPositions(dir, manifest);
-	const alive = positions.filter((entry) => entry.status !== "failed");
+	const alive = positions.filter((entry) => entry.status === undefined);
 	if (!alive.length) return { error: "所有参与方都失败了，没有可引用的依据。" };
 	const counts = new Map<string, number>();
 	for (const entry of alive) counts.set(entry.verdict, (counts.get(entry.verdict) ?? 0) + 1);

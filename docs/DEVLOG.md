@@ -1757,3 +1757,21 @@ findings: {"rule":"task-failed","detail":"unknown: 已自动重试 3 次后放�
 生产链路一条事件都没有（评审 P1 原话）。
 
 **同时修掉**：`markSpawn` 传 exitCode=null 被判定 ok=false，每次派发留一条假的"启动失败"记录。
+
+## 2026-12-11 discuss 后台化、转录查看与原文降级
+
+**意图**：讨论不再占用主 agent 前台 1.5–3 分钟；转录有只读入口；散文立场不再静默丢失。
+
+**改动**：`run/discussion-job.ts` 接入 jobs、快照与完成唤醒，`discuss` 默认立即返回 runId；
+`ui/discuss-view.ts` 与 `/codex discuss [runId|latest]` 展示逐轮立场和转录路径；
+`parsePositionReport` 增加 `unparsed` + 800 字符 `rawText`，未解析方不参与 quorum、收敛与多数派。
+同步 README、SPEC-DISCUSS、TECHNICAL-DESIGN 与 TRACEABILITY，smoke 增加 `codex-discuss`。
+
+**验证**：补后台立即返回/唤醒、解析降级/原文截断、视图与空状态用例。
+`tsc` 与 `eslint` 调用被会话权限层拒绝（未执行）；`git diff --check` 因环境没有 `git` 命令而未执行。
+不把未运行写成通过，验证阻塞写入本轮报告。
+
+**偏离与裁决**：既有「无 JSON 返回 undefined」用例改为断言 `unparsed`，这是本任务明确改变的产品契约，
+不是削弱断言；新增正常代码块立场不得误判为 `unparsed` 的反向断言。
+
+**下一步**：在可执行仓库命令的环境运行四道闸，新增失败必须为 0。

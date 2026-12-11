@@ -481,7 +481,8 @@ bash scripts/pi-tmux.sh          # 或把 scripts/pi-tmux.sh 装成 PATH 里的 
 ### 多 agent 讨论（默认关）
 
 让几个**模型不同**的 agent 对同一个决策各给一份结构化立场（主张 / 证据 / 风险 / 结论 / 置信度），
-按轮并行进行；结束后主 agent 读纪要，调 `discuss_decide` 落盘裁决。
+按轮并行进行；`discuss` 默认在后台启动并立即返回 `runId`，完成后主动通知主 agent 读纪要，再调 `discuss_decide` 落盘裁决。
+仅自动化测试可显式传 `detach:false` 并设置 `PI_ALLOW_FOREGROUND=1` 使用同步通道；普通调用即使传 `detach:false` 也仍走后台。
 
 默认关闭：没配置的机器不会有任何讨论派发。开启方式是在 `~/.pi/agent/agents.json` 里加
 
@@ -494,9 +495,10 @@ bash scripts/pi-tmux.sh          # 或把 scripts/pi-tmux.sh 装成 PATH 里的 
 - 主 agent 一直不裁决：到时限由规则聚合落盘一张「规则聚合」的决策卡；某一方失败不影响其余方。
 - 中途关掉 Pi 后用 `discuss({ resume_run_id })` 续跑，已经拿到的立场不会重新派发。
 - 磁盘产物在 `<run>/discussion/`：`manifest.json`、每轮一份 `r<n>.jsonl`、`decision.json`。
+- `/codex discuss [runId|latest]` 按轮查看每方立场、依据、风险与解析状态，并显示转录路径；缺省为最新一场。
+  报告不是合法立场 JSON 时保留 800 字符原文并标为「未解析」，不再静默丢成一句失败。
 - 状态与交互：讨论进行中在 agents 面板显示 `⚖ 讨论 R2/2 · 一致 2/3`，每方一行（立场 + 证据编号），
   未决岔路用 `!` 标出；进入待裁决后页脚显示 `⚖N 待裁决 · alt+a`，裁决完收成一行。
-  （`/codex discuss <run>` 全屏面板仍在计划里。）
 
 契约与取舍见 [`docs/specs/SPEC-DISCUSS.md`](docs/specs/SPEC-DISCUSS.md)。
 
