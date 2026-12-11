@@ -208,4 +208,6 @@ test("§2 上下文包必须出现在 brief 开头的目标之后（放末尾等
 	const policyAt = brief.indexOf("## 3 约束");
 	assert.ok(goalAt >= 0 && packAt > goalAt, "上下文包要在目标之后");
 	assert.ok(packAt < policyAt, `上下文包要在约束之前（agent 先看背景再看约束），实际 pack=${packAt} policy=${policyAt}`);
+	const headerAt = brief.indexOf("## 1.1 上下文包");
+	assert.ok(headerAt >= 0 && headerAt < packAt, "标题编号要是 1.1（1.2 才是计划规则），且标题在正文之前");
 });

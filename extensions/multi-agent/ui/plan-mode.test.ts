@@ -5,7 +5,7 @@ import { sandboxFor } from "../core/sandbox.js";
 
 test("计划模式 brief 明确禁止写盘，并要求文件级步骤与风险", () => {
 	const brief = buildBriefing({ task: "定位 6-13 秒耗时来源", planOnly: true, agent: "codex" }, "/tmp");
-	assert.match(brief, /## 1\.1 本轮只出计划：禁止改文件/);
+	assert.match(brief, /## 1\.2 本轮只出计划：禁止改文件/); // 1.1 被上下文包占用（编号连续）
 	assert.match(brief, /不要修改、新建、删除任何文件/);
 	assert.match(brief, /文件:行 — 动作 — 怎么验证/);
 	assert.match(brief, /2~3 处风险/);

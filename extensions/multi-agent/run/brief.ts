@@ -140,7 +140,7 @@ export function buildBriefing(
 
 	const planRules = spec.planOnly
 		? [
-				"## 1.1 本轮只出计划：禁止改文件",
+				"## 1.2 本轮只出计划：禁止改文件",
 				"- 本轮是两阶段派发的第一阶段：**不要修改、新建、删除任何文件**，也不要跑会写盘的命令；只读调查 + 出计划",
 				"- 产出必须能直接照做：按执行顺序列出步骤，每步写 `文件:行 — 动作 — 怎么验证`，不要写“优化一下”“重构相关代码”这种无法执行的步骤",
 				"- 必须显式给出：涉及的既有函数/类型全名、需要新增的标识符全名与用途、以及 2~3 处风险（回归面、并发/时序、跨机器差异）",
@@ -233,13 +233,13 @@ export function buildBriefing(
 		],
 	};
 	const { task, planPolicy, acceptance, policy } = applyInjection(sections, resolveInjection(spec.inject));
-	// 事实摘录由系统读取原文，位置固定在第 5 节之后——读者一眼能看出"这段不是我说的"。
+	// 事实摘录由系统读取原文，固定排在 §3 约束之后、§6 文件摘录之前——读者一眼能看出"这段不是我说的"。
 	const facts = spec.facts?.length ? collectFacts(cwd, spec.facts).facts : [];
 	return [
 		...task,
 		// 上下文包紧跟目标：agent 先理解"在哪、改什么"，再看约束与文件摘录。
 		// （放末尾时实测 agent 已经按 §3 约束动过手了，等于没起到作用。）
-		...(contextPack ? ["## 1.2 上下文包（Pi 自动采集 + 手填合并）", "", contextPack, ""] : []),
+		...(contextPack ? ["## 1.1 上下文包（Pi 自动采集 + 手填合并）", "", contextPack, ""] : []),
 		...(planPolicy ?? []),
 		...acceptance,
 		...policy,

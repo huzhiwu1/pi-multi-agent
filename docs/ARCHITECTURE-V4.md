@@ -829,7 +829,7 @@ const AgentDefMarker = "<!-- managed-by: cc-fleet agentdefs v1 -->"  // agent �
 | 计划审批 | `run/plan-approval.ts` | `ControlService.{submit,approve,reject,cancel}Plan` → **`codex_plan` 工具**（inspect/approve/reject） | 5+3 |
 | 事件总线 | `core/lifecycle-bus.ts` | `app/state.ts` 注入 → `ui/quality-hooks.ts` 订阅 | 3 |
 | 质量门禁 | `ui/quality-hooks.ts` | `registerTools` 里 `attachQualityHooks(state)` | 3 |
-| 终态对账 | `store/reconcile-runs.ts` | 会话启动 `reconcileQuietly()`；回执照 `report.status` 记 | 5 |
+| 终态对账 | `store/reconcile-runs.ts` | 会话启动 `reconcileQuietly()`；回执照 `report.status` 记（映射：completed→completed、failed→failed、partial/blocked→skipped）；回执写入走 `writeReceipt`，**不是** atomicWrite | 6 |
 | 消息视图 | `ui/messages-view.ts` | `/codex messages`、页脚 `✉N` | 4 |
 | 任务看板 | `ui/tasks-view.ts` | `/codex tasks` | 4 |
 | 控制收口 | `run/control-service.ts` | merge 命令 + `codex_merge` 工具 | 4 |
