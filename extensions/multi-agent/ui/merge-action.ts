@@ -15,6 +15,7 @@ import { mergeRefusal } from "../core/merge-gate.js";
 import { readMergePatchFacts } from "../bridge/git.js";
 import { prepareMergeReceipt, writeMergeReceipt } from "../store/runs.js";
 import { spawnSync as run } from "node:child_process";
+import { createQueueLock } from "../core/queue-lock.js";
 import type { ExtensionState, MergeReceipt } from "../core/types.js";
 
 export type MergeOutcome = { status: "merged" | "refused" | "error"; message: string };
@@ -101,10 +102,27 @@ export async function performMerge(raw: string, ui: MergeUi, state: Partial<Exte
 		say(`验证通过：${verifyCmd}`, "info");
 	}
 
-	return applyPatch(dir, meta, verifyCmd, verifyExit, ui, state);
+	return applyPatchWithLock(dir, meta, verifyCmd, verifyExit, ui, state);
 }
 
-async function applyPatch(
+async function applyPatchWithLock(
+	dir: string,
+	meta: any,
+	verifyCmd: string,
+	verifyExit: number | null,
+	ui: MergeUi,
+	state: Partial<ExtensionState>,
+): Promise<MergeOutcome> {
+	const lock = createQueueLock("merge");
+	await lock.acquire({ label: "merge-" + (dir.split("/").pop() ?? "") });
+	try {
+		return await _applyPatch(dir, meta, verifyCmd, verifyExit, ui, state);
+	} finally {
+		lock.release();
+	}
+}
+
+async function _applyPatch(
 	dir: string,
 	meta: any,
 	verifyCmd: string,
