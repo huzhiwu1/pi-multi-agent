@@ -14,7 +14,7 @@ test("footer 在无事发生时保持空——不摆永远不变的配置行", (
 });
 
 test("待回答 / 未登录 / 冷却 三类需要注意的状态都会被显示", () => {
-	// 提示 alt+q：ctrl+q 在多数终端里是 XON 流控，按键根本到不了 Pi（实测"按了没反应"）。
+	// 提示 alt+a：alt+o 在多数终端里是 XON 流控，按键根本到不了 Pi（实测"按了没反应"）。
 	// 措辞/范围变更（2026-12-10）：只统计"该人回答"的（owner=user），并给出**问题预览**，
 	// 否则人只看到计数、不知道在问什么（要像思考块那样能看见内容）。
 	const open = [
@@ -133,7 +133,7 @@ test("讨论待裁决出现在页脚（决定整场讨论能否收尾）", async
 	} as never;
 	const footer = attentionFooter(state);
 	assert.match(String(footer), /⚖1 待裁决/);
-	// 入口提示改成 alt+q：ctrl+q 在多数终端是 XON 流控，按键到不了 Pi（实测按了没反应）。
-	assert.match(String(footer), /alt\+q/, "要给出终端里真能按到的入口");
+	// 入口提示是 alt+a：alt+q / ctrl+q 与 Pi 自己的消息队列键位（dequeue / followUp）冲突。
+	assert.match(String(footer), /alt\+a/, "要给出终端里真能按到的入口");
 	assert.match(String(footer), /\/codex answer/, "没有快捷键习惯的人走命令");
 });

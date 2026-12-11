@@ -60,7 +60,8 @@ import { finalizeSpawnPhase } from "./orchestrator/finalize.js";
 import { recoverTransportAndReport } from "./orchestrator/recovery.js";
 import { traceMcpMount } from "./orchestrator/mcp-trace.js";
 import { leftoverNotesFor } from "./stale-worktree.js";
-import { resolveDispatchIntent, type SandboxKey } from "../core/sandbox.js";
+import { resolveDispatchRole } from "./orchestrator/roles.js";
+import { resolveDispatchIntent } from "../core/sandbox.js";
 import { findThreadCheckpoint, prepareCheckpointPrompts } from "../store/checkpoint.js";
 import { MAX_STEERING_MESSAGES, runTaskSession } from "./session-loop.js";
 import { prepareSpec as prepareSpecFor } from "./orchestrator/prepare.js";
@@ -227,15 +228,9 @@ export function createOrchestrator(
 		p: PrepOk,
 		permissions?: import("../core/permissions.js").PermissionsConfig,
 	): { error: string } | PreparedSpawnPhaseOk => {
-		let role: LoadedRole | undefined;
-		if (spec.role !== undefined) {
-			try {
-				role = resolveDelegationRole(p.cwd, spec.role, p.sandboxKey as SandboxKey);
-				p.sandboxKey = role.defaultSandbox;
-			} catch (error) {
-				return { error: error instanceof Error ? error.message : String(error) };
-			}
-		}
+		const resolved = resolveDispatchRole(spec, p, resolveDelegationRole);
+		if (resolved.error !== undefined) return { error: resolved.error };
+		const role: LoadedRole | undefined = resolved.role;
 		const prof = pickProfile(spec.profile ?? role?.profile ?? spec.agent);
 		if (prof.error) return { error: prof.error };
 		const agent: AgentName = prof.profile.agent === "qoder" ? "qoder" : "codex";

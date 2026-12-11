@@ -28,3 +28,11 @@ test("契约要求：先探登录态、只做可逆操作、证据落盘、不�
 	assert.match(text, /拦截提示原文写进 `blocker`/, "防重拦截要有处置口径");
 	assert.match(text, /不要复述 brief 的指令/, "I-049：报告里别把指令当结论");
 });
+
+test("浏览器任务自动用 qa-browser 角色；显式角色优先；只读沙箱不自动换角色", async () => {
+	const { autoRoleForTask } = await import("./browser-task.js");
+	assert.equal(autoRoleForTask({ task: "打开页面点开侧栏确认显示", sandbox: "workspace" }), "qa-browser");
+	assert.equal(autoRoleForTask({ task: "打开页面点开侧栏", sandbox: "workspace", role: "reviewer" }), undefined);
+	assert.equal(autoRoleForTask({ task: "打开页面点开侧栏", sandbox: "read" }), undefined, "只读下点不了，别偷偷换角色");
+	assert.equal(autoRoleForTask({ task: "修排序 bug", sandbox: "workspace" }), undefined);
+});

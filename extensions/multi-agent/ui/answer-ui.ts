@@ -49,7 +49,7 @@ async function pickOpenQuestion(questions: Questions, ctx: ExtensionContext): Pr
 /**
  * 交互式作答：选问题 → 看完整原文 → 输入答复 → 派发。
  *
- * 命令与快捷键共用这一段：两条入口的行为必须一致，否则用户按 ctrl+q 和敲命令
+ * 命令与快捷键共用这一段：两条入口的行为必须一致，否则用户按快捷键和敲命令
  * 会得到不同的取消语义（一边保留问题、另一边把它消费掉）。
  */
 export async function answerInteractive(
@@ -91,8 +91,8 @@ export async function answerInteractive(
  * `alt+q` 走 ESC 序列，终端不会拦；两个都注册，谁先到算谁。
  */
 /** 页脚提示用的主键：选终端不会吃掉的 `alt+q`（ctrl+q 在很多终端是 XON 流控）。 */
-export const ANSWER_SHORTCUT_HINT = "alt+q";
-export const ANSWER_SHORTCUTS = ["alt+q", "ctrl+q"] as const;
+export const ANSWER_SHORTCUT_HINT = "alt+a";
+export const ANSWER_SHORTCUTS = ["alt+a", "alt+o"] as const;
 
 export function registerAnswerShortcut(
 	pi: ExtensionAPI,

@@ -66,11 +66,11 @@ export function attentionFooter(state: ExtensionState, _env: NodeJS.ProcessEnv =
 	const parts = [
 		// 带上操作入口与**问题预览**：只有计数的话，人根本不知道在问什么（要像思考块那样能看见内容）。
 		// 提示 alt+q：ctrl+q 在很多终端/tmux 里是 XON 流控，按键到不了 Pi（实测"按了没反应"）。
-		pending ? `?${pending} 待你回答 · alt+q 或 /codex answer` : "",
+		pending ? `?${pending} 待你回答 · alt+a 或 /codex answer` : "",
 		pending && mine[0] ? `↳ ${previewQuestion(mine[0].question)}` : "",
 		// 讨论在等人拍板：这条必须出现在页脚（它决定整场讨论能否收尾），
 		// 但"谁在跑/用什么传输"不再写这里——那是 agents 面板的职责。
-		awaiting ? `⚖${awaiting} 待裁决 · alt+q 或 /codex answer` : "",
+		awaiting ? `⚖${awaiting} 待裁决 · alt+a 或 /codex answer` : "",
 		skipped ? "⚠未登录" : "",
 		cooling ? `⏳冷却 ${Math.ceil(cooling / 60_000)}m` : "",
 	].filter(Boolean);

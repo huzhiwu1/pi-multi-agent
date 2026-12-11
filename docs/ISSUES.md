@@ -1886,3 +1886,25 @@ report-repair-2/report.md  开头：【结论】1) 「AI待回复」与「AI待�
 - 新增 `scripts/smoke-dev1.sh`：6 项冒烟，含「页面加载路径」（detail / param list / categoryDay、QA list、KB source、讲稿参数）。
   一条命令出 `pass/fail`，失败打印实际 code。此次一跑立刻复现了上述事故。
 - 以后任何 agent 的 brief 里都要求「开工前 + 收工后各跑一次 smoke-dev1.sh」。
+
+## I-054 · 回答快捷键与 Pi 自己的消息队列键位冲突
+
+**严重级**：S3（体验）· **发现于** 2026-12-11（用户实测）
+
+**现象**：我们注册的 `alt+q` / `ctrl+q` 与 Pi 的 `app.message.dequeue`（`alt+up`，Windows/WSL 上正是
+`alt+q`）和 `app.message.followUp`（`ctrl+q`）撞车：按下去触发的是 Pi 的消息队列操作，
+而不是"回答外部 agent 的提问"——而页脚还在提示按它。
+
+**根因（`~/workspace/pi/packages/coding-agent/docs/keybindings.md:165-166`）**：
+```text
+| app.message.followUp | alt+enter (ctrl+q on Windows and WSL) |
+| app.message.dequeue  | alt+up    (alt+q on Windows and WSL) |
+```
+我们当初挑键只看"终端会不会吞"（XON 流控），没查 Pi 自己的键位表——这是与 Pi 对齐时的漏项。
+
+**修法**：改用 Pi 未占用的 `alt+a`（answer，主键）+ `alt+o` 兜底；
+页脚 / README / install.sh / 提示词 / 用例同步。**判据**：`~/.pi` 与 Pi 文档里出现的 alt 组合
+（b,c,d,e,f,l,p,q,r,s,u,v,x,y,z）都不再与我们重叠。
+
+**遗留动作**：新增键位前先 `grep -n "alt+" ~/workspace/pi/packages/coding-agent/docs/keybindings.md`，
+并写进 `docs/PI-INTEGRATION.md` 的自检清单。

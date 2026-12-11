@@ -127,7 +127,12 @@ export function delegateDefinition() {
 		],
 		parameters: Type.Object({
 			...preflightParameters,
-			role: Type.Optional(Type.String({ description: "Named delegation role" })),
+			role: Type.Optional(
+				Type.String({
+					description:
+						"以哪个角色执行：worker（改代码并跑验证）/ reviewer（只读评审）/ recon（只读侦察）/ qa-browser（浏览器里验收）。浏览器型任务不填会自动用 qa-browser；还可用 ~/.pi/agent/roles/<name>.md 自定义。",
+				}),
+			),
 			detail: Type.Optional(Type.Unsafe({ type: "string", enum: ["brief", "full"], description: "Receipt detail (default brief)" })),
 			task: Type.Optional(
 				Type.String({

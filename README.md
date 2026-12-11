@@ -246,7 +246,7 @@ codex 一侧直接读 app-server 的 `account/rateLimits/read`（与交互式 `/
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
-| `questions` | **true** | 交互式提问通道：外部 agent 停下来问人时进 `?N 待答` 列表、讨论的待裁决可 `ctrl+q` 作答。装完即可用，没有常驻成本（没人提问就不写盘）。`PI_CODEX_QUESTIONS=0/1` 可强制覆盖（排障/迁移用）。 |
+| `questions` | **true** | 交互式提问通道：外部 agent 停下来问人时进 `?N 待答` 列表、讨论的待裁决可 `alt+a` 作答。装完即可用，没有常驻成本（没人提问就不写盘）。`PI_CODEX_QUESTIONS=0/1` 可强制覆盖（排障/迁移用）。 |
 | `reportTool` | **true** | 报告提交通道：给 qoder 挂一个 `submit_report` 的 MCP 工具，字段由函数调用强制（`status` 只能是 completed/partial/blocked…），不再靠提示词祈祷。只读任务不挂；关掉即回到"散文解析 + 返工"。`PI_REPORT_MCP=0` 可临时关（排障用）。 |
 | `discuss.enabled` | false | 多 agent 讨论（成本 = 参与方数 × 轮数 次派发，默认关）。开启后功能是完整的：立场、裁决、待裁决、磁盘产物、恢复都在。 |
 
@@ -455,7 +455,7 @@ bash scripts/pi-tmux.sh          # 或把 scripts/pi-tmux.sh 装成 PATH 里的 
 回答方式有两种：
 
 ```bash
-# 不用敲命令：按 ctrl+q（状态栏 `?N 待答 · ctrl+q` 就是提示）
+# 不用敲命令：按 alt+a（状态栏 `?N 待答 · alt+a` 就是提示）
 /codex answer                    # 同一个交互：选问题 → 看完整原文 → 输入答复（Esc 取消，问题保留）
 /codex answer q-xxxx <答复>       # 直接答，适合脚本或已知道 id
 ```
@@ -495,7 +495,7 @@ bash scripts/pi-tmux.sh          # 或把 scripts/pi-tmux.sh 装成 PATH 里的 
 - 中途关掉 Pi 后用 `discuss({ resume_run_id })` 续跑，已经拿到的立场不会重新派发。
 - 磁盘产物在 `<run>/discussion/`：`manifest.json`、每轮一份 `r<n>.jsonl`、`decision.json`。
 - 状态与交互：讨论进行中在 agents 面板显示 `⚖ 讨论 R2/2 · 一致 2/3`，每方一行（立场 + 证据编号），
-  未决岔路用 `!` 标出；进入待裁决后页脚显示 `⚖N 待裁决 · ctrl+q`，裁决完收成一行。
+  未决岔路用 `!` 标出；进入待裁决后页脚显示 `⚖N 待裁决 · alt+a`，裁决完收成一行。
   （`/codex discuss <run>` 全屏面板仍在计划里。）
 
 契约与取舍见 [`docs/specs/SPEC-DISCUSS.md`](docs/specs/SPEC-DISCUSS.md)。

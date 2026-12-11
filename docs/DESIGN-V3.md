@@ -28,7 +28,7 @@
 3. 注册 22 个命令
 4. 注册 15 个事件监听器
 5. 注册 prompt 注入
-6. 注册快捷键（ctrl+q、alt+q）
+6. 注册快捷键（alt+a、alt+o）
 7. 启动回收 + 关闭清理
 
 关键差异：Pi 的扩展是「注册工具 + 渲染」，我们的是「注册一个完整的子操作系统」。
@@ -75,7 +75,7 @@ Agent 定义用 frontmatter（YAML 头），支持项目级 agent（`.pi/agents/
 **Pi subagent**：无。做完就退出，不「停下问问题」。
 
 **pi-multi-agent**：questions + answer-ui + answer-launcher + answer-tool + question-owner（5 个文件）。
-外部 agent 停下 → awaiting → 人 ctrl+q 回答 → resume 继续。
+外部 agent 停下 → awaiting → 人 alt+a 回答 → resume 继续。
 
 核心独有能力。
 

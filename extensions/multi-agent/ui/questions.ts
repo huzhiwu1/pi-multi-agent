@@ -93,7 +93,7 @@ function createQuestionStore(root: string) {
 	// Keep expired questions out of the answerable list even when their run still awaits input.
 	// 最久没答的排最前：新问题不断进来时，老问题不该被淹没（选择器只显示前几条时尤其重要）。
 	// cwd 已失效的问题一律不列：选中它只会得到「不是可访问目录」（实测踩过——测试 fixture
-	// 的临时目录被删后，假问题仍挂在真实列表里，用户按 ctrl+q 选中就报错）。
+	// 的临时目录被删后，假问题仍挂在真实列表里，用户按 alt+a 选中就报错）。
 	const usable = (q: Question) => {
 		const cwd = q.resumeSpec?.cwd;
 		return typeof cwd !== "string" || existsSync(cwd);
@@ -316,7 +316,7 @@ export function createQuestions(root = process.env.PI_CODEX_RUNS_DIR ?? RUNS_DIR
 	}
 	/**
 	 * 登记一条「待裁决」：它必须落盘（而不是只存在内存里），否则重启后没人知道有东西等人拍板。
-	 * 与 agent 提问共用同一个 questions.json：`/codex answer`、ctrl+q、footer 计数因此自动生效。
+	 * 与 agent 提问共用同一个 questions.json：`/codex answer`、alt+a、footer 计数因此自动生效。
 	 */
 	function askDecision(input: { runId: string; question: string; options: string[]; discussionDir: string; context?: string }): Question {
 		// 讨论目录可能比 run 目录先就位（例如从磁盘恢复的讨论），这里补一次 mkdir：

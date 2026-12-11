@@ -105,7 +105,7 @@ export interface AgentsConfig {
 	/**
 	 * 交互式提问通道（外部 agent 停下来问人、讨论的待裁决）。
 	 * 默认 **开**：它没有常驻成本，只有 agent 真的提问时才会写入并提醒；
-	 * 关掉它会让 awaiting 退化成"只在回执里写一句"，讨论的待裁决也没法用 ctrl+q 作答。
+	 * 关掉它会让 awaiting 退化成"只在回执里写一句"，讨论的待裁决也没法用 alt+a 作答。
 	 * 环境变量 `PI_CODEX_QUESTIONS=0/1` 优先于这里（迁移与排障用）。
 	 */
 	questions?: boolean;

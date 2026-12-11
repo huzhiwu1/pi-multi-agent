@@ -664,10 +664,10 @@ test("待答列表按等待时间排序，最久的在最前", (t) => {
 
 /**
  * 快捷键与命令共用同一段交互：注册了就必须能触发，且开关关闭时不注册。
- * 注册**两个键**：`ctrl+q` 在很多终端/tmux 里是 XON 流控（0x11），按键到不了 Pi——
- * 用户按了"没反应"而页脚还写着 ctrl+q（实测反馈）。`alt+q` 走 ESC 序列，终端不拦。
+ * 注册**两个键**：`alt+o` 在很多终端/tmux 里是 XON 流控（0x11），按键到不了 Pi——
+ * 用户按了"没反应"而页脚还写着 ctrl+q（当时注册的键）（实测反馈）。`alt+a` 走 ESC 序列，终端不拦。
  */
-test("回答快捷键在开关打开时注册 alt+q 与 ctrl+q，关闭时不注册", (t) => {
+test("回答快捷键在开关打开时注册 alt+a 与 alt+o，关闭时不注册", (t) => {
 	flags(t, { PI_CODEX_QUESTIONS: "1" });
 	const state = createExtensionState();
 	const shortcuts: { key: string; description: string }[] = [];
@@ -678,8 +678,8 @@ test("回答快捷键在开关打开时注册 alt+q 与 ctrl+q，关闭时不注
 	);
 	assert.deepEqual(
 		shortcuts.map((s) => s.key),
-		["alt+q", "ctrl+q"],
-		"两个键都要注册；缺 alt+q 就等于在多数终端里没有快捷键",
+		["alt+a", "alt+o"],
+		"两个键都要注册；缺 alt+a 就等于在多数终端里没有快捷键",
 	);
 
 	flags(t, { PI_CODEX_QUESTIONS: "0" });
@@ -695,7 +695,7 @@ test("回答快捷键在开关打开时注册 alt+q 与 ctrl+q，关闭时不注
 /**
  * 失效工作目录的问题不能再出现在待答列表里。
  *
- * 实测事故：测试 fixture 的临时目录被删后，假问题仍挂在真实列表，用户按 ctrl+q
+ * 实测事故：测试 fixture 的临时目录被删后，假问题仍挂在真实列表，用户按 alt+a（当时是 ctrl+q）
  * 选中后只得到「delegate cwd ... 不是可访问目录」——一个点了必然报错的选项。
  */
 test("cwd 已不存在的问题不出现在待答列表，且被 recover 回收", (t) => {

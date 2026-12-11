@@ -32,3 +32,19 @@ export function browserTaskContract(): string[] {
 		"  **不要复述 brief 的指令或工具提示**（那是给你的，不是结论）。",
 	];
 }
+
+/**
+ * 没指定角色时，浏览器验收任务自动用 `qa-browser`。
+ *
+ * 为什么自动而不是让人每次填：外部 agent **看不到主 agent 的对话历史**，也不具备"自己补齐上下文"的能力
+ * （用户指出：这不是契约问题，是上下文不足）。角色是它唯一能拿到"我是谁、边界在哪、交什么证据"的来源，
+ * 漏了就必然退化成"看渲染就说正常"。
+ *
+ * 边界：显式 `role` 永远优先（不做覆盖）；只读沙箱下不自动切角色——那种任务本来就点不了东西，
+ * 由 preflight 警告提示人改沙箱，而不是偷偷换个角色让它硬着头皮做。
+ */
+export function autoRoleForTask(options: { task?: string; acceptance?: string[]; role?: string; sandbox?: string }): string | undefined {
+	if (options.role) return undefined;
+	if (options.sandbox === "read") return undefined;
+	return looksLikeBrowserTask(options.task, options.acceptance) ? "qa-browser" : undefined;
+}
