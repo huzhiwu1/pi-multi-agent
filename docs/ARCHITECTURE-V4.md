@@ -48,66 +48,47 @@ graph TB
 ### 0.2 V3 vs V4：通信通道对比
 
 ```mermaid
-graph LR
+flowchart LR
     subgraph V3["V3：四条单向通道"]
-        direction TB
-        P3[Pi 主 agent]
-        A3[agent]
-        P3 -->|"① brief（派发时一次）"| A3
-        A3 -->|"② blocker（只能停下）"| P3
-        P3 -->|"③ steer（只能 lead 先开口）"| A3
-        A3 -->|"④ report（只能收尾）"| P3
+        P3["Pi 主 agent"]
+        A3["外部 agent"]
+        P3 -->|"brief（派发时一次）"| A3
+        A3 -->|"blocker（只能停下）"| P3
+        P3 -->|"steer（只能 lead 先开口）"| A3
+        A3 -->|"report（只能收尾）"| P3
     end
 
     subgraph V4["V4：一条双向通道 + 共享板"]
-        direction TB
-        P4[Pi 主 agent]
-        A4[agent A]
-        B4[agent B]
-        Q[消息队列<br/>messages/msg-NNN.json]
-        SB[共享上下文板<br/>dag.json + report.json]
-        
-        P4 <-->|"pi_message / codex_steer"| Q
+        P4["Pi 主 agent"]
+        Q["消息队列<br/>messages/"]
+        A4["agent A"]
+        B4["agent B"]
+        SB["共享上下文板<br/>dag.json + report.json"]
+        P4 <-->|"pi_message / steer"| Q
         A4 -->|"pi_message / pi_report"| Q
         B4 -->|"pi_message / pi_report"| Q
-        A4 -->|"读上游结果"| SB
-        B4 -->|"读上游结果"| SB
+        A4 -->|"读上游"| SB
+        B4 -->|"读上游"| SB
     end
-
     V3 -.->|"重构"| V4
 ```
 
 ### 0.3 消息队列统一所有通信
 
 ```mermaid
-graph LR
-    subgraph 消息类型
-        QN[question<br/>提问·不阻塞]
-        BL[blocker<br/>阻断·等答案]
-        AN[answer<br/>回答]
-        DI[discovery<br/>发现·共享给下游]
-        IN[info<br/>纯通知]
-    end
-
-    subgraph agent 侧
-        AG[agent]
-        AG -->|"pi_message({to,type,body})"| QN
-        AG -->|"pi_message"| BL
-        AG -->|"pi_message"| DI
-        AG -->|"pi_message"| IN
-    end
-
-    subgraph Pi 侧
-        PI[Pi]
-        PI -->|"codex_steer → answer 消息"| AN
-        PI -->|"codex_answer → answer 消息"| AN
-    end
-
-    QN -->|"进队列"| MSG[消息队列]
-    BL -->|"进队列 + 状态转 awaiting"| MSG
-    AN -->|"进队列 + relay 投递"| MSG
-    DI -->|"进队列 + 共享板可见"| MSG
-    IN -->|"进队列"| MSG
+flowchart LR
+    AG["agent"] -->|"pi_message"| QN["question<br/>提问不阻塞"]
+    AG -->|"pi_message"| BL["blocker<br/>阻断等答案"]
+    AG -->|"pi_message"| DI["discovery<br/>共享给下游"]
+    AG -->|"pi_message"| IN["info<br/>纯通知"]
+    PI["Pi"] -->|"codex_steer<br/>codex_answer"| AN["answer<br/>回答"]
+    QN --> MSG["消息队列<br/>messages/msg-NNN.json"]
+    BL --> MSG
+    AN --> MSG
+    DI --> MSG
+    IN --> MSG
+    MSG -->|"异步投递"| RELAY["message-relay"]
+    RELAY -->|"steer"| AG
 ```
 
 ---
@@ -455,22 +436,14 @@ flowchart TD
 ### 6.1 DAG 产物传递流程
 
 ```mermaid
-flowchart LR
-    subgraph 执行
-        A[task A 执行] --> AR[pi_report]
-        AR --> META[dag.json 节点 A<br/>status=completed<br/>upstream=[{summary, changedFiles}]]
-    end
-
-    subgraph 注入
-        META --> CHECK{下游 B 的 needs<br/>是否全部满足？}
-        CHECK -->|是| INJECT[context-pack 读取上游<br/>→ brief.§2 注入]
-        CHECK -->|否| WAIT[等待其他依赖]
-        INJECT --> B[派发 task B]
-    end
-
-    subgraph B 的 brief
-        B --> B2["§2 UPSTREAM RESULTS<br/>A 完成：routing.ts 修复<br/>结论：preferRescue 冷却分支缺失"]
-    end
+flowchart TD
+    A["task A 执行"] --> AR["pi_report 提交"]
+    AR --> META["dag.json 写入<br/>节点 A: status=completed<br/>upstream: summary + changedFiles"]
+    META --> CHECK{"下游 B 的 needs<br/>全部满足？"}
+    CHECK -->|是| INJECT["context-pack 读取上游<br/>写入 brief.§2"]
+    CHECK -->|否| WAIT["等待其他依赖完成"]
+    INJECT --> B["派发 task B"]
+    B --> B2["B 的 brief.§2 内容<br/>A 完成：routing.ts<br/>结论：preferRescue 冷却分支缺失"]
 ```
 
 ### 6.2 砍掉三端中继
@@ -560,25 +533,35 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    MSG[消息队列] --> COUNT[unansweredMessages().length]
-    COUNT --> FOOT[页脚：?N 消息 · alt+a]
-    COUNT --> BOARD[board 状态行]
-    
-    BOARD --> COLOR{消息类型？}
-    COLOR -->|blocker| RED[theme.fg error 红色]
-    COLOR -->|question| YELLOW[theme.fg warning 黄色]
-    COLOR -->|discovery| BLUE[theme.fg info 蓝色]
-    COLOR -->|info| MUTED[theme.fg muted 灰色]
+    MSG["消息队列"] --> COUNT["unansweredMessages()"]
+    COUNT --> FOOT["页脚: ?N 消息"]
+    COUNT --> BOARD["board 状态行"]
+    BOARD --> BLOCKER["blocker: 红色 error"]
+    BOARD --> QUESTION["question: 黄色 warning"]
+    BOARD --> DISCOVERY["discovery: 蓝色 info"]
+    BOARD --> INFO["info: 灰色 muted"]
 ```
 
 ### 8.2 终端不用手动敲命令
 
-```
-页脚：?2 消息 · alt+a 或 /codex answer
-     ↳ agent-A: "API 路径是什么？"（2 分钟前）
-     ↳ agent-B: "preferRescue 的冷却分支怎么区分？"（1 分钟前）
+```mermaid
+sequenceDiagram
+    participant Footer as 页脚
+    participant Board as board 状态行
+    participant MSG as 消息队列
 
-按 alt+a → 展开问题列表 → 选一条 → 输入答案 → 自动转为 answer 消息 → relay 投递 → agent 继续
+    MSG->>Footer: unansweredMessages() = 2
+    Footer->>Footer: 显示 "?2 消息 · alt+a"
+    MSG->>Board: 消息类型计数
+    Board->>Board: 红色: 1 blocker
+    Board->>Board: 黄色: 1 question
+    
+    Note over Footer: 按 alt+a 展开
+    Footer->>Footer: 列表：agent-A "API路径？"(2min前)
+    Footer->>Footer: 列表：agent-B "冷却分支？"(1min前)
+    Footer->>Footer: 选中 → 输入答案
+    Footer->>MSG: replyMessage() → 推送 answer
+    MSG->>MSG: relay 投递 → agent 继续
 ```
 
 ---

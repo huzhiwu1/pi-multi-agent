@@ -96,7 +96,14 @@ function reportToolActive(agent: string): boolean {
 	return loadAgentsConfig().reportTool ?? true;
 }
 
-export function buildBriefing(spec: TaskSpec, cwd: string, resumeThread?: string, worktree?: string, memoryContext?: string): string {
+export function buildBriefing(
+	spec: TaskSpec,
+	cwd: string,
+	resumeThread?: string,
+	worktree?: string,
+	memoryContext?: string,
+	contextPack?: string,
+): string {
 	const creates = (spec.creates ?? []).map((f) => f.replace(/:\d+(?:-\d+)?$/, ""));
 	const allowed = [...(spec.files ?? []).map((f) => f.replace(/:\d+(?:-\d+)?$/, "")), ...creates];
 	const accept = spec.acceptance?.length
@@ -197,6 +204,7 @@ export function buildBriefing(spec: TaskSpec, cwd: string, resumeThread?: string
 			// 这类条目已经内联在下面，agent 不该再去打开原路径——否则整轮白跑。
 			"- 若某条目位于工作目录之外，而你的 CLI 打不开它（需要审批 / 被拒绝）：**直接用这里的摘录**，不要重试打开原路径，也不要把「读不到」当成理由停工。",
 			files.length ? files.join("\n\n") : "（未指定文件；按目标自行定位，先 grep 再读）",
+			...(contextPack ? [`## 1 上下文包（Pi 自动采集 + 手填合并）\n\n${contextPack}`, ""] : []),
 			...(browserTask ? browserTaskContract() : []),
 			...(spec.leftoverNotes?.length ? [...spec.leftoverNotes, ""] : []),
 			"",

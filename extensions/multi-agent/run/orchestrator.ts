@@ -34,7 +34,7 @@ import { readSubmittedReport } from "../core/report-tool.js";
 import { pool, skipResult } from "./report.js";
 import { readSteeringHistory, recordSkippedReceipt, writeHandoff } from "../store/receipt.js";
 import { readLedger } from "../store/ledger.js";
-import { buildBriefing, compileBriefing } from "./brief.js";
+import { compileBriefing } from "./brief.js";
 import { resolveDelegationRole, type LoadedRole } from "../prompt/role-loader.js";
 import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import { checkAgentsConfig, pickProfile, resolveModelSpec } from "../core/agents-config.js";
@@ -61,6 +61,7 @@ import { recoverTransportAndReport } from "./orchestrator/recovery.js";
 import { traceMcpMount } from "./orchestrator/mcp-trace.js";
 import { leftoverNotesFor } from "./stale-worktree.js";
 import { resolveDispatchRole } from "./orchestrator/roles.js";
+import { buildBriefingWithContext } from "./orchestrator/brief-context.js";
 import { resolveDispatchIntent } from "../core/sandbox.js";
 import { findThreadCheckpoint, prepareCheckpointPrompts } from "../store/checkpoint.js";
 import { MAX_STEERING_MESSAGES, runTaskSession } from "./session-loop.js";
@@ -151,7 +152,7 @@ export function createOrchestrator(
 			spec.answer && questions
 				? { brief: "" }
 				: compileBriefing(
-						buildBriefing({ ...eff, agent }, runCwd, p.resumeThread, wt, memoryContext),
+						buildBriefingWithContext({ ...eff, agent }, runCwd, p.resumeThread, wt, memoryContext),
 						role,
 						resolveInjection(spec.inject),
 						// 只有**真的枚举到**才去重：否则重复列一遍，好过把唯一可用的索引删掉
