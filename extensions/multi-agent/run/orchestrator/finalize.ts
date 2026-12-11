@@ -10,7 +10,7 @@ export async function finalizeSpawnPhase(
 	prepared: PrepOk,
 	result: RunResult,
 	worktree: string | undefined,
-	services: Partial<Pick<ExtensionState, "bridgeEvents" | "costs" | "questions" | "memory">>,
+	services: Partial<Pick<ExtensionState, "bridgeEvents" | "costs" | "questions" | "memory" | "lifecycle">>,
 ): Promise<RunResult> {
 	if (services.questions && spec.id) result.taskId = spec.id;
 	if (services.bridgeEvents) result.cost = services.costs?.total(prepared.runId);
@@ -32,5 +32,19 @@ export async function finalizeSpawnPhase(
 	// 先写回执再返回，保证上层拿到 result 时磁盘上已经有可裁决的结论。
 	const receipt = buildReceipt(prepared.runId, result, spec);
 	if (receipt) writeReceipt(prepared.runDir, receipt);
+	// 生命周期事件：**生产唯一发射点**。评审 P1 指出 emit 只出现在测试里，
+	// 于是 QualityHook 订阅了却永远收不到事件——门禁静默失效。
+	// 放在回执之后：事件消费者（门禁/可见性）读到的是已落盘的终态。
+	if (services.lifecycle) {
+		if (result.status === "completed")
+			services.lifecycle.emit({
+				type: "TaskCompleted",
+				runId: prepared.runId,
+				summary: String(result.structured?.summary ?? ""),
+				changedFiles: (result.structured?.changedFiles ?? []).map((file) => file.path).filter(Boolean),
+			});
+		else if (result.status === "failed")
+			services.lifecycle.emit({ type: "TaskFailed", runId: prepared.runId, error: String(result.error ?? "failed") });
+	}
 	return result;
 }

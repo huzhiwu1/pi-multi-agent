@@ -30,7 +30,7 @@ export interface QualityFinding {
  * ② 报了 changedFiles 但工作区里那些路径**不存在**（拼错 / 凭空编 / 只读任务误报）。
  */
 export function checkCompleted(
-	event: { runId: string; summary: string; changedFiles: string[] },
+	event: { runId: string; summary: string; changedFiles: string[]; workspaceRoot?: string },
 	exists: (path: string) => boolean = (path) => existsSync(path),
 ): QualityFinding | undefined {
 	if (!event.changedFiles.length) return undefined;
@@ -40,7 +40,8 @@ export function checkCompleted(
 			rule: "completed-without-summary",
 			detail: `改动了 ${event.changedFiles.length} 个文件但 summary 为空`,
 		};
-	const missing = event.changedFiles.filter((path) => !exists(path));
+	// 相对路径要相对 run 的工作区解析，不是 Pi 的 process.cwd（评审 P2：两者经常不同）。
+	const missing = event.changedFiles.filter((path) => !exists(event.workspaceRoot ? join(event.workspaceRoot, path) : path));
 	if (missing.length)
 		return { runId: event.runId, rule: "changed-files-missing", detail: `报告里的改动不存在：${missing.slice(0, 5).join("、")}` };
 	return undefined;

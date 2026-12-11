@@ -33,7 +33,9 @@ export interface LifecycleEventBus {
 export function createLifecycleBus(onError?: (event: LifecycleEvent, error: unknown) => void): LifecycleEventBus {
 	const handlers = new Map<LifecycleEvent["type"], Set<(event: never) => void>>();
 	// 同一订阅者的同类异常只报一次：避免刷屏，也避免"完全没痕迹"（评审 P2）。
-	const reported = new Set<string>();
+	// 用 WeakSet 按**函数身份**去重——String(handler) 在两个闭包源码相同时会碰撞，
+	// 让第二个订阅者的异常被永久静默。
+	const reported = new WeakSet<object>();
 
 	return {
 		get size() {
@@ -48,9 +50,8 @@ export function createLifecycleBus(onError?: (event: LifecycleEvent, error: unkn
 				} catch (error) {
 					// 订阅者异常不能连带发布者失败（质控坏了，派发仍要继续），
 					// 但也不能零痕迹——否则门禁静默失效时无从排查。
-					const key = `${event.type}:${String(handler)}`;
-					if (!reported.has(key)) {
-						reported.add(key);
+					if (!reported.has(handler)) {
+						reported.add(handler);
 						if (onError) onError(event, error);
 						else
 							console.warn(

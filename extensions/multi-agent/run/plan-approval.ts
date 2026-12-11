@@ -54,9 +54,17 @@ export function writePlan(runDir: string, record: Omit<PlanRecord, "updatedAt">)
 	return full;
 }
 
-/** 计划提交（agent 出完计划）→ awaitingApproval。 */
+/**
+ * 计划提交（agent 出完计划）→ awaitingApproval。
+ *
+ * 非法迁移防护（评审 P1）：已 approved 的计划再提交会**撤销批准**、已 cancelled 的会被**复活**。
+ * 只有"无记录 / planning / revising"三个状态可以提交。
+ */
 export function submitPlan(runDir: string, plan: string): PlanRecord {
-	return writePlan(runDir, { state: "awaitingApproval", plan, revisions: readPlan(runDir)?.revisions ?? 0 });
+	const current = readPlan(runDir);
+	if (current && current.state !== "planning" && current.state !== "revising")
+		throw new Error(`计划当前是 ${current.state}，不能再提交（只有 planning/revising 可提交）`);
+	return writePlan(runDir, { state: "awaitingApproval", plan, revisions: current?.revisions ?? 0 });
 }
 
 /**
@@ -67,8 +75,9 @@ export function approvePlan(runDir: string): { ok: boolean; error?: string; reco
 	const current = readPlan(runDir);
 	if (!current) return { ok: false, error: "没有计划可批：plan.json 不存在（这一轮可能不是 plan 阶段）" };
 	if (current.state === "approved") return { ok: true, record: current };
-	if (current.state !== "awaitingApproval" && current.state !== "revising")
-		return { ok: false, error: `计划当前是 ${current.state}，不能批准（只有 awaitingApproval/revising 可批）` };
+	// 只有 awaitingApproval 可批：允许 revising 等于"退回后不修订直接放行"，正是审批要防的（评审 P1）。
+	if (current.state !== "awaitingApproval")
+		return { ok: false, error: `计划当前是 ${current.state}，不能批准（只有 awaitingApproval 可批；退回后必须重新提交修订）` };
 	return { ok: true, record: writePlan(runDir, { ...current, state: "approved", rejection: undefined }) };
 }
 
@@ -82,7 +91,7 @@ export function rejectPlan(runDir: string, reason: string): { ok: boolean; error
 	if (current.state !== "awaitingApproval" && current.state !== "revising")
 		return { ok: false, error: `计划当前是 ${current.state}，不能退回` };
 	const revisions = current.revisions + 1;
-	if (revisions >= REVISE_LIMIT)
+	if (revisions > REVISE_LIMIT)
 		return {
 			ok: true,
 			cancelled: true,
@@ -91,10 +100,16 @@ export function rejectPlan(runDir: string, reason: string): { ok: boolean; error
 	return { ok: true, record: writePlan(runDir, { ...current, state: "revising", revisions, rejection: reason }) };
 }
 
-/** 取消（人叫停 / agent 死亡超时）。 */
-export function cancelPlan(runDir: string, reason: string): PlanRecord {
-	const current = readPlan(runDir) ?? { state: "cancelled" as PlanState, revisions: 0, updatedAt: 0 };
-	return writePlan(runDir, { ...current, state: "cancelled", rejection: reason });
+/**
+ * 取消（人叫停 / agent 死亡超时）。
+ *
+ * 不伪造记录（评审 P2）：对不存在的计划不写文件——否则 hasPlan 会变成 true，
+ * 把"从没进过计划阶段"伪造成"已取消的计划"，还掩盖了错误的 runDir。
+ */
+export function cancelPlan(runDir: string, reason: string): { ok: boolean; record?: PlanRecord; error?: string } {
+	const current = readPlan(runDir);
+	if (!current) return { ok: false, error: "没有计划可取消：plan.json 不存在（这一轮可能不是计划阶段）" };
+	return { ok: true, record: writePlan(runDir, { ...current, state: "cancelled", rejection: reason }) };
 }
 
 /** 是否已经批准过（决定能不能进入实现阶段）。 */

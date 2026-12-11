@@ -83,6 +83,7 @@ export function prepareRunDir(spec: TaskSpec, runDir: string, runId: string, wor
 	const attemptId = prepareAttemptId(runId);
 	const fenced = fenceRun(runDir, attemptId);
 	if (fenced) return fenced;
+	markSpawn(runDir); // 边界取证三钩子之一：派发起点（fencing 通过之后才算真的开始了）
 	applyResumeNotes(spec, worktree, runDir);
 	return undefined;
 }

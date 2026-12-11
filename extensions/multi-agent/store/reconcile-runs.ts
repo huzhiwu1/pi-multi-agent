@@ -120,7 +120,11 @@ export function reconcileUnclosedRuns(
 			// 产物里已有结论就照它记（completed 不能被对账改写成 failed）；
 			// 没有产物才是真"未结账"，统一记 failed。
 			const base = syntheticFailure(name, reason);
-			const result = reported ? ({ ...base, status: reported } as typeof base) : base;
+			// report.status 到内部 Status 的**显式映射**（评审 P1）：partial/blocked 不在 Status 联合里，
+			// 直接断言塞进去会让 receiptStatusOf 返回 undefined → buildReceipt 返回 undefined →
+			// 回执永远写不出 → run 没有终态、每次启动重复对账、worktree 无法回收。
+			const mapped = reported === "completed" ? "completed" : reported === "failed" ? "failed" : reported ? "skipped" : undefined;
+			const result = mapped ? ({ ...base, status: mapped } as typeof base) : base;
 			result.runDir = runDir;
 			const receipt = buildReceipt(name, result, undefined);
 			// buildReceipt 对未知状态返回 undefined：那就别写半个回执，交给人工。

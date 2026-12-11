@@ -42,9 +42,9 @@ test("修订超过上限 → cancelled（无限修订是死循环，必须在结
 	const d = dir(t);
 	submitPlan(d, "plan v1");
 	let last = rejectPlan(d, "第 1 次不行");
-	for (let i = 1; i < REVISE_LIMIT && !last.cancelled; i++) {
-		submitPlan(d, `plan v${i + 1}`);
-		last = rejectPlan(d, `第 ${i + 1} 次不行`);
+	for (let i = 2; i <= REVISE_LIMIT + 1 && !last.cancelled; i++) {
+		submitPlan(d, `plan v${i}`);
+		last = rejectPlan(d, `第 ${i} 次不行`);
 	}
 	assert.equal(last.cancelled, true);
 	assert.equal(readPlan(d)?.state, "cancelled");
@@ -60,7 +60,7 @@ test("没有 plan.json 时批准/退回都拒绝，并说清为什么", (t) => {
 test("已 cancelled 的计划不能再批准", (t) => {
 	const d = dir(t);
 	submitPlan(d, "p");
-	cancelPlan(d, "人叫停");
+	assert.equal(cancelPlan(d, "人叫停").ok, true);
 	const r = approvePlan(d);
 	assert.equal(r.ok, false);
 	assert.match(r.error ?? "", /cancelled/);

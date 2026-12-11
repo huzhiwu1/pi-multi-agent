@@ -97,3 +97,28 @@ test("readReportStatus：读得到合法 status；读不到/非法返回 undefin
 	writeFileSync(join(dir, "report.json"), "{ broken");
 	assert.equal(readReportStatus(dir), undefined, "坏 JSON 不抛");
 });
+
+test("partial / blocked 报告必须能写出回执（否则 run 永远没有终态）", async (t) => {
+	const { reconcileUnclosedRuns } = await import("./reconcile-runs.js");
+	const { mkdtempSync, writeFileSync, mkdirSync, readFileSync, rmSync } = await import("node:fs");
+	const { tmpdir } = await import("node:os");
+	const { join } = await import("node:path");
+	const runsDir = mkdtempSync(join(tmpdir(), "rr-status-"));
+	t.after(() => rmSync(runsDir, { recursive: true, force: true }));
+
+	for (const [name, status] of [
+		["run-partial", "partial"],
+		["run-blocked", "blocked"],
+		["run-done", "completed"],
+	] as const) {
+		const dir = join(runsDir, name);
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, "heartbeat.json"), JSON.stringify({ phase: "finalizing", at: Date.now() - 3600_000, pid: 999999 }));
+		writeFileSync(join(dir, "report.json"), JSON.stringify({ status, summary: "x" }));
+	}
+	reconcileUnclosedRuns({ runsDir, olderThanMs: 60_000 });
+	for (const name of ["run-partial", "run-blocked", "run-done"]) {
+		const receipt = JSON.parse(readFileSync(join(runsDir, name, "receipt.json"), "utf8"));
+		assert.ok(receipt?.status, `${name} 必须写出回执（当前 ${JSON.stringify(receipt)}）`);
+	}
+});

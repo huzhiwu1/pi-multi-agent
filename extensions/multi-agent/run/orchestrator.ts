@@ -60,7 +60,7 @@ import { finalizeSpawnPhase } from "./orchestrator/finalize.js";
 import { recoverTransportAndReport } from "./orchestrator/recovery.js";
 import { traceMcpMount } from "./orchestrator/mcp-trace.js";
 import { resolveDispatchRole } from "./orchestrator/roles.js";
-import { markConnect, markReport, markSpawn, prepareRunDir, spawnFailure } from "./orchestrator/boundary-step.js";
+import { markConnect, markReport, prepareRunDir, spawnFailure } from "./orchestrator/boundary-step.js";
 
 import { buildBriefingWithContext } from "./orchestrator/brief-context.js";
 import { resolveDispatchIntent } from "../core/sandbox.js";
@@ -99,6 +99,7 @@ export function createOrchestrator(
 		| "appServerPool"
 		| "refreshAgentStatus"
 		| "lastCtx"
+		| "lifecycle"
 	> & {
 		runnerHooks?: import("../bridge/runner-hooks.js").RunnerHooks;
 	},
@@ -244,9 +245,8 @@ export function createOrchestrator(
 			answerWorktree: questions ? spec.answer?.worktree : undefined,
 		});
 		if (ws.error !== undefined) return { error: spawnFailure(ws.error, agent, prof.name, spec.sandbox) };
-		const fenceError = prepareRunDir(spec, p.runDir, p.runId, ws.wt); // ③ fencing + 续跑注记
+		const fenceError = prepareRunDir(spec, p.runDir, p.runId, ws.wt); // ③ fencing + 续跑注记 + spawn 钩子
 		if (fenceError) return { error: fenceError };
-		markSpawn(p.runDir); // 边界取证三钩子之一：派发起点
 		const runSpec = resolveRunSpec(spec, p, prof, ws.wt, agent);
 		if (runSpec.error !== undefined) return { error: runSpec.error };
 		const prompts = preparePrompts(spec, p, ws.runCwd, ws.wt, agent, role);
@@ -575,7 +575,7 @@ export function createOrchestrator(
 			p,
 			res,
 			wt,
-			{ bridgeEvents, costs, questions, memory },
+			{ bridgeEvents, costs, questions, memory, lifecycle: services?.lifecycle as never },
 		);
 	};
 	const runBatch = async (opts: BatchOptions): Promise<RunResult[]> => {

@@ -41,8 +41,12 @@ export function createControlService(): ControlService {
 	return {
 		merge: (rawArgs, ui, state) => performMerge(rawArgs, ui, state),
 		submitPlan(runDir, plan) {
-			const record = submitPlan(runDir, plan);
-			return { ok: true, message: `计划已提交，等待批准（第 ${record.revisions + 1} 版）` };
+			try {
+				const record = submitPlan(runDir, plan);
+				return { ok: true, message: `计划已提交，等待批准（第 ${record.revisions + 1} 版）` };
+			} catch (error) {
+				return { ok: false, message: error instanceof Error ? error.message : String(error) };
+			}
 		},
 		approve(runDir) {
 			const result = approvePlan(runDir);
@@ -57,8 +61,8 @@ export function createControlService(): ControlService {
 			};
 		},
 		cancelPlan(runDir, reason) {
-			cancelPlan(runDir, reason);
-			return { ok: true, message: `计划已取消：${reason}` };
+			const result = cancelPlan(runDir, reason);
+			return { ok: result.ok, message: result.ok ? `计划已取消：${reason}` : (result.error ?? "取消失败") };
 		},
 		inspectPlan(runDir) {
 			const record = readPlan(runDir);
