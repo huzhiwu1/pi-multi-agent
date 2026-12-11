@@ -11,6 +11,12 @@
  * - hook 是 fail-closed 一行 `if ! token_check; then exit 1; fi`
  *
  * 威胁模型：挡「习惯性绕过/手滑 push」。不挡有仓内读写的恶意 agent（它能伪造任何 env/文件）。
+ *
+ * **当前不自动接线**（2026-12-11 评审发现）：本仓的 merge 走 `git apply`，全仓没有 `git push`；
+ * 若在 worktree 装 fail-closed hook 却没人注入 token，agent 任何正常 push 都会被拒——
+ * 只接一端的反噬比收益大。保留为可选能力：真要防「agent 直接 push 绕过门禁」时，
+ * 必须**两端同时接**（安装 hook + performMerge 注入 PI_MERGE_TOKEN），并先补一条
+ * 「合法 merge 的 push 不被拒」的用例。
  */
 import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";

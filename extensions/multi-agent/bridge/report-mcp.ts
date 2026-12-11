@@ -26,7 +26,7 @@ export function renderReportServerSource(): string {
 	const schema = JSON.stringify(RESULT_SCHEMA);
 	return `#!/usr/bin/env node
 // 由 pi-multi-agent 生成（勿手改）：MCP stdio server，唯一工具 submit_report。
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 

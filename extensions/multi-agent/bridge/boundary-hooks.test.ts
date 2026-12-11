@@ -1,6 +1,6 @@
 /** 回归：connectHook 对账能检出 MCP 缺失（移植自 cc-fleet forward-fail 模式） */
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
