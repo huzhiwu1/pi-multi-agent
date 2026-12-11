@@ -60,6 +60,7 @@ import { finalizeSpawnPhase } from "./orchestrator/finalize.js";
 import { recoverTransportAndReport } from "./orchestrator/recovery.js";
 import { traceMcpMount } from "./orchestrator/mcp-trace.js";
 import { leftoverNotesFor } from "./stale-worktree.js";
+import { readMessages } from "../core/message-channel.js";
 import { resolveDispatchRole } from "./orchestrator/roles.js";
 import { spawnHook, connectHook, reportHook } from "../core/boundary-evidence.js";
 import { buildBriefingWithContext } from "./orchestrator/brief-context.js";
