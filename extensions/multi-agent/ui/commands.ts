@@ -7,6 +7,7 @@
  * 3. **答案先落盘再执行**：`/codex answer` 的预检失败必须让问题留在 open 状态，不能吞答复。
  */
 import { createCommandRouter, type CommandRegistrar } from "./command-router.js";
+import { performMerge, type MergeOutcome } from "./merge-action.js";
 import { registerResumeCommand } from "./resume-command.js";
 import { AGENT_RUN_STATUS_KEY } from "./agent-status.js";
 import { registerOpenCommand } from "./receipt-view.js";
@@ -15,17 +16,15 @@ import { registerMountCommand } from "./mount-command.js";
 import { lintDelegateTasks } from "../core/brief-lint.js";
 import { registerAnswerCommand } from "./answer-ui.js";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { AgentName, ExtensionState, MergeReceipt } from "../core/types.js";
+import type { AgentName, ExtensionState } from "../core/types.js";
 import { createOrchestrator } from "../run/orchestrator.js";
-import { dirSize, sh, slug } from "../core/shell.js";
-import { basename, join, resolve } from "node:path";
+import { dirSize, slug } from "../core/shell.js";
+import { join, resolve } from "node:path";
 import { summarize } from "./report.js";
-import { pruneWorktrees, readMergePatchFacts } from "../bridge/git.js";
-import { latestRunDir, loadThreads, pruneRuns, prepareMergeReceipt, writeMergeReceipt } from "../store/runs.js";
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { mergeRefusal } from "../core/merge-gate.js";
+import { pruneWorktrees } from "../bridge/git.js";
+import { latestRunDir, loadThreads, pruneRuns } from "../store/runs.js";
+import { readFileSync, readdirSync } from "node:fs";
 import { AGENT_DIR, getMaxDelegations, KEEP_DAYS, KEEP_RUNS, resetMaxDelegations, RUNS_DIR, setMaxDelegations } from "../core/config.js";
-import { spawnSync } from "node:child_process";
 import { registerAgentCommands, registerTransportCommand } from "./agent-commands.js";
 import { registerCostCommand } from "./cost-command.js";
 import { archiveStaleJobs, jobSnapshotWriteFailures, loadJobSnapshots } from "../store/job-snapshots.js";
@@ -280,75 +279,17 @@ function registerBudgetCommand(router: CommandRegistrar, state: ExtensionState) 
 
 function registerMergeCommand(router: CommandRegistrar, state: ExtensionState) {
 	router.addCommand("merge", {
-		description: "把某次 worktree 运行的补丁合并回当前工作区：/codex merge [run-id 前缀]",
+		description: "把某次 worktree 运行的补丁合并回当前工作区：/codex merge [run-id 前缀] [--force] [--verify <cmd>]",
 		handler: async (args, ctx) => {
-			const raw = (args ?? "").trim();
-			const forceMerge = /--force(?![\w-])/.test(raw);
-			const m = raw.match(/--verify\s+("[^"]+"|'[^']+'|\S+)/);
-			const override = m ? m[1].replace(/^["']|["']$/g, "") : "";
-			const ref = raw.replace(/--no-verify|--force(?![\w-])|--verify\s+("[^"]+"|'[^']+'|\S+)/g, "").trim();
-			let meta: any;
-			let dir = "";
-			try {
-				const dirs = readdirSync(RUNS_DIR, { withFileTypes: true })
-					.filter((entry) => entry.isDirectory())
-					.map((entry) => entry.name)
-					.sort()
-					.reverse();
-				const hit = ref ? dirs.find((d: string) => d.includes(ref)) : dirs[0];
-				if (!hit) return ctx.ui.notify(`没找到 run${ref ? `（${ref}）` : ""}`, "warning");
-				dir = join(RUNS_DIR, hit);
-				meta = JSON.parse(readFileSync(join(dir, "meta.json"), "utf8"));
-			} catch {
-				return ctx.ui.notify("读不到 meta.json", "warning");
-			}
-			if (!meta?.patch || !existsSync(meta.patch)) {
-				return ctx.ui.notify(`这次运行没有补丁（${meta?.worktree ? "worktree 里没改动" : "不是 worktree 运行"}）`, "warning");
-			}
-
-			// 状态门禁（fail-closed）：外部 agent 自己没有报 completed 时默认不许合并。
-			// 业界共识是「红了就不进主干」，而不是「先合进去再说」——一次错误的合并要人来回滚，
-			// 代价远高于让 agent 再来一轮。确需合并（比如 partial 只是验证没跑）用 --force 显式确认。
-			const refusal = mergeRefusal({
-				declared: String(meta?.structured?.status ?? meta?.status ?? ""),
-				runDir: dir,
-				ref,
-				blocker: String(meta?.structured?.blocker ?? ""),
-				force: forceMerge,
-			});
-			if (refusal) return ctx.ui.notify(refusal, "warning");
-
-			// 验证门禁：先在 worktree 里跑测试，绿灯才允许并回主工作区
-			const verifyCmd = /--no-verify/.test(raw) ? "" : override || meta.verify || "";
-			let memoryVerifyExit: number | null = null;
-			if (verifyCmd) {
-				if (!meta.worktree) return ctx.ui.notify(`这次不是 worktree 运行，没法先验证；去 ${dir} 手工看`, "warning");
-				ctx.ui.setStatus(AGENT_RUN_STATUS_KEY, `▶ 验证中 · ${verifyCmd}`);
-				const vr = spawnSync("bash", ["-lc", verifyCmd], {
-					cwd: meta.worktree,
-					encoding: "utf8",
-					timeout: 600_000,
-					maxBuffer: 32 * 1024 * 1024,
-				});
-				ctx.ui.setStatus(AGENT_RUN_STATUS_KEY, undefined);
-				memoryVerifyExit = vr.status;
-				const out = `${vr.stdout ?? ""}${vr.stderr ?? ""}`;
-				try {
-					writeFileSync(join(dir, "verify.log"), `$ ${verifyCmd}\n${out}\n[exit ${vr.status}]\n`);
-				} catch {
-					/* ignore */
-				}
-				if (vr.status !== 0) {
-					const tail = out.trim().split("\n").slice(-15).join("\n");
-					return ctx.ui.notify(
-						`验证未通过（exit ${vr.status}）→ **不合并**。\n$ ${verifyCmd}\n${tail}\n\nworktree 保留：${meta.worktree}（修好后再 /codex merge）`,
-						"error",
-					);
-				}
-				ctx.ui.notify(`验证通过：${verifyCmd}`, "info");
-			}
-
-			await applyMergePatch(state, ctx, { dir, meta, verifyCmd, memoryVerifyExit });
+			// 单一实现：命令与 codex_merge 工具都走 performMerge（门禁与文案不会两边漂）。
+			const ui = {
+				notify: (message: string, level: "info" | "warning" | "error") => ctx.ui.notify(message, level),
+				setStatus: (key: string, text: string | undefined) => ctx.ui.setStatus(key, text),
+				statusKey: AGENT_RUN_STATUS_KEY,
+				cwd: ctx.cwd,
+			};
+			const outcome: MergeOutcome = await performMerge(args ?? "", ui, state);
+			return void outcome;
 		},
 	});
 }
@@ -412,40 +353,4 @@ function showJobLogs(state: ExtensionState, parts: string[], ctx: ExtensionConte
 		].join("\n"),
 		"info",
 	);
-}
-
-async function applyMergePatch(
-	state: ExtensionState,
-	ctx: ExtensionContext,
-	{ dir, meta, verifyCmd, memoryVerifyExit }: { dir: string; meta: any; verifyCmd: string; memoryVerifyExit: number | null },
-) {
-	const cwd = resolve(ctx.cwd ?? process.cwd(), ".");
-	let receipt: MergeReceipt | undefined;
-	if (state.metrics && verifyCmd && memoryVerifyExit === 0) {
-		try {
-			receipt = prepareMergeReceipt(dir, meta.patch, verifyCmd, memoryVerifyExit, () =>
-				readMergePatchFacts(meta.worktree, meta.patch),
-			);
-		} catch {
-			ctx.ui.notify("无法采集合并凭据；本次即使应用成功也不计入 merged", "warning");
-		}
-	}
-	const r = spawnSync("git", ["apply", "--3way", meta.patch], { cwd, encoding: "utf8" });
-	if (r.status === 0) {
-		if (receipt) {
-			try {
-				writeMergeReceipt(dir, receipt);
-			} catch {
-				ctx.ui.notify("补丁已应用，但 merge.json 写入失败；不计入 merged，请人工核对，勿重复应用补丁", "warning");
-			}
-		}
-		if (state.memory) await state.memory.merge(cwd, basename(dir), meta.patch, verifyCmd, memoryVerifyExit);
-		if (meta.worktree) sh("git", ["worktree", "remove", "--force", meta.worktree], cwd, 20000);
-		ctx.ui.notify(`已合并 ${meta.patch}\n${meta.patchStat ?? ""}\n（worktree 已拆除；不放心就 git diff 看一眼）`, "info");
-	} else {
-		ctx.ui.notify(
-			`合并失败（冲突？）：\n${(r.stderr || r.stdout || "").slice(-600)}\nworktree 保留在 ${meta.worktree}，可手工处理`,
-			"error",
-		);
-	}
 }

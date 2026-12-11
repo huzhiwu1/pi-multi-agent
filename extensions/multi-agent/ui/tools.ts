@@ -13,9 +13,6 @@ import { loadAgentsConfig, pickProfile } from "../core/agents-config.js";
 import { PROVIDERS } from "../core/providers.js";
 import { questionJobStatus } from "./questions.js";
 import { startDetachedJob } from "../run/detach-job.js";
-import { registerJobTool } from "./job-tool.js";
-import { registerSteerTool } from "./steer-tool.js";
-import { registerCancelTool } from "./cancel-tool.js";
 import { createDelegateRenderers } from "./delegate-render.js";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { ExtensionState, RunResult, TaskSpec } from "../core/types.js";
@@ -43,33 +40,26 @@ import { registerAnswerTool } from "./answer-tool.js";
 import { registerAnswerShortcut } from "./answer-ui.js";
 import { createAnswerLauncher } from "./answer-launcher.js";
 import { registerDiscussTools } from "./discuss-decide.js";
+import { registerControlTools } from "./control-tools.js";
 export function registerTools(pi: ExtensionAPI, state: ExtensionState) {
 	const { runBatch, spawnOne } = createOrchestrator(state.board, state);
-	// TUI 渲染：照 Pi 自家 renderer 的写法（复用 lastComponent + 折叠/展开两套排版）；
-	// pi-tui 从 Pi 自己的安装处解析，拿不到就跳过（回落到默认渲染）。
-	const renderers = createDelegateRenderers();
+	const renderers = createDelegateRenderers(); // 拿不到 pi-tui 就跳过（回落默认渲染）
 	pi.registerTool({
 		...delegateDefinition(),
 		execute: createDelegateExecutor(pi, state, runBatch),
 		...(renderers ? { renderCall: renderers.renderCall as never, renderResult: renderers.renderResult as never } : {}),
 	});
-	registerJobTool(pi, state);
-	// 插话通道：斜杠命令只有人能敲，模型必须也有一个工具入口（否则"可插话"对主 agent 不可用）。
-	registerSteerTool(pi, state);
-	// 取消同理：斜杠命令只有人能敲，模型必须也有入口，否则"跑飞了"只能干等。
-	registerCancelTool(pi, state);
+	registerControlTools(pi, state); // 状态/插话/取消/合并：模型侧的入口集中注册
 	registerDiscussTools(pi, state, runBatch);
-	// awaiting 的回答通道：**也走后台**（续跑可能几分钟，不能把主 agent 锁住）。
+	// 回答也走后台：续跑几分钟不能锁主 agent
 	const answerLaunch = createAnswerLauncher({
 		pi,
 		state,
 		spawnOne: (spec, cwd) => spawnOne(spec, cwd, undefined, undefined, () => state.delegations++),
 	});
 	registerAnswerTool(pi, state, answerLaunch);
-	// 答不了的问题要能直接问人：没有它，主 agent 只能把问题贴进回复里干等。
-	registerAskUserTool(pi, state);
-	// ctrl+q：codex 用 shift+< 回问题，这里给一个不会被 shell 吃掉的字母快捷键。
-	registerAnswerShortcut(pi, state, answerLaunch);
+	registerAskUserTool(pi, state); // 答不了的问题要能直接问人，否则只能贴进回复里干等
+	registerAnswerShortcut(pi, state, answerLaunch); // alt+a / alt+o：不会被 shell 吃掉的字母键
 }
 const refuse = (text: string) => ({
 	content: [{ type: "text" as const, text }],

@@ -94,7 +94,7 @@ export function registerPrompts(pi: ExtensionAPI, _state: ExtensionState) {
 			"- **停**：`codex_cancel({ job })`（工具，你自己就能停）或 `/codex jobs cancel <job-id|latest>`（人敲）；只对后台任务有效；",
 			"- **续**：`/codex resume <run-id|latest>`（或 `resumeRun` 参数），从断点接着跑，不从头开始；",
 			"- **限**：`/codex budget N`（本会话派发上限）、`/agent parallel N`（并发数）；",
-			"- **合**：`/codex merge`（worktree 产物合并，过状态/验证/漂移三门）。",
+			"- **合**：`codex_merge({ run })`（worktree 产物合并，过状态/验证两道门；工具默认不开 force）；人也能用 `/codex merge`。",
 			"",
 			"## 外部 agent 停下来问：默认自己答，并立刻续跑",
 			"**能自己答的一律自己答**：只读核对（`git show`/`git diff`/读日志/查文件）、解释实现、确认边界——这些是你的活，",
