@@ -132,7 +132,7 @@ content block 实测分布：`assistant/thinking`、`assistant/text`、`assistan
 | 有/无 worktree | 无关 | — |
 | 恢复与续跑 | `/codex log` 对已结束 run 仍可读（纯磁盘） | — |
 | 持久化契约 | `events.jsonl` 新增两种 kind；`heartbeat.json` 写得更勤 | 老读者忽略未知 kind；heartbeat 仍是整体原子替换 |
-| 旧配置兼容 | 无新配置；`PI_CODEX_OBSERVABILITY=0` 可关新增事件 | 零迁移 |
+| 旧配置兼容 | 无新配置项、无开关 | 零迁移 |
 
 ## 6. 验收
 
@@ -149,10 +149,19 @@ content block 实测分布：`assistant/thinking`、`assistant/text`、`assistan
    替代方案：用**已录制的真实 codex 事件**做 fixture（`~/.pi/agent/codex-runs/*/events.jsonl`），
    单测覆盖 `item.started`/`item.completed`/`turn.started` 三种相位迁移；真机补验登记在 ISSUES。
 
-## 7. 回滚
+## 7. 开关：**不提供**（2026-12-11 决定）
 
-`PI_CODEX_OBSERVABILITY=0`：关闭新增事件（`tool.call`/`tool.result`/`thinking.delta`）与心跳相位细化，`/codex log` 退回只看 `progress.log`。
-**不覆盖 §3.4**（判活修正无条件生效）。默认开；不改数据结构，老代码遇未知 kind 跳过。
+可观测性不是一个可选优化，而是**排障能力的组成部分**：一旦有开关，就会出现"某台机器关了，
+下次排障又只能靠猜"——这正是历史上 B 类 bug 定位 11 轮的原因。所以：
+
+| 项 | 决定 |
+|---|---|
+| 环境变量开关 | **不提供**（删除 v2 里的 `PI_CODEX_OBSERVABILITY`） |
+| 配置项 | **不新增**（零配置） |
+| 默认行为 | 全开，装完即用 |
+| 回滚方式 | `git revert`（改动是纯增量事件 + 相位判定，不改执行语义） |
+
+代价是恒定的：每事件一次相位判定（同相位 5s 节流），每条事件 ≤400 字节。实测 `beat()` < 1ms。
 
 ## 8. 实施顺序
 
