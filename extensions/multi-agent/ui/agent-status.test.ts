@@ -137,3 +137,41 @@ test("讨论待裁决出现在页脚（决定整场讨论能否收尾）", async
 	assert.match(String(footer), /alt\+a/, "要给出终端里真能按到的入口");
 	assert.match(String(footer), /\/codex answer/, "没有快捷键习惯的人走命令");
 });
+
+test("页脚显示正在跑的作业：阶段 + 心跳间隔；静默超阈值换成警告", async () => {
+	const { attentionFooter } = await import("./agent-status.js");
+	const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
+	const { tmpdir } = await import("node:os");
+	const { join } = await import("node:path");
+	const runDir = mkdtempSync(join(tmpdir(), "footer-live-"));
+	try {
+		const state = {
+			jobs: new Map([
+				[
+					"j1",
+					{
+						id: "j1",
+						label: "修 discuss 的三个缺陷",
+						status: "running",
+						ownerPid: process.pid,
+						startedAt: 1,
+						results: [],
+						runDirs: [runDir],
+					},
+				],
+			]),
+			boardRows: new Map(),
+			questions: { open: () => [] },
+		} as never;
+		writeFileSync(join(runDir, "heartbeat.json"), JSON.stringify({ phase: "tool", at: Date.now() - 3000, pid: process.pid }));
+		const fresh = attentionFooter(state);
+		assert.match(fresh ?? "", /● 修 discuss 的三个缺陷 · tool · 3s/);
+
+		// 静默超过看门狗阈值 → 警告文案（人需要知道"该不该管"）
+		writeFileSync(join(runDir, "heartbeat.json"), JSON.stringify({ phase: "tool", at: Date.now() - 3600_000, pid: process.pid }));
+		const stalled = attentionFooter(state);
+		assert.match(stalled ?? "", /⚠ 修 discuss 的三个缺陷 · tool · 静默 60m/);
+	} finally {
+		rmSync(runDir, { recursive: true, force: true });
+	}
+});

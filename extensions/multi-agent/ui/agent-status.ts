@@ -7,6 +7,8 @@ import { readJobSnapshotStatus } from "../store/job-snapshots.js";
 import { join } from "node:path";
 import { unansweredCount } from "./messages-view.js";
 import { latestRunDir } from "../store/runs.js";
+import { readHeartbeat } from "../store/heartbeat.js";
+import { IDLE_STALL_SEC } from "../core/config.js";
 import type { AgentName, AgentsConfig, ExtensionState } from "../core/types.js";
 
 /**
@@ -65,6 +67,28 @@ function agentPendingMessages(): number {
 	}
 }
 
+/**
+ * 正在跑的作业：`● qoder-fe 修 discuss 的三个产品缺陷 · tool · 3s`
+ *
+ * 为什么进页脚（2026-12-11 改口径）：页脚原先只回答"有没有事等人处理"，
+ * 于是"它在动吗"只能靠人敲 `/codex log`。实测用户的第一反应就是"为什么我得自己敲"——
+ * 运行态属于**即时反馈**，不是历史查询。只显示最近一个在跑的作业（多于一个会撑爆一行）。
+ * 静默超过看门狗阈值时换成警告文案——那正是人需要知道"该不该管"的时刻。
+ */
+function runningLine(state: ExtensionState, now = Date.now()): string | undefined {
+	const running = [...(state.jobs?.values() ?? [])].filter((job) => job.status === "running" && processAlive(job.ownerPid) !== false);
+	if (!running.length) return undefined;
+	const job = running[running.length - 1];
+	const runDir = job.runDirs?.[job.runDirs.length - 1] ?? (job.results.at(-1)?.runDir as string | undefined);
+	const heartbeat = runDir ? readHeartbeat(runDir) : undefined;
+	const task = job.label.split("\n")[0].slice(0, 16);
+	if (!heartbeat) return `● ${task} · 运行中`;
+	const idleMs = now - heartbeat.at;
+	const idle = idleMs < 1000 ? "刚刚" : idleMs < 60_000 ? `${Math.round(idleMs / 1000)}s` : `${Math.round(idleMs / 60_000)}m`;
+	const stalled = idleMs > IDLE_STALL_SEC * 1000;
+	return `${stalled ? "⚠" : "●"} ${task} · ${heartbeat.phase} · ${stalled ? `静默 ${idle}` : idle}`;
+}
+
 export function attentionFooter(state: ExtensionState, _env: NodeJS.ProcessEnv = process.env, cfg?: AgentsConfig): string | undefined {
 	// 只有"该人回答"的才进页脚（`owner==="user"`）；其余归 Pi 自己答——
 	// 把只读核对类问题推给人，等于让用户当传话筒（实测抱怨）。
@@ -79,7 +103,9 @@ export function attentionFooter(state: ExtensionState, _env: NodeJS.ProcessEnv =
 	// 那个是 owner=user 的问题（要人答），这个是 agent 发给 lead 的问题（该 Pi 答）。
 	// 只显示计数，入口指向 /codex messages（不抢人的注意力，但也不让它静默堆着）。
 	const agentAsks = agentPendingMessages();
+	const running = runningLine(state);
 	const parts = [
+		running ?? "",
 		// 带上操作入口与**问题预览**：只有计数的话，人根本不知道在问什么（要像思考块那样能看见内容）。
 		// 提示 alt+q：ctrl+q 在很多终端/tmux 里是 XON 流控，按键到不了 Pi（实测"按了没反应"）。
 		pending ? `?${pending} 待你回答 · alt+a 或 /codex answer` : "",
@@ -249,7 +275,9 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 		render(ctx);
 		if (!activeTools.size) {
 			stopTicker();
-			const running = [...state.jobs.values()].filter((job) => job.status === "running" && processAlive(job.ownerPid) !== false);
+			const running = [...(state.jobs?.values() ?? [])].filter(
+				(job) => job.status === "running" && processAlive(job.ownerPid) !== false,
+			);
 			if (running.length) {
 				// 后台还在跑：继续 1s 心跳，让时长与数量都是活的
 				startTicker(ctx);

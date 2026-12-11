@@ -114,3 +114,48 @@ test("discuss_decide 工具：校验不过时回显可用 evidenceId 与未收�
 	assert.match(rejected.content[0].text, /尚未收录的反对点：\n- qoder：沿用轮询\+超时/);
 	assert.match(rejected.content[0].text, /awaiting-decision/);
 });
+
+test("Pi 裁决后必须关掉登记的问题（markAnswered 按 questionId 匹配，不是 runId）", async () => {
+	const { mkdtempSync, existsSync, readFileSync, rmSync } = await import("node:fs");
+	const { tmpdir } = await import("node:os");
+	const { join } = await import("node:path");
+	const runsDir = mkdtempSync(join(tmpdir(), "decide-close-"));
+	try {
+		const { createQuestions } = await import("./questions.js");
+		const questions = createQuestions(runsDir);
+		// 造一条待裁决问题（真实形状：questionId 与 runId 不同）
+		const runId = "abcd1234";
+		const { mkdirSync, writeFileSync } = await import("node:fs");
+		mkdirSync(join(runsDir, runId, "discussion"), { recursive: true });
+		writeFileSync(join(runsDir, runId, "discussion", "manifest.json"), JSON.stringify({ state: "awaiting-decision" }));
+		writeFileSync(
+			join(runsDir, runId, "questions.json"),
+			// 真实格式是 { schemaVersion, runId, questions: [...] }
+			JSON.stringify({
+				schemaVersion: 1,
+				runId,
+				questions: [
+					{
+						questionId: "d-fff",
+						runId,
+						kind: "decision",
+						state: "open",
+						question: "选一个",
+						discussionDir: join(runsDir, runId, "discussion"),
+						createdAt: Date.now(),
+						expiresAt: Date.now() + 60_000,
+					},
+				],
+			}),
+		);
+		const hit = questions.open().find((question) => question.runId === runId);
+		assert.ok(hit, "要能按 runId 定位");
+		questions.markAnswered(hit.questionId, "已由 Pi 裁决：X");
+		const file = JSON.parse(readFileSync(join(runsDir, runId, "questions.json"), "utf8"));
+		const list = Array.isArray(file) ? file : file.questions;
+		assert.equal(list[0].state, "answered", "磁盘上必须变成 answered，否则页脚一直挂着");
+		assert.ok(existsSync(join(runsDir, runId, "questions.json")));
+	} finally {
+		rmSync(runsDir, { recursive: true, force: true });
+	}
+});
