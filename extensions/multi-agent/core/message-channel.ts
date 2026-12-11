@@ -89,3 +89,34 @@ export function replyMessage(original: ChannelMessage, body: string, id: string)
 		replyTo: original.id,
 	};
 }
+
+/**
+ * 标记一条消息已投递——写 `<msgId>.sent` 标记文件（幂等，重复调用无副作用）。
+ * 为什么单独一个文件而不是改消息本身：消息是不可变的（审计要求），投递状态是可变的事实。
+ */
+export function markSent(runDir: string, msgId: string, method: string): void {
+	const dir = ensureMessageDir(runDir);
+	const marker = join(dir, `${msgId}.sent`);
+	try {
+		atomicClaim(marker, JSON.stringify({ method, ts: Date.now() }));
+	} catch {
+		/* 标记失败不影响消息本身 */
+	}
+}
+
+/** 这条消息是否已经投递过（有 .sent 标记）。 */
+export function isSent(runDir: string, msgId: string): boolean {
+	return existsSync(join(ensureMessageDir(runDir), `${msgId}.sent`));
+}
+
+/**
+ * 把一条 `to: "task-<id>"` 的消息路由到目标 run 的队列。
+ *
+ * 为什么不在 pushMessage 里做：跨 run 路由需要知道 dag manifest（task id → runId），
+ * 那是 ArtifactPort 的职责。这里只做纯路由计算——给 manifest 和一个 task id，
+ * 返回目标 runDir；找不到就返回 undefined（调用方决定：丢弃还是升级为发给 lead）。
+ */
+export function route(to: string, lookup: (taskId: string) => string | undefined): string | undefined {
+	if (!to.startsWith("task-")) return undefined;
+	return lookup(to.slice("task-".length));
+}

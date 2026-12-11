@@ -3,7 +3,17 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { type ChannelMessage, nextMessageId, pushMessage, readMessages, replyMessage, unansweredMessages } from "./message-channel.js";
+import {
+	isSent,
+	markSent,
+	nextMessageId,
+	pushMessage,
+	readMessages,
+	replyMessage,
+	route,
+	unansweredMessages,
+	type ChannelMessage,
+} from "./message-channel.js";
 
 /**
  * 消息通道是"唯一通信原语"的基石——所以测试必须锁住：幂等写、时序保序、未答消息只返回 question/blocker。
@@ -53,4 +63,22 @@ test("nextMessageId 用 ts+pid 模式生成唯一 id（防并发竞态）", (t) 
 	// ts+pid 模式下同进程同毫秒可能同号，但概率极低；更关键的是两个并发写者不会撞号
 	assert.match(id1, /^msg-\d+-\d+$/);
 	assert.match(id2, /^msg-\d+-\d+$/);
+});
+
+test("markSent / isSent：投递标记幂等，不影响消息本身", (t) => {
+	const dir = runDir(t);
+	pushMessage(dir, { id: "m1", from: "lead", to: "agent", type: "answer", body: "x", ts: 1 });
+	assert.equal(isSent(dir, "m1"), false);
+	markSent(dir, "m1", "steer");
+	assert.equal(isSent(dir, "m1"), true);
+	markSent(dir, "m1", "steer"); // 幂等
+	assert.equal(readMessages(dir).length, 1, "标记不该新增消息");
+});
+
+test("route：task-<id> 通过 lookup 解析到目标 runDir；非 task 前缀返回 undefined", (t) => {
+	const lookup = (id: string) => (id === "fix-api" ? "/runs/run-api" : undefined);
+	assert.equal(route("task-fix-api", lookup), "/runs/run-api");
+	assert.equal(route("task-ghost", lookup), undefined);
+	assert.equal(route("lead", lookup), undefined);
+	assert.equal(route("agent", lookup), undefined);
 });
