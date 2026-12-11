@@ -117,13 +117,12 @@ export function reconcileUnclosedRuns(
 		const reported = readReportStatus(runDir);
 		const reason = `未结账：写回执的进程已退出（pid=${heartbeat.pid ?? "?"}，最后心跳 ${Math.round((now - heartbeat.at) / 1000)}s 前，阶段 ${heartbeat.phase}）`;
 		if (!options.dryRun) {
-			// 产物里已有结论就照它记（completed 不能被对账改写成 failed）；
-			// 没有产物才是真"未结账"，统一记 failed。
+			// 没有产物是真"未结账"（记 failed）；有产物也不能直接记 done（见下）。
 			const base = syntheticFailure(name, reason);
 			// report.status 到内部 Status 的**显式映射**（评审 P1）：partial/blocked 不在 Status 联合里，
 			// 直接断言塞进去会让 receiptStatusOf 返回 undefined → buildReceipt 返回 undefined →
 			// 回执永远写不出 → run 没有终态、每次启动重复对账、worktree 无法回收。
-			const mapped = reported === "completed" ? "completed" : reported === "failed" ? "failed" : reported ? "skipped" : undefined;
+			const mapped = reported === "failed" ? "failed" : reported ? "skipped" : undefined;
 			const result = mapped ? ({ ...base, status: mapped } as typeof base) : base;
 			result.runDir = runDir;
 			const receipt = buildReceipt(name, result, undefined);

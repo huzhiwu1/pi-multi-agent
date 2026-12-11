@@ -50,3 +50,25 @@ test("长正文被截断（时间线要能扫）", (t) => {
 	assert.ok(line.length < 160, `不该被长消息占满屏：${line.length}`);
 	assert.match(line, /…/);
 });
+
+test("只有 type=answer 算答复：追问带的 replyTo 不会把原问题移出待答列表", async () => {
+	const { pushMessage, unansweredMessages } = await import("../core/message-channel.js");
+	const { mkdtempSync, rmSync } = await import("node:fs");
+	const { tmpdir } = await import("node:os");
+	const { join } = await import("node:path");
+	const dir = mkdtempSync(join(tmpdir(), "mv-reply-"));
+	try {
+		pushMessage(dir, { id: "q1", from: "agent", to: "lead", type: "question", body: "接口返回什么？", ts: 1 });
+		// 追问：type=question 但带 replyTo 指向 q1（契约允许）
+		pushMessage(dir, { id: "q2", from: "agent", to: "lead", type: "question", body: "追问：是 /v2 吗？", ts: 2, replyTo: "q1" });
+		assert.equal(unansweredMessages(dir).length, 2, "追问不是答复，两条都还没答");
+		pushMessage(dir, { id: "a1", from: "lead", to: "agent", type: "answer", body: "/v2/route", ts: 3, replyTo: "q1" });
+		assert.deepEqual(
+			unansweredMessages(dir).map((m) => m.id),
+			["q2"],
+			"只有真正的 answer 才闭合 q1",
+		);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});

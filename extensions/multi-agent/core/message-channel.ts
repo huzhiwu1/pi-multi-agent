@@ -75,7 +75,8 @@ export function nextMessageId(): string {
 /** 需要回答的消息（question / blocker 且没有 replyTo 的）。 */
 export function unansweredMessages(runDir: string): ChannelMessage[] {
 	const all = readMessages(runDir);
-	const answered = new Set(all.filter((msg) => msg.replyTo).map((msg) => msg.replyTo));
+	// 只有 type=answer 才算答复：追问（question 带 replyTo）不能把原问题移出待答列表。
+	const answered = new Set(all.filter((msg) => msg.type === "answer" && msg.replyTo).map((msg) => msg.replyTo));
 	return all.filter((msg) => (msg.type === "question" || msg.type === "blocker") && !answered.has(msg.id));
 }
 

@@ -53,3 +53,35 @@ test("reject 缺理由 → 拒绝执行并给出要求（理由必须可执行�
 	assert.match(out.content[0].text, /reject 需要 reason/);
 	assert.equal(out.details.ok, false);
 });
+
+test("planOnly 派发结算后自动登记计划 → codex_plan approve 能闭环", async (t) => {
+	const { finalizeSpawnPhase } = await import("../run/orchestrator/finalize.js");
+	const d = dir(t);
+	const result = {
+		id: "run-p",
+		runDir: d,
+		status: "completed",
+		structured: {
+			status: "completed",
+			summary: "计划已出",
+			report: "1. 改 a.ts\n2. 跑测试",
+			changedFiles: [],
+			tests: "",
+			blocker: "",
+			firstError: null,
+			evidence: [],
+			commands: [],
+			nextStep: "",
+		},
+	} as never;
+	await finalizeSpawnPhase(
+		{ planOnly: true, id: "run-p" } as never,
+		{ runId: "run-p", runDir: d, cwd: d, name: "run-p" } as never,
+		result,
+		undefined,
+		{},
+	);
+	// 评审 P1：submitPlan 曾无生产入口 —— 这条断言锁住"计划真的登记了"
+	assert.match((await tool().execute("1", { run: d, action: "inspect" })).content[0].text, /awaitingApproval/);
+	assert.match((await tool().execute("1", { run: d, action: "approve" })).content[0].text, /已批准/);
+});

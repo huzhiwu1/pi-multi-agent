@@ -121,4 +121,9 @@ test("partial / blocked 报告必须能写出回执（否则 run 永远没有终
 		const receipt = JSON.parse(readFileSync(join(runsDir, name, "receipt.json"), "utf8"));
 		assert.ok(receipt?.status, `${name} 必须写出回执（当前 ${JSON.stringify(receipt)}）`);
 	}
+	// 评审 P1：对账是"进程死了补账"，没跑过验证 → **任何**报告都不能被记成 done。
+	for (const name of ["run-partial", "run-blocked", "run-done"]) {
+		const receipt = JSON.parse(readFileSync(join(runsDir, name, "receipt.json"), "utf8"));
+		assert.equal(receipt.status, "blocked", `${name}：自报 completed 也不能算 done（未验收）`);
+	}
 });

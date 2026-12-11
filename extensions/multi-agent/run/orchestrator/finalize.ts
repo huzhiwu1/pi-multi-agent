@@ -3,6 +3,7 @@ import { appendLedger } from "../../store/ledger.js";
 import { makePatch } from "../../bridge/git.js";
 import { updateMeta } from "../../store/runs.js";
 import { buildReceipt, writeReceipt } from "../../store/receipt.js";
+import { submitPlan } from "../plan-approval.js";
 
 /** Attach task accounting, ledger, and worktree patch details after an attempt finishes. */
 export async function finalizeSpawnPhase(
@@ -30,6 +31,15 @@ export async function finalizeSpawnPhase(
 	if (services.memory) await appendLedger(prepared.cwd, result, services.memory);
 	// 调用契约（SPEC-001）：终态必写回执——失败/阻塞/取消也是回执，不是抛错。
 	// 先写回执再返回，保证上层拿到 result 时磁盘上已经有可裁决的结论。
+	// 计划任务的交付物是计划本身 → 结算时登记成待批准（评审 P1：submitPlan 曾无生产入口，
+	// 于是 codex_plan approve 永远没有可批的东西，审批链断在第一步）。
+	if (spec.planOnly && result.status === "completed" && result.structured?.report) {
+		try {
+			submitPlan(prepared.runDir, String(result.structured.report));
+		} catch {
+			// 计划登记失败不影响派发结果：回执里已经有报告，人还能手工批
+		}
+	}
 	const receipt = buildReceipt(prepared.runId, result, spec);
 	if (receipt) writeReceipt(prepared.runDir, receipt);
 	// 生命周期事件：**生产唯一发射点**。评审 P1 指出 emit 只出现在测试里，
@@ -44,7 +54,8 @@ export async function finalizeSpawnPhase(
 				changedFiles: (result.structured?.changedFiles ?? []).map((file) => file.path).filter(Boolean),
 				// 工作区根必须一起给：报告里的 changedFiles 是**相对仓库**的路径，
 				// 而 Pi 的 process.cwd() 常常不是那个仓库（评审 P2，修消费端不传等于没修）。
-				workspaceRoot: prepared.cwd,
+				// worktree 场景改动落在 worktree 里，不是原始 cwd（评审 P2：否则新建文件全被误报缺失）
+				workspaceRoot: worktree ?? prepared.cwd,
 			});
 		else if (result.status === "failed")
 			services.lifecycle.emit({ type: "TaskFailed", runId: prepared.runId, error: String(result.error ?? "failed") });
