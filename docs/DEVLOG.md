@@ -1775,3 +1775,42 @@ findings: {"rule":"task-failed","detail":"unknown: 已自动重试 3 次后放�
 不是削弱断言；新增正常代码块立场不得误判为 `unparsed` 的反向断言。
 
 **下一步**：在可执行仓库命令的环境运行四道闸，新增失败必须为 0。
+
+## 2026-12-11 观测能力真机验证（reload 后）
+
+**背景**：派一个 qoder 任务跑 628 秒，只能答"还在跑"——`progress.log` 1 行、`heartbeat.json` 不存在、
+事件全是 `unknown`。根因不是"没接线"：`refreshRunHeartbeat` 读 `event.type`，而 events.jsonl 写的是
+`kind`，于是相位映射是**死代码，codex 与 qoder 都没生效**。
+
+**修复后的生产证据**（run `mxirs6gy`，真实 qoder 派发）：
+
+| 项 | 修复前 | 修复后 |
+|---|---|---|
+| `heartbeat.json` | 不存在 | `{"phase":"tool","at":1796980525152,"pid":4078776}` |
+| 事件种类 | `session.started` + `unknown` | `thinking.delta:3  tool.call:4  tool.result:4  message.delta:2` |
+| `session.started` | 一个会话 9 条 | 1 条 |
+| 工具摘要 | 无 | `Read .../ui/log-view.ts`（只路径，不 stringify input）|
+| 未知事件 | `sample:""` | `command_lifecycle \| type,command_uuid,state,uuid`（只键名）|
+
+**`/codex log` 实际渲染**：
+
+```
+阶段 finalizing · 心跳 1s 前
+
+最近工具调用（最多 8 条）
+  17:14:52 Read .../ui/log-view.ts
+  17:14:52 Read .../store/heartbeat.ts
+  17:15:07 mcp_get
+  17:15:25 mcp_call
+
+stalled = false
+```
+
+**页脚**：同一份数据渲染成 `● <任务> · finalizing · 1s`，由 1 秒 ticker 自动重画，
+不再需要人敲 `/codex log`（用户的原始抱怨："为什么得我自己敲"）。
+
+**为什么不做开关**（用户决定）：可观测性是排障能力的一部分；有开关就会出现"某台机器关了、
+下次又靠猜"——那正是历史 B 类 bug 定位 11 轮的原因。回滚走 `git revert`。
+
+**遗留**：codex 侧真机验证等 12/14 额度恢复；单测已用实测报文结构覆盖映射
+（`assistant/tool_use`、`user/tool_result`、`assistant/thinking`）。
