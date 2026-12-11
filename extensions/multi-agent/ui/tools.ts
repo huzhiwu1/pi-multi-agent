@@ -37,8 +37,6 @@ import { mergeDispatchStep } from "../core/dispatch-defaults.js";
 import { agentOverride, nextProfile, preferMismatchNote, preferRescue, resolveAgent } from "../core/routing.js";
 import { registerAskUserTool } from "./questions.js";
 import { registerAnswerTool } from "./answer-tool.js";
-import { delegateRenderCall as delegationRenderCall } from "./delegate-render.js";
-const renderCall = delegationRenderCall as any;
 import { registerAnswerShortcut } from "./answer-ui.js";
 import { createAnswerLauncher } from "./answer-launcher.js";
 import { registerDiscussTools } from "./discuss-decide.js";
@@ -47,7 +45,9 @@ export function registerTools(pi: ExtensionAPI, state: ExtensionState) {
 	pi.registerTool({
 		...delegateDefinition(),
 		execute: createDelegateExecutor(pi, state, runBatch),
-		renderCall,
+		// 不自定义渲染：Pi 的 ToolDefinition 渲染组件来自 `@earendil-works/pi-tui`，
+		// 而本仓不能新增依赖（AGENTS.md），声明该 import 会让 tsc/smoke 直接失败（实测红了 8 次 CI）。
+		// 默认渲染（参数 + 结果文本）已经够用；实时状态本来就由 board 承担。
 	});
 	registerJobTool(pi, state);
 	registerDiscussTools(pi, state, runBatch);

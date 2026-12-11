@@ -72,12 +72,13 @@ const names = [...ext.commands.keys()].sort();
 // 3 个命名空间入口 + 扁平别名。cost / answer 随功能开关条件注册，不能写死进期望值，
 // 否则默认配置与开开关的环境会互相对不上（只读核对任务实测发现）。
 const expected = [
-	"agent", "agent-bin", "agent-cleanup", "agent-mem", "agent-model", "agent-mount", "agent-parallel", "agent-profile", "agent-setup", "agent-transport",
-	"codex", "codex-budget", "codex-jobs", "codex-log", "codex-merge", "codex-open", "codex-resume", "codex-runs", "codex-steer",
+	"agent", "agent-bin", "agent-cleanup", "agent-mem", "agent-model", "agent-mount", "agent-parallel", "agent-profile", "agent-quota", "agent-setup", "agent-transport",
+	"codex", "codex-answer", "codex-budget", "codex-jobs", "codex-log", "codex-merge", "codex-open", "codex-resume", "codex-runs", "codex-steer",
 	"qoder",
 ];
 if (process.env.PI_CODEX_COST === "1") expected.push("codex-cost");
-if (process.env.PI_CODEX_QUESTIONS === "1") expected.push("codex-answer");
+// 提问通道现在**默认开**（2026-12-10），所以 codex-answer 在默认配置下就存在；
+// 只有显式 PI_CODEX_QUESTIONS=0 时才不该出现。
 assert.deepEqual(names, expected.sort(), "命令集合应包含 3 个命名空间入口与全部扁平别名");
 console.log(`ok: ${ext.tools.size} tools + ${ext.commands.size} commands`);
 JS

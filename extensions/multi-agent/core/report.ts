@@ -205,7 +205,8 @@ export function parseAgentReport(text: string): AgentReport | undefined {
 	// 不像 codex 有 --output-schema。不判 invalid-json，白花了一轮额度）。
 	// null / [] / '{"status":"completed"}' 这类无有效内容的仍然返回 undefined。
 	if (start < 0 || end <= start) {
-		return t.length > 20 && !/^[\[\s]*[\]\s]*$/.test(t) ? proseFallback(t) : undefined;
+		// 只要"不是纯空数组/空串"就当散文；字符类里的 `[`/`]` 不需要转义（eslint 会拦多余转义）。
+		return t.length > 20 && !/^[[\s]*[\]\s]*$/.test(t) ? proseFallback(t) : undefined;
 	}
 	try {
 		const o = JSON.parse(t.slice(start, end + 1));
