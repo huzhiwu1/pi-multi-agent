@@ -41,13 +41,14 @@ function repoKey(): string {
 const QUEUE_DIR = join(tmpdir(), "pi-merge-locks");
 
 export interface QueueLock {
-	acquire(opts?: { label?: string }): Promise<void>;
+	acquire(opts?: { label?: string; timeoutMs?: number }): Promise<void>;
 	release(): void;
 	readonly held: boolean;
 }
 
-export function createQueueLock(queueName: string): QueueLock {
-	const dir = join(QUEUE_DIR, repoKey());
+export function createQueueLock(queueName: string, dirOverride?: string): QueueLock {
+	// dirOverride 只给测试用：锁目录来自 core/config（模块加载时求值），运行时改 env 无效。
+	const dir = dirOverride ?? join(QUEUE_DIR, repoKey());
 	const lockFile = join(dir, `${queueName}.lock`);
 	let held = false;
 
@@ -57,28 +58,47 @@ export function createQueueLock(queueName: string): QueueLock {
 		},
 		async acquire(opts) {
 			mkdirSync(dir, { recursive: true });
-			const deadline = Date.now() + ACQUIRE_TIMEOUT_MS;
+			// timeoutMs 只给测试用：默认 10 分钟，测试要给一个小值好让等待循环及时结束。
+			const deadline = Date.now() + (opts?.timeoutMs ?? ACQUIRE_TIMEOUT_MS);
 
 			while (true) {
 				if (Date.now() > deadline)
 					throw new Error(
-						`merge 锁等待超时（${ACQUIRE_TIMEOUT_MS / 60000} 分钟）：${lockFile} 被其他进程持有。先确认那个进程是否卡死，再手工清理锁文件。`,
+						`merge 锁等待超时（${Math.round((opts?.timeoutMs ?? ACQUIRE_TIMEOUT_MS) / 60000)} 分钟）：${lockFile} 被其他进程持有。先确认那个进程是否卡死，再手工清理锁文件。`,
 					);
 
-				// 回收死锁——**rename 抢占**而不是 unlink：rename 是原子操作，
-				// 谁 rename 成功谁拿到"回收权"，失败者什么都不做 → ABA 窗口闭合。
-				// （比对式 unlink 只是收窄窗口：重读确认后到 unlink 前，别人仍可能完成回收+取锁。）
+				// 回收死锁——**rename 抢占 + 事后校验**。
+				//
+				// 只靠 rename 并不能闭合 ABA（上一版注释说闭合了，是错的，评审 P1）：
+				//   A 读到死 pid → B 抢先 rename 回收并 unlink → B linkSync 取到**新活锁** →
+				//   A 的 rename 成功，把 B 的活锁抢走 → 两个 merge 并发。
+				// 因此 rename 成功后必须**重读抢到的那份**：如果里面的 holder 还活着、且不是
+				// 我最初看到的那个死 pid，说明抢错了 —— rename 回去，放弃本轮。
 				if (existsSync(lockFile)) {
 					try {
 						const first = readFileSync(lockFile, "utf8");
 						const holder = JSON.parse(first) as { pid: number };
-						// 陈旧读防护：判定"可回收"之后、rename 之前**重读一次**，内容变了就放弃这一轮。
-						// 否则：我读到死 pid → 别人回收并取到新锁 → 我的 rename 抢走了活锁（评审 P1）。
 						if (!isAlive(holder.pid) && readFileSync(lockFile, "utf8") === first) {
 							const doomed = `${lockFile}.dead-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
 							try {
 								renameSync(lockFile, doomed); // 抢到就说明是我回收的
-								unlinkSync(doomed);
+								let stolen = false;
+								try {
+									const grabbed = JSON.parse(readFileSync(doomed, "utf8")) as { pid: number };
+									stolen = grabbed.pid !== holder.pid && isAlive(grabbed.pid);
+								} catch {
+									// 抢到的东西读不出来：不是我刚看到的那份，按抢错处理
+									stolen = true;
+								}
+								if (stolen) {
+									try {
+										renameSync(doomed, lockFile); // 还回去，让别人继续持有
+									} catch {
+										/* 还回去失败：对方已释放，锁目录空着，下一轮正常竞争 */
+									}
+								} else {
+									unlinkSync(doomed);
+								}
 							} catch {
 								/* 别人先回收了：什么都不做 */
 							}

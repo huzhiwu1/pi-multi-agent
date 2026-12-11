@@ -90,7 +90,7 @@ sequenceDiagram
                        └──┬────────┬──────┬───────┘
                           │        │      │
              ┌────────────▼─┐  ┌──▼──────▼──┐  ┌──────────────┐
-             │  MessagePort │  │ SpawnPort  │  │ ArtifactPort │
+             │  msg-channel │  │ SpawnPort  │  │ ArtifactPort │
              │  push/read/  │  │ launch/    │  │ acceptReport/│
              │  reply/mark/ │  │ connect/   │  │ gatherContext│
              │  route       │  │ onExit     │  │ /updateDag/  │
@@ -198,22 +198,21 @@ interface RunResult {
 }
 ```
 
-### 2.2 MessagePort —— 消息队列端口
+### 2.2 消息队列（`core/message-channel.ts`）
+
+**实现形态是模块级函数，不是 TypeScript `interface`**（本节旧版写成 `interface MessagePort`
+是文档漂移，评审 P2 已按代码改正）。对外契约如下，签名与代码逐字一致：
 
 ```typescript
-interface MessagePort {
-  push(runDir: string, msg: ChannelMessage): void;
-  readAll(runDir: string): ChannelMessage[];
-  unanswered(runDir: string): ChannelMessage[];
-  reply(original: ChannelMessage, body: string): ChannelMessage;
-  
-  // 投递标记（幂等）
-  markSent(runDir: string, msgId: string): void;
-  isSent(runDir: string, msgId: string): boolean;
-  
-  // 跨 run 路由（to: "task-<id>" → 目标 run 的队列）
-  route(msg: ChannelMessage, dagManifest: DagManifest): string | undefined;
-}
+// 写入：atomicClaim（linkSync EEXIST）保证同一 msgId 只被一个进程认领
+pushMessage(runDir: string, msg: ChannelMessage): { file: string; claimed: boolean }
+nextMessageId(): string                       // msg-<ts>-<pid>-<seq>，同毫秒不撞号
+readMessages(runDir: string): ChannelMessage[]
+unansweredMessages(runDir: string): ChannelMessage[]   // 只认 type==="answer" 闭合
+replyMessage(original: ChannelMessage, body: string, id: string): ChannelMessage
+markSent(runDir: string, msgId: string, method: string): void
+isSent(runDir: string, msgId: string): boolean
+route(runDir: string, msg: ChannelMessage, dag: DagManifest): string | undefined
 
 interface ChannelMessage {
   id: string;
@@ -314,47 +313,24 @@ interface ReportPayload {
 
 **修正**（D）：gatherContext 返回 ContextPack 而非裸 string（防止 D 类契约漂移）；补 exportLeftover、writePlan/readPlan；updateDagNode 的 status 改为 tagged union。
 
-### 2.5 LifecycleEventBus —— 事件总线
+### 2.5 LifecycleEventBus（`core/lifecycle-bus.ts`）
+
+按代码实际（旧版列了 `PlanSubmitted/PlanApproved/PlanRejected`，**代码里没有**；评审 P2）：
 
 ```typescript
-interface LifecycleEventBus {
-  emit(event: LifecycleEvent): void;
-  subscribe(types: LifecycleEvent["type"][], handler: (event: LifecycleEvent) => void): () => void;
-}
-
 type LifecycleEvent =
-  | { type: "TaskStarted"; runId: string; taskId: string }
-  | { type: "TaskProgress"; runId: string; phase: string }
-  | { type: "TaskCompleted"; runId: string; report: AgentReport }
-  | { type: "TaskFailed"; runId: string; error: string; runDir: string }
-  | { type: "TaskCancelled"; runId: string; reason: string }
-  | { type: "PlanSubmitted"; runId: string }
-  | { type: "PlanApproved"; runId: string }
-  | { type: "PlanRejected"; runId: string; reason: string }
-  | { type: "MessageSent"; runId: string; msg: ChannelMessage }
-  | { type: "MessageDelivered"; runId: string; msgId: string; method: string }
-  | { type: "AgentBlocked"; runId: string; msgId: string }
-  | { type: "AgentIdle"; runId: string }
-  | { type: "BoundaryAnomaly"; runId: string; hook: BoundaryHook };
+  | { type: "TaskCompleted"; runId: string; summary: string; changedFiles: string[]; workspaceRoot?: string }
+  | { type: "TaskFailed"; runId: string; error: string };
 
-interface BoundaryHook {
-  kind: "spawn" | "connect" | "report" | "steer" | "cancel" | "merge" | "answer";
-  ok: boolean;
-  detail: string;
-  ts: number;
-}
-
-interface AgentReport {
-  status: "completed" | "failed" | "blocked" | "partial";
-  summary: string;
-  report?: string;
-  changedFiles: string[];
-  commands?: { cmd: string; exit: number }[];
-  evidence?: { note?: string; path?: string }[];
-  blocker?: string;
-  nextStep?: string;
+interface LifecycleBus {
+  emit(event: LifecycleEvent): void;                       // 订阅者抛错不影响发布者
+  subscribe(event: string, handler: (e: LifecycleEvent) => void): () => void;
+  readonly size: number;
 }
 ```
+
+生产发射点只有一个：`run/orchestrator/finalize.ts`（回执落盘之后）。
+计划审批事件**尚未接入总线**（`plan-approval` 直接改磁盘状态），属待办。
 
 **修正**（D）：从判别联合类型改为 EventBus 接口（有 emit/subscribe）；补 MessageDelivered/TaskCancelled/PlanSubmitted/PlanApproved/PlanRejected；AgentReport 结构化。
 
@@ -369,7 +345,7 @@ sequenceDiagram
     participant Pi as Pi 主 agent
     participant CS as ControlService
     participant SP as SpawnPort
-    participant MP as MessagePort
+    participant MP as msg-channel
     participant AP as ArtifactPort
     participant Bus as EventBus
     participant AG as agent
@@ -450,21 +426,26 @@ flowchart TD
 
 **修正**（D）：① 删除不可达的「report.json 到达？→否」——TaskCompleted 只在 report.json 到达后发射，该分支永假；② 补 AgentIdle → 空闲门禁（超过 300s 无报告 → failed）；③ 反馈通过 CS 写，不绕过。
 
-### 3.4 Fencing（补 attemptId + PID 复用防护）
+### 3.4 Fencing（attemptId + PID 复用防护）
+
+按代码实际（`core/run-identity.ts` 的 `discover()`，共 **6 个判定点**；旧图画 4 个，评审 P2）：
 
 ```mermaid
 flowchart TD
-    ATTEMPT["新 attempt 请求复用 worktree"] --> DISCOVER["CS.discover(runDir)"]
-    DISCOVER --> OWNER{"meta.json 有 ownerPid？"}
-    OWNER -->|无| OK["放行 首次使用"]
-    OWNER -->|有| SAME{"attemptId 相同？"}
+    REQ["新 attempt 请求复用 run 目录"] --> READ["读 attempt.json"]
+    READ --> HAS{"有身份？"}
+    HAS -->|否| OK["放行 首次使用"]
+    HAS -->|是| SAME{"attemptId 相同？"}
     SAME -->|是| OK["同一 attempt 的合法重试 放行"]
-    SAME -->|否| ALIVE{"ownerPid 进程存活？"}
-    ALIVE -->|否| STALE["标记为残留 → exportLeftover → 可复用"]
-    ALIVE -->|是| REJECT["拒绝: 旧 attempt (pid, attemptId) 仍在运行"]
-    
-    OK --> WRITE["写入 ownerPid + attemptId + startedAt"]
-    STALE --> WRITE
+    SAME -->|否| ALIVE{"ownerPid 存活？"}
+    ALIVE -->|否| STALE["放行 旧 owner 已死，残留交给 stale-worktree 显性化"]
+    ALIVE -->|是| SELFPID{"ownerPid == 本进程？"}
+    SELFPID -->|是| OK["放行 同进程顺序派发是正常流程"]
+    SELFPID -->|否| DONE{"status == done？"}
+    DONE -->|是| OK["放行 已结算"]
+    DONE -->|否| REUSE{"PID 被复用？（/proc/stat starttime 差 > 60s）"}
+    REUSE -->|是| OK["放行 是同号的新进程"]
+    REUSE -->|否| REJECT["拒绝 另一进程仍在写"]
 ```
 
 **修正**（D）：① 补 attemptId 校验——同一 attempt 的合法重试不能误拒；② 补 startedAt 时间戳——PID 复用场景下，startedAt 差距 > 进程最大存活时间 → 判定为不同进程。
@@ -511,7 +492,7 @@ stateDiagram-v2
 ```mermaid
 sequenceDiagram
     participant AG as agent
-    participant MC as MessagePort
+    participant MC as msg-channel
     participant Disk as messages/
     participant PI as Pi
 
@@ -650,7 +631,7 @@ run-3/  meta: { ownerPid: P3, attemptId: "a3", startedAt: T }
 | 边界取证 | 八种操作（spawn/connect/report/message/steer/cancel/merge/answer）全留痕 | ✅ |
 | 上下文自动采集 | context-pack（模块/提交/约定/上游）→ ContextPack 结构 | ✅ |
 | 每条 task 带背景 | 渐进式 brief（§0/§1/§2） | ✅ |
-| 成员注册+寻址 | dag.json: ownerPid+attemptId+startedAt；MessagePort.route 跨 run 路由 | ✅ |
+| 成员注册+寻址 | dag.json: ownerPid+attemptId+startedAt；message-channel.route 跨 run 路由 | ✅ |
 | Fencing | discover() + ownerPid+attemptId+startedAt 校验 + exportLeftover | ✅ |
 | 终态对账 | reconcile(): 扫描+读 report.status+存活检查+超时→failed | ✅ |
 | 机器执行授权 | sandbox+schema+路径策略；权限提升显式操作+审计 | ✅ |

@@ -74,7 +74,7 @@ function appendBoundary(runDir: string, hook: BoundaryHook): void {
 }
 
 /** 读取证记录——读 JSONL，最近 20 条。 */
-export function readBoundaryLog(runDir: string): BoundaryHook[] {
+export function readBoundaryLog(runDir: string, limit = 200): BoundaryHook[] {
 	try {
 		const logPath = join(runDir, "boundary-events.jsonl");
 		if (!existsSync(logPath)) return [];
@@ -82,7 +82,10 @@ export function readBoundaryLog(runDir: string): BoundaryHook[] {
 		// 逐行容错：崩溃可能留半截行，一行坏不该让整份证据变成"读不到"——
 		// 那恰好在最需要取证的时候失灵（评审 P1）。
 		const out: BoundaryHook[] = [];
-		for (const line of lines.slice(-20)) {
+		// 窗口 200 条（原 20）：一次派发的边界事件通常 3~6 条，20 条在多 attempt +
+		// 重试时会把**首因**（最早的 spawn 失败）挤出窗口 —— 评审 P2。
+		// 仍保留上界（证据文件只增不减，全读会拖慢页面渲染）。
+		for (const line of lines.slice(-limit)) {
 			try {
 				out.push(JSON.parse(line) as BoundaryHook);
 			} catch {
