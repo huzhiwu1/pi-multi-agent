@@ -59,10 +59,8 @@ import { runSelectedAttempt } from "./orchestrator/sdk-attempt.js";
 import { finalizeSpawnPhase } from "./orchestrator/finalize.js";
 import { recoverTransportAndReport } from "./orchestrator/recovery.js";
 import { traceMcpMount } from "./orchestrator/mcp-trace.js";
-import { leftoverNotesFor } from "./stale-worktree.js";
-import { readMessages } from "../core/message-channel.js";
 import { resolveDispatchRole } from "./orchestrator/roles.js";
-import { spawnHook, connectHook, reportHook } from "../core/boundary-evidence.js";
+import { applyResumeNotes, markConnect, markReport, markSpawn } from "./orchestrator/boundary-step.js";
 
 import { buildBriefingWithContext } from "./orchestrator/brief-context.js";
 import { resolveDispatchIntent } from "../core/sandbox.js";
@@ -246,13 +244,8 @@ export function createOrchestrator(
 			answerWorktree: questions ? spec.answer?.worktree : undefined,
 		});
 		if (ws.error !== undefined) return { error: ws.error };
-		// 续跑复用 worktree 时显性化上一轮残留（I-031）+ 上一轮未答的问题/发现（消息队列是唯一真相）。
-		const priorMessages = readMessages(p.runDir).filter((m) => m.type === "discovery" || (m.type === "blocker" && !m.replyTo));
-		const messageNotes = priorMessages.length
-			? ["## 上一轮的消息（消息队列）", ...priorMessages.slice(0, 5).map((m) => `- [${m.type}] ${m.body.slice(0, 200)}`)]
-			: undefined;
-		spec.leftoverNotes = [...(leftoverNotesFor(ws.wt, p.runDir) ?? []), ...(messageNotes ?? [])];
-		spawnHook(p.runDir, "", null, 0); // 边界取证：spawn 阶段的起点（后续 exit/connect 各自追加）
+		applyResumeNotes(spec, ws.wt, p.runDir);
+		markSpawn(p.runDir); // 边界取证三钩子之一：派发起点
 		const runSpec = resolveRunSpec(spec, p, prof, ws.wt, agent);
 		if (runSpec.error !== undefined) return { error: runSpec.error };
 		const prompts = preparePrompts(spec, p, ws.runCwd, ws.wt, agent, role);
@@ -403,7 +396,7 @@ export function createOrchestrator(
 				if (agent === "qoder") {
 					traceMcpMount(p.runDir, mountedMcp);
 					// 边界取证：connect 阶段——预期挂载 vs 实际装配（agent 侧 mcp_list 对账留待结算时补）
-					connectHook(p.runDir, Object.keys(mountedMcp?.servers ?? {}), Object.keys(mountedMcp?.servers ?? {}));
+					markConnect(p.runDir, Object.keys(mountedMcp?.servers ?? {}));
 				}
 				const _spawnStarted = Date.now();
 				// 边界取证第三点：report 阶段——记录 report.json 是否真的到了（对账依据）
@@ -414,9 +407,7 @@ export function createOrchestrator(
 					sandboxKey: repairing ? "read" : sandboxMode === "read-only" ? "read" : wt ? "workspace" : p.sandboxKey,
 					sandboxMode: repairing ? SANDBOX.read : sandboxMode,
 					resumeThread,
-					/* Repair needs the completed attempt’s conversation to rewrite its report. */ forkFrom: repairing
-						? undefined
-						: forkFrom,
+					forkFrom: repairing ? undefined : forkFrom, // repair 需要原会话重写报告
 					/* Codex forks plan-only continuations to keep planning out of the source thread’s history. */ planOnly: repairing
 						? false
 						: p.planOnly,
@@ -518,8 +509,7 @@ export function createOrchestrator(
 					checkRepairWorkspace(result, runCwd, repairBaseline, { readOnly: (spec.sandbox ?? "workspace") === "read" });
 				if (validationContext && !writeValidation({ ...result, runDir: p.runDir }, attemptCount, kind)) scheduler?.stop();
 				scheduler?.observe(quotaGroup, result, result.feedback);
-				// 边界取证第三点：report 阶段——report.json 是否真的落盘（对账的"结果在不在"）
-				reportHook(attemptDir, readSubmittedReport(attemptDir) !== undefined);
+				markReport(attemptDir); // 边界取证第三点：report.json 是否真的落盘
 				return result;
 			};
 			try {
