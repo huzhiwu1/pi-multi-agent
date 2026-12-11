@@ -273,3 +273,30 @@ test("只读 run 跳过修复轮的工作区变化检查；写 run 仍然判失�
 	checkRepairWorkspace(writable, dir, baseline, {});
 	assert.equal((writable as { status: string }).status, "failed", "写 run 仍按原口径判失败");
 });
+
+/**
+ * 回归：散文容忍必须**按 agent 分级**（复核上批提交时发现的问题）。
+ *
+ * 上批把"JSON.parse 失败 → 再试散文提取"对所有人打开，等于抹掉了 codex 侧的一个真实信号：
+ * codex 有 `--output-schema`（provider 级强制），它回散文说明契约真破了，必须留着 invalid-json；
+ * qoder 系没有这个机制，散文是常态，判死只会白烧一轮。
+ */
+test("codex 回散文仍判 invalid-json；qoder 允许散文提取", async (t) => {
+	const { validateReport } = await import("./validation.js");
+	const { captureWorkspace } = await import("./validation.js");
+	const { mkdtempSync, rmSync } = await import("node:fs");
+	const { tmpdir } = await import("node:os");
+	const { join } = await import("node:path");
+	const dir = mkdtempSync(join(tmpdir(), "prose-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const prose = "我读完了文档。结论：派单判据只有一个来源，由扩展注入；需要时再问。";
+	const context = (agent: "codex" | "qoder") =>
+		({ spec: { task: "x", agent, sandbox: "workspace" }, cwd: dir, baseline: captureWorkspace(dir) }) as never;
+	const codex = validateReport(prose, context("codex"));
+	assert.ok(
+		codex.validation.errors.some((e) => e.code === "invalid-json"),
+		"codex 的契约破了就必须报",
+	);
+	const qoder = validateReport(prose, context("qoder"));
+	assert.ok(!qoder.validation.errors.some((e) => e.code === "invalid-json"), "qoder 不该被散文判死");
+});

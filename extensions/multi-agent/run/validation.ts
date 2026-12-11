@@ -224,11 +224,18 @@ export function validateReport(
 		if (!(e instanceof SyntaxError)) {
 			error("invalid-json", "最终答复须为一个合法 JSON 对象");
 		} else {
-			report = parseAgentReport(candidate);
-			if (!report) {
+			// 散文容忍**只对有散文倾向、且没有 provider 级 schema 强制的一方**开（qoder 系）。
+			// codex 有 `--output-schema`：它回散文就说明契约真的破了，必须保留 invalid-json 这个信号，
+			// 否则"形状由接口强制"这条设计前提会被悄悄抹掉，出问题也查不出来。
+			const tolerateProse = (context.spec.agent ?? "codex") !== "codex";
+			const salvaged = tolerateProse ? parseAgentReport(candidate) : undefined;
+			if (!salvaged) {
 				error("invalid-json", "最终答复须为一个合法 JSON 对象");
 			} else {
-				const fields = { ...(report as Record<string, unknown>) };
+				report = salvaged;
+				const fields = { ...(salvaged as Record<string, unknown>) };
+				// 只补 `tests`：blocker/nextStep 缺省会影响 DAG 的父失败传播判定
+				// （实测补全部默认值让 4 条 dag/validation 用例红）。**不要顺手补别的**。
 				if (!Object.hasOwn(fields, "tests")) fields.tests = "";
 				validateReportFields(fields, error);
 			}
