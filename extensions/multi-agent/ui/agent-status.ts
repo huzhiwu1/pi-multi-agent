@@ -5,6 +5,8 @@ import { processAlive } from "../run/leases.js";
 import { AGENT_DIR, CODEX_EFFORT, CODEX_MODEL, QODER_EFFORT, QODER_MODEL } from "../core/config.js";
 import { readJobSnapshotStatus } from "../store/job-snapshots.js";
 import { join } from "node:path";
+import { unansweredCount } from "./messages-view.js";
+import { latestRunDir } from "../store/runs.js";
 import type { AgentName, AgentsConfig, ExtensionState } from "../core/types.js";
 
 /**
@@ -53,6 +55,16 @@ export function describeRunTarget(
  *   3. 额度冷却中（这时候派发只会排队，得知道为什么）
  * 三条都没有 → 清空。宁可空着，也不要摆一排永远不变的字。
  */
+/** 最新 run 里 agent 发出的未答消息数；读不到就当 0（页脚不该因为 IO 失败而报错）。 */
+function agentPendingMessages(): number {
+	try {
+		const dir = latestRunDir();
+		return dir ? unansweredCount(dir) : 0;
+	} catch {
+		return 0;
+	}
+}
+
 export function attentionFooter(state: ExtensionState, _env: NodeJS.ProcessEnv = process.env, cfg?: AgentsConfig): string | undefined {
 	// 只有"该人回答"的才进页脚（`owner==="user"`）；其余归 Pi 自己答——
 	// 把只读核对类问题推给人，等于让用户当传话筒（实测抱怨）。
@@ -63,6 +75,10 @@ export function attentionFooter(state: ExtensionState, _env: NodeJS.ProcessEnv =
 	const skipped = (picked.profile as { loginSkipped?: boolean } | undefined)?.loginSkipped === true;
 	const cooling = (state.scheduler as { cooling?: () => number } | undefined)?.cooling?.() ?? 0;
 	const awaiting = [...(state.discussions?.values() ?? [])].filter((entry) => entry.state === "awaiting-decision").length;
+	// agent 侧还在等答复的消息（question/blocker）：与上面的"待你回答"是两个通道——
+	// 那个是 owner=user 的问题（要人答），这个是 agent 发给 lead 的问题（该 Pi 答）。
+	// 只显示计数，入口指向 /codex messages（不抢人的注意力，但也不让它静默堆着）。
+	const agentAsks = agentPendingMessages();
 	const parts = [
 		// 带上操作入口与**问题预览**：只有计数的话，人根本不知道在问什么（要像思考块那样能看见内容）。
 		// 提示 alt+q：ctrl+q 在很多终端/tmux 里是 XON 流控，按键到不了 Pi（实测"按了没反应"）。
@@ -71,6 +87,7 @@ export function attentionFooter(state: ExtensionState, _env: NodeJS.ProcessEnv =
 		// 讨论在等人拍板：这条必须出现在页脚（它决定整场讨论能否收尾），
 		// 但"谁在跑/用什么传输"不再写这里——那是 agents 面板的职责。
 		awaiting ? `⚖${awaiting} 待裁决 · alt+a 或 /codex answer` : "",
+		agentAsks ? `✉${agentAsks} 条 agent 消息待答 · /codex messages --unanswered` : "",
 		skipped ? "⚠未登录" : "",
 		cooling ? `⏳冷却 ${Math.ceil(cooling / 60_000)}m` : "",
 	].filter(Boolean);
