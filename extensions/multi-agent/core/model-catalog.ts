@@ -186,3 +186,14 @@ export function unavailableModels(agent: string, configDir?: string): Record<str
 export function clearCatalogCache(): void {
 	writeCache({});
 }
+
+/**
+ * 只读缓存，**不探测**：给"每轮都要生成的提示词"用。
+ *
+ * 探测要起子进程（qoder `--list-models` 实测 ~4s），放进每轮提示词构建等于把回合拖慢；
+ * 而缓存由 `/agent model` 的选择框负责填充（用户点一次就有）。空缓存就返回空，调用方写"未知"。
+ */
+export function cachedCatalog(key: string): ModelCatalog {
+	const entry = readCache()[key];
+	return { models: entry?.models ?? [], efforts: entry?.efforts ?? [] };
+}

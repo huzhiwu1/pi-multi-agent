@@ -1,5 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { ExtensionState } from "../core/types.js";
+import { renderCapabilityFacts } from "./capability-facts.js";
 import { loadAgentsConfig } from "../core/agents-config.js";
 
 export function registerPrompts(pi: ExtensionAPI, _state: ExtensionState) {
@@ -36,6 +37,8 @@ export function registerPrompts(pi: ExtensionAPI, _state: ExtensionState) {
 			"- 有 **≥2 个互不相干**的子任务，能同时做（或分给不同账户/模型）；",
 			"- 需要通读 **>2000 行** 才能回答（整模块审计、跨仓库追一条链路）；",
 			"- 需要一个**独立视角**（第二评审者、对照实现、独立复现）。",
+			"",
+			...renderCapabilityFacts(),
 			"",
 			"## 用哪个 agent / 哪个账户",
 			"本机可选的外部 agent、每个账户的模型、思考强度（effort）与上下文窗口，由工具 schema 的「本机已注册」逐个列出——以那份清单为准，这一节不写死任何模型名。",

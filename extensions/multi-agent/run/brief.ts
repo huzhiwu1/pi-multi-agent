@@ -6,6 +6,7 @@
 import { applyInjection, resolveInjection, type ResolvedInjection } from "../prompt/injection.js";
 import { compileDelegationPrompt } from "../prompt/compile.js";
 import { loadAgentsConfig } from "../core/agents-config.js";
+import { browserTaskContract, looksLikeBrowserTask } from "../core/browser-task.js";
 import type { LoadedRole } from "../prompt/role-loader.js";
 import { snapshotCompiledPrompt } from "../prompt/snapshot.js";
 import type { PromptLayer } from "../prompt/types.js";
@@ -143,6 +144,8 @@ export function buildBriefing(spec: TaskSpec, cwd: string, resumeThread?: string
 		: "";
 	// 这次派发是否挂了报告工具：挂上时 brief 必须让它走工具，否则模型会在正文里回 JSON（实测如此）。
 	const usesReportTool = reportToolActive(spec.agent ?? "codex");
+	// 浏览器/页面型任务多一组契约（ISSUES 2026-12-11 的 I-047~I-052 同源）。
+	const browserTask = looksLikeBrowserTask(spec.task, spec.acceptance);
 	const sections = {
 		task: [`# 任务（Pi 委派给 ${spec.agent === "qoder" ? "qoder" : "codex"}）`, "", "## 1 目标", spec.task.trim(), ""],
 		planPolicy: planRules ? [planRules] : [],
@@ -194,6 +197,7 @@ export function buildBriefing(spec: TaskSpec, cwd: string, resumeThread?: string
 			// 这类条目已经内联在下面，agent 不该再去打开原路径——否则整轮白跑。
 			"- 若某条目位于工作目录之外，而你的 CLI 打不开它（需要审批 / 被拒绝）：**直接用这里的摘录**，不要重试打开原路径，也不要把「读不到」当成理由停工。",
 			files.length ? files.join("\n\n") : "（未指定文件；按目标自行定位，先 grep 再读）",
+			...(browserTask ? browserTaskContract() : []),
 			...(spec.leftoverNotes?.length ? [...spec.leftoverNotes, ""] : []),
 			"",
 			spec.respondWith ? "## 7 报告格式（本次由调用方覆盖，优先于通用契约）" : "## 7 报告格式（必须严格遵守）",

@@ -9,6 +9,7 @@ import { accessSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { checkAgentsConfig, resolveBriefLimits, type BriefLimits } from "./agents-config.js";
+import { looksLikeBrowserTask } from "./browser-task.js";
 import { AGENTS_FILE, DEFAULT_BRIEF_LIMITS, MAX_CONTEXT_CHARS, MAX_EXCERPT_FILES, MAX_EXCERPT_LINES, MAX_TASK_CHARS } from "./config.js";
 import { isGitRepo } from "./shell.js";
 import { collectFacts } from "./facts.js";
@@ -174,6 +175,13 @@ export function lintDelegationBrief(
 		errors.push({
 			field: "creates",
 			message: "sandbox=read 却给了 creates：只读沙箱改不了文件，请换成 workspace 或去掉 creates",
+		});
+	// 2.5) 只读沙箱 + 浏览器任务：点不了按钮，验收必然退化成"看渲染"（实测三次）。
+	if (spec.sandbox === "read" && looksLikeBrowserTask(spec.task, spec.acceptance))
+		warnings.push({
+			field: "sandbox",
+			message:
+				"这是浏览器/页面型任务，但 sandbox=read：点不了按钮/表单，验收只能退化为“看渲染”。要真交互请用 sandbox: workspace，并在 constraints 里写明「允许点击，但不得提交/删除」。",
 		});
 	// 3) 证据在**另一个 git 仓库**：agent 的 cwd 在本仓，跨仓读取要额外的路径权限
 	//    （qoder 系对 cwd 外一律审批，非交互即失败）。这类证据要么贴摘录，要么先说清。
