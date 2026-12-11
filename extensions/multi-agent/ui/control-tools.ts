@@ -11,10 +11,12 @@ import { registerJobTool } from "./job-tool.js";
 import { registerSteerTool } from "./steer-tool.js";
 import { registerCancelTool } from "./cancel-tool.js";
 import { registerMergeTool } from "./merge-tool.js";
+import { registerPlanTool } from "./plan-tool.js";
 
 export function registerControlTools(pi: ExtensionAPI, state: ExtensionState): void {
 	registerJobTool(pi, state);
 	registerSteerTool(pi, state);
 	registerCancelTool(pi, state);
 	registerMergeTool(pi, state);
+	registerPlanTool(pi); // 计划审批：没有入口 = 审批流实现了没人能用（评审 P1）
 }

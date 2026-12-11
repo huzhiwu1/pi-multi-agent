@@ -826,14 +826,14 @@ const AgentDefMarker = "<!-- managed-by: cc-fleet agentdefs v1 -->"  // agent �
 | 消息队列 | `core/message-channel.ts` | orchestrator（`applyResumeNotes` 读 discovery/blocker） | 7 |
 | 原子写 | `core/atomic-write.ts` | message-channel（`atomicClaim`）、plan-approval（`atomicWrite`）、reconcile | 4 |
 | 边界取证 | `core/boundary-evidence.ts` + `run/orchestrator/boundary-step.ts` | orchestrator 三钩子（spawn/connect/report） | 2+ |
-| 结构化错误码 | `core/boundary-codes.ts` | `spawnFailure()` → spawn 失败路径 | 3 |
+| 结构化错误码 | `core/boundary-codes.ts` | `spawnFailure()` → spawn 失败路径（**10 个码里目前只用到 SPAWN_FAILED**，其余待各失败分支接入） | 3 |
 | 上下文采集 | `core/context-pack.ts` | `run/orchestrator/brief-context.ts` → brief §1 | 3 |
 | 互斥锁 | `core/queue-lock.ts` | `ui/merge-action.ts`（applyPatchWithLock） | 2 |
 | 运行身份 | `core/run-identity.ts` | `prepareRunDir()` → fencing | 9 |
-| 计划审批 | `run/plan-approval.ts` | `ControlService.{submit,approve,reject,cancel}Plan` | 5 |
+| 计划审批 | `run/plan-approval.ts` | `ControlService.{submit,approve,reject,cancel}Plan` → **`codex_plan` 工具**（inspect/approve/reject） | 5+3 |
 | 事件总线 | `core/lifecycle-bus.ts` | `app/state.ts` 注入 → `ui/quality-hooks.ts` 订阅 | 3 |
 | 质量门禁 | `ui/quality-hooks.ts` | `registerTools` 里 `attachQualityHooks(state)` | 3 |
-| 终态对账 | `store/reconcile-runs.ts` | 会话启动 `reconcileQuietly()` | 5 |
+| 终态对账 | `store/reconcile-runs.ts` | 会话启动 `reconcileQuietly()`；回执照 `report.status` 记 | 5 |
 | 消息视图 | `ui/messages-view.ts` | `/codex messages`、页脚 `✉N` | 4 |
 | 任务看板 | `ui/tasks-view.ts` | `/codex tasks` | 4 |
 | 控制收口 | `run/control-service.ts` | merge 命令 + `codex_merge` 工具 | 4 |
