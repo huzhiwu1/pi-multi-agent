@@ -51,3 +51,14 @@ test("readIdentity 对损坏 meta 返回 undefined（当成首次使用，不抛
 	writeFileSync(join(dir, "meta.json"), "{ broken");
 	assert.equal(readIdentity(dir), undefined);
 });
+
+test("同 runId 的两次派发必须产生不同 attemptId（否则 fencing 永不触发）", async () => {
+	// 回归：orchestrator 曾把 runId 直接当 attemptId 传进 fencing，
+	// discover 看到 "attemptId 相同" 就永远放行 → 旧写者还活着也不拦（评审 P0）。
+	const { prepareAttemptId } = await import("./run-identity.js");
+	const a = prepareAttemptId("run-1");
+	await new Promise((r) => setTimeout(r, 2));
+	const b = prepareAttemptId("run-1");
+	assert.notEqual(a, b, "同一 run 的两次派发不能共用 attemptId");
+	assert.ok(a.startsWith("run-1@"), "attemptId 要能反查所属 run");
+});

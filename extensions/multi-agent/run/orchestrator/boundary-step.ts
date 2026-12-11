@@ -9,7 +9,7 @@ import { readMessages } from "../../core/message-channel.js";
 import { BOUNDARY_CODES, formatBoundaryError, formatBoundaryMeta } from "../../core/boundary-codes.js";
 import { leftoverNotesFor } from "../stale-worktree.js";
 import type { TaskSpec } from "../../core/types.js";
-import { discover, newIdentity } from "../../core/run-identity.js";
+import { discover, newIdentity, prepareAttemptId } from "../../core/run-identity.js";
 import { updateMeta } from "../../store/run-meta.js";
 import { connectHook, reportHook, spawnHook } from "../../core/boundary-evidence.js";
 
@@ -58,14 +58,24 @@ export function fenceRun(runDir: string, attemptId: string): string | undefined 
 	if (!result.reusable) return result.reason ?? "run 目录被另一个仍在运行的 attempt 占用";
 	try {
 		updateMeta(runDir, newIdentity(attemptId, process.pid) as never);
-	} catch {
-		/* 身份写不进去不影响本次派发；下一轮会当成"无身份"放行 */
+	} catch (error) {
+		// 身份登记失败要留痕：否则下一轮 discover 看到"无身份"直接放行，
+		// fencing 静默失效（评审 P1：双层静默违反不变量③）。
+		connectHook(runDir, ["identity"], []);
+		spawnHook(runDir, `identity-write-failed: ${error instanceof Error ? error.message : String(error)}`, null, 0);
 	}
 	return undefined;
 }
 
-/** fencing + 续跑注记一次做完——orchestrator 已顶到行数上限。 */
-export function prepareRunDir(spec: TaskSpec, runDir: string, attemptId: string, worktree: string | undefined): string | undefined {
+/**
+ * fencing + 续跑注记一次做完——orchestrator 已顶到行数上限。
+ *
+ * attemptId 必须**每次派发唯一**（`<runId>@<ts>-<pid>`），不能直接用 runId：
+ * runId 在 resume/重派时是同一个值，discover() 看到 "attemptId 相同" 就永远放行，
+ * 于是"旧写者还活着"这条 fencing 分支从来不会触发——等于 fencing 没做（评审 P0）。
+ */
+export function prepareRunDir(spec: TaskSpec, runDir: string, runId: string, worktree: string | undefined): string | undefined {
+	const attemptId = prepareAttemptId(runId);
 	const fenced = fenceRun(runDir, attemptId);
 	if (fenced) return fenced;
 	applyResumeNotes(spec, worktree, runDir);

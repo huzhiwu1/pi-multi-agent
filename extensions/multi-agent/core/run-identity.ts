@@ -83,3 +83,11 @@ export function discover(runDir: string, attemptId: string, now = Date.now()): D
 export function newIdentity(attemptId: string, pid = process.pid, now = Date.now()): RunIdentity {
 	return { ownerPid: pid, attemptId, startedAt: now };
 }
+
+/**
+ * 生成一次派发的 attemptId。**必须每次唯一**——它正是 fencing 判"是不是同一 attempt"的键。
+ * 直接用 runId 会让"旧写者还活着"这条分支永不触发（评审 P0）。
+ */
+export function prepareAttemptId(runId: string, now = Date.now(), pid = process.pid): string {
+	return `${runId}@${now}-${pid}`;
+}
