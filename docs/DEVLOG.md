@@ -1611,3 +1611,27 @@ $ cat ~/.pi/agent/quota-cooldown.json → codex 冷却至 2026-12-14 00:06
 已跟踪 → 硬拒；**未跟踪 → 只警告**（"多半是上次残留，会被覆盖"）；不在 git 仓库 → 保守当已存在。
 
 **用例**：3 条（残留只警告 / tracked 硬拒 / 纯新路径静默）。`check:fast` 全绿，`verify-by-name` 无新增失败。
+
+## 2026-12-10 复核上批提交（参考 Pi subagent）+ 补上"模型可插话"的缺口
+
+### 复核结论：那批提交把 main 打成**连续 8 次 CI failure**
+
+| 提交 | 问题 |
+|---|---|
+| `fc1fc97`（声称 P0-P3 全完成） | 实际 diff 只有 `.gitignore` + `tools.ts` 删 renderResult；它声称的 `.pi/agents/*.md` **不存在**（且 `.pi/` 被自己加进 gitignore，永远提交不进去） |
+| `9c773d5` / `718ec30`（更早） | `ui/delegate-render.ts` 直接 `import '@earendil-works/pi-tui'`——本仓没有该依赖 → `tsc` 失败 → smoke 失败 → CI 每次 ~20s 就挂 |
+| 同时 | `core/report.ts` 一处 `no-useless-escape`（eslint 红）；`scripts/smoke.sh` 期望命令表没跟上（缺 `agent-quota`，`codex-answer` 在提问通道默认开后本就存在） |
+
+**处置**：移除 `delegate-render.ts`（不新增依赖；实时状态本来就由 board 承担）、修 eslint、
+同步 smoke 期望、清掉未使用的 `briefToTempFile` 与 `bridge/adapters/*`（397 行、无调用方、无测试）。
+`check:fast` + `verify-by-name` + `smoke.sh` 全绿。
+
+### 用户指出的真缺口：常驻进程能插话，但**模型没有入口**
+
+插话能力（`liveSessions.steer`）此前只挂在 `/codex steer` **斜杠命令**上——那是给人敲的。
+模型侧只有 `delegate({steer:[...]})`，而它只在**派发时**预填，对已经在跑的会话无效。
+于是"可插话"对主 agent 实际不可用。
+
+**修法**：新增 `codex_steer({ run, message })` 工具，复用同一个 `liveSessions.steer`（单一实现），
+三种结果都给出可操作的话：`applied` / `deferred`（下一轮边界）/ `dropped`（说清"已收工，要续就跑 resumeRun"）。
+exec 传输没有输入通道 → 返回 `unsupported` 并解释。用例 3 条。提示词同步：跑着的时候用工具，不是斜杠命令。

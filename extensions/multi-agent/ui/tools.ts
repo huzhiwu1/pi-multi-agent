@@ -14,6 +14,7 @@ import { PROVIDERS } from "../core/providers.js";
 import { questionJobStatus } from "./questions.js";
 import { startDetachedJob } from "../run/detach-job.js";
 import { registerJobTool } from "./job-tool.js";
+import { registerSteerTool } from "./steer-tool.js";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { ExtensionState, RunResult, TaskSpec } from "../core/types.js";
 import { planDag } from "../run/dag.js";
@@ -50,6 +51,8 @@ export function registerTools(pi: ExtensionAPI, state: ExtensionState) {
 		// 默认渲染（参数 + 结果文本）已经够用；实时状态本来就由 board 承担。
 	});
 	registerJobTool(pi, state);
+	// 插话通道：斜杠命令只有人能敲，模型必须也有一个工具入口（否则"可插话"对主 agent 不可用）。
+	registerSteerTool(pi, state);
 	registerDiscussTools(pi, state, runBatch);
 	// awaiting 的回答通道：**也走后台**（续跑可能几分钟，不能把主 agent 锁住）。
 	const answerLaunch = createAnswerLauncher({

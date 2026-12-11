@@ -82,7 +82,9 @@ export function registerPrompts(pi: ExtensionAPI, _state: ExtensionState) {
 			// 不写命令细节：README 才是命令参考，两者同名才能避免版本漂移。
 			"## 能对一次派发做什么",
 			"- **看进度**：`codex_job` 工具（后台任务状态/报告）、`/codex jobs`、`/codex log latest`、`/codex runs`；",
-			"- **改方向**：`steer` 参数或 `/codex steer`——改目标/加约束，不中断会话；",
+			"- **改方向（跑着的时候）**：用 `codex_steer({ run, message })`——直接给正在跑的会话追一句，不中断、不重跑；",
+			"  `delegate({ steer: [...] })` 只在**派发时**预填（≤8 条/4 轮），对已经在跑的没用；",
+			"  只有 app-server / qoder SDK 传输能插话（exec 没有输入通道，会返回 unsupported 并说明）；",
 			"- **停**：`/codex jobs cancel <job-id|latest>`（**只对后台任务**）；前台派发没有暂停/恢复，只能等它结束或自己中断；",
 			"- **续**：`/codex resume <run-id|latest>`（或 `resumeRun` 参数），从断点接着跑，不从头开始；",
 			"- **限**：`/codex budget N`（本会话派发上限）、`/agent parallel N`（并发数）；",
