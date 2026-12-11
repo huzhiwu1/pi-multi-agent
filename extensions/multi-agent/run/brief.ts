@@ -204,7 +204,6 @@ export function buildBriefing(
 			// 这类条目已经内联在下面，agent 不该再去打开原路径——否则整轮白跑。
 			"- 若某条目位于工作目录之外，而你的 CLI 打不开它（需要审批 / 被拒绝）：**直接用这里的摘录**，不要重试打开原路径，也不要把「读不到」当成理由停工。",
 			files.length ? files.join("\n\n") : "（未指定文件；按目标自行定位，先 grep 再读）",
-			...(contextPack ? [`## 1 上下文包（Pi 自动采集 + 手填合并）\n\n${contextPack}`, ""] : []),
 			...(browserTask ? browserTaskContract() : []),
 			...(spec.leftoverNotes?.length ? [...spec.leftoverNotes, ""] : []),
 			"",
@@ -238,6 +237,9 @@ export function buildBriefing(
 	const facts = spec.facts?.length ? collectFacts(cwd, spec.facts).facts : [];
 	return [
 		...task,
+		// 上下文包紧跟目标：agent 先理解"在哪、改什么"，再看约束与文件摘录。
+		// （放末尾时实测 agent 已经按 §3 约束动过手了，等于没起到作用。）
+		...(contextPack ? ["## 1.2 上下文包（Pi 自动采集 + 手填合并）", "", contextPack, ""] : []),
 		...(planPolicy ?? []),
 		...acceptance,
 		...policy,

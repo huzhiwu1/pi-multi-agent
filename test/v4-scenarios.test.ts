@@ -199,3 +199,13 @@ test("bug 类 D：边界错误码是枚举（可 grep、可统计），且 detai
 	assert.match(text, /^MCP_MISSING: /, "错误文本以 CODE 开头，机器可解析");
 	assert.doesNotMatch(text, /body|token|password/i, "不带敏感正文");
 });
+
+test("§2 上下文包必须出现在 brief 开头的目标之后（放末尾等于没给）", async () => {
+	const { buildBriefing } = await import("../extensions/multi-agent/run/brief.js");
+	const brief = buildBriefing({ task: "改 routing", agent: "qoder" } as never, "/tmp", undefined, undefined, undefined, "PACK-MARKER");
+	const goalAt = brief.indexOf("## 1 目标");
+	const packAt = brief.indexOf("PACK-MARKER");
+	const policyAt = brief.indexOf("## 3 约束");
+	assert.ok(goalAt >= 0 && packAt > goalAt, "上下文包要在目标之后");
+	assert.ok(packAt < policyAt, `上下文包要在约束之前（agent 先看背景再看约束），实际 pack=${packAt} policy=${policyAt}`);
+});
