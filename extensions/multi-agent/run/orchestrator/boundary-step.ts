@@ -12,9 +12,15 @@ import type { TaskSpec } from "../../core/types.js";
 import { discover, newIdentity, prepareAttemptId, readIdentity, writeIdentity } from "../../core/run-identity.js";
 import { connectHook, reportHook, spawnHook } from "../../core/boundary-evidence.js";
 
-/** spawn 边界：派发开始。 */
+/**
+ * spawn 边界：派发开始。
+ *
+ * 这里记的是"**已经通过 fencing，进程即将拉起**"，不是进程退出码——传 exitCode=0 表示
+ * "启动这一步没失败"。原先传 null 会被判成 ok=false，于是每次派发都留一条假的失败记录，
+ * 真出问题时反而分不清（端到端验证时发现）。
+ */
 export function markSpawn(runDir: string): void {
-	spawnHook(runDir, "", null, 0);
+	spawnHook(runDir, "", 0, 0);
 }
 
 /** connect 边界：MCP 挂载完成后，记录预期与实际（当前实际=装配结果，agent 侧对账待补）。 */

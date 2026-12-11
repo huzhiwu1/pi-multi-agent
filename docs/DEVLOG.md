@@ -1733,3 +1733,27 @@ worktree-gate（有意不接）。
 教训：profile 名要先看 `/agent profile` 再写，别凭印象。
 
 **评审中**：qoder-be（并发/持久化基础）、qoder-fe（状态机/业务逻辑）、qoder-agent（文档 vs 代码）。
+
+## 2026-12-11 三轮评审 + 端到端验证
+
+**三个评审并行**（不同模型不同视角），共 1×P0 + 8×P1 + 16×P2，全部修完：
+- qoder-be（并发/持久化）：P0 = writeRunningMeta 整文件覆盖抹掉身份 → fencing 生产链路失明
+- qoder-fe（状态机）：P1 = 审批状态机非法迁移、质量门禁零生产事件源、partial/blocked 对账写不出回执
+- qoder-agent（文档 vs 代码）：P1 = §9.1 计划审批行虚标（全仓无生产调用方）
+
+**场景级验证抓出两个单测永远发现不了的 bug**（`test/v4-scenarios.test.ts`，8 条跑真实 orchestrator）：
+1. 身份在 meta.json 被后续整写抹掉 → 改存独立 `attempt.json`
+2. 身份 startedAt 记的是派发时刻而非进程启动时间 → PID 复用判定永远「已复用」→ fencing 永远放行
+
+两条叠加的后果：**此前所有"fencing 已实现"的声明都是假的**，12 个单测全绿但生产从未拦过任何东西。
+
+**端到端验证**（真实派发 + 真实事件链）：
+```
+派发状态: failed
+boundary: spawn:true report:false report:false ...
+findings: {"rule":"task-failed","detail":"unknown: 已自动重试 3 次后放弃…"}
+```
+`TaskFailed` 事件真的发出来了，QualityHook 收到并落盘 —— 修复前 `emit` 只出现在测试里，
+生产链路一条事件都没有（评审 P1 原话）。
+
+**同时修掉**：`markSpawn` 传 exitCode=null 被判定 ok=false，每次派发留一条假的"启动失败"记录。
