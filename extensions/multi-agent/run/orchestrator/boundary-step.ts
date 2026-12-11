@@ -9,6 +9,8 @@ import { readMessages } from "../../core/message-channel.js";
 import { BOUNDARY_CODES, formatBoundaryError, formatBoundaryMeta } from "../../core/boundary-codes.js";
 import { leftoverNotesFor } from "../stale-worktree.js";
 import type { TaskSpec } from "../../core/types.js";
+import { discover, newIdentity } from "../../core/run-identity.js";
+import { updateMeta } from "../../store/run-meta.js";
 import { connectHook, reportHook, spawnHook } from "../../core/boundary-evidence.js";
 
 /** spawn 边界：派发开始。 */
@@ -44,4 +46,28 @@ export function applyResumeNotes(spec: TaskSpec, worktree: string | undefined, r
  */
 export function spawnFailure(error: string, agent: string, profile: string, sandbox: string | undefined): string {
 	return formatBoundaryError(BOUNDARY_CODES.SPAWN_FAILED, `${error} ${formatBoundaryMeta(agent, profile, sandbox ?? "workspace")}`);
+}
+
+/**
+ * Fencing：复用 run 目录前先确认没有另一个活着的 attempt 在写它。
+ * 返回错误字符串表示**拒绝派发**（§3.4：旧写者存活且 attemptId 不同）。
+ * 放行时顺便登记本次身份，供下一轮 discover 判断。
+ */
+export function fenceRun(runDir: string, attemptId: string): string | undefined {
+	const result = discover(runDir, attemptId);
+	if (!result.reusable) return result.reason ?? "run 目录被另一个仍在运行的 attempt 占用";
+	try {
+		updateMeta(runDir, newIdentity(attemptId, process.pid) as never);
+	} catch {
+		/* 身份写不进去不影响本次派发；下一轮会当成"无身份"放行 */
+	}
+	return undefined;
+}
+
+/** fencing + 续跑注记一次做完——orchestrator 已顶到行数上限。 */
+export function prepareRunDir(spec: TaskSpec, runDir: string, attemptId: string, worktree: string | undefined): string | undefined {
+	const fenced = fenceRun(runDir, attemptId);
+	if (fenced) return fenced;
+	applyResumeNotes(spec, worktree, runDir);
+	return undefined;
 }
