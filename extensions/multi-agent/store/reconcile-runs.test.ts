@@ -76,3 +76,24 @@ test("退出路径立刻结账：调用与结果必须成对（tool_call ↔ too
 		f.done();
 	}
 });
+
+/**
+ * 对账口径（ARCHITECTURE-V4 §3.5）：产物里已有结论时，回执要照它记——
+ * 不能把"完成了但没来得及写回执"的 run 一律改写成 failed。
+ */
+test("readReportStatus：读得到合法 status；读不到/非法返回 undefined", async (t) => {
+	const { readReportStatus } = await import("./reconcile-runs.js");
+	const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
+	const { tmpdir } = await import("node:os");
+	const { join } = await import("node:path");
+	const dir = mkdtempSync(join(tmpdir(), "rr-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+	assert.equal(readReportStatus(dir), undefined, "没有 report.json");
+	writeFileSync(join(dir, "report.json"), JSON.stringify({ status: "completed" }));
+	assert.equal(readReportStatus(dir), "completed");
+	writeFileSync(join(dir, "report.json"), JSON.stringify({ status: "weird" }));
+	assert.equal(readReportStatus(dir), undefined, "非法 status 不能当真");
+	writeFileSync(join(dir, "report.json"), "{ broken");
+	assert.equal(readReportStatus(dir), undefined, "坏 JSON 不抛");
+});

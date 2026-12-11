@@ -18,7 +18,7 @@
  * 不做什么：不读 codex 的 rollout 去补历史（那是另一件事，且会引入格式耦合），
  * 不尝试把 run 标记成 completed（产物在 != 验收过），统一记 failed + 明确原因。
  */
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { RUNS_DIR } from "../core/config.js";
 import { processAlive } from "../core/sys.js";
@@ -62,6 +62,21 @@ const DEFAULT_OLDER_THAN_MS = 10 * 60_000;
  * 前提：run 目录里的东西是我们自己写的，所以"没回执"只有两种可能——写的人死了，或者还在写。
  * 只有拿到"人已死 + 已陈旧"两个证据才补，宁可不补也不能给正在跑的任务写假回执。
  */
+/**
+ * 读 report.json 的 status——对账口径（§3.5）：产物里已经有结论时，回执要**照它写**，
+ * 不能一律记 failed（那会把"完成了但没来得及写回执"的 run 误判成失败）。
+ * 读不到 / 字段非法 → undefined（调用方回落到"未结账"的 failed）。
+ */
+export function readReportStatus(runDir: string): "completed" | "partial" | "blocked" | "failed" | undefined {
+	try {
+		const raw = JSON.parse(readFileSync(join(runDir, "report.json"), "utf8")) as { status?: unknown };
+		const status = typeof raw.status === "string" ? raw.status : "";
+		return status === "completed" || status === "partial" || status === "blocked" || status === "failed" ? status : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 export function reconcileUnclosedRuns(
 	options: {
 		runsDir?: string;
@@ -99,9 +114,13 @@ export function reconcileUnclosedRuns(
 			skipped += 1;
 			continue;
 		}
+		const reported = readReportStatus(runDir);
 		const reason = `未结账：写回执的进程已退出（pid=${heartbeat.pid ?? "?"}，最后心跳 ${Math.round((now - heartbeat.at) / 1000)}s 前，阶段 ${heartbeat.phase}）`;
 		if (!options.dryRun) {
-			const result = syntheticFailure(name, reason);
+			// 产物里已有结论就照它记（completed 不能被对账改写成 failed）；
+			// 没有产物才是真"未结账"，统一记 failed。
+			const base = syntheticFailure(name, reason);
+			const result = reported ? ({ ...base, status: reported } as typeof base) : base;
 			result.runDir = runDir;
 			const receipt = buildReceipt(name, result, undefined);
 			// buildReceipt 对未知状态返回 undefined：那就别写半个回执，交给人工。
