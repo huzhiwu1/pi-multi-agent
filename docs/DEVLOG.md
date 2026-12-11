@@ -1711,3 +1711,25 @@ exec 传输没有输入通道 → 返回 `unsupported` 并解释。用例 3 条�
 - **worker↔worker 直接消息**：值得做，但代价是消息通道 + 幂等 + 审计（谁在什么时候对谁说了什么），
   属于新契约，需要单独 SPEC；当前用 lead 中转（`codex_answer`/`codex_steer`）够用，
   等真的出现"三端互相等答案"的频次再上。
+
+## 2026-12-11 V4 全功能落地 + 真机验证
+
+**落地**（15 个模块，全部有同名 test）：message-channel / atomic-write / boundary-evidence /
+boundary-codes / context-pack / queue-lock / run-identity / plan-approval / lifecycle-bus /
+quality-hooks / reconcile(readReportStatus) / messages-view / tasks-view / control-service /
+worktree-gate（有意不接）。
+
+**真机验证**（不是单测，是直接跑生产代码路径）：
+
+| 验证项 | 命令 | 结果 |
+|---|---|---|
+| 消息通道 | `pushMessage` → `renderTimeline` → `markSent` | `问 lead ← preferRescue 的冷却分支怎么区分？（0s 前）`；未答 1；markSent 后 isSent=true |
+| fencing | `discover()` 两分支 | 无身份 → `reusable: true`；他进程 running → `reusable: false`，reason 含 pid/attempt |
+| 计划审批 | `ControlService` 全链路 | 提交→awaitingApproval；批准→approved；**批准后再退回被拒**（状态机正确） |
+| 终态对账 | `reconcileUnclosedRuns` 两个 run | 有 `report.status=completed` → 回执 `done`；无报告 → `failed`（不再一律 failed） |
+
+**派发失误记录**：第三个评审用了 `qoder-admin`（不存在的 profile）→ run 直接 `skipped`
+（`未知 profile "qoder-admin"`）。已重派到 `qoder-agent`。
+教训：profile 名要先看 `/agent profile` 再写，别凭印象。
+
+**评审中**：qoder-be（并发/持久化基础）、qoder-fe（状态机/业务逻辑）、qoder-agent（文档 vs 代码）。
