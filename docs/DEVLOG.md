@@ -1654,3 +1654,25 @@ exec 传输没有输入通道 → 返回 `unsupported` 并解释。用例 3 条�
 
 **用例**：`core/browser-task.test.ts` 3 条、`test/regressions/20261211-browser-task-contract.test.ts` 3 条。
 **验证**：`check:fast` 全绿；`verify-by-name` 无新增失败。
+
+## 2026-12-11 浏览器 E2E 真机通过 + TUI 按 Pi renderer 重写 + 能力工具化
+
+**浏览器验收（qa-browser 角色 + 新契约）真机结果**：`report.json` 摘要 =
+「浏览器只读验收通过：当前页面为兴趣岛测试工具平台（/data-generator/official），未跳登录页，判定已登录；
+第一个 h1 文本为「一键构造正式营」；控制台无报错，截图已保存。」
+即五件证据（登录态判断 / URL / 元素文本原文 / 控制台 / 截图）都落盘了——brief 里 `qa-browser` 与登录页契约均命中（4 处）。
+
+**TUI：按 Pi `core/tools/renderers/*.ts` 的写法重写**（不是照抄外观，是照抄三个机制）
+1. **复用 `context.lastComponent`**：`renderCall` 用 `Text.setText`，`renderResult` 用 `Container.clear()` 后重建子节点。
+   每帧新建组件会让子任务进度一刷新整块重画（上一版就是每帧 new）。
+2. **折叠/展开两套排版**：折叠只给「✓ 状态 · 用时 · credits · N cmd」一行；展开补改动清单与产物目录。
+3. **组件按需解析**：`ui/pi-tui.ts` 用 `createRequire(<Pi 包入口>)` 从 Pi 自己的 node_modules 解析 pi-tui
+   （Node 24 支持同步 `require(esm)`），**不加依赖**；解析不到就不注册渲染器，回落默认渲染。
+   —— 上一版硬 `import` 让 tsc/smoke/CI 连挂 8 次，这次用测试锁住"拿不到就返回 undefined"。
+
+**能力工具化（模型侧入口）**：新增 `codex_cancel({job})`。
+判据来自同一类事故的第二次出现：`/codex steer`、`/codex jobs cancel` 都只有人能敲 →
+模型"能改方向/能停"其实做不到。现在 `codex_steer` + `codex_cancel` 都有了；
+仍未工具化的只剩 `/codex merge`（worktree 合并），列为下一步。
+
+**验证**：`check:fast` / `verify-by-name`（无新增失败）/ `smoke.sh`（8 tools + 22 commands）全绿。

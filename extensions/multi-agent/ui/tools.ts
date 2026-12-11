@@ -15,6 +15,8 @@ import { questionJobStatus } from "./questions.js";
 import { startDetachedJob } from "../run/detach-job.js";
 import { registerJobTool } from "./job-tool.js";
 import { registerSteerTool } from "./steer-tool.js";
+import { registerCancelTool } from "./cancel-tool.js";
+import { createDelegateRenderers } from "./delegate-render.js";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { ExtensionState, RunResult, TaskSpec } from "../core/types.js";
 import { planDag } from "../run/dag.js";
@@ -43,16 +45,19 @@ import { createAnswerLauncher } from "./answer-launcher.js";
 import { registerDiscussTools } from "./discuss-decide.js";
 export function registerTools(pi: ExtensionAPI, state: ExtensionState) {
 	const { runBatch, spawnOne } = createOrchestrator(state.board, state);
+	// TUI 渲染：照 Pi 自家 renderer 的写法（复用 lastComponent + 折叠/展开两套排版）；
+	// pi-tui 从 Pi 自己的安装处解析，拿不到就跳过（回落到默认渲染）。
+	const renderers = createDelegateRenderers();
 	pi.registerTool({
 		...delegateDefinition(),
 		execute: createDelegateExecutor(pi, state, runBatch),
-		// 不自定义渲染：Pi 的 ToolDefinition 渲染组件来自 `@earendil-works/pi-tui`，
-		// 而本仓不能新增依赖（AGENTS.md），声明该 import 会让 tsc/smoke 直接失败（实测红了 8 次 CI）。
-		// 默认渲染（参数 + 结果文本）已经够用；实时状态本来就由 board 承担。
+		...(renderers ? { renderCall: renderers.renderCall as never, renderResult: renderers.renderResult as never } : {}),
 	});
 	registerJobTool(pi, state);
 	// 插话通道：斜杠命令只有人能敲，模型必须也有一个工具入口（否则"可插话"对主 agent 不可用）。
 	registerSteerTool(pi, state);
+	// 取消同理：斜杠命令只有人能敲，模型必须也有入口，否则"跑飞了"只能干等。
+	registerCancelTool(pi, state);
 	registerDiscussTools(pi, state, runBatch);
 	// awaiting 的回答通道：**也走后台**（续跑可能几分钟，不能把主 agent 锁住）。
 	const answerLaunch = createAnswerLauncher({

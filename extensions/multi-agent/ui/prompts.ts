@@ -91,7 +91,7 @@ export function registerPrompts(pi: ExtensionAPI, _state: ExtensionState) {
 			"- **改方向（跑着的时候）**：用 `codex_steer({ run, message })`——直接给正在跑的会话追一句，不中断、不重跑；",
 			"  `delegate({ steer: [...] })` 只在**派发时**预填（≤8 条/4 轮），对已经在跑的没用；",
 			"  只有 app-server / qoder SDK 传输能插话（exec 没有输入通道，会返回 unsupported 并说明）；",
-			"- **停**：`/codex jobs cancel <job-id|latest>`（**只对后台任务**）；前台派发没有暂停/恢复，只能等它结束或自己中断；",
+			"- **停**：`codex_cancel({ job })`（工具，你自己就能停）或 `/codex jobs cancel <job-id|latest>`（人敲）；只对后台任务有效；",
 			"- **续**：`/codex resume <run-id|latest>`（或 `resumeRun` 参数），从断点接着跑，不从头开始；",
 			"- **限**：`/codex budget N`（本会话派发上限）、`/agent parallel N`（并发数）；",
 			"- **合**：`/codex merge`（worktree 产物合并，过状态/验证/漂移三门）。",
