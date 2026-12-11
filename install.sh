@@ -53,7 +53,7 @@ if (cfg.reportTool === undefined) cfg.reportTool = true;
 if (before === JSON.stringify(cfg.questions)) process.exit(0);
 fs.mkdirSync(path.dirname(file), { recursive: true });
 fs.writeFileSync(file, `${JSON.stringify(cfg, null, 2)}\n`);
-console.log("  questions=true（外部 agent 提问 + 讨论待裁决可用 ctrl+q 作答）");
+console.log("  questions=true / reportTool=true（提问可用 alt+q 或 /codex answer；报告走 MCP submit_report）");
 JS
 }
 
