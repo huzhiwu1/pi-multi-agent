@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
@@ -132,4 +132,46 @@ test("reportTool 默认开（不配就是开）；env=0 可临时关", async () 
 		else process.env.PI_REPORT_MCP = before;
 		rmSync(dir, { recursive: true, force: true });
 	}
+});
+
+test("agent 侧 pi_message 真的能发消息（写进 messages/ 队列）", async (t) => {
+	const { renderReportServerSource } = await import("./report-mcp.js");
+	const dir = mkdtempSync(join(tmpdir(), "mcp-msg-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const entry = join(dir, "server.mjs");
+	writeFileSync(entry, renderReportServerSource());
+
+	const child = spawn(process.execPath, [entry], { env: { ...process.env, PI_REPORT_DIR: dir }, stdio: ["pipe", "pipe", "inherit"] });
+	t.after(() => child.kill());
+	let buffer = "";
+	const replies: { id?: number; result?: { isError?: boolean; content?: { text: string }[] } }[] = [];
+	child.stdout!.on("data", (chunk: Buffer) => {
+		buffer += chunk.toString();
+		for (const line of buffer.split("\n")) {
+			if (!line.trim()) continue;
+			try {
+				replies.push(JSON.parse(line));
+			} catch {
+				/* 半行 */
+			}
+		}
+		buffer = "";
+	});
+	const send = (msg: unknown) => child.stdin!.write(`${JSON.stringify(msg)}\n`);
+	send({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
+	send({
+		jsonrpc: "2.0",
+		id: 2,
+		method: "tools/call",
+		params: { name: "pi_message", arguments: { to: "lead", type: "question", body: "接口返回什么？" } },
+	});
+	await new Promise((r) => setTimeout(r, 1200));
+	const reply = replies.find((r) => r.id === 2);
+	assert.ok(reply, `没收到 pi_message 的回复：${JSON.stringify(replies)}`);
+	assert.equal(reply.result?.isError, false);
+	const files = readdirSync(join(dir, "messages")).filter((f) => f.endsWith(".json"));
+	assert.equal(files.length, 1, "消息必须落盘");
+	const msg = JSON.parse(readFileSync(join(dir, "messages", files[0]), "utf8"));
+	assert.equal(msg.body, "接口返回什么？");
+	assert.equal(msg.type, "question");
 });

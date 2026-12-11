@@ -12,7 +12,7 @@
 export type LifecycleEvent =
 	| { type: "TaskStarted"; runId: string; taskId: string }
 	| { type: "TaskProgress"; runId: string; phase: string }
-	| { type: "TaskCompleted"; runId: string; summary: string; changedFiles: string[] }
+	| { type: "TaskCompleted"; runId: string; summary: string; changedFiles: string[]; workspaceRoot?: string }
 	| { type: "TaskFailed"; runId: string; code?: string; error: string }
 	| { type: "TaskCancelled"; runId: string; reason: string }
 	| { type: "MessageSent"; runId: string; msgId: string; msgType: string }

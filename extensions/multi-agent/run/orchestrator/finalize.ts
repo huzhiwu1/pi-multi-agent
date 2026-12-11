@@ -42,6 +42,9 @@ export async function finalizeSpawnPhase(
 				runId: prepared.runId,
 				summary: String(result.structured?.summary ?? ""),
 				changedFiles: (result.structured?.changedFiles ?? []).map((file) => file.path).filter(Boolean),
+				// 工作区根必须一起给：报告里的 changedFiles 是**相对仓库**的路径，
+				// 而 Pi 的 process.cwd() 常常不是那个仓库（评审 P2，修消费端不传等于没修）。
+				workspaceRoot: prepared.cwd,
 			});
 		else if (result.status === "failed")
 			services.lifecycle.emit({ type: "TaskFailed", runId: prepared.runId, error: String(result.error ?? "failed") });

@@ -40,3 +40,16 @@ test("订阅 TaskCompleted/TaskFailed → finding 落盘（append-only JSONL）"
 test("recordFinding 写盘失败不抛（门禁不能拖垮派发）", () => {
 	assert.doesNotThrow(() => recordFinding("/nonexistent/\u0000bad", { runId: "r", rule: "x", detail: "y" }));
 });
+
+test("changedFiles 相对路径按 workspaceRoot 解析（不是 Pi 的 process.cwd）", async () => {
+	const { checkCompleted } = await import("./quality-hooks.js");
+	const seen: string[] = [];
+	const exists = (p: string) => {
+		seen.push(p);
+		return p === "/repo/a.ts";
+	};
+	// Pi 的 cwd 是 /pi，仓库是 /repo——用 process.cwd 检查会误报 missing
+	const finding = checkCompleted({ runId: "r", summary: "ok", changedFiles: ["a.ts"], workspaceRoot: "/repo" }, exists);
+	assert.equal(finding, undefined, "现有文件不该被判缺失");
+	assert.deepEqual(seen, ["/repo/a.ts"], "必须用 workspaceRoot 拼接");
+});

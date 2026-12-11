@@ -90,13 +90,13 @@ export function createQueueLock(queueName: string): QueueLock {
 
 				// tmp 名带 pid + 随机段：同毫秒两个进程不能写同一 tmp
 				const tmp = `${lockFile}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
-				writeFileSync(tmp, JSON.stringify({ pid: process.pid, label: opts?.label, ts: Date.now() }));
 				try {
+					writeFileSync(tmp, JSON.stringify({ pid: process.pid, label: opts?.label, ts: Date.now() }));
 					linkSync(tmp, lockFile);
-					unlinkSync(tmp);
 					held = true;
 					return;
 				} catch (e: unknown) {
+					// 无论写在 link 前后失败都要清 tmp：写在 try 外时 ENOSPC 会留垃圾（评审 P2）。
 					try {
 						unlinkSync(tmp);
 					} catch {

@@ -11,9 +11,7 @@
  *
  * 边界：本模块**不负责**起 agent 进程、不管理 MCP 连接——只负责"把消息搬到 agent 当前能读到的地方"。
  */
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
-import type { ChannelMessage } from "../core/message-channel.js";
+import { markSent, type ChannelMessage } from "../core/message-channel.js";
 
 export interface MessageDelivery {
 	/** 把一条消息投递进 agent 的上下文。用了哪个投递方式也会写进去。 */
@@ -34,13 +32,9 @@ export function createSteerRelay(
 			const prefix = msg.type === "answer" ? "回答" : msg.type === "discovery" ? "来自上游" : "消息";
 			const attempt = await steer(runId, `[${prefix}] ${msg.body}`);
 			if (attempt.status === "applied") {
-				// 标注这条消息已经投递过（幂等：不重复推）
-				try {
-					const sentFile = join(runDir, "messages", `${msg.id}.sent`);
-					writeFileSync(sentFile, JSON.stringify({ method: "steer", ts: Date.now() }));
-				} catch {
-					/* 标注失败不影响消息本身 */
-				}
+				// 走统一原语 markSent（atomicClaim 语义），不要自己 writeFileSync：
+				// 消息目录只经 atomicClaim 写入是不变量，绕过去就变成"两套写路径"（评审 P2）。
+				markSent(runDir, msg.id, "steer");
 				return { delivered: true, method: "steer" };
 			}
 			return { delivered: false, method: "queue-only" };

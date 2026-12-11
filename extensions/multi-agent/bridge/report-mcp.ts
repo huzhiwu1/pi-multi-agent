@@ -57,6 +57,7 @@ function issueOf(payload) {
 	return undefined;
 }
 
+let seq = 0;
 function handle(message) {
 	const id = message.id;
 	const reply = (result) => ({ jsonrpc: "2.0", id, result });
@@ -68,10 +69,56 @@ function handle(message) {
 			return undefined;
 		case "tools/list":
 			return reply({
-				tools: [{ name: TOOL, description: "提交本轮任务的最终报告（唯一被接受的答复通道）", inputSchema: SCHEMA }],
+				tools: [
+					{ name: TOOL, description: "提交本轮任务的最终报告（唯一被接受的答复通道）", inputSchema: SCHEMA },
+					{
+						name: "pi_message",
+						description:
+							"给主 agent 或依赖你的任务发一条消息。type=question/info/discovery 时**不阻塞**（继续干活，答案下一轮出现）；type=blocker 才停下等答案。",
+						inputSchema: {
+							type: "object",
+							properties: {
+								to: { type: "string", description: "lead（主 agent）或 task-<id>（另一个任务）" },
+								type: { type: "string", enum: ["question", "blocker", "discovery", "info"] },
+								body: { type: "string", description: "消息正文" },
+							},
+							required: ["to", "type", "body"],
+						},
+					},
+				],
 			});
 		case "tools/call": {
 			const params = message.params || {};
+			if (params.name === "pi_message") {
+				const args = params.arguments || {};
+				if (typeof args.body !== "string" || !args.body.trim())
+					return reply({ content: [{ type: "text", text: "pi_message 需要 body" }], isError: true });
+				const types = ["question", "blocker", "discovery", "info"];
+				const dir = join(REPORT_DIR, "messages");
+				mkdirSync(dir, { recursive: true });
+				// 与 core/message-channel 的 id 规则一致：ts + pid + 进程内自增，避免同毫秒撞号。
+				seq += 1;
+				const msgId = \`msg-\${Date.now()}-\${process.pid}-\${seq}\`;
+				const msg = {
+					id: msgId,
+					from: "agent",
+					to: typeof args.to === "string" && args.to.trim() ? args.to : "lead",
+					type: types.includes(args.type) ? args.type : "info",
+					body: args.body,
+					ts: Date.now(),
+				};
+				const target = join(dir, \`\${msgId}.json\`);
+				const tmp = target + ".tmp-" + process.pid + "-" + Math.random().toString(36).slice(2, 8);
+				try {
+					writeFileSync(tmp, JSON.stringify(msg, null, 2));
+					renameSync(tmp, target);
+				} catch (writeError) {
+					try { unlinkSync(tmp); } catch { /* best effort */ }
+					throw writeError;
+				}
+				const hint = msg.type === "blocker" ? "（已标记为阻断，主 agent 会尽快答复）" : "（不阻塞，你可以继续做其他部分）";
+				return reply({ content: [{ type: "text", text: \`消息 \${msgId} 已发送\${hint}\` }], isError: false });
+			}
 			if (params.name !== TOOL) return { jsonrpc: "2.0", id, error: { code: -32602, message: "unknown tool: " + String(params.name) } };
 			const issue = issueOf(params.arguments);
 			if (issue) return reply({ content: [{ type: "text", text: "报告校验未通过：" + issue }], isError: true });
