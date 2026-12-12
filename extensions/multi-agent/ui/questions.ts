@@ -367,7 +367,7 @@ export function createQuestions(root = process.env.PI_CODEX_RUNS_DIR ?? RUNS_DIR
 			file.questions.push(question);
 			atomic(path(input.runId), file);
 			try {
-				hooks.onAsked?.({ runId: input.runId, questionId: question.questionId, question: input.question, options: input.options });
+				hooks.onAsked?.(toAskedFacts(question));
 			} catch {
 				/* 双写失败不影响登记 */
 			}

@@ -8,6 +8,7 @@ import { createLiveSessions } from "../bridge/live-sessions.js";
 import { createQuestions } from "../ui/questions.js";
 import type { Board, ExtensionState } from "../core/types.js";
 import { mirrorQuestion } from "../orchestration/mirror.js";
+import { toAskedFacts } from "../orchestration/question-journal.js";
 import { orchestrationEnabled } from "../orchestration/paths.js";
 import { createBoard, subscribeBoard } from "../ui/board.js";
 import type { RunnerHooks } from "../bridge/runner-hooks.js";
@@ -56,13 +57,23 @@ export function createExtensionState(leaseService?: SharedLeases, options: { run
 		// 双写：提问/答复同时记进编排日志（文件仍是读端）。端口没开时 hooks 内部直接返回。
 		questions: questionsOn
 			? createQuestions(runsDir, {
-					onAsked: (question: { runId: string; questionId: string; question: string; options?: string[] }) => {
+					onAsked: (question) => {
+						// 字段映射只此一处（toAskedFacts）：手写会漏字段（评审实测丢了 7/12）
+						const facts = toAskedFacts(question);
 						void mirrorQuestion(state, {
-							runId: question.runId,
-							questionId: question.questionId,
+							runId: facts.runId,
+							questionId: facts.questionId,
 							kind: "asked",
-							prompt: question.question,
-							options: question.options,
+							prompt: facts.question,
+							options: facts.options,
+							expiresAt: facts.expiresAt,
+							revision: facts.revision,
+							threadId: facts.threadId,
+							resumeSpec: facts.resumeSpec,
+							agent: facts.agent,
+							context: facts.context,
+							nextStep: facts.nextStep,
+							owner: facts.owner,
 						});
 					},
 					onAnswered: (question: { runId: string; questionId: string }, answer: string) => {

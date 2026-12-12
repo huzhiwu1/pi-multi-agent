@@ -331,7 +331,8 @@ export function createOrchestrationPort(): OrchestrationPort {
 	const readJournalEntries = async (): Promise<JournalEntry[]> => {
 		// **只读也要能读**：第二个 Pi 因 owner.lock 降级只读时，观测面仍然要能看到日志。
 		// 原来这里调 requireWritable，只读实例连读都会抛（评审 Q2 指出的迁移前置缺口）。
-		if (!harness) throw new Error("port not open");
+		// 只读实例没有 harness（没接调度器），但日志仍要能读——观测面不能因为只读就瞎
+		if (!storage) throw new Error("port not open");
 		const conversationId = readConversationId();
 		if (conversationId === undefined || !storage) return [];
 		// branded id 只在编译期存在：从 sidecar 读回的是 number，这里还原一次

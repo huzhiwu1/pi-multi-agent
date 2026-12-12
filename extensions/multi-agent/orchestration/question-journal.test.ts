@@ -173,3 +173,35 @@ test("asked 带全字段时 fold 保留（过期/修订号/续跑规格，迁移
 	assert.equal(question?.resumeSpec?.cwd, "/repo");
 	assert.equal(question?.owner, "user");
 });
+
+test("字段映射只有一处：toAskedFacts 覆盖读端要用的全部字段（防手写漏）", async () => {
+	const { toAskedFacts } = await import("./question-journal.js");
+	const facts = toAskedFacts({
+		runId: "r1",
+		questionId: "q1",
+		question: "选一个",
+		options: ["A"],
+		expiresAt: 123,
+		revision: 2,
+		threadId: "t1",
+		resumeSpec: { task: "继续", cwd: "/repo", worktree: true },
+		agent: "codex",
+		context: "ctx",
+		nextStep: "step",
+		owner: "user",
+	});
+	assert.deepEqual(Object.keys(facts).sort(), [
+		"agent",
+		"context",
+		"expiresAt",
+		"nextStep",
+		"options",
+		"owner",
+		"question",
+		"questionId",
+		"resumeSpec",
+		"revision",
+		"runId",
+		"threadId",
+	]);
+});

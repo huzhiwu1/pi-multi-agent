@@ -112,7 +112,7 @@ export interface MirrorQuestionFacts {
 	readonly expiresAt?: number;
 	readonly revision?: number;
 	readonly threadId?: string;
-	readonly resumeSpec?: { task?: string; cwd?: string; worktree?: string };
+	readonly resumeSpec?: { task?: string; cwd?: string; worktree?: string | boolean };
 	readonly agent?: string;
 	readonly context?: string;
 	readonly nextStep?: string;
