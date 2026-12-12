@@ -21,7 +21,7 @@ import { Harness, createRegistry, defineExtension } from "@earendil-works/pi-dur
 import { openNodeJsonlStorage } from "@earendil-works/pi-durable/storage/jsonl/node";
 import { DispatchTask, type DispatchInput, type DispatchResult } from "./dispatch-task.js";
 import { readReceiptStatus } from "./reconcile-scan.js";
-import { QuestionEntry, nextQuestionPayload, type QuestionPayload } from "./question-journal.js";
+import { QuestionEntry, foldQuestions, nextQuestionPayload, type QuestionPayload, type QuestionFold } from "./question-journal.js";
 import { DispatchEntry, foldJournal, type DispatchPayload, type FoldResult, type JournalEntry } from "./journal.js";
 import { createSeqStamper } from "./seq.js";
 
@@ -131,6 +131,8 @@ export interface OrchestrationPort {
 	journalRuns(): Promise<FoldResult>;
 	/** 提问/答复的写入口（B2 双写阶段：文件仍是读端，日志只追加事实）。 */
 	recordQuestion(input: QuestionFacts): Promise<void>;
+	/** 读回提问事实（迁读端用；与 journalRuns 同一口径：链坏即 log-incomplete）。 */
+	journalQuestions(): Promise<QuestionFold>;
 }
 
 // `@earendil-works/chord` 的 Context 与 `pi-ai` 的 Models 是 pi-durable 的**传递**依赖，顶层解析不到，
@@ -553,6 +555,10 @@ export function createOrchestrationPort(): OrchestrationPort {
 
 		async journalRuns() {
 			return foldJournal(await readJournalEntries());
+		},
+
+		async journalQuestions() {
+			return foldQuestions(await readJournalEntries());
 		},
 
 		async recordQuestion(input) {
