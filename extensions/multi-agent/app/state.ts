@@ -7,6 +7,7 @@ import { createAppServerPool } from "../bridge/app-server-pool.js";
 import { createLiveSessions } from "../bridge/live-sessions.js";
 import { createQuestions } from "../ui/questions.js";
 import type { Board, ExtensionState } from "../core/types.js";
+import { mirrorQuestion } from "../orchestration/mirror.js";
 import { orchestrationEnabled } from "../orchestration/paths.js";
 import { createBoard, subscribeBoard } from "../ui/board.js";
 import type { RunnerHooks } from "../bridge/runner-hooks.js";
@@ -52,7 +53,23 @@ export function createExtensionState(leaseService?: SharedLeases, options: { run
 		...(process.env.PI_CODEX_MEMORY_V2 === "1" ? { memory: createMemory(readRepositoryFacts) } : {}),
 		...(leases ? { leases, runRecovery: createRunRecovery(undefined, undefined, leases, process.cwd()) } : {}),
 		delegations: 0,
-		questions: questionsOn ? createQuestions(runsDir) : undefined,
+		// 双写：提问/答复同时记进编排日志（文件仍是读端）。端口没开时 hooks 内部直接返回。
+		questions: questionsOn
+			? createQuestions(runsDir, {
+					onAsked: (question: { runId: string; questionId: string; question: string; options?: string[] }) => {
+						void mirrorQuestion(state, {
+							runId: question.runId,
+							questionId: question.questionId,
+							kind: "asked",
+							prompt: question.question,
+							options: question.options,
+						});
+					},
+					onAnswered: (question: { runId: string; questionId: string }, answer: string) => {
+						void mirrorQuestion(state, { runId: question.runId, questionId: question.questionId, kind: "answered", answer });
+					},
+				})
+			: undefined,
 		costs: createCostLedger(),
 		scheduler:
 			process.env.PI_CODEX_SCHEDULER === "1" || leases ? createScheduler({ maxParallel: getMaxParallel(), leases }) : undefined,

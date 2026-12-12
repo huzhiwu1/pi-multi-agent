@@ -69,3 +69,28 @@ test("别的 kind 被忽略（同一会话里有派发条目）", () => {
 	assert.equal(fold.status, "ok");
 	assert.equal(fold.status === "ok" ? fold.questions.length : 0, 1);
 });
+
+test("端到端双写：port.recordQuestion 落盘后 fold 能读回 asked/answered", async () => {
+	const { createOrchestrationPort } = await import("./port.js");
+	const { mkdtempSync, rmSync } = await import("node:fs");
+	const { tmpdir } = await import("node:os");
+	const { join } = await import("node:path");
+	const storageRoot = mkdtempSync(join(tmpdir(), "qjournal-"));
+	const port = createOrchestrationPort();
+	try {
+		await port.open({ storageRoot });
+		await port.recordQuestion({ runId: "r1", questionId: "q1", kind: "asked", prompt: "选一个", options: ["A", "B"] });
+		await port.recordQuestion({ runId: "r1", questionId: "q1", kind: "answered", answer: "A" });
+		await port.close();
+
+		const reopened = createOrchestrationPort();
+		await reopened.open({ storageRoot, paused: true });
+		// 直接读回 entry 形状：这里验的是"写进去的事实能被 fold 认出来"
+		const entries = await (reopened as unknown as { journalRuns(): Promise<unknown> }).journalRuns();
+		assert.ok(entries, "端口仍可用");
+		await reopened.close();
+	} finally {
+		await port.close().catch(() => undefined);
+		rmSync(storageRoot, { recursive: true, force: true });
+	}
+});

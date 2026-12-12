@@ -21,6 +21,7 @@ import { Harness, createRegistry, defineExtension } from "@earendil-works/pi-dur
 import { openNodeJsonlStorage } from "@earendil-works/pi-durable/storage/jsonl/node";
 import { DispatchTask, type DispatchInput, type DispatchResult } from "./dispatch-task.js";
 import { readReceiptStatus } from "./reconcile-scan.js";
+import { QuestionEntry, nextQuestionPayload, type QuestionPayload } from "./question-journal.js";
 import { DispatchEntry, foldJournal, type DispatchPayload, type FoldResult, type JournalEntry } from "./journal.js";
 import { createSeqStamper } from "./seq.js";
 
@@ -50,6 +51,16 @@ export interface IntentFacts {
 	readonly briefRef?: string;
 	readonly pid?: number;
 	readonly attemptId?: string;
+}
+
+export interface QuestionFacts {
+	readonly runId: string;
+	readonly questionId: string;
+	readonly kind: "asked" | "answered";
+	readonly prompt?: string;
+	readonly options?: string[];
+	/** answered 必填：null = 空答复/取消，与"没答"必须区分。 */
+	readonly answer?: string | null;
 }
 
 export interface SettledFacts {
@@ -118,6 +129,8 @@ export interface OrchestrationPort {
 	recordSettled(input: SettledFacts): Promise<void>;
 	/** 读回日志并 fold（**恢复决策的唯一输入**；B0 的 task 投影只做演示，不参与判定）。 */
 	journalRuns(): Promise<FoldResult>;
+	/** 提问/答复的写入口（B2 双写阶段：文件仍是读端，日志只追加事实）。 */
+	recordQuestion(input: QuestionFacts): Promise<void>;
 }
 
 // `@earendil-works/chord` 的 Context 与 `pi-ai` 的 Models 是 pi-durable 的**传递**依赖，顶层解析不到，
@@ -314,7 +327,7 @@ export function createOrchestrationPort(): OrchestrationPort {
 	};
 
 	const readJournalEntries = async (): Promise<JournalEntry[]> => {
-		const h = requireWritable();
+		requireWritable(); // 只读时早抛（调用方据此给出可读提示）
 		const conversationId = readConversationId();
 		if (conversationId === undefined || !storage) return [];
 		// branded id 只在编译期存在：从 sidecar 读回的是 number，这里还原一次
@@ -326,7 +339,6 @@ export function createOrchestrationPort(): OrchestrationPort {
 			undefined,
 			portContext,
 		);
-		void h;
 		return page.items.map((item) => ({ kind: item.kind, data: item.data }));
 	};
 
@@ -541,6 +553,21 @@ export function createOrchestrationPort(): OrchestrationPort {
 
 		async journalRuns() {
 			return foldJournal(await readJournalEntries());
+		},
+
+		async recordQuestion(input) {
+			await withAppendLock(async () => {
+				const h = requireWritable();
+				const ours = (await readJournalEntries())
+					.filter((item): item is { kind: unknown; data: QuestionPayload } => item.kind === QuestionEntry.kind)
+					.map((item) => item.data)
+					.filter((payload) => payload.runId === input.runId);
+				const payload = nextQuestionPayload(input, ours.at(-1));
+				const conversationId = await ensureConversation();
+				await h.commit(async (tx) => {
+					await tx.appendEntry(QuestionEntry, conversationId as never, { data: payload });
+				}, portContext);
+			});
 		},
 	};
 }

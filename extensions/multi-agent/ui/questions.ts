@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { AgentName, ExtensionState, RunResult, SpawnArgs, TaskSpec } from "../core/types.js";
+import type { QuestionJournalHooks } from "../orchestration/question-journal.js";
 import { KEEP_DAYS, RUNS_DIR } from "../core/config.js";
 import { lintDelegateTasks } from "../core/brief-lint.js";
 import { classifyQuestionOwner } from "../core/question-owner.js";
@@ -169,7 +170,7 @@ function recoverQuestions(root: string) {
 		}
 	}
 }
-export function createQuestions(root = process.env.PI_CODEX_RUNS_DIR ?? RUNS_DIR) {
+export function createQuestions(root = process.env.PI_CODEX_RUNS_DIR ?? RUNS_DIR, hooks: QuestionJournalHooks = {}) {
 	// 默认根在**调用时**读环境：模块级常量在 import 时就算死了，单跑某个测试文件
 	// （不经 scripts/test.mjs 设 env）会把 fixture 写进真实的 ~/.pi/agent/codex-runs。
 	// 实测后果：52 个 `Which option?` 测试假问题挂在用户的待答列表里。
@@ -346,6 +347,11 @@ export function createQuestions(root = process.env.PI_CODEX_RUNS_DIR ?? RUNS_DIR
 			};
 			file.questions.push(question);
 			atomic(path(input.runId), file);
+			try {
+				hooks.onAsked?.({ runId: input.runId, questionId: question.questionId, question: input.question, options: input.options });
+			} catch {
+				/* 双写失败不影响登记 */
+			}
 			return question;
 		});
 	}
@@ -369,6 +375,12 @@ export function createQuestions(root = process.env.PI_CODEX_RUNS_DIR ?? RUNS_DIR
 				target.answer = answer;
 				target.answeredAt = Date.now();
 				atomic(path(target.runId), file);
+				// 双写：**文件成功之后**才记日志，避免日志里有"答了"而文件里还是 open
+				try {
+					hooks.onAnswered?.({ runId: target.runId, questionId: target.questionId }, answer);
+				} catch {
+					/* 日志是第二份事实，失败不许影响答复本身 */
+				}
 			}
 		});
 		return hit;

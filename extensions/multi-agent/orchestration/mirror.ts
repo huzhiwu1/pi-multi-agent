@@ -73,7 +73,7 @@ function track<T>(state: ExtensionState, runId: string, work: () => Promise<T>):
  * 只尝试一次（成功或失败都写进 state），不做重试风暴。
  */
 let lazyOpen: Promise<void> | undefined;
-async function ensurePort(state: ExtensionState): Promise<boolean> {
+export async function ensureOrchestrationPort(state: ExtensionState): Promise<boolean> {
 	if (state.orchestration) return true;
 	if (!state.orchestrationEnabled || state.orchestrationUnavailable) return false;
 	lazyOpen ??= (async () => {
@@ -101,6 +101,24 @@ export async function settleLazyOpen(timeoutMs = 3_000): Promise<void> {
 	await Promise.race([lazyOpen, new Promise<void>((resolve) => setTimeout(resolve, timeoutMs).unref?.())]);
 }
 
+export interface MirrorQuestionFacts {
+	readonly runId: string;
+	readonly questionId: string;
+	readonly kind: "asked" | "answered";
+	readonly prompt?: string;
+	readonly options?: string[];
+	readonly answer?: string | null;
+}
+
+/** 提问/答复的双写（B2 第一阶段：文件仍是读端，日志只追加事实）。 */
+export async function mirrorQuestion(state: ExtensionState, facts: MirrorQuestionFacts): Promise<void> {
+	if (readOnlyNow(state)) return;
+	if (!(await ensureOrchestrationPort(state))) return;
+	const port = state.orchestration;
+	if (!port) return;
+	await track(state, facts.runId, () => port.recordQuestion(facts));
+}
+
 /** 只读是**正常状态**（同仓库另一个 Pi 正在用这份日志）：不写、也不算失败。 */
 function readOnlyNow(state: ExtensionState): boolean {
 	return state.orchestrationReadOnly !== undefined;
@@ -108,7 +126,7 @@ function readOnlyNow(state: ExtensionState): boolean {
 
 export async function mirrorIntent(state: ExtensionState, facts: MirrorIntentFacts): Promise<void | undefined> {
 	if (readOnlyNow(state)) return undefined;
-	if (!(await ensurePort(state))) {
+	if (!(await ensureOrchestrationPort(state))) {
 		// 开关开着却没有端口 = 装配漏了：必须让它可见，否则双写静默 no-op（评审 F4）
 		if (state.orchestrationEnabled) noteFailure(state, facts.runId, new Error("orchestration enabled but port missing"));
 		return undefined;
@@ -119,7 +137,7 @@ export async function mirrorIntent(state: ExtensionState, facts: MirrorIntentFac
 
 export async function mirrorSettled(state: ExtensionState, facts: MirrorSettledFacts): Promise<void | undefined> {
 	if (readOnlyNow(state)) return undefined;
-	if (!(await ensurePort(state))) {
+	if (!(await ensureOrchestrationPort(state))) {
 		if (state.orchestrationEnabled) noteFailure(state, facts.runId, new Error("orchestration enabled but port missing"));
 		return undefined;
 	}

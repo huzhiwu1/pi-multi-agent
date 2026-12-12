@@ -36,6 +36,12 @@ export type QuestionPayload =
 
 export const QuestionEntry = defineEntry<QuestionPayload>("orchestration.question");
 
+/** 双写钩子：`questions.ts` 在**文件写成功之后**调用，失败不许影响提问通道。 */
+export interface QuestionJournalHooks {
+	readonly onAsked?: (question: { runId: string; questionId: string; question: string; options?: string[] }) => void;
+	readonly onAnswered?: (question: { runId: string; questionId: string }, answer: string) => void;
+}
+
 export interface QuestionState {
 	readonly questionId: string;
 	readonly runId: string;
@@ -111,6 +117,24 @@ export function foldQuestions(entries: readonly { readonly kind?: unknown; reado
 		});
 	}
 	return { status: "ok", questions: [...byId.values()].sort((a, b) => a.askedAt - b.askedAt) };
+}
+
+/**
+ * 造下一条提问事实：按该 run 已有链的尾续号。
+ * 放在契约模块里是为了让 port 只做"写"，而"号怎么盖、字段怎么填"只有一份实现。
+ */
+export function nextQuestionPayload(
+	input: { runId: string; questionId: string; kind: "asked" | "answered"; prompt?: string; options?: string[]; answer?: string | null },
+	last: { seq: number; prevSeq: number | null } | undefined,
+	now = Date.now(),
+): QuestionPayload {
+	const envelope = last ? { seq: last.seq + 1, prevSeq: last.seq } : { seq: 1, prevSeq: null };
+	const base = { runId: input.runId, questionId: input.questionId, seq: envelope.seq, prevSeq: envelope.prevSeq, at: now };
+	return (
+		input.kind === "asked"
+			? { ...base, kind: "asked", prompt: input.prompt, options: input.options }
+			: { ...base, kind: "answered", answer: input.answer ?? null }
+	) as QuestionPayload;
 }
 
 /** 还没答的问题（footer 计数、`alt+a` 列表都只要这个）。 */
