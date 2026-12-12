@@ -329,19 +329,29 @@ export function createOrchestrationPort(): OrchestrationPort {
 	};
 
 	const readJournalEntries = async (): Promise<JournalEntry[]> => {
-		requireWritable(); // 只读时早抛（调用方据此给出可读提示）
+		// **只读也要能读**：第二个 Pi 因 owner.lock 降级只读时，观测面仍然要能看到日志。
+		// 原来这里调 requireWritable，只读实例连读都会抛（评审 Q2 指出的迁移前置缺口）。
+		if (!harness) throw new Error("port not open");
 		const conversationId = readConversationId();
 		if (conversationId === undefined || !storage) return [];
 		// branded id 只在编译期存在：从 sidecar 读回的是 number，这里还原一次
 		// 必须显式 ascending：上游 EntryQuery 默认是 **descending**（最新在前），
 		// 反过来喂给 fold 会让每个 run 的链从 seq=2 开始 → 被判"链头缺失/缺口"（实测踩过）。
-		const page = await storage.scanEntries(
-			{ conversationId: conversationId as never, order: "ascending" },
-			1000,
-			undefined,
-			portContext,
-		);
-		return page.items.map((item) => ({ kind: item.kind, data: item.data }));
+		// 分页取完：只取第一页(1000)会让待答/相位静默停在旧事实上（评审 Q2）
+		const items: { kind: string; data: unknown }[] = [];
+		let cursor: unknown;
+		for (let page = 0; page < 50; page++) {
+			const scanned = await storage.scanEntries(
+				{ conversationId: conversationId as never, order: "ascending" },
+				1000,
+				cursor as never,
+				portContext,
+			);
+			items.push(...scanned.items.map((item) => ({ kind: item.kind, data: item.data })));
+			cursor = scanned.next;
+			if (cursor === undefined || scanned.items.length === 0) break;
+		}
+		return items;
 	};
 
 	/** 追加一条派发事实：先 fold 出"该 run 的最后一条信封"，再续盖（每个 run 一条链）。 */

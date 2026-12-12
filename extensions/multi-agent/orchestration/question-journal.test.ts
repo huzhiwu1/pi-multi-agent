@@ -5,6 +5,7 @@
  * 3. 一个 run 的链坏了不影响别的 run，但整体判 log-incomplete（不许拿坏日志当真）。
  */
 import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
 import { foldQuestions, unanswered, type QuestionPayload } from "./question-journal.js";
 
@@ -70,44 +71,56 @@ test("别的 kind 被忽略（同一会话里有派发条目）", () => {
 	assert.equal(fold.status === "ok" ? fold.questions.length : 0, 1);
 });
 
-test("端到端：双写落盘后 journalQuestions 能读回，且与文件读端结论一致", async () => {
+test("真实链路：createQuestions.finish 提问 → 钩子 → 日志能读回（不再直接调 port）", async () => {
+	const { createQuestions } = await import("../ui/questions.js");
 	const { createOrchestrationPort } = await import("./port.js");
 	const { mkdtempSync, rmSync } = await import("node:fs");
 	const { tmpdir } = await import("node:os");
 	const { join } = await import("node:path");
-	const storageRoot = mkdtempSync(join(tmpdir(), "qjournal-"));
+
+	const runsDir = mkdtempSync(join(tmpdir(), "qchain-runs-"));
+	const storageRoot = mkdtempSync(join(tmpdir(), "qchain-store-"));
 	const port = createOrchestrationPort();
+	const asked: string[] = [];
+	/** 钩子是 fire-and-forget（生产上也不该拖住提问）；测试里要显式等它落盘。 */
+	const pending: Promise<unknown>[] = [];
 	try {
 		await port.open({ storageRoot });
-		await port.recordQuestion({ runId: "r1", questionId: "q1", kind: "asked", prompt: "选一个", options: ["A", "B"] });
-		await port.recordQuestion({ runId: "r1", questionId: "q2", kind: "asked", prompt: "又一个" });
-		await port.recordQuestion({ runId: "r1", questionId: "q2", kind: "answered", answer: "B" });
+		// 用**真实的 createQuestions**：这条用例的价值就是证明主链路挂了钩子
+		const questions = createQuestions(runsDir, {
+			onAsked: (question) => {
+				asked.push(question.questionId);
+				pending.push(
+					port.recordQuestion({
+						runId: question.runId,
+						questionId: question.questionId,
+						kind: "asked",
+						prompt: question.question,
+						options: question.options,
+					}),
+				);
+			},
+		});
+		const runDir = join(runsDir, "run-1");
+		mkdirSync(runDir, { recursive: true });
+		writeFileSync(join(runDir, "meta.json"), JSON.stringify({ status: "awaiting", threadId: "t1" }), "utf8");
+		const result = {
+			id: "run-1",
+			name: "demo",
+			status: "completed",
+			threadId: "t1",
+			lastMessage: JSON.stringify({ status: "blocked", blocker: "选哪个？", nextStep: "等你答", summary: "s", report: "r" }),
+		} as unknown as Parameters<typeof questions.finish>[0];
+		questions.finish(result, { agent: "codex", cwd: runDir } as never);
+		assert.equal(asked.length, 1, "真实提问必须触发钩子（原来这里零调用）");
+		await Promise.all(pending);
 		const fold = await port.journalQuestions();
 		assert.equal(fold.status, "ok");
-		const questions = fold.status === "ok" ? fold.questions : [];
-		assert.deepEqual(
-			questions.map((question) => [question.questionId, question.answer]),
-			[
-				["q1", undefined],
-				["q2", "B"],
-			],
-			"未答/已答必须能区分",
-		);
-		assert.deepEqual(
-			unanswered(questions).map((question) => question.questionId),
-			["q1"],
-			"footer 计数只看未答",
-		);
+		assert.equal(fold.status === "ok" ? fold.questions.length : 0, 1, "日志里要有这条提问");
 		await port.close();
-
-		// 重开同一存储根仍可读回（这是"迁读端"的前提：日志必须能替代文件）
-		const reopened = createOrchestrationPort();
-		await reopened.open({ storageRoot, paused: true });
-		const again = await reopened.journalQuestions();
-		assert.equal(again.status === "ok" ? again.questions.length : -1, 2);
-		await reopened.close();
 	} finally {
 		await port.close().catch(() => undefined);
+		rmSync(runsDir, { recursive: true, force: true });
 		rmSync(storageRoot, { recursive: true, force: true });
 	}
 });

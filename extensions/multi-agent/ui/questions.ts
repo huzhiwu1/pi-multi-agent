@@ -227,6 +227,18 @@ export function createQuestions(root = process.env.PI_CODEX_RUNS_DIR ?? RUNS_DIR
 				};
 				file.questions.push(question);
 				atomic(path(result.id), file);
+				// 双写：**真实 agent 提问**也要进日志（原来只挂了讨论裁决与 markAnswered，
+				// 于是主链路的提问根本没写进日志——评审 S1）
+				try {
+					hooks.onAsked?.({
+						runId: question.runId,
+						questionId: question.questionId,
+						question: question.question,
+						options: question.options,
+					});
+				} catch {
+					/* 日志是第二份事实，失败不许影响提问持久化 */
+				}
 				return question;
 			});
 			result.questionId = q.questionId;
@@ -285,6 +297,11 @@ export function createQuestions(root = process.env.PI_CODEX_RUNS_DIR ?? RUNS_DIR
 					q.answer = oneLine;
 					q.answeredAt = Date.now();
 					atomic(path(q.runId), file); // Consume before enqueue: crashes never replay an answer.
+					try {
+						hooks.onAnswered?.({ runId: q.runId, questionId: q.questionId }, String(q.answer ?? ""));
+					} catch {
+						/* 同上：双写失败不影响答复被消费 */
+					}
 					// Record which revision owns the continuation before handing it to the caller.
 					patch(q.runId, { status: "enqueued", answerRevision: q.revision });
 					return spec;
