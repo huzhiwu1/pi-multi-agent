@@ -2,6 +2,7 @@ import { resolveInjection, unsupportedInjection } from "../prompt/injection.js";
 import { REPORT_INDEX_INSTRUCTIONS, repairReport, reportRepairBridgeEvents } from "../core/report-repair.js";
 import { resolveControlLevel } from "../core/control.js";
 import { validateSpawnArgv } from "../core/argv-guard.js";
+import { mirrorIntent } from "../orchestration/mirror.js";
 import { prepareOutputSchema, type DelegationPreflightOptions } from "../core/brief-lint.js";
 import type { TransportName } from "../bridge/transport.js";
 import { randomUUID } from "node:crypto";
@@ -107,7 +108,6 @@ export function createOrchestrator(
 	const { scheduler, bridgeEvents, questions, memory, liveSessions, refreshAgentStatus, lastCtx } = services ?? {};
 	const runsDir = services?.runsDir ?? RUNS_DIR; // 装配根注入优先；老测试退回模块常量
 	const validationEnabled = process.env.PI_CODEX_VALIDATE === "1";
-	const POLICY = { validationEnabled, retryTransport: RETRY_TRANSPORT, schedulerEnabled: !!scheduler };
 
 	const dagEnabled = process.env.PI_CODEX_DAG === "1";
 	const { runCodex } = createSettledRunner(board, bridgeEvents, questions, services?.runnerHooks);
@@ -247,6 +247,8 @@ export function createOrchestrator(
 		if (ws.error !== undefined) return { error: spawnFailure(ws.error, agent, prof.name, spec.sandbox) };
 		const fenceError = prepareRunDir(spec, p.runDir, p.runId, ws.wt); // ③ fencing + 续跑注记 + spawn 钩子
 		if (fenceError) return { error: fenceError };
+		// 双写 intent：过了 fencing、进程即将拉起。恢复靠它区分"跑过但没结算"与"从没派过"。
+		void mirrorIntent((services ?? {}) as ExtensionState, { runId: p.runId, agent, briefRef: "briefing.md" });
 		const runSpec = resolveRunSpec(spec, p, prof, ws.wt, agent);
 		if (runSpec.error !== undefined) return { error: runSpec.error };
 		const prompts = preparePrompts(spec, p, ws.runCwd, ws.wt, agent, role);
@@ -272,7 +274,7 @@ export function createOrchestrator(
 		let latest = result;
 		let current = await recoverTransportAndReport(result, {
 			signal,
-			policy: POLICY,
+			policy: { validationEnabled, retryTransport: RETRY_TRANSPORT, schedulerEnabled: !!scheduler },
 			agent: phase.agent,
 			hasBudget: Boolean(phase.budget),
 			runDir: p.runDir,
@@ -286,9 +288,8 @@ export function createOrchestrator(
 		const useV2 = STRUCTURED && phase.repairReports;
 		// 已经通过 MCP `submit_report` 提交过合法报告 = 终态：正文只是附带说明，没有"格式待修"这回事
 		// （实测：SDK 传输的返工走的是 repairReport 这条，不是 recoverTransportAndReport）。
-		const alreadySubmitted = readSubmittedReport(p.runDir) !== undefined;
 		/* A report rewrite cannot restore a shifted comparison baseline or undo a path violation. */ if (
-			!alreadySubmitted &&
+			readSubmittedReport(p.runDir) === undefined &&
 			(useV2 || current.validation?.repairable) &&
 			!current.validation?.errors.some(({ code }) => ["escape-repo", "protected-path", "base-drift"].includes(code))
 		)

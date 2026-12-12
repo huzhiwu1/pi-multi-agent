@@ -82,3 +82,31 @@ test("端到端对账：真端口落盘 → journalRuns 与回执一致（B1c �
 		rmSync(storageRoot, { recursive: true, force: true });
 	}
 });
+
+test("端到端：intent 与 settled 都落进日志，恢复据此判中断（B2b 闭环）", async () => {
+	const runDir = mkdtempSync(join(tmpdir(), "intent-e2e-run-"));
+	const storageRoot = mkdtempSync(join(tmpdir(), "intent-e2e-store-"));
+	const { createOrchestrationPort } = await import("../../orchestration/port.js");
+	const { mirrorIntent, flushMirror } = await import("../../orchestration/mirror.js");
+	const port = createOrchestrationPort();
+	try {
+		await port.open({ storageRoot });
+		const shelf = { orchestration: port, orchestrationEnabled: true, orchestrationPending: new Set() };
+		// 模拟"进程拉起后崩掉"：只有 intent，没有 settled
+		void mirrorIntent(shelf as unknown as ExtensionState, { runId: "crashed", agent: "codex" });
+		await flushMirror(shelf as unknown as ExtensionState, 1000);
+		await port.close();
+
+		const reopened = createOrchestrationPort();
+		await reopened.open({ storageRoot, paused: true });
+		const decisions = await reopened.recover();
+		const crashed = decisions.find((decision) => decision.runId === "crashed");
+		assert.equal(crashed?.action, "settle-interrupted", "只有 intent 的 run 必须判中断，而不是当成没派过");
+		await reopened.close();
+		void runDir;
+	} finally {
+		await port.close().catch(() => undefined);
+		rmSync(runDir, { recursive: true, force: true });
+		rmSync(storageRoot, { recursive: true, force: true });
+	}
+});
