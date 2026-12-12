@@ -51,6 +51,7 @@ export const BATCH_DEFAULT_KEYS = [
 	"transport",
 	"skills",
 	"mcp",
+	"withMcp",
 	"requiredFlags",
 ] as const;
 
@@ -83,6 +84,7 @@ export type BatchDefaults = {
 	transport?: "exec" | "app-server";
 	skills?: string[];
 	mcp?: string[];
+	withMcp?: string[];
 	requiredFlags?: string[];
 };
 

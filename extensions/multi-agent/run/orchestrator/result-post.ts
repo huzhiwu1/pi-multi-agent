@@ -27,6 +27,8 @@ export interface ResultPostProcessInput {
 export function applyResultPostProcess(input: ResultPostProcessInput): void {
 	const { result, spec, sandboxMode, runCwd, runDir, validation, promptHash, nativeInventory } = input;
 	result.nativeInventory = nativeInventory;
+	// withMcp 授予留痕：codex 只审计不投递（没有 --mcp-config），回执靠它回答「当时到底给没给」。
+	if (spec.withMcp?.length) result.capability = { granted: [...spec.withMcp] };
 	if (spec.roots?.length && sandboxMode !== "read-only") {
 		const auditedRoot = validation?.baseline.error ? undefined : validation?.baseline.root;
 		result.auditedRoots = auditedRoot ? [auditedRoot] : [];

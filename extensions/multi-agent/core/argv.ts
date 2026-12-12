@@ -1,6 +1,17 @@
 import type { AgentName, ArgvCfg } from "./types.js";
-import { QODER_EFFORT, QODER_MODEL } from "./config.js";
+import { AGENT_DIR, QODER_EFFORT, QODER_MODEL } from "./config.js";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
+
+/**
+ * 共享 skills 只读根：注入退役（mount=none）后，agent 直接用 Pi 的 skills 真源目录，
+ * 不再往对方 home 软链。与其它 roots 走同一个 sandbox=read 闸门——read 时一律不加，
+ * 不开后门；目录不存在就不加（换机器/未安装 skills 时派发照常）。
+ */
+function sharedSkillsRoots(): string[] {
+	const skillsDir = join(AGENT_DIR, "skills");
+	return existsSync(skillsDir) ? [skillsDir] : [];
+}
 
 /**
  * 两个 agent 的 CLI 方言：
@@ -39,7 +50,8 @@ export function buildArgv(agent: AgentName, c: ArgvCfg & { mountedMcpConfig?: st
 		// 不加进去它读不到任务书（实测整轮只能 blocked 提问）。codex 的 read-only 没这个限制，
 		// 所以这里只对 qoder 生效；写任务继续叠加 roots。
 		const briefDir = c.runDir && c.runDir !== c.cwd ? [c.runDir] : [];
-		for (const root of new Set([c.cwd, ...briefDir, ...(c.sandboxKey === "read" ? [] : (c.roots ?? []))])) argv.push("--add-dir", root);
+		for (const root of new Set([c.cwd, ...briefDir, ...(c.sandboxKey === "read" ? [] : [...(c.roots ?? []), ...sharedSkillsRoots()])]))
+			argv.push("--add-dir", root);
 		argv.push(c.prompt);
 		return { argv, promptViaStdin: false };
 	}
@@ -52,7 +64,7 @@ export function buildArgv(agent: AgentName, c: ArgvCfg & { mountedMcpConfig?: st
 	// resume 会沿用上一轮的 sandbox —— plan 阶段留下的 read-only 会被静默带进实现阶段。
 	argv.push("-C", c.cwd, "-s", c.sandboxMode);
 	if (c.sandboxMode !== "read-only") {
-		for (const root of new Set([c.cwd, ...(c.roots ?? [])])) argv.push("--add-dir", root);
+		for (const root of new Set([c.cwd, ...(c.roots ?? []), ...sharedSkillsRoots()])) argv.push("--add-dir", root);
 	}
 	// resume 绑定首轮 cwd；要换 cwd 就 fork（fork 接受 exec 级 -C，且保留原会话上下文）
 	if (c.forkFrom) argv.push("fork", c.forkFrom);

@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import { buildArgv } from "./argv.js";
 
@@ -6,7 +8,7 @@ import { buildArgv } from "./argv.js";
 function modelFlags(model: string, effort: string): string[] {
 	return [...(model ? ["-m", model] : []), ...(effort ? ["--reasoning-effort", effort] : [])];
 }
-import { QODER_EFFORT, QODER_MODEL } from "./config.js";
+import { AGENT_DIR, QODER_EFFORT, QODER_MODEL } from "./config.js";
 import type { ArgvCfg } from "./types.js";
 
 const base: ArgvCfg = {
@@ -162,4 +164,22 @@ test("additional write roots stay before Codex resume and are omitted from read-
 	assert.equal(readOnly.includes("/repo/shared"), false);
 	assert.equal(buildArgv("qoder", { ...base, roots, sandboxKey: "workspace" }).argv.includes("/repo/shared"), true);
 	assert.equal(buildArgv("qoder", { ...base, roots, sandboxKey: "read" }).argv.includes("/repo/shared"), false);
+});
+
+test("Pi skills 共享根：目录存在才加进 --add-dir，且与其它根同受 sandbox=read 闸门", () => {
+	// 测试进程的 AGENT_DIR 指向临时目录（scripts/test.mjs 设 PI_AGENT_DIR），默认没有 skills 子目录。
+	const skillsDir = join(AGENT_DIR, "skills");
+	assert.equal(existsSync(skillsDir), false, "前置：临时 AGENT_DIR 不该自带 skills");
+	assert.equal(buildArgv("qoder", { ...base }).argv.includes(skillsDir), false, "目录不存在就不加");
+	assert.equal(buildArgv("codex", { ...base }).argv.includes(skillsDir), false);
+	mkdirSync(skillsDir, { recursive: true });
+	try {
+		assert.equal(buildArgv("qoder", { ...base, roots: ["/repo/shared"] }).argv.includes(skillsDir), true);
+		assert.equal(buildArgv("codex", { ...base, roots: ["/repo/shared"] }).argv.includes(skillsDir), true);
+		// 反向断言：read 闸门不许为 skills 开后门（两个方言都不加）
+		assert.equal(buildArgv("qoder", { ...base, sandboxKey: "read" }).argv.includes(skillsDir), false);
+		assert.equal(buildArgv("codex", { ...base, sandboxKey: "read", sandboxMode: "read-only" }).argv.includes(skillsDir), false);
+	} finally {
+		rmSync(skillsDir, { recursive: true, force: true });
+	}
 });

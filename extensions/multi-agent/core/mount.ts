@@ -1,24 +1,19 @@
 /**
  * Pi owns the source files, while each CLI owns its configuration root.
- * Mount plans carry ownership and observed state so dry-run and apply agree.
- * Only validated MCP definitions cross into generated files or transport options.
+ *
+ * 边界（B4）：本模块只做「存量清理 + 派发前的 MCP 名单过滤」，**不再向对方 home 注入任何文件**
+ * （默认 mount=none；共享 skills 走只读根，见 core/argv.ts）。
+ * 所有权判定一律以 Pi 留下的 marker 为准（`_piManaged` / `.pi-multi-agent/skill-links` 记录）；
+ * 旧/未知 marker 视为用户所有，只报 conflict 绝不删。清理是不可逆操作，apply 前必须
+ * 经 `backupMountChanges` 把 before 字节与软链身份存进 `<configDir>/backup-<ts>/manifest.json`。
+ * 契约方：ui/mount-command.ts（清理唯一入口）、run/orchestrator.ts（派发热路径：
+ * `resolveCodexLaunchHome` 的 auth.json 前置校验、`prepareQoderMcp` 的 per-attempt 快照）。
  */
-import { createHash, randomUUID } from "node:crypto";
-import {
-	lstatSync,
-	mkdirSync,
-	readdirSync,
-	readFileSync,
-	readlinkSync,
-	renameSync,
-	statSync,
-	symlinkSync,
-	unlinkSync,
-	writeFileSync,
-} from "node:fs";
+import { randomUUID } from "node:crypto";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
-type MountMode = "sync" | "prune" | "unmount";
+export type MountMode = "prune" | "unmount";
 export interface MountTarget {
 	agent: "codex" | "qoder";
 	configDir: string;
@@ -26,8 +21,7 @@ export interface MountTarget {
 }
 type FileState = { kind: "missing" | "other" } | { kind: "file"; content: string } | { kind: "link"; target: string; identity: string };
 type Change =
-	| { kind: "file"; before: FileState; after?: string }
-	| { kind: "skill"; marker: string; before: FileState; markerBefore: FileState; source?: string };
+	{ kind: "file"; before: FileState; after?: string } | { kind: "skill"; marker: string; before: FileState; markerBefore: FileState };
 export interface MountAction {
 	action: "add" | "update" | "conflict" | "delete";
 	path: string;
@@ -40,8 +34,6 @@ interface StdioServer {
 	env?: Record<string, string>;
 }
 export type MountedMcpServers = Record<string, StdioServer>;
-const begin = "# >>> pi-multi-agent managed (generated, do not edit) >>>";
-const end = "# <<< pi-multi-agent managed <<<";
 const safeName = /^[A-Za-z0-9_-]+$/;
 const envReference = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/;
 const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
@@ -88,54 +80,55 @@ function conflict(path: string, reason: string): MountAction {
 	return { action: "conflict", path, reason };
 }
 
-function skillNames(path: string): string[] {
+function safeNames(path: string): string[] {
 	if (!plainParents(join(path, "entry"))) return [];
 	return (missing(() => readdirSync(path)) ?? []).filter((name) => safeName.test(name)).sort();
 }
 
-function planSkill(path: string, marker: string, source: string, wanted: boolean, prune: boolean): MountAction[] {
+function object(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+// marker 是所有权唯一证据：认不出来的内容一律按"用户所有"处理，宁可 conflict 不误删。
+function skillMarkerRecord(state: FileState): { target: string; identity: string } | undefined {
+	if (state.kind !== "file") return undefined;
+	try {
+		const value: unknown = JSON.parse(state.content);
+		return object(value) && typeof value.target === "string" && typeof value.identity === "string"
+			? { target: value.target, identity: value.identity }
+			: undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+// 清理只有删除方向：link 与 marker 的身份必须与 Pi 当初写入的记录完全一致才算 Pi 所有。
+// prune 只收「源已消失」的悬空链接（日常保养）；unmount 收走全部 Pi 记录过的链接（退役）。
+function planSkillCleanup(path: string, marker: string, mode: MountMode): MountAction[] {
 	const before = readState(path);
 	const markerBefore = readState(marker);
+	if (before.kind === "missing" && markerBefore.kind === "missing") return [];
+	const record = skillMarkerRecord(markerBefore);
 	// Link identity distinguishes a user-replaced link even if it points at the same Pi skill.
-	const owned =
-		before.kind === "link" &&
-		before.target === source &&
-		markerBefore.kind === "file" &&
-		markerBefore.content === json({ target: source, identity: before.identity });
-	if (wanted && owned) return [];
-	if (!wanted && !prune) return [];
-	if (before.kind === "missing" && markerBefore.kind === "missing" && !wanted) return [];
-	if (!owned && (before.kind !== "missing" || markerBefore.kind !== "missing")) {
-		return [conflict(path, "软链或标记属于现有配置")];
-	}
+	const ownedLink =
+		before.kind === "link" && record !== undefined && record.target === before.target && record.identity === before.identity;
+	const orphanMarker = before.kind === "missing" && record !== undefined;
+	if (!ownedLink && !orphanMarker) return [conflict(path, "软链或标记无法识别（旧版/用户所有），拒绝清理")];
+	if (mode === "prune" && ownedLink && before.kind === "link" && missing(() => statSync(before.target)) !== undefined) return [];
 	return [
 		{
-			action: wanted ? "add" : "delete",
+			action: "delete",
 			path,
-			reason: wanted ? "连接 Pi skill 真源" : "移除已标记的 skill",
-			change: { kind: "skill", marker, before, markerBefore, source: wanted ? source : undefined },
+			reason: orphanMarker ? "移除遗留的 Pi skill 标记" : "移除 Pi 标记的 skill 软链",
+			change: { kind: "skill", marker, before, markerBefore },
 		},
 	];
 }
 
-export function planSkillMounts(agentDir: string, target: MountTarget, mode: MountMode = "sync"): MountAction[] {
-	const sourceDir = resolve(agentDir, "skills");
+export function planSkillMounts(target: MountTarget, mode: MountMode): MountAction[] {
 	const skillDir = target.agent === "codex" ? join(target.configDir, "plugins/pi-bundle/skills") : join(target.configDir, "skills");
 	const markerDir = join(target.configDir, ".pi-multi-agent/skill-links");
-	const sources =
-		mode === "unmount"
-			? []
-			: skillNames(sourceDir).filter((name) => missing(() => statSync(join(sourceDir, name, "SKILL.md")))?.isFile());
-	const names = new Set([...sources, ...(mode === "sync" ? [] : skillNames(markerDir))]);
-	return [...names]
-		.map((name) =>
-			planSkill(join(skillDir, name), join(markerDir, name), join(sourceDir, name), sources.includes(name), mode !== "sync"),
-		)
-		.flat();
-}
-
-function object(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
+	return safeNames(markerDir).flatMap((name) => planSkillCleanup(join(skillDir, name), join(markerDir, name), mode));
 }
 
 function parseConfig(text: string, path: string): unknown {
@@ -143,7 +136,7 @@ function parseConfig(text: string, path: string): unknown {
 		return JSON.parse(text);
 	} catch {
 		// Native JSON diagnostics can echo literal credentials from a malformed source file.
-		throw new Error(`MCP 或 marketplace JSON 无效（${path}）`);
+		throw new Error(`MCP 配置 JSON 无效（${path}）`);
 	}
 }
 
@@ -213,6 +206,7 @@ function fileChange(path: string, before: FileState, after: string | undefined, 
 	];
 }
 
+// 清理方向 desired 恒为 undefined：只有带 `_piManaged` 的文件才删，其余一律 conflict（用户所有）。
 function planMarkedJson(path: string, desired: object | undefined, reason: string): MountAction[] {
 	const before = readState(path);
 	let existing;
@@ -229,6 +223,7 @@ function planMarkedJson(path: string, desired: object | undefined, reason: strin
 	return fileChange(path, before, desired && json({ _piManaged: true, ...desired }), reason);
 }
 
+// 托管块标记只存在于历史注入产物里；清理时按同一对标记定位并整块摘除，摘除后还原原始字节。
 function outsideBlock(content: string): string | undefined {
 	const starts = [...content.matchAll(/^# >>> pi-multi-agent managed \(generated, do not edit\) >>>\r?$/gm)];
 	const ends = [...content.matchAll(/^# <<< pi-multi-agent managed <<<\r?$/gm)];
@@ -249,127 +244,29 @@ function outsideBlock(content: string): string | undefined {
 	return content.slice(0, Math.max(0, start - 1)) + content.slice(content[after] === "\n" ? after + 1 : after);
 }
 
-function codexConflicts(outside: string, servers: MountedMcpServers): boolean {
-	// Recognize straightforward tables. Quoted or inline assignments whose ownership cannot
-	// be established without a TOML parser are left for the profile owner to resolve.
-	const names = Object.keys(servers);
-	return outside.split("\n").some((line) => {
-		const table = line.match(/^\s*\[\s*mcp_servers\.([\w-]+)(?:\.[\w-]+)*\s*\]\s*(?:#.*)?$/);
-		if (table) return names.includes(table[1]);
-		return (
-			/^\s*(?:\[\[?\s*)?["']?(?:mcp_servers|marketplaces|plugins)\b/.test(line) &&
-			(!/^\s*\[/.test(line) || /mcp_servers|pi-local|pi-bundle/.test(line))
-		);
-	});
-}
-
-// Keep variable expansion in the MCP subprocess boundary. Qoder's documented
-// configuration only promises literal env values, and Codex env_vars cannot rename keys.
-const envAdapter = [
-	"const [command, env, ...args] = process.argv.slice(1);",
-	"const vars = { ...process.env };",
-	"for (const [name, ref] of Object.entries(JSON.parse(env))) {",
-	"  const value = process.env[ref.slice(2, -1)];",
-	"  if (value === undefined) throw Error('Missing MCP environment reference');",
-	"  vars[name] = value;",
-	"}",
-	"const server = require('node:child_process').spawn(command, args, { env: vars, stdio: 'inherit' });",
-	"server.on('error', () => { process.exitCode = 1; });",
-	"server.on('exit', (code) => { process.exitCode = code ?? 1; });",
-	"for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => server.kill(signal));",
-].join("\n");
-
-function withEnvAdapter(server: StdioServer): StdioServer {
-	if (!Object.keys(server.env ?? {}).length) return server;
-	return {
-		command: process.execPath,
-		args: ["-e", envAdapter, "--", server.command, JSON.stringify(server.env), ...(server.args ?? [])],
-	};
-}
-
-function codexServerToml(name: string, server: StdioServer): string {
-	const env = Object.entries(server.env ?? {});
-	const alias = env.some(([key, reference]) => reference.slice(2, -1) !== key);
-	const { command, args = [] } = alias ? withEnvAdapter(server) : server;
-	return [
-		`[mcp_servers.${name}]`,
-		`command = ${JSON.stringify(command)}`,
-		`args = ${JSON.stringify(args)}`,
-		`env_vars = ${JSON.stringify(env.map(([, reference]) => reference.slice(2, -1)))}`,
-	].join("\n");
-}
-
-function planCodexConfig(target: MountTarget, servers: MountedMcpServers, source: string, hash: string, unmount: boolean): MountAction[] {
+function planCodexConfig(target: MountTarget): MountAction[] {
 	const path = join(target.configDir, "config.toml");
 	const before = readState(path);
 	if (before.kind !== "file" && before.kind !== "missing") return [conflict(path, "配置不是普通文件")];
 	const content = before.kind === "file" ? before.content : "";
 	const outside = outsideBlock(content);
 	if (outside === undefined) return [conflict(path, "托管块标记不完整或重复")];
-	if (!unmount && codexConflicts(outside, servers)) return [conflict(path, "存在同名或无法安全识别的 TOML 配置")];
-	const block = [
-		begin,
-		`# source: ${JSON.stringify(source)} @ sha256:${hash}`,
-		"[marketplaces.pi-local]",
-		'source_type = "local"',
-		`source = ${JSON.stringify(target.configDir)}`,
-		'[plugins."pi-bundle@pi-local"]',
-		"enabled = true",
-		...Object.entries(servers).map(([name, server]) => codexServerToml(name, server)),
-		end,
-	].join("\n");
-	const desired = unmount ? outside || (content === outside && before.kind === "file" ? "" : undefined) : `${outside}\n${block}\n`;
-	return fileChange(path, before, desired, unmount ? "移除托管 TOML 块" : "同步 marketplace 启用项与 MCP 托管块");
+	const desired = outside || (content === outside && before.kind === "file" ? "" : undefined);
+	return fileChange(path, before, desired, "移除托管 TOML 块");
 }
 
-export function planMcpBlocks(agentDir: string, target: MountTarget, mode: MountMode = "sync", includeUnreviewed = false): MountAction[] {
-	const source = join(agentDir, "mcp.json");
-	const raw = mode === "unmount" ? undefined : missing(() => readFileSync(source, "utf8"));
-	const servers = raw === undefined ? {} : readServers(parseConfig(raw, source), includeUnreviewed);
-	const unmount = mode === "unmount";
+// MCP 清理不区分 prune/unmount：托管产物（marketplace/plugin/config.toml 块/挂载文件）整体退役。
+export function planMcpBlocks(target: MountTarget): MountAction[] {
 	if (target.agent === "qoder") {
-		return planMarkedJson(
-			target.qoderMcpPath,
-			unmount || !Object.keys(servers).length ? undefined : { mcpServers: servers },
-			"同步 Qoder 运行时 MCP 来源",
-		);
+		return planMarkedJson(target.qoderMcpPath, undefined, "移除已退役的 Qoder MCP 挂载文件");
 	}
 	const marketplace = planMarkedJson(
 		join(target.configDir, ".agents/plugins/marketplace.json"),
-		unmount
-			? undefined
-			: {
-					name: "pi-local",
-					plugins: [{ name: "pi-bundle", source: { source: "local", path: "./plugins/pi-bundle" } }],
-				},
-		"同步本地 marketplace 清单",
+		undefined,
+		"移除 Pi 托管的 marketplace 清单",
 	);
-	const manifest = planMarkedJson(
-		join(target.configDir, "plugins/pi-bundle/.codex-plugin/plugin.json"),
-		unmount
-			? undefined
-			: {
-					name: "pi-bundle",
-					version: "1.0.0",
-					description: "Pi skills",
-					skills: "./skills",
-				},
-		"同步 Pi 插件清单",
-	);
-	const config = planCodexConfig(
-		target,
-		servers,
-		source,
-		createHash("sha256")
-			.update(raw ?? "")
-			.digest("hex"),
-		unmount,
-	);
-	const actions = [...marketplace, ...manifest, ...config];
-	// Enabling half of a marketplace can activate someone else's plugin.
-	return !unmount && actions.some((entry) => entry.action === "conflict")
-		? actions.filter((entry) => entry.action === "conflict")
-		: actions;
+	const manifest = planMarkedJson(join(target.configDir, "plugins/pi-bundle/.codex-plugin/plugin.json"), undefined, "移除 Pi 插件清单");
+	return [...marketplace, ...manifest, ...planCodexConfig(target)];
 }
 
 function ensureSame(path: string, expected: FileState): void {
@@ -393,22 +290,8 @@ function writeAtomic(path: string, content: string, exists: boolean): void {
 
 function applySkill(path: string, change: Extract<Change, { kind: "skill" }>): void {
 	ensureSame(change.marker, change.markerBefore);
-	if (change.source === undefined) {
-		unlinkSync(path);
-		unlinkSync(change.marker);
-		return;
-	}
-	mkdirSync(dirname(path), { recursive: true });
-	symlinkSync(change.source, path, "dir");
-	const created = readState(path);
-	if (created.kind !== "link" || created.target !== change.source) throw new Error(`软链在挂载期间被替换（${path}）`);
-	try {
-		writeAtomic(change.marker, json({ target: created.target, identity: created.identity }), false);
-	} catch (error) {
-		ensureSame(path, created);
-		unlinkSync(path);
-		throw error;
-	}
+	if (change.before.kind === "link") unlinkSync(path);
+	if (change.markerBefore.kind === "file") unlinkSync(change.marker);
 }
 
 function applyChanges(actions: readonly MountAction[], kind: Change["kind"]): void {
@@ -429,24 +312,43 @@ export function applyMcpBlocks(actions: readonly MountAction[]): void {
 	applyChanges(actions, "file");
 }
 
+/**
+ * apply 前的强制备份：manifest 存 before 字节（文件内容）与软链 {target, identity}。
+ * 清理是不可逆的，而托管块之外还可能混着用户手写内容——没有备份就只能靠现场还原。
+ * 返回 manifest 路径；没有实质变更时不建目录（保证"跑两遍第二遍无变更"也不留垃圾）。
+ */
+export function backupMountChanges(target: MountTarget, actions: readonly MountAction[]): string | undefined {
+	const pending = actions.filter((entry) => entry.change !== undefined);
+	if (!pending.length) return undefined;
+	const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+	const directory = join(target.configDir, `backup-${stamp}`);
+	const manifestPath = join(directory, "manifest.json");
+	mkdirSync(directory, { recursive: true });
+	writeFileSync(
+		manifestPath,
+		json({
+			createdAt: new Date().toISOString(),
+			agent: target.agent,
+			entries: pending.flatMap(({ path, change }) => (change === undefined ? [] : [{ path, ...change }])),
+		}),
+		{ mode: 0o600 },
+	);
+	return manifestPath;
+}
+
 export function qoderMountPath(agentDir: string, profile: string): string {
 	// Encode because the profile name is an external config key, not a path segment.
 	return join(agentDir, "mounts", encodeURIComponent(profile) + ".qoder-mcp.json");
 }
 
-export function resolveMountedCodexHome(configDir: string | undefined): string | undefined {
+/**
+ * 派发前置校验（不是兼容层）：configDir 要直通 CODEX_HOME，必须先确认里面有登录态。
+ * 没有 auth.json 说明这个 profile 目录从没登录过——直通会让 codex 以未登录身份启动，
+ * 表现为整轮 401；此时退回默认 home（返回 undefined，由 runner 不设 CODEX_HOME）。
+ */
+export function resolveCodexLaunchHome(configDir: string | undefined): string | undefined {
 	if (!configDir) return undefined;
-	const manifest = readState(join(configDir, ".agents/plugins/marketplace.json"));
-	if (manifest.kind !== "file") return undefined;
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(manifest.content);
-	} catch {
-		return undefined;
-	}
-	if (!object(parsed) || parsed._piManaged !== true || parsed.name !== "pi-local") return undefined;
-	const config = readState(join(configDir, "config.toml"));
-	return config.kind === "file" && config.content.includes(begin) ? configDir : undefined;
+	return missing(() => statSync(join(configDir, "auth.json")))?.isFile() ? configDir : undefined;
 }
 
 export interface PreparedQoderMcp {
@@ -454,24 +356,70 @@ export interface PreparedQoderMcp {
 	servers: MountedMcpServers;
 }
 
-export function prepareQoderMcp(agentDir: string, profile: string, runDir: string): PreparedQoderMcp | undefined {
-	const source = qoderMountPath(agentDir, profile);
-	const definitions = readMountedQoderMcp(source);
-	if (!definitions) return undefined;
-	const servers = Object.fromEntries(Object.entries(definitions).map(([name, server]) => [name, withEnvAdapter(server)]));
+// Keep variable expansion in the MCP subprocess boundary. Qoder's documented
+// configuration only promises literal env values.
+const envAdapter = [
+	"const [command, env, ...args] = process.argv.slice(1);",
+	"const vars = { ...process.env };",
+	"for (const [name, ref] of Object.entries(JSON.parse(env))) {",
+	"  const value = process.env[ref.slice(2, -1)];",
+	"  if (value === undefined) throw Error('Missing MCP environment reference');",
+	"  vars[name] = value;",
+	"}",
+	"const server = require('node:child_process').spawn(command, args, { env: vars, stdio: 'inherit' });",
+	"server.on('error', () => { process.exitCode = 1; });",
+	"server.on('exit', (code) => { process.exitCode = code ?? 1; });",
+	"for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => server.kill(signal));",
+].join("\n");
+
+function withEnvAdapter(server: StdioServer): StdioServer {
+	if (!Object.keys(server.env ?? {}).length) return server;
+	return {
+		command: process.execPath,
+		args: ["-e", envAdapter, "--", server.command, JSON.stringify(server.env), ...(server.args ?? [])],
+	};
+}
+
+function readReviewedServers(agentDir: string): MountedMcpServers {
+	const source = join(agentDir, "mcp.json");
+	const raw = missing(() => readFileSync(source, "utf8"));
+	return raw === undefined ? {} : readServers(parseConfig(raw, source), false);
+}
+
+/**
+ * withMcp 名单校验（派发边界，只在这里做一次）：未知名字必须当场报错。
+ * 静默丢弃会让调用方以为 MCP 已可用，直到任务运行时才暴露缺失（I-036 的同款坑）。
+ * 未审核（trust=unreviewed）的 server 不在候选里，请求它同样报"未知名字"。
+ */
+export function checkMcpRequest(agentDir: string, requested: readonly string[]): string | undefined {
+	let reviewed: MountedMcpServers;
+	try {
+		reviewed = readReviewedServers(agentDir);
+	} catch (error) {
+		return error instanceof Error ? error.message : String(error);
+	}
+	const unknown = requested.filter((name) => !(name in reviewed));
+	return unknown.length ? `withMcp 含未知名字：${unknown.join("、")}（不在 <AGENT_DIR>/mcp.json 的已审核 mcpServers 里）` : undefined;
+}
+
+/**
+ * qoder 的 per-attempt MCP 快照：servers 从 `<AGENT_DIR>/mcp.json` 按 withMcp 名单过滤。
+ * 默认（名单为空）不投递任何 MCP——mount=none 之后不再有 profile 级挂载文件。
+ * 名单合法性由派发边界的 checkMcpRequest 保证，这里不重复校验（同进程内信任类型与前置闸门）。
+ */
+export function prepareQoderMcp(agentDir: string, runDir: string, requested: readonly string[]): PreparedQoderMcp | undefined {
+	if (!requested.length) return undefined;
+	const reviewed = readReviewedServers(agentDir);
+	const servers = Object.fromEntries(
+		Object.entries(reviewed)
+			.filter(([name]) => requested.includes(name))
+			.map(([name, server]) => [name, withEnvAdapter(server)]),
+	);
+	if (!Object.keys(servers).length) return undefined;
 	const path = join(runDir, "config", "mcp.json");
-	// Pin the same reviewed server set for SDK and exec fallback, even if a user remounts mid-run.
+	// Pin the same reviewed server set for SDK and exec fallback, even if mcp.json changes mid-run.
 	const plan = planMarkedJson(path, { mcpServers: servers }, "固定本次尝试的 MCP 配置");
 	if (plan.some((entry) => entry.action === "conflict")) throw new Error(`MCP 运行配置冲突（${path}）`);
 	applyMcpBlocks(plan);
 	return { path, servers };
-}
-
-export function readMountedQoderMcp(path: string): MountedMcpServers | undefined {
-	const state = readState(path);
-	if (state.kind === "missing") return undefined;
-	if (state.kind !== "file") throw new Error(`MCP 挂载文件冲突（${path}）`);
-	const value = parseConfig(state.content, path);
-	if (!object(value) || value._piManaged !== true) throw new Error(`MCP 挂载文件缺少标记（${path}）`);
-	return readServers(value, true);
 }

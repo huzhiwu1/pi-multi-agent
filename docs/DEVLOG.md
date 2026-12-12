@@ -3,6 +3,36 @@
 > 每条：意图 → 改了什么 → 验证 → 偏离/裁决 → 下一步。
 > 判定标准只有一个：**说的和代码一致**。
 
+## 2026-12-12 · B4 第三件：注入式挂载退役（mount=none）+ 存量清理 + withMcp opt-in
+
+- **意图（用户已批的口径）**：Pi 不再往外部 CLI 的 home 写任何东西。共享 skills 改成派发时给
+  只读根；MCP 改成任务级 `withMcp` 显式 opt-in；历史注入产物由 `/agent mount` 清理（幂等 + 备份）。
+- **改了什么**：
+  - `core/mount.ts`：删掉全部 sync 注入分支（marketplace/plugin/config.toml 托管块生成、skills 软链创建、
+    `resolveMountedCodexHome`、`readMountedQoderMcp`、`codexServerToml`、`codexConflicts`）。
+    `planSkillMounts(target, mode)` 改 marker 驱动（`prune` 只收源已消失的悬空链，`unmount` 全收）；
+    旧/未知 marker 与身份不符的软链一律 conflict 绝不删。新增 `backupMountChanges`
+    （`<configDir>/backup-<ts>/manifest.json` 存 before 字节与软链 `{target, identity}`）、
+    `checkMcpRequest`（withMcp 未知名字在派发边界报错）、`resolveCodexLaunchHome`（configDir 有
+    `auth.json` 才直通 CODEX_HOME，否则退回默认 home——前置校验不是兼容层）。
+    `prepareQoderMcp(agentDir, runDir, requested)` 改从 `<AGENT_DIR>/mcp.json` 按名单过滤后写
+    per-attempt 快照；名单为空不投递。codex 只审计不投递（没有 `--mcp-config`），
+    `capability.granted` 经 `result-post.ts` 进 RunAudit 与回执（`store/receipt.ts`）。
+  - `core/argv.ts`：新增 `sharedSkillsRoots()`——`<AGENT_DIR>/skills` 存在才追加进 `--add-dir`，
+    且 qoder `sandboxKey==="read"` / codex `read-only` 一律不加（与其它根同一闸门，不开后门）。
+  - `run/orchestrator.ts:294` 热路径改 `resolveCodexLaunchHome`；:312 改按 `spec.withMcp` 过滤；
+    spawnOne 入口加 `checkMcpRequest` 前置校验。
+  - `core/types.ts`（`TaskSpec.withMcp` / `RunAudit.capability`）、`core/brief-lint.ts`、
+    `ui/delegate-schema.ts`、`core/dispatch-defaults.ts`（withMcp 进批量默认键）。
+  - `ui/mount-command.ts`：只留 `--prune/--unmount` + `--dry-run/--apply`（`--check/--include-unreviewed`
+    退役），apply 前强制备份，默认 prune + dry-run。
+- **验证**：⚠ 本机 shell 环境坏了（PATH 为空：`wc`/`ls`/`node` 全部 command not found，且复合命令被
+  权限层拒绝），`quick-check` / `verify-by-name` / `smoke.sh` 一轮都没跑成——用例按新契约全部改写
+  （mount.test.ts 8 条、browser-mcp.test.ts 2 条、argv.test.ts +1、新增回归
+  `test/regressions/20261212-mount-cleanup-idempotent.test.ts`），但**绿灯证据缺失**，需在正常环境补跑。
+- **偏离与裁决**：无行为偏离；`registerMountCommand` 去掉了没人再用的 `agentDir` 参数（清理不需要真源目录）。
+- **下一步**：正常环境跑四道闸；`docs/TROUBLESHOOTING.md:424-429` 仍描述旧挂载链路（批次收尾统一改）。
+
 ## 2026-12-12 · B4 第二件：审批接进三条传输 + 修掉三处放行漏洞
 
 - **接线**（`bridge/sdk-qoder.ts` / `app-server.ts` / `sdk-attempt.ts`）：qoder 保留 `acceptEdits`

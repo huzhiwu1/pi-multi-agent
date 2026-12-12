@@ -124,9 +124,11 @@ flowchart LR
 
 **治理**：SPEC/ADR 先行（`docs/SDD.md`）、派发期间冻结提交、可写白名单。
 
-**单真源挂载（SPEC-015）** 属于第 6 层：skills 只维护 `~/.pi/agent/skills`，各 CLI 用软链指过来；
-MCP 只维护 `~/.pi/agent/mcp.json`，各 CLI 配置里生成带 `pi-multi-agent managed` 标记的块。
-改一处全端生效，撤销只删带标记的东西——**不再给每个外部 agent 单独加技能**。
+**单一真源（SPEC-015，2026-12-12 修订）** 属于第 6 层：默认 **mount=none**——Pi 不再往外部 CLI 的
+home 注入任何东西。skills 只维护 `~/.pi/agent/skills`，派发时作为**只读根**追加进 `--add-dir`
+（`sandbox=read` 一律不加）；MCP 只维护 `~/.pi/agent/mcp.json`，任务用 `withMcp` 名单显式 opt-in
+（qoder 投递 per-attempt 快照；codex 只审计不投递，回执记 `capability.granted`）。
+`/agent mount` 只剩存量清理：marker 驱动、幂等、apply 前备份，旧/未知 marker 视为用户所有只报 conflict。
 
 ### 3.5 四条边界约束（防止层与层串味）
 
@@ -1038,17 +1040,20 @@ flowchart LR
   Choice --> Dispatch["用所选账户执行"]
 ```
 
-【计划】SPEC-015 让 Pi 维护一份技能（skills，供帮手使用的任务说明）和工具连接配置（MCP，模型上下文协议）。
+【已修订】SPEC-015（2026-12-12，mount=none）：Pi 维护一份技能（skills）和工具连接配置（MCP），
+但**不再注入**外部 CLI 的 home——共享靠派发时给根与显式名单：
 
 ```mermaid
 flowchart LR
-  Skills["~/.pi/agent/skills"] -->|目录软链| CodexSkills["Codex 本地 marketplace 的 pi-bundle"]
-  Skills -->|按账户软链| QoderSkills["Qoder configDir/skills"]
-  MCP["~/.pi/agent/mcp.json"] -->|带标记生成| CodexConfig["Codex config.toml 管理块"]
-  MCP -->|按账户生成| QoderConfig["Qoder --mcp-config 生成文件"]
+  Skills["~/.pi/agent/skills"] -->|派发时只读根 --add-dir| Agents["codex / qoder 子进程"]
+  MCP["~/.pi/agent/mcp.json"] -->|withMcp 名单过滤| Snapshot["qoder per-attempt 快照 run/config/mcp.json"]
+  MCP -->|withMcp 只审计不投递| Audit["codex 回执 capability.granted"]
+  Legacy["历史注入产物（软链/托管块/挂载文件）"] -->|/agent mount 清理 + 备份| Clean["marker 驱动收走"]
 ```
 
-软链是指向原目录的引用。生成内容只管理带标记的范围，重复挂载同一输入无变化，撤销只移除框架管的内容。目标已有用户文件时报告冲突。秘密只用 `${ENV}` 引用。
+清理只动 Pi 可证明所有的产物（`_piManaged` / skill-links marker 与软链身份一致），重复执行第二遍无变更，
+认不出的 marker 视为用户所有只报冲突。秘密只用 `${ENV}` 引用。codex 的 configDir 直通 CODEX_HOME
+前要确认 `auth.json` 存在（派发前置校验），否则退回默认 home。
 
 | 选择 | 用途 | 理由 |
 |---|---|---|

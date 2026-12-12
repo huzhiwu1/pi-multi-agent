@@ -10,7 +10,7 @@
 | G1 | 派发必须**调用↔回执成对闭环**，失败也有回执 | SPEC-001 | M2.15 / M3.5 | `store/receipt.ts`、`run/orchestrator/finalize.ts` | ✅ | `store/receipt.test.ts`；失败派发仍有 `receipt.json` |
 | G2 | **可会话化**：取消 / steering / 多轮 | SPEC-002 | M3.1/M3.3/M3.4 | `run/session-loop.ts`、`run/session.ts`、`bridge/agent-spawn.ts` | ✅ 文本 steering 多轮（≤8 条/≤4 轮）；`mutate(策略)` 仍属计划 | `run/session-loop.test.ts` 6/6；`sdk-cancellation.test.ts`；`process-group.test.ts` |
 | G3 | **账户 × 模型二维解耦**（单账户多模型、多账户各持目录） | SPEC-011 | M2.19 前置 | `core/agents-config.ts` `resolveModelSpec` | ✅ | `core/agents-config` 单测；本机 `agents.json` 别名实跑 |
-| G4 | **skills/MCP 单一真源** | SPEC-015 | M2.20 | `core/mount.ts`、`ui/mount-command.ts`、`core/argv.ts`、`bridge/sdk-qoder.ts` | ✅ | `core/mount.test.ts` 8/8；`/agent mount --dry-run` 四类输出 |
+| G4 | **skills/MCP 单一真源（2026-12-12 修订：mount=none，给只读根 + `withMcp` opt-in + 存量清理）** | SPEC-015 | M2.20/B4 | `core/mount.ts`、`ui/mount-command.ts`、`core/argv.ts`、`run/orchestrator.ts`、`bridge/sdk-qoder.ts` | ✅ | `core/mount.test.ts`（清理幂等/备份/conflict/withMcp 过滤）、`test/regressions/20261212-mount-cleanup-idempotent.test.ts`、`core/argv.test.ts`（skills 只读根闸门） |
 | G5 | **传输：Codex 常驻优先，Qoder 一次性默认** | SPEC-012/014 | M2.18/M3.9 | `bridge/{transport,sdk-codex,sdk-qoder,app-server}.ts` | ✅ 默认选路与降级矩阵已验证，失败集合较基线缩小 | `bridge/app-server.test.ts`；真实只读 turn 事件序列；`transport.test.ts` |
 | G5.1 | **app-server 会话内复用**：三元键、空闲关闭、故障重连、会话退出清理 | SPEC-012 | M3.9 | `bridge/app-server-pool.ts`、`run/orchestrator/sdk-attempt.ts`、`ui/events.ts` | 🔨 普通派发已接入，共享租约仍等待子进程退出 | `bridge/app-server-pool.test.ts` 五项真实子进程用例 |
 | G5.2 | **实际传输回执**：传输、降级原因与池化连接证据 | SPEC-001/012/014 | M2.18/M3.9 | `run/orchestrator/sdk-attempt.ts`、`bridge/app-server-pool.ts`、`store/receipt.ts` | 🔨 已接线。启动前阻塞的回执口径待裁决 | `run/orchestrator/sdk-attempt.test.ts` 未登录降级回执；`bridge/app-server.test.ts` 自动选路、冷暖池化与探测失败 |
@@ -51,7 +51,7 @@
 | 目标 | SPEC | PLAN | 代码与验证证据 |
 |---|---|---|---|
 | 额外可写根与权限审计 | SPEC-007 | M2.10 | `core/argv.ts` 支持 exec 额外根，`core/argv.test.ts` 覆盖参数位置和只读行为。`core/permissions.test.ts` 覆盖配置和守卫，`run/orchestrator/sdk-attempt.test.ts` 覆盖 exec 回退回执。跨根报告的校验契约待对齐。 |
-| 实际接管等级与原生去重 | SPEC-009 | M2.11 | `core/mount.ts` 只接受已挂载的隔离 Codex 配置。`core/control.test.ts` 覆盖 L1/L2，`run/orchestrator/sdk-attempt.test.ts` 覆盖回执字段。原生清单枚举与 brief 去重待接入。 |
+| 实际接管等级与原生去重 | SPEC-009 | M2.11 | `core/mount.ts` 的 `resolveCodexLaunchHome`：configDir 有 `auth.json`（登录态）才直通 CODEX_HOME，否则退回默认 home（2026-12-12 起，替代已退役的 `resolveMountedCodexHome`）。`core/control.test.ts` 覆盖 L1/L2，`run/orchestrator/sdk-attempt.test.ts` 覆盖回执字段。原生清单枚举与 brief 去重待接入。 |
 
 ## qoder 登录引导（2026-12-09）
 

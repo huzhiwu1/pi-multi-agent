@@ -86,6 +86,12 @@ export const preflightParameters = {
 	resumeRun: Type.Optional(Type.String()),
 	skills: Type.Optional(Type.Array(Type.String())),
 	mcp: Type.Optional(Type.Array(Type.String())),
+	withMcp: Type.Optional(
+		Type.Array(Type.String(), {
+			description:
+				"显式启用的 MCP server 名单（名字必须在 ~/.pi/agent/mcp.json 的 mcpServers 里，未知名字报错）。默认不投递任何 MCP；qoder 真实投递 per-attempt 快照，codex 只审计不投递（回执记 capability.granted）",
+		}),
+	),
 	requiredFlags: Type.Optional(Type.Array(Type.String())),
 };
 export type DelegateDispatchOptions = DelegationPreflightOptions & Pick<TaskSpec, "inject" | "handoff" | "steer">;

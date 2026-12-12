@@ -21,6 +21,8 @@ export interface DelegationPreflightOptions {
 	skills?: string[];
 	mcp?: string[];
 	requiredFlags?: string[];
+	/** 显式启用的 MCP server 名单（进 TaskSpec.withMcp；未知名字在派发边界报错） */
+	withMcp?: string[];
 }
 
 interface BriefDiagnostic {

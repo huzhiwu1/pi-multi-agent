@@ -1,7 +1,8 @@
 /**
- * Mounting remains an explicit command so starting Pi never changes another CLI.
- * Argument handling stays here while the core owns filesystem ownership checks.
- * The same formatted plan is shown with or without permission to apply it.
+ * 挂载命令只剩「存量清理」：注入退役（mount=none）后，Pi 启动不再改任何对方 CLI 的配置，
+ * 本命令负责把历史注入产物按 marker 收走（--prune 收悬空 / --unmount 全收）。
+ * 参数处理留在 ui 层；所有权判定、冲突检测与备份格式归 core/mount.ts。
+ * dry-run 与 apply 展示同一份计划；apply 前强制备份（清理不可逆）。
  */
 import type { CommandRegistrar } from "./command-router.js";
 import { homedir } from "node:os";
@@ -11,10 +12,12 @@ import { AGENT_DIR } from "../core/config.js";
 import {
 	applyMcpBlocks,
 	applySkillMounts,
+	backupMountChanges,
 	planMcpBlocks,
 	planSkillMounts,
 	qoderMountPath,
 	type MountAction,
+	type MountMode,
 	type MountTarget,
 } from "../core/mount.js";
 
@@ -34,9 +37,9 @@ function resolveMountTarget(profileName: string): MountTarget {
 	const { agent, configDir } = selected.profile;
 	const configured = configDir && resolve(home, configDir.replace(/^~(?=\/|$)/, home));
 	const codexHome = resolve(process.env.CODEX_HOME || join(home, ".codex"));
-	// Codex plugin activation belongs to a configured profile, never the default login root.
+	// 清理针对的是历史注入产物，它们只可能落在 profile 的独立 configDir，绝不动默认登录根。
 	if (agent === "codex" && (!configured || [codexHome, join(home, ".codex"), home].includes(configured))) {
-		throw new Error("Codex 挂载需要 profile 的独立 configDir");
+		throw new Error("Codex 挂载清理需要 profile 的独立 configDir");
 	}
 	return {
 		agent,
@@ -51,37 +54,39 @@ function parseMountArgs(raw: string) {
 	const index = tokens.indexOf("--profile");
 	const profile = index < 0 ? "codex" : tokens.splice(index, 2)[1];
 	const flags = new Set(tokens);
-	const supported = ["--apply", "--dry-run", "--check", "--prune", "--unmount", "--include-unreviewed"];
+	const supported = ["--apply", "--dry-run", "--prune", "--unmount"];
 	if (
 		!profile ||
 		profile.startsWith("--") ||
 		tokens.some((token) => !supported.includes(token)) ||
 		(flags.has("--prune") && flags.has("--unmount")) ||
-		(flags.has("--apply") && (flags.has("--dry-run") || flags.has("--check")))
+		(flags.has("--apply") && flags.has("--dry-run"))
 	) {
-		throw new Error("用法：/agent mount [--profile <名称>] [--dry-run|--check|--apply] [--prune|--unmount] [--include-unreviewed]");
+		throw new Error("用法：/agent mount [--profile <名称>] [--dry-run|--apply] [--prune|--unmount]");
 	}
-	const mode = flags.has("--unmount") ? "unmount" : flags.has("--prune") ? "prune" : "sync";
-	return { profile, mode, apply: flags.has("--apply"), includeUnreviewed: flags.has("--include-unreviewed") } as const;
+	const mode: MountMode = flags.has("--unmount") ? "unmount" : "prune";
+	return { profile, mode, apply: flags.has("--apply") } as const;
 }
 
-export function registerMountCommand(router: CommandRegistrar, targetFor = resolveMountTarget, agentDir = AGENT_DIR): void {
+export function registerMountCommand(router: CommandRegistrar, targetFor = resolveMountTarget): void {
 	router.addCommand("mount", {
-		description: "预览 Pi skills/MCP 挂载，使用 --apply 写入",
+		description: "清理历史注入的 Pi skills/MCP 挂载（--dry-run 预览，--apply 先备份再删）",
 		handler: async (raw, ctx) => {
 			try {
 				const options = parseMountArgs(raw ?? "");
 				const target = targetFor(options.profile);
-				// Plan and validate MCP first so a rejected secret cannot leave a partial skill mount.
-				const mcp = planMcpBlocks(agentDir, target, options.mode, options.includeUnreviewed);
-				const skills = planSkillMounts(agentDir, target, options.mode);
+				const mcp = planMcpBlocks(target);
+				const skills = planSkillMounts(target, options.mode);
+				const actions = [...skills, ...mcp];
+				// apply 前先备份：manifest 存 before 字节与软链身份，是清理唯一的回滚依据。
+				const backup = options.apply ? backupMountChanges(target, actions) : undefined;
 				if (options.apply) {
 					applyMcpBlocks(mcp);
 					applySkillMounts(skills);
 				}
-				const actions = [...skills, ...mcp];
+				const plan = formatMountPlan(actions, options.apply);
 				ctx.ui.notify(
-					formatMountPlan(actions, options.apply),
+					backup ? `${plan}\n备份：${backup}` : plan,
 					actions.some((entry) => entry.action === "conflict") ? "warning" : "info",
 				);
 			} catch (error) {

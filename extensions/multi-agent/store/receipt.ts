@@ -195,6 +195,7 @@ export function buildReceipt(
 		...(result.warm !== undefined && { warm: result.warm }),
 		...(result.handshakeMs !== undefined && { handshakeMs: result.handshakeMs }),
 		...(result.nativeInventory && { nativeInventory: result.nativeInventory }),
+		...(result.capability && { capability: result.capability }),
 		...(transportFallback === undefined ? {} : { transportFallback }),
 		sandbox: spec?.sandbox,
 		model: spec?.model,

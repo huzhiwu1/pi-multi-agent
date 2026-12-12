@@ -306,6 +306,12 @@ export interface TaskSpec {
 	creates?: string[];
 	/** 额外的合法写入根（多端/多包开发时 agent 的仓库可能与主 agent 不同） */
 	roots?: string[];
+	/**
+	 * 显式启用的 MCP server 名单（名字来自 `<AGENT_DIR>/mcp.json` 的 mcpServers，未知名字报错）。
+	 * 默认 mount=none：不声明就不投递任何 MCP。qoder 按名单过滤后写 per-attempt 快照投递；
+	 * codex 没有 --mcp-config——只审计不投递（回执记 capability.granted）。
+	 */
+	withMcp?: string[];
 }
 
 export interface RunAudit {
@@ -325,6 +331,8 @@ export interface RunAudit {
 	/** `fallback` = app-server 没拉到模型目录（网络/代理/版本），此时模型名不一定被服务端接受。 */
 	modelCatalog?: "ok" | "fallback";
 	nativeInventory?: "enumerated" | "unknown";
+	/** 任务显式授予的 MCP 能力（withMcp 名单）。codex 侧只记录不投递，回答「当时到底给没给」。 */
+	capability?: { granted?: string[] };
 }
 
 export interface RunResult extends RunAudit {

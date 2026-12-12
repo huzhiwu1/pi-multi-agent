@@ -43,7 +43,7 @@ import { checkAgentsConfig, pickProfile, resolveModelSpec } from "../core/agents
 import { withModelFixHint } from "../core/model-guard.js";
 import { readNativeInventory } from "../core/native-inventory.js";
 import { homedir } from "node:os";
-import { prepareQoderMcp, resolveMountedCodexHome } from "../core/mount.js";
+import { checkMcpRequest, prepareQoderMcp, resolveCodexLaunchHome } from "../core/mount.js";
 import { buildArgv } from "../core/argv.js";
 import { prepareWorkspace, type ValidationContext, resetFinalMessage, writeValidation } from "./validation.js";
 import { createAttemptBudget, type AttemptKind } from "../bridge/termination.js";
@@ -260,6 +260,9 @@ export function createOrchestrator(
 		if (bridgeEvents && !bridgeEvents.healthy()) return skipResult(spec.name ?? "run", "bridge persistence failed; admission stopped");
 		const { config, errors } = checkAgentsConfig();
 		if (errors.length) return skipResult(spec.name ?? "run", errors.join("\n"));
+		// withMcp 未知名字在派发边界报错：静默丢弃会让调用方以为能力已授予（回执 capability.granted 会撒谎）。
+		const mcpRequestError = spec.withMcp?.length ? checkMcpRequest(AGENT_DIR, spec.withMcp) : undefined;
+		if (mcpRequestError) return skipResult(spec.name ?? "run", mcpRequestError);
 		const injected = resolveInjection(spec.inject),
 			requested: TaskSpec & DelegationPreflightOptions = spec;
 		spec = {
@@ -291,7 +294,8 @@ export function createOrchestrator(
 			didStart = false,
 			attemptCount = 0;
 		const quotaGroup = prof.profile.quotaGroup?.trim() || "default";
-		const launchConfigDir = agent === "qoder" ? configDir : resolveMountedCodexHome(configDir);
+		// codex 直通 configDir 的前置校验：没有 auth.json（从没登录过）就退回默认 home，绝不"挂载后再用"。
+		const launchConfigDir = agent === "qoder" ? configDir : resolveCodexLaunchHome(configDir);
 		// app-server 退回默认模型时的原因（本 attempt 内有效）
 		let modelFallback: string | undefined;
 		const runOnce = async (
@@ -309,7 +313,8 @@ export function createOrchestrator(
 			const execute = async (lease?: Lease) => {
 				if (!repairing && budget && !budget.take(kind)) return skipResult(p.name, "attempt-cap");
 				// Pin the MCP artifact after admission so cancelled queue entries leave no mount output.
-				const mountedMcp = agent === "qoder" ? prepareQoderMcp(AGENT_DIR, prof.name, attemptDir) : undefined;
+				// codex 没有 --mcp-config：withMcp 对它只审计不投递（capability.granted 在 result-post 记）。
+				const mountedMcp = agent === "qoder" ? prepareQoderMcp(AGENT_DIR, attemptDir, spec.withMcp ?? []) : undefined;
 				if (agent === "qoder") {
 					traceMcpMount(p.runDir, mountedMcp);
 					// 边界取证：connect 阶段——预期挂载 vs 实际装配（agent 侧 mcp_list 对账留待结算时补）

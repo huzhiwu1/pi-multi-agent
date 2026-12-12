@@ -424,12 +424,17 @@ PAT 明文存在 `agents.json`（默认 600），仓库里永不出现；泄露�
 # 受限环境禁止 full 沙箱：桥会拒绝 sandbox:"full" 并说明原因
 export PI_AGENT_FORBID_FULL=1
 
-# 单真源挂载一次，多个账户共用同一份 skills/MCP
-/agent mount --apply
+# 存量注入产物清理（默认 mount=none：Pi 不再往对方 CLI 的 home 写任何东西）
+/agent mount --dry-run    # 先看要清理什么（默认 --prune：只收源已消失的悬空软链）
+/agent mount --apply      # 清理；apply 前先备份到 <configDir>/backup-<ts>/manifest.json
 ```
 
-挂载的方向是**单向链接**：`~/.pi/agent/skills/<name>` → 外部 agent 的配置根（codex: `<CODEX_HOME>/plugins/pi-bundle/skills/`，qoder: `<configDir>/skills/`），靠 marker 文件记录归属。
-**本扩展不带任何 skill**：派单判据、工具指南与运行期事实（并发上限、detach、卡死判据、回传提取）全部由 `before_agent_start` 注入 system prompt，做法同 Pi 官方 `claude-rules` 示例，装完即生效。`/agent mount` 搬的是用户自己的 `~/.pi/agent/skills`，不改写技能内容。MCP 同理（源是 `~/.pi/agent/mcp.json`）。
+**默认 mount=none**：启动 Pi 与派发都不会再修改外部 CLI 的配置根。共享能力改为两条显式路径：
+
+- **skills 给只读根**：派发时把 `~/.pi/agent/skills` 追加进 `--add-dir`（目录存在才加；`sandbox=read` 时与其它根一样一律不加）。
+- **MCP 显式 opt-in**：任务字段 `withMcp: ["<server 名>"]`，名字必须存在于 `~/.pi/agent/mcp.json` 的已审核 `mcpServers`（未知名字派发前报错）。qoder 按名单过滤后写 per-attempt 快照（exec `--mcp-config` / SDK `mcpServers`）；codex 没有 `--mcp-config`——只审计不投递，回执记 `capability.granted`。
+
+`/agent mount` 现在只做**存量清理**（`--prune` 收悬空 / `--unmount` 全收 Pi 标记过的），清理幂等（跑两遍第二遍「无变更」）、apply 前强制备份；旧/未知 marker 一律视为用户所有，只报 conflict 绝不删。**本扩展不带任何 skill**：派单判据、工具指南与运行期事实全部由 `before_agent_start` 注入 system prompt，装完即生效。
 
 ### 在 tmux 里跑 Pi（关窗口不丢会话）
 
@@ -540,7 +545,7 @@ node scripts/diagnose-codex-model.mjs --model gpt-6.2-sol
 | `/agent parallel [n]` | **本会话**最多同时调用几个外部 agent（默认 4，范围 1-16）；实际并行数还会被内存闸门压到更小 |
 | `/codex resume <run-id\|latest>` | 续跑上次被中止的派发（**不从头开始**）；主 agent 也可用 `delegate({resumeRun:"latest"})` |
 | `/agent cleanup [--yes]` | 回收孤儿 qoder daemon（Pi 被强杀后留下的，默认只报告） |
-| `/agent mount [--apply\|--check\|--prune\|--unmount]` | skills/MCP 单真源挂载（**默认 dry-run**） |
+| `/agent mount [--dry-run\|--apply] [--prune\|--unmount]` | 清理历史注入的 skills/MCP 挂载存量（**默认 dry-run + prune**；apply 前先备份） |
 | `/agent bin [codex\|qoder] [--detect\|<path>]` | 外部 CLI 路径 |
 | `/agent mem` | 只读内存盘点：可用内存 / swap / 裸 qoder daemon 占用（不杀进程） |
 | `/agent model [<profile>\|<agent>]` | 不带参数就弹选择框：账户 → 模型 → 强度 → 上下文窗口（qoder） |
@@ -606,7 +611,7 @@ Codex app-server 派发按 CLI 路径、CODEX_HOME 和启动目录复用连接�
 <details>
 <summary><b><code>/agent mount</code> 会不会覆盖我自己的 MCP 配置？</b></summary>
 
-不会。只动**带标记**的块/软链；没有标记的既有一律报 `conflict` 跳过。默认 dry-run，`--apply` 才写。
+不会。默认（mount=none）Pi 根本不往对方 home 写东西；`/agent mount` 只清理**历史注入的存量**，且只动带 Pi 标记的块/软链——没有标记或认不出的 marker 一律视为用户所有，报 `conflict` 跳过。默认 dry-run，`--apply` 才删，删前先备份到 `<configDir>/backup-<ts>/manifest.json`。
 </details>
 
 ## 开发
