@@ -119,7 +119,7 @@ content block 实测分布：`assistant/thinking`、`assistant/text`、`assistan
 | `thinking` / `message.delta` 正文入库 | 体积大、含模型推理；只留"有过思考"这一事实 |
 | `tool_use.input` 全量 stringify | 会带出密钥/文件正文，违背最小留痕 |
 | 新增常驻定时器 | 与"主 agent 不 sleep 轮询"冲突 |
-| 改 `bridge/runner.ts` 既有 exec 逻辑 | 已 470+ 行；新逻辑进 `bridge/sdk-qoder.ts` 与 `bridge/event-log.ts` |
+| 新逻辑放哪 | `bridge/app-server.ts`（codex）、`bridge/sdk-qoder.ts`（qoder）、`bridge/event-log.ts`（runner.ts 已删除） |
 | 丢弃 `unknown` | 保留 `rawType`+键名，否则下次还是黑洞 |
 
 ## 5. 影响面（全局视角清单）
@@ -127,7 +127,7 @@ content block 实测分布：`assistant/thinking`、`assistant/text`、`assistan
 | 维度 | 影响 | 处理 |
 |---|---|---|
 | task / tasks / chain | 共用一条事件漏斗 | 一次覆盖 |
-| exec / sdk-codex / app-server / qoder sdk | 只有 qoder 需补映射；心跳在漏斗里，四者共享 | 无需分支 |
+| app-server / sdk-qoder | 两者共享同一事件漏斗；只有 qoder 需补消息映射 | 无需分支 |
 | 前台 vs detach | 同一条路径 | — |
 | 有/无 worktree | 无关 | — |
 | 恢复与续跑 | `/codex log` 对已结束 run 仍可读（纯磁盘） | — |

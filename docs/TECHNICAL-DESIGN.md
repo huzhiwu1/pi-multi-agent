@@ -76,10 +76,10 @@ flowchart TD
 | 2 | **编排** | 一次委托跑几轮、什么时候停、谁先谁后 | `run/orchestrator.ts` + `orchestrator/{prepare,policies,recovery,finalize,result-post}.ts`、`run/session.ts`、`run/dag.ts`、`run/validation.ts`、`run/detach-job.ts` | 解析失败 → `skipped`（可能早于回执）；中途异常 → 走收尾补回执 |
 | 3 | **调度与租约** | 现在能不能开跑：并发槽、排队、`Retry-After` 冷却、同 thread 互斥 | `run/scheduler.ts`、`run/leases.ts` | 排队或拒绝，**不消耗额度** |
 | 4 | **策略** | 用谁的钱/哪个模型/什么提示词/能碰哪些文件 | `core/sandbox.ts`、`core/agents-config.ts`、`core/dispatch-guard.ts`；`core/permissions.ts`【计划】、`core/providers.ts`【计划】、`prompt/*`+`roles/*`【计划】 | 意图冲突/未登记模型 → 派发前拒绝 |
-| 5 | **传输** | 怎么把任务交给外部 agent、怎么读回事件 | `core/argv.ts`、`bridge/runner.ts`、`bridge/agent-spawn.ts`、`bridge/event-log.ts`、`bridge/codex-stream.ts`、`bridge/qoder-stream.ts`；`bridge/transport.ts`+`sdk-*`【计划】 | 启动错/超时/取消各有终态；更早的异常可能缺回执（M2.13 补） |
+| 5 | **传输** | 怎么把任务交给外部 agent、怎么读回事件 | `bridge/transport.ts`（选路 + 预检）、`bridge/app-server.ts`（codex）、`bridge/sdk-qoder.ts`（qoder）、`bridge/event-log.ts`、`bridge/codex-stream.ts`、`bridge/qoder-stream.ts`（后两者只解析**历史** events.jsonl） | 启动错/超时/取消各有终态；更早的异常可能缺回执（M2.13 补） |
 | 6 | **执行环境** | 在哪改、改完怎么合、技能和工具从哪来 | `run/sandbox-guard.ts`、worktree（由 `store/runs.ts` 记录）、`CODEX_HOME`/`--config-dir` 隔离；`core/mount.ts`【计划】 | 逃逸/受保护路径 → `blocked`，保留 worktree |
 | 7 | **事实** | 磁盘上谁说了算：回执、台账、会话索引 | `store/runs.ts`、`store/receipt.ts`、`store/ledger.ts`、`store/memory.ts`、`store/metrics.ts`、`store/job-query.ts`；`store/reconcile.ts`、`store/policy.ts`、`store/audit.ts`【计划】 | 写失败不推进终态；缺失由 reconciler 补 orphan【计划】 |
-| 8 | **观测** | 现在卡在哪、为什么、谁在动 | `heartbeat.json`、`progress.log`（`bridge/runner.ts` 写）；`store/diagnostics.ts`【计划】、`ui/footer.ts`【计划】 | 停滞 → `stalled`（可续，不判失败） |
+| 8 | **观测** | 现在卡在哪、为什么、谁在动 | `heartbeat.json`、`progress.log`（`run/orchestrator/sdk-attempt.ts` 写）；`store/diagnostics.ts`【计划】、`ui/footer.ts`【计划】 | 停滞 → `stalled`（可续，不判失败） |
 
 ### 3.2.1 传输矩阵：**每端一条路**（2026-12-12 裁决）
 
@@ -98,7 +98,7 @@ flowchart TD
 | `sdk-codex` | 有 thread，但无审批面、无插话 | 能续不能批，能力仍少一半；且让 codex 出现第三条路，每条都要单独验 |
 
 **不做降级**：某条传输不可用时**硬失败**，不再静默换一条能力残缺的路。代价用预检补齐——
-派发前检查「CLI 是否存在 / 该 agent 的子命令是否存在 / 是否已登录 / 端口是否被占」，
+派发前检查「CLI 是否存在 / 该 agent 的子命令是否存在 / 是否已登录」（端口占用不在预检内：两条传输都由 SDK 自行管理连接），
 四种原因给四条可执行修复提示。判据：**错误信息里必须出现能照做的动作**，
 否则等于把"静默降级"换成"静默失败"，稳定性没有真正提高。
 
@@ -109,7 +109,7 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-  Runner["bridge/runner.ts"] --> Meta["meta.json<br/>argv / pid / status / threadId"]
+  Runner["bridge/app-server.ts / sdk-qoder.ts"] --> Meta["meta.json<br/>pid / status / threadId"]
   Runs["store/runs.ts · updateMeta"] --> Meta
   Runner --> Events["events.jsonl<br/>逐行追加，可轮转"]
   Runner --> HB["heartbeat.json<br/>phase / 最后活动"]
@@ -178,7 +178,7 @@ sequenceDiagram
   participant Pi as Pi 主会话
   participant Tools as ui/tools.ts
   participant Run as run/orchestrator.ts
-  participant Bridge as bridge/runner.ts
+  participant Bridge as app-server / sdk-qoder
   participant CLI as 外部 CLI
   participant Store as finalize.ts 与 store
   Pi->>Tools: 提交 delegate
@@ -207,11 +207,11 @@ sequenceDiagram
 | 3 | 决定可读写意图和运行目录 | `core/sandbox.ts`、`run/orchestrator.ts` | 【已实现】 | 这一步先解析意图 | 权限与只出计划的意图冲突时可直接返回 `skipped` | 修正意图后重新计算 |
 | 4 | 持久化启动依据 | `run/orchestrator.ts`；SPEC-001 | 【部分】任务说明已写；正式调用单【计划】 | `briefing.md`，结构化模式可有 `result.schema.json` | 文件写入有降级路径，正式 `call.json` 尚无 | 重新准备说明和参数。表中第 5 步的目录实际先于说明文件准备 |
 | 5 | 准备隔离目录 | `store/runs.ts`、`run/orchestrator.ts` | 【部分】按请求及批量策略创建 | 独立 Git 工作目录（worktree）与基线信息 | 创建错误可早退，未必有 `receipt.json`；检查 Git 工作目录列表 | 修正 Git 条件再派；核对已有目录和修改 |
-| 6 | 拼参数并启动 | `core/argv.ts`、`bridge/agent-spawn.ts` | 【已实现】命令行路径 | 先打开日志与心跳，收尾快照记 `argv` | 子进程启动错误可走收尾；准备异常可能只留下说明或日志 | 先查进程及现有证据。可识别的传输故障才可能走预算内恢复 |
-| 7 | 收事件和心跳 | `bridge/runner.ts` | 【已实现】 | `events.jsonl`、`heartbeat.json`、`commands.json` 按相应路径留下线索 | 日志可能截断。超时或停滞保留已写事件 | 确认进程已退出后按线程续跑或带摘要重派 |
+| 6 | 选路并启动 | `bridge/transport.ts`（预检与选路）、`bridge/app-server.ts` | 【已实现】两条传输各自起进程/daemon | 先打开日志与心跳，收尾快照记 `argv` | 子进程启动错误可走收尾；准备异常可能只留下说明或日志 | 先查进程及现有证据。可识别的传输故障才可能走预算内恢复 |
+| 7 | 收事件和心跳 | `bridge/app-server.ts`·`bridge/sdk-qoder.ts` | 【已实现】 | `events.jsonl`、`heartbeat.json`、`commands.json` 按相应路径留下线索 | 日志可能截断。超时或停滞保留已写事件 | 确认进程已退出后按线程续跑或带摘要重派 |
 | 8 | 收尾验证 | `run/validation.ts` | 【部分】验证路径由 `PI_CODEX_VALIDATE=1` 启用 | `validation.json` 记录校验结果 | 例如验收命令非零，最终结果可变为 `failed`。早期 `meta.json` 仍可能是 `completed` | 修正改动并重验。仅受支持的报告修复可在同 run 内尝试 |
 | 9 | 写本次回执 | `run/orchestrator/finalize.ts`、`store/receipt.ts` | 【部分】覆盖到达收尾的终态 | 临时文件改名为 `receipt.json` 后返回 | 可能只剩快照、台账或临时文件 | 先查已有工作与进程。自动补回执【计划】 |
-| 10 | 核对台账与最终结论 | `bridge/runner.ts`、`run/orchestrator/finalize.ts` | 【部分】实际顺序为快照 → 验证 → 记账 → 回执 | `meta.json`、适用时写仓库台账 | 快照、台账、回执可能只写了一部分 | 手工比对旧 run。跨重启同请求键复用已有 run【计划】M4.6 |
+| 10 | 核对台账与最终结论 | `run/orchestrator/finalize.ts`、`store/receipt.ts` | 【部分】实际顺序为快照 → 验证 → 记账 → 回执 | `meta.json`、适用时写仓库台账 | 快照、台账、回执可能只写了一部分 | 手工比对旧 run。跨重启同请求键复用已有 run【计划】M4.6 |
 
 ### 4.2 一次真实派发长什么样（2026-12-08 实测）
 
