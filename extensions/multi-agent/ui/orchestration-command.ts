@@ -14,6 +14,28 @@ export function registerOrchestrationCommand(codex: CommandRegistrar, state: Ext
 		handler: async (args, ctx) => {
 			const action = (args ?? "").trim().toLowerCase();
 			// 运行期开关：环境变量改不了已启动的进程，所以开/关必须能就地做
+			if (action === "backfill" || action === "backfill --apply") {
+				// 回填是"删派生文件"的前置：默认只报告，--apply 才写
+				const port = state.orchestration;
+				if (!port) {
+					ctx.ui.notify("先开启（/codex orchestration on）再回填。", "warning");
+					return;
+				}
+				const { backfillFromReceipts } = await import("../orchestration/backfill.js");
+				const apply = action.endsWith("--apply");
+				const result = await backfillFromReceipts(port, state.runsDir, { apply });
+				if (result.errors.length > 0) {
+					ctx.ui.notify(`回填出错：${result.errors.slice(0, 3).join("；")}`, "error");
+					return;
+				}
+				ctx.ui.notify(
+					apply
+						? `已回填 ${result.applied} 条（跳过已在日志里的 ${result.skipped} 条）`
+						: `待回填 ${result.candidates.length} 条（只报告，未写盘）。确认后执行 /codex orchestration backfill --apply`,
+					"info",
+				);
+				return;
+			}
 			if (action === "ack") {
 				// 确认当前所有"晚于最近一次记录"的缺口，之后不再提示
 				const { addAck, orchestrationRoot: rootOf } = await import("../orchestration/paths.js");
