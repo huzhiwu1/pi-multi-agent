@@ -67,14 +67,42 @@ export interface TransportOptions {
 
 // `--help` 探测按二进制路径缓存：一次派发链里可能被问多次（预检、重试、报告修复），
 // 每次都串行 spawn 一个进程等于给每次派发加 5s 上限的额外等待；真实可用性仍由 initialize 握手决定。
+//
+// 上限是硬要求：键里含 cwd，而长命的 Pi 会换过很多目录——无上限的 Map 只会增不减
+// （实测这类缓存被评审点名为 S7）。满 32 条后按插入序淘汰最旧的一条。
+const APP_SERVER_PROBE_LIMIT = 32;
 const appServerProbe = new Map<string, Promise<boolean>>();
+
+/** 插入并保序：命中时把该键挪到最新（LRU），超上限从最旧开始淘汰。 */
+export function rememberProbe(
+	cache: Map<string, Promise<boolean>>,
+	key: string,
+	value: Promise<boolean>,
+	limit = APP_SERVER_PROBE_LIMIT,
+): void {
+	cache.delete(key);
+	cache.set(key, value);
+	while (cache.size > limit) {
+		const oldest = cache.keys().next().value;
+		if (oldest === undefined) break;
+		cache.delete(oldest);
+	}
+}
+
+/** 只读快照，给用例断言"不会无限长"；生产代码不要用它做判断。 */
+export function appServerProbeSize(): number {
+	return appServerProbe.size;
+}
 
 async function appServerAvailable(launch: AppServerLaunch): Promise<boolean> {
 	const key = `${launch.bin}\u0000${launch.cwd}`;
 	const cached = appServerProbe.get(key);
-	if (cached) return cached;
+	if (cached) {
+		rememberProbe(appServerProbe, key, cached); // 命中即提升为最近使用
+		return cached;
+	}
 	const probe = probeAppServer(launch);
-	appServerProbe.set(key, probe);
+	rememberProbe(appServerProbe, key, probe);
 	// 失败不缓存，避免一次环境抖动（比如 PATH 还没就绪）永久判死
 	probe
 		.then((ok) => {

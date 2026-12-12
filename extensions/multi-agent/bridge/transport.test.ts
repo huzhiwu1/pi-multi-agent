@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runCodexSdk, type CodexLike, type ThreadLike } from "./sdk-codex.js";
 import { buildQoderQueryOptions, runQoderSdk, shutdownAll, type QoderSdkLike } from "./sdk-qoder.js";
-import { selectTransport, type SdkRunSpec } from "./transport.js";
+import { rememberProbe, selectTransport, type SdkRunSpec } from "./transport.js";
 
 async function collectEvents<Event>(events: AsyncIterable<Event>): Promise<Event[]> {
 	const collected: Event[] = [];
@@ -231,4 +231,20 @@ test("Qoder 参数映射：resume/fork/env/effort/maxTurns/只读 都能对上 S
 	// 只读档下写类工具被 canUseTool 兜底拒绝
 	assert.deepEqual(await queryOptions.canUseTool?.({ name: "Write" }), { behavior: "deny", message: "Write 在只读派发中不可用" });
 	assert.deepEqual(await queryOptions.canUseTool?.({ name: "Read" }), { behavior: "allow" });
+});
+
+test("探测缓存有上限：超过 limit 淘汰最旧，不会无限长", () => {
+	const cache = new Map<string, Promise<boolean>>();
+	for (let i = 0; i < 100; i++) rememberProbe(cache, `bin${i}\u0000cwd`, Promise.resolve(true), 8);
+	assert.equal(cache.size, 8, "上限生效");
+	assert.deepEqual([...cache.keys()], Array.from({ length: 8 }, (_, i) => `bin${92 + i}\u0000cwd`), "留存的是最新 8 条");
+});
+
+test("探测缓存命中即提升为最近使用：被再次读到的不被淘汰", () => {
+	const cache = new Map<string, Promise<boolean>>();
+	rememberProbe(cache, "a", Promise.resolve(true), 2);
+	rememberProbe(cache, "b", Promise.resolve(true), 2);
+	rememberProbe(cache, "a", Promise.resolve(true), 2); // 命中 a → a 变成最新
+	rememberProbe(cache, "c", Promise.resolve(true), 2); // 插入 c → 淘汰最旧的 b
+	assert.deepEqual([...cache.keys()], ["a", "c"]);
 });
