@@ -237,7 +237,11 @@ test("探测缓存有上限：超过 limit 淘汰最旧，不会无限长", () =
 	const cache = new Map<string, Promise<boolean>>();
 	for (let i = 0; i < 100; i++) rememberProbe(cache, `bin${i}\u0000cwd`, Promise.resolve(true), 8);
 	assert.equal(cache.size, 8, "上限生效");
-	assert.deepEqual([...cache.keys()], Array.from({ length: 8 }, (_, i) => `bin${92 + i}\u0000cwd`), "留存的是最新 8 条");
+	assert.deepEqual(
+		[...cache.keys()],
+		Array.from({ length: 8 }, (_, i) => `bin${92 + i}\u0000cwd`),
+		"留存的是最新 8 条",
+	);
 });
 
 test("探测缓存命中即提升为最近使用：被再次读到的不被淘汰", () => {
