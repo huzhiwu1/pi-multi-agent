@@ -3,6 +3,21 @@
 > 每条：意图 → 改了什么 → 验证 → 偏离/裁决 → 下一步。
 > 判定标准只有一个：**说的和代码一致**。
 
+## 2026-12-12 · 评审修复：历史 attempts.json 兼容口径（不给不可能的状态写分支）
+
+- **评审提出**：只保留 `attempts.json`、没有 `bridge-events.jsonl` 的历史 run，在退役读端后会退回
+  `meta.json` 的末次快照，重试成本/耗时可能少算；另外 `metrics.test.ts` 的用例名还写着
+  "unions disk attempts and JSONL"，实际已不覆盖那条路径。
+- **裁决（不写兼容分支）**：写端顺序决定了 `attempts.json` **必然**伴随 jsonl——`emit()` 先 append
+  jsonl，append 成功才返回事件，只有拿到事件之后才写 `attempts.json`（`bridge-events.ts:137`）。
+  所以"只有 attempts.json、没有 jsonl"除了手工删文件以外不可能出现；为它加分支等于把不可能的状态
+  变成需要长期维护的路径。理由写进 `metrics.ts` 的注释，不在别处重复。
+- **顺手修正一处措辞**：`attempt.json` 的"单写者"是"只有 `core/run-identity.ts` 的 `writeIdentity` 会写它"，
+  **不是**跨进程互斥锁——互斥靠 `discover()` 比对 pid 存活与 attemptId。原注释把两件事混成一句，
+  容易被下一个人当成"有锁所以随便写"。
+- **用例名改正**：`rebuild dedupes attempts by ID from JSONL alone…`（断言未削弱，只是名字与覆盖面对齐）。
+- **验证**：`quick-check` 绿、`verify-by-name` 新增失败 0。
+
 ## 2026-12-12 · B3 第三步：attempts.json 退役；**attempt.json 不删（偏离原计划）**
 
 - **意图**：按审计推进"尝试记录"这两个文件。真读了一遍语义后结论分成两半，**方向相反**：

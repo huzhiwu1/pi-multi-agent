@@ -134,8 +134,11 @@ export function rebuildCostMetrics(root = RUNS_DIR, limit = 10) {
 				diagnostics.corruptFiles++;
 			}
 		}
-		// 只认 bridge-events.jsonl 这一份：attempts.json 是同一批事件的副本（已停写），
-		// 两处都读会让"同一次结算被数两次"成为常态问题而不是异常。
+		// 只认 bridge-events.jsonl 这一份：attempts.json 是同一批事件的副本（已停写）。
+		// 为什么可以不给历史数据留兼容分支：写端顺序决定了 attempts.json **必然**伴随 jsonl——
+		// emit() 先 append jsonl，append 成功才返回事件，只有在拿到事件之后才写 attempts.json
+		// （bridge-events.ts:137）。所以"只有 attempts.json、没有 jsonl"除了手工删文件以外不可能出现；
+		// 加一个兼容分支只会把不可能的状态变成需要长期维护的路径。
 		const runTokens = emptyTokens();
 		let durationMs = 0;
 		const accumulate = (cost: RecordData, duration: unknown) => {

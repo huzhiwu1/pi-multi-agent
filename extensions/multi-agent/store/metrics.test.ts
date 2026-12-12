@@ -118,7 +118,7 @@ test("merged requires a valid disk receipt; completion/patch/verify alone never 
 	assert.equal(snapshot.costPerMergedChange!.minutes, 7);
 });
 
-test("rebuild unions disk attempts and JSONL by ID, includes overwritten retry costs and is repeatable", (t) => {
+test("rebuild dedupes attempts by ID from JSONL alone, includes overwritten retry costs and is repeatable", (t) => {
 	const root = temp(t),
 		dir = run(root, "retry", { agent: "qoder", attempts: 2, usage: { input: 9999, cached: 0, output: 9999 } });
 	const first = event("retry", "first", 20, 10_000),
