@@ -72,14 +72,17 @@ export function registerOrchestrationCommand(codex: CommandRegistrar, state: Ext
 				return;
 			}
 			try {
-				const live = await port.inspectLive();
+				// inspectLive 只为拿调度状态（任务投影的 runs 在 B1 之后不代表派发，计数一律用日志）
+				const scheduling = (await port.inspectLive()).scheduling;
 				const readOnly = port.readOnly();
-				const active = live.runs.filter((run) => run.phase !== "settled");
-				const settled = live.runs.length - active.length;
+				const journal = await port.journalRuns();
+				// 计数必须来自**日志**（B1 之后双写只写日志，不建任务；拿 task 投影会永远是 0）
+				const journalRuns = journal.status === "ok" ? journal.runs : [];
+				const active = journalRuns.filter((run) => run.phase !== "settled");
+				const settled = journalRuns.length - active.length;
 				const recovery = state.orchestrationRecovery ?? [];
 				const interrupted = recovery.filter((decision) => decision.action === "settle-interrupted").length;
 				const { scanReceipts, scanUntracked } = await import("../orchestration/reconcile-scan.js");
-				const journal = await port.journalRuns();
 				const scan = scanReceipts(state.runsDir, journal);
 				const { ensureBaseline: baselineOf, orchestrationRoot } = await import("../orchestration/paths.js");
 				const { readAck } = await import("../orchestration/paths.js");
@@ -96,14 +99,15 @@ export function registerOrchestrationCommand(codex: CommandRegistrar, state: Ext
 				// 第一段：一句人话结论。体检全绿时不该让人读五行技术字段。
 				const head =
 					problems === 0
-						? `✅ 正常：已记录 ${live.runs.length} 次派发（运行中 ${active.length}），日志没丢、与回执一致。`
+						? `✅ 正常：已记录 ${journalRuns.length} 次派发（运行中 ${active.length}），日志没丢、与回执一致。`
 						: `⚠ 有 ${problems} 处异常，逐条见下。`;
 				const lines = [
 					head,
+					`调度：${scheduling}${readOnly ? "（只读，不推进）" : ""}`,
 					`存储：${orchestrationRoot(ctx.cwd)}`,
 					readOnly ? `只读（${readOnly}）—— 另一个 Pi 正在用同一份日志，这里只看不写` : undefined,
 					interrupted > 0 ? `上次退出时有 ${interrupted} 个任务跑到一半，已标记为「中断」，需要你决定是否重派` : undefined,
-					...active.slice(0, 10).map((run) => `  ▶ ${run.runId} · ${run.phase} · ${run.displayStatus}`),
+					...active.slice(0, 10).map((run) => `  ▶ ${run.runId} · ${run.phase}`),
 					settled > 0 ? `已终结：${settled}（用 /codex runs 看目录）` : undefined,
 					(state.orchestrationMirrorFailures ?? 0) > 0
 						? `✖ 有 ${state.orchestrationMirrorFailures} 次终态没写进日志（最后一条：${state.orchestrationMirrorLastError ?? "unknown"}）`
