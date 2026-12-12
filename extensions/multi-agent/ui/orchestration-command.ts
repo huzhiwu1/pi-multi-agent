@@ -44,6 +44,9 @@ export function registerOrchestrationCommand(codex: CommandRegistrar, state: Ext
 					settled > 0 ? `已终结：${settled}` : undefined,
 					interrupted > 0 ? `待结算（启动时判定中断）：${interrupted}` : undefined,
 					...active.slice(0, 10).map((run) => `  ${run.runId} · ${run.phase} · ${run.displayStatus}`),
+					(state.orchestrationMirrorFailures ?? 0) > 0
+						? `⚠ 双写失败 ${state.orchestrationMirrorFailures} 次（最后：${state.orchestrationMirrorLastError ?? "unknown"}）`
+						: undefined,
 				].filter((line): line is string => line !== undefined);
 				ctx.ui.notify(lines.join("\n"), readOnly || interrupted > 0 ? "warning" : "info");
 			} catch (error) {

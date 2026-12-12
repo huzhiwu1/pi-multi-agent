@@ -537,6 +537,9 @@ export interface ExtensionState extends BoardState {
 	orchestrationUnavailable?: string;
 	/** 只读原因（存储被别的活进程占用 / 日志损坏）。只读时端口仍在，命令可展示。 */
 	orchestrationReadOnly?: string;
+	/** 双写失败计数（B1b）。失败必须可见：静默失败等于日志里悄悄少一条事实。 */
+	orchestrationMirrorFailures?: number;
+	orchestrationMirrorLastError?: string;
 	/** 启动时 recover() 的决策（要留痕：判定结果不能只活在内存里一拍就没了）。 */
 	orchestrationRecovery?: readonly import("../orchestration/port.js").RecoveryDecision[];
 	appServerPool?: import("../bridge/app-server-pool.js").AppServerPool;

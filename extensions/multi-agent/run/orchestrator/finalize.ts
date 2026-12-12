@@ -4,6 +4,7 @@ import { makePatch } from "../../bridge/git.js";
 import { updateMeta } from "../../store/runs.js";
 import { buildReceipt, writeReceipt } from "../../store/receipt.js";
 import { submitPlan } from "../plan-approval.js";
+import { mirrorSettled } from "../../orchestration/mirror.js";
 
 /** Attach task accounting, ledger, and worktree patch details after an attempt finishes. */
 export async function finalizeSpawnPhase(
@@ -11,7 +12,7 @@ export async function finalizeSpawnPhase(
 	prepared: PrepOk,
 	result: RunResult,
 	worktree: string | undefined,
-	services: Partial<Pick<ExtensionState, "bridgeEvents" | "costs" | "questions" | "memory" | "lifecycle">>,
+	services: Partial<Pick<ExtensionState, "bridgeEvents" | "costs" | "questions" | "memory" | "lifecycle" | "orchestration">>,
 ): Promise<RunResult> {
 	if (services.questions && spec.id) result.taskId = spec.id;
 	if (services.bridgeEvents) result.cost = services.costs?.total(prepared.runId);
@@ -42,6 +43,16 @@ export async function finalizeSpawnPhase(
 	}
 	const receipt = buildReceipt(prepared.runId, result, spec);
 	if (receipt) writeReceipt(prepared.runDir, receipt);
+	// 双写（B1b）：回执落盘之后把同一终态抄进编排日志。**fire-and-forget**：
+	// 端口不在/只读/抛错都不许影响派发结果（失败由 mirror 计数，/codex orchestration 可见）。
+	if (receipt) {
+		void mirrorSettled(services as ExtensionState, {
+			runId: prepared.runId,
+			status: receipt.status,
+			reason: receipt.reason,
+			receiptRef: "receipt.json",
+		});
+	}
 	// 生命周期事件：**生产唯一发射点**。评审 P1 指出 emit 只出现在测试里，
 	// 于是 QualityHook 订阅了却永远收不到事件——门禁静默失效。
 	// 放在回执之后：事件消费者（门禁/可见性）读到的是已落盘的终态。

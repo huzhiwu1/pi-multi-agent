@@ -104,11 +104,11 @@ export function createOrchestrator(
 		runnerHooks?: import("../bridge/runner-hooks.js").RunnerHooks;
 	},
 ) {
-	const { scheduler, bridgeEvents, costs, questions, memory, liveSessions, refreshAgentStatus, lastCtx } = services ?? {};
-	// 装配根注入的根目录优先；直连构造函数（老的测试/脚本）退回模块常量。
-	const runsDir = services?.runsDir ?? RUNS_DIR;
+	const { scheduler, bridgeEvents, questions, memory, liveSessions, refreshAgentStatus, lastCtx } = services ?? {};
+	const runsDir = services?.runsDir ?? RUNS_DIR; // 装配根注入优先；老测试退回模块常量
 	const validationEnabled = process.env.PI_CODEX_VALIDATE === "1";
 	const POLICY = { validationEnabled, retryTransport: RETRY_TRANSPORT, schedulerEnabled: !!scheduler };
+
 	const dagEnabled = process.env.PI_CODEX_DAG === "1";
 	const { runCodex } = createSettledRunner(board, bridgeEvents, questions, services?.runnerHooks);
 	const prepareSpec = (spec: TaskSpec, baseCwd: string): PrepOk | { error: string } =>
@@ -575,7 +575,7 @@ export function createOrchestrator(
 			p,
 			res,
 			wt,
-			{ bridgeEvents, costs, questions, memory, lifecycle: services?.lifecycle as never },
+			{ ...services, lifecycle: services?.lifecycle as never } as unknown as ExtensionState,
 		);
 	};
 	const runBatch = async (opts: BatchOptions): Promise<RunResult[]> => {
