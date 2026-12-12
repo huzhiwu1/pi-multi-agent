@@ -10,6 +10,7 @@
  * 不同主机的两个 Pi 会话各用一根，避免 §5.15 说的"共享一根互相踩"。
  */
 import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { hostname } from "node:os";
 import { join } from "node:path";
@@ -57,4 +58,39 @@ export function orchestrationStorageRoot(cwd: string, now: number = Date.now(), 
 	const root = orchestrationRoot(cwd, env);
 	// 显式覆盖时**不**再按天分：测试与验收要能精确指到一个空目录，否则每次跑都开新根、旧根还在。
 	return env[ORCHESTRATION_DIR_ENV]?.trim() ? root : join(root, dayKey(now));
+}
+
+/**
+ * 迁移基线：日志第一次启用的时刻。
+ *
+ * 为什么需要：判"丢写"只能靠时间，而时间窗分不出两种情况——
+ * ①有日志之前就存在的历史 run（180+ 条，误报）②日志启用之后双写丢掉的 run（真问题）。
+ * 所以在 owner 根写一个基线文件，只有**基线之后**的回执才参与丢写判定。
+ */
+const BASELINE_FILE = "journal-baseline";
+
+export function ensureBaseline(ownerRoot: string, now: number = Date.now()): number {
+	const path = join(ownerRoot, BASELINE_FILE);
+	try {
+		const parsed = Number.parseInt(readFileSync(path, "utf8").trim(), 10);
+		if (Number.isFinite(parsed) && parsed > 0) return parsed;
+	} catch {
+		/* 还没有基线：下面写一个 */
+	}
+	try {
+		mkdirSync(ownerRoot, { recursive: true });
+		writeFileSync(path, `${now}\n`, "utf8");
+	} catch {
+		/* 写不进去就用本次时间：宁可少量误报，也不能让判据失效 */
+	}
+	return now;
+}
+
+export function readBaseline(ownerRoot: string): number | undefined {
+	try {
+		const parsed = Number.parseInt(readFileSync(join(ownerRoot, BASELINE_FILE), "utf8").trim(), 10);
+		return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+	} catch {
+		return undefined;
+	}
 }

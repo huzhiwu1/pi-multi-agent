@@ -9,7 +9,7 @@
  */
 import type { ExtensionState } from "../core/types.js";
 import { initOrchestration } from "./init.js";
-import { orchestrationRoot, orchestrationStorageRoot } from "./paths.js";
+import { ensureBaseline, orchestrationRoot, orchestrationStorageRoot } from "./paths.js";
 import { pruneOrchestrationRoots, retentionDays } from "./retention.js";
 
 export interface EnableResult {
@@ -30,7 +30,10 @@ export async function enableOrchestration(state: ExtensionState, cwd: string, de
 	// 真实路径要惰性拿到 createOrchestrationPort（它静态依赖 pi-durable）
 	const { createOrchestrationPort } = await import("./port.js");
 	const init: EnableDeps["init"] = deps.init ?? ((options) => initOrchestration({ ...options, createPort: createOrchestrationPort }));
-	const pruned = pruneOrchestrationRoots(orchestrationRoot(cwd), { days: retentionDays() });
+	const ownerRoot = orchestrationRoot(cwd);
+	// 记下"日志从此刻起生效"：丢写判定只认基线之后的回执（否则历史 run 会全被误报）
+	ensureBaseline(ownerRoot);
+	const pruned = pruneOrchestrationRoots(ownerRoot, { days: retentionDays() });
 	const result = await init({ storageRoot: orchestrationStorageRoot(cwd), runsDir: state.runsDir });
 	if (result.unavailable) {
 		// 失败不留半开状态：orchestrationEnabled 保持原值，端口不挂（否则后续双写静默失败）

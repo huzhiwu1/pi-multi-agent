@@ -84,11 +84,16 @@ export interface UntrackedScan {
  * 为什么带时间窗：迁移前有 191+ 个历史 run 根本没有日志，全量扫会把门变成噪音。
  * 默认只看最近 `days` 天（与保留期一致），更老的视为"历史"，不参与判定。
  */
-export function scanUntracked(runsDir: string, fold: FoldResult, options: { days?: number; now?: number } = {}): UntrackedScan {
+export function scanUntracked(
+	runsDir: string,
+	fold: FoldResult,
+	options: { days?: number; now?: number; since?: number } = {},
+): UntrackedScan {
 	if (fold.status === "log-incomplete") return { untracked: [], scanned: 0 };
 	const known = new Set(fold.runs.map((run) => run.runId));
 	const now = options.now ?? Date.now();
-	const cutoff = now - (options.days ?? 7) * 86_400_000;
+	// 下界取"迁移基线"与"保留期窗"的更晚者：基线之前的回执是历史 run，不是丢写
+	const cutoff = Math.max(options.since ?? 0, now - (options.days ?? 7) * 86_400_000);
 	let entries;
 	try {
 		entries = readdirSync(runsDir, { withFileTypes: true });

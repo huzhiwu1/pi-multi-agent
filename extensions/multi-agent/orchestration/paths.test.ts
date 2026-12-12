@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { orchestrationEnabled, orchestrationOwnerKey, orchestrationRoot } from "./paths.js";
+import { ensureBaseline, orchestrationEnabled, orchestrationOwnerKey, orchestrationRoot, readBaseline } from "./paths.js";
 
 test("显式 env 覆盖：原样使用，不拼 owner 子目录", () => {
 	assert.equal(orchestrationRoot("/repo", { PI_MULTI_AGENT_ORCHESTRATION_DIR: "/tmp/orch" }), "/tmp/orch");
@@ -37,4 +37,17 @@ test("开关只在显式 1 时为真（新行为默认关）", () => {
 	assert.equal(orchestrationEnabled({}), false);
 	assert.equal(orchestrationEnabled({ PI_MULTI_AGENT_ORCHESTRATION: "0" }), false);
 	assert.equal(orchestrationEnabled({ PI_MULTI_AGENT_ORCHESTRATION: "1" }), true);
+});
+
+test("迁移基线：只写一次，之后复用（否则每次启用都刷新，丢写判定会漏）", () => {
+	const root = mkdtempSync(join(tmpdir(), "baseline-"));
+	try {
+		const first = ensureBaseline(root, 1_000);
+		const second = ensureBaseline(root, 2_000);
+		assert.equal(first, 1_000);
+		assert.equal(second, 1_000, "基线一旦写下就不许被后续启用改晚");
+		assert.equal(readBaseline(root), 1_000);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
 });

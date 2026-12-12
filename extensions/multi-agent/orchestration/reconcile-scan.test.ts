@@ -96,3 +96,25 @@ test("没有回执的目录（skip 路径）不算丢写", () => {
 		rmSync(runsDir, { recursive: true, force: true });
 	}
 });
+
+test("迁移基线：基线之前的历史回执不算丢写（修 180 条误报）", () => {
+	const runsDir = mkdtempSync(join(tmpdir(), "untracked-"));
+	try {
+		runDirWithReceipt(runsDir, "run-legacy", "done"); // 有日志之前就存在的 run
+		runDirWithReceipt(runsDir, "run-new", "done"); // 日志启用之后才有的 run（真丢了）
+		const legacy = join(runsDir, readdirSync(runsDir).find((name) => name.includes("legacy")) ?? "");
+		const past = new Date(Date.now() - 60_000);
+		utimesSync(legacy, past, past);
+
+		const fold = { status: "ok" as const, runs: [] };
+		const baseline = Date.now() - 30_000; // 基线在 legacy 之后、new 之前
+		const scan = scanUntracked(runsDir, fold, { since: baseline });
+		assert.deepEqual(
+			scan.untracked.map((name) => (name.includes("legacy") ? "legacy" : "new")),
+			["new"],
+			"只有基线之后的回执才参与丢写判定",
+		);
+	} finally {
+		rmSync(runsDir, { recursive: true, force: true });
+	}
+});

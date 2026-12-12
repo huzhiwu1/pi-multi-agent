@@ -52,7 +52,8 @@ export function registerOrchestrationCommand(codex: CommandRegistrar, state: Ext
 				const journal = await port.journalRuns();
 				const scan = scanReceipts(state.runsDir, journal);
 				// 丢写的唯一可查证据：磁盘有回执、日志里没有
-				const untracked = scanUntracked(state.runsDir, journal);
+				const { ensureBaseline: baselineOf, orchestrationRoot } = await import("../orchestration/paths.js");
+				const untracked = scanUntracked(state.runsDir, journal, { since: baselineOf(orchestrationRoot(ctx.cwd)) });
 				const interrupted = recovery.filter((decision) => decision.action === "settle-interrupted").length;
 				const lines = [
 					`调度：${live.scheduling}`,
