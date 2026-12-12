@@ -55,6 +55,12 @@
 | 写档恒挂 `canUseTool`；审批请求固定 allow 且逐条留痕，不再有审批档位或开关 | DESIGN-AGENT-FULL-ACCESS P2 | — | `bridge/sdk-qoder.ts` `toolVerdict()` 与 `bridge/app-server.ts` 审批分支统一写 `no-permission-control`；`core/approval-policy.ts` 只保留收集器与能力位。证据：`approval-wiring.test.ts`、`approval-policy.test.ts`、`app-server.test.ts`。 |
 | full 档 = `bypassPermissions` + `--dangerously-skip-permissions`（不用 yolo/dontAsk） | DESIGN-AGENT-FULL-ACCESS P3 | — | `bridge/sdk-qoder.ts` `buildQoderQueryOptions()`。证据：`approval-wiring.test.ts` full 档用例。🔨 同上 |
 
+## S1–S7 场景契约（2026-12-13）
+
+| 目标 | SPEC | PLAN | 代码与验证证据 |
+|---|---|---|---|
+| 自验回执、同 thread 换气、idle/no-progress、无 threadId、并行隔离、CLI 修复提示、旧传输拒绝 | DESIGN-AGENT-FULL-ACCESS §5 | — | `test/regressions/20261213-scenarios-s1-s7.test.ts` 七条独立用例；`test/helpers/app-server-fixture.ts` 提供协议探针。🔨 本 worktree 缺 `node_modules`/`tsc`，quick-check 三项未启动，verify-by-name 无用例汇总，待合并环境实际执行。 |
+
 ## M2.10 / M2.11 派发追踪
 
 | 目标 | SPEC | PLAN | 代码与验证证据 |

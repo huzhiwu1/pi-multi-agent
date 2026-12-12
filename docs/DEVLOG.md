@@ -40,6 +40,22 @@
 > `ISSUES-PLAN.md`、`SDD.md`、`PLAN.md` 已删除（内容并入 `PROPOSAL.md` / `TRACEABILITY.md` / 本日志；
 > 按"不做旧版本兼容、仓库不许臃肿"的原则不留并行方案）。下文对它们的提及属历史记录，不再可点。
 
+## 2026-12-13 · S1–S7 场景回归用例
+
+- **意图**：把 `DESIGN-AGENT-FULL-ACCESS` §5 的七条场景从分散单测提升为可独立运行的契约用例，
+  输入经过真实 app-server 协议或原始续跑结果，不预设关卡结论。
+- **改了什么**：新增 `test/regressions/20261213-scenarios-s1-s7.test.ts` 七条用例；测试夹具新增显式审批请求、
+  出工具事件后挂住、按 cwd 生成稳定 threadId 三种探针。S1/S2/S5 走真实编排，S3/S4 驱动真实续跑关卡，
+  S6 验派发前预检，S7 验 delegate wire schema。未改生产代码、配置默认值或测试基线。
+- **验证**：`PI_TEST_OUT=/tmp/sc node scripts/quick-check.mjs` 的注释与 README 守门通过；类型、lint、格式均因
+  `node_modules` 缺失而 exit null。`PI_TEST_OUT=/tmp/sc node scripts/verify-by-name.mjs` exit 2，回退 `pnpm test`
+  后报 `tsc: not found`，没有用例汇总行，因此七条用例均未实际执行，不记为通过。
+- **偏离与裁决**：无 steering 时按任务口径允许 `steerEffect` 缺省；S7 在 Pi 真正校验工具入参的 schema 边界
+  断言旧传输被拒绝。底层 `selectTransport` 的 TypeScript 联合不是运行时校验，直接绕过 schema 传非法字符串
+  仍会进入 app-server 预检，登记为生产风险，本批不顺手改。
+- **下一步**：Pi 在依赖齐全的合并环境先单跑该回归文件，再跑 quick-check 与 verify-by-name；若有红灯，先区分
+  测试夹具协议错误与生产契约缺口，不放宽断言。
+
 ## 2026-12-13 · B2：提问写端异步化，questions.json 退役
 
 - **意图**：编排日志成为提问唯一真源；同步 UI 读缓存，所有状态写先落日志，跨会话答复只能认领一次。

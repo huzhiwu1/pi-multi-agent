@@ -39,12 +39,23 @@ if (process.argv.includes("app-server")) {
 			cwd = params.cwd;
 			sandbox = params.sandbox;
 			if (params.threadId) threadId = params.threadId;
+			else if (process.env.APP_SERVER_FIXTURE_THREAD_PER_CWD === "1") {
+				// 并行场景需要证明 lease 按 thread 隔离；同一 cwd 续跑仍得到稳定 id。
+				const digest = require("node:crypto").createHash("sha256").update(cwd).digest("hex").slice(0, 32);
+				threadId = [digest.slice(0, 8), digest.slice(8, 12), "4" + digest.slice(13, 16), "8" + digest.slice(17, 20), digest.slice(20)].join("-");
+			}
 			return reply({ thread: { id: threadId } });
 		}
 		if (method === "thread/unsubscribe") return reply({});
 		if (method !== "turn/start") return reply({});
 		const turnId = "fixture-turn-" + ++turnNumber;
 		const prompt = (params.input ?? []).map((entry) => entry.text ?? "").join("\n");
+		if (prompt.includes("fixture:hang-before-completion")) {
+			// 已出工具事件但不结束 turn：让真实 attempt-watch 到上限并发起 interrupt。
+			write({ method: "item/completed", params: { threadId, turnId, item: { id: "fixture-hang-" + turnNumber, type: "commandExecution", status: "completed", command: "wait for upstream ceiling" } } });
+			reply({ turn: { id: turnId } });
+			return;
+		}
 		const taskMatch = prompt.match(/read (a|b|c|d|x)/);
 		const outputDir = fs.mkdtempSync(path.join(os.tmpdir(), taskMatch ? "fixture-" + taskMatch[1] + "-" : "app-server-fixture-"));
 		fs.writeFileSync(path.join(outputDir, "briefing.md"), prompt);
@@ -69,6 +80,10 @@ if (process.argv.includes("app-server")) {
 			let event;
 			try { event = JSON.parse(outputLine); } catch { continue; }
 			const item = event.item ?? {};
+			if (event.type === "fixture.approval") {
+				// 由 exec 场景生成器显式触发，避免改变其它无审批用例的既有输入。
+				write({ id: "fixture-approval-" + turnNumber, method: "item/commandExecution/requestApproval", params: { command: event.command } });
+			}
 			if (event.type === "item.completed" && ["agent_message", "message"].includes(item.type)) {
 				const text = item.text ?? (item.content ?? []).map((part) => part.text ?? "").join("");
 				write({ method: "item/completed", params: { threadId, turnId, item: { type: "agentMessage", text } } });
