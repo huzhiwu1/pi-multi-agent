@@ -1,5 +1,5 @@
 import { resolveInjection, unsupportedInjection } from "../prompt/injection.js";
-import { REPORT_INDEX_INSTRUCTIONS, repairReport, reportRepairBridgeEvents } from "../core/report-repair.js";
+import { REPORT_INDEX_INSTRUCTIONS, reportRepairBridgeEvents } from "../core/report-repair.js";
 import { resolveControlLevel } from "../core/control.js";
 import { validateSpawnArgv } from "../core/argv-guard.js";
 import { mirrorIntent } from "../orchestration/mirror.js";
@@ -11,7 +11,7 @@ import type { AgentName, Board, ExtensionState, PrepOk, RunResult, TaskSpec } fr
 import { AdmissionError } from "./scheduler.js";
 import { createSettledRunner } from "./runner-settlement.js";
 import { applyResultPostProcess, attemptContext, settleAwaiting, writeSettledMeta } from "./orchestrator/result-post.js";
-import { loadThreads, saveThreads, updateMeta } from "../store/runs.js";
+import { loadThreads, saveThreads } from "../store/runs.js";
 import {
 	AGENT_DIR,
 	BRIEF_INLINE_CHARS,
@@ -23,15 +23,13 @@ import {
 	QODER_MAX_SEC,
 	QODER_MAX_TOOLS,
 	QODER_MODEL,
-	RETRY_TRANSPORT,
 	RUNS_DIR,
 	SANDBOX,
 	STRUCTURED,
 } from "../core/config.js";
 import { join, resolve } from "node:path";
 import { isGitRepo } from "../core/shell.js";
-import { RESULT_SCHEMA, parseAgentReport, reportContractViolations } from "../core/report.js";
-import { readSubmittedReport } from "../core/report-tool.js";
+import { RESULT_SCHEMA } from "../core/report.js";
 import { pool, skipResult } from "./report.js";
 import { readSteeringHistory, recordSkippedReceipt, writeHandoff } from "../store/receipt.js";
 import { readLedger } from "../store/ledger.js";
@@ -45,23 +43,21 @@ import { homedir } from "node:os";
 import { prepareQoderMcp, resolveMountedCodexHome } from "../core/mount.js";
 import { buildArgv } from "../core/argv.js";
 import {
-	accepted,
 	captureWorkspace,
 	prepareWorkspace,
 	type ValidationContext,
 	checkRepairWorkspace,
 	resetFinalMessage,
-	verifyResult,
 	writeValidation,
 } from "./validation.js";
 import { createAttemptBudget, type AttemptKind } from "../bridge/termination.js";
 import { planDag, runDag } from "./dag.js";
 import { runSelectedAttempt } from "./orchestrator/sdk-attempt.js";
 import { finalizeSpawnPhase } from "./orchestrator/finalize.js";
-import { recoverTransportAndReport } from "./orchestrator/recovery.js";
 import { traceMcpMount } from "./orchestrator/mcp-trace.js";
 import { resolveDispatchRole } from "./orchestrator/roles.js";
 import { markConnect, markReport, prepareRunDir, spawnFailure } from "./orchestrator/boundary-step.js";
+import { retryAndValidatePhase } from "./orchestrator/retry-phase.js";
 
 import { buildBriefingWithContext } from "./orchestrator/brief-context.js";
 import { resolveDispatchIntent } from "../core/sandbox.js";
@@ -256,80 +252,6 @@ export function createOrchestrator(
 		const handoff = spec.handoff && writeHandoff(p.runDir, p.runId, prof.name, spec.handoff);
 		if (handoff && "error" in handoff) return handoff;
 		return { ...ws, prof, agent, handoffId: handoff?.id, repairReports: spec.structured !== false, ...prompts, ...runSpec };
-	};
-	const retryAndValidatePhase = async (
-		result: RunResult,
-		p: PrepOk,
-		phase: Exclude<ReturnType<typeof prepareSpawnPhase>, { error: string }>,
-		signal: AbortSignal | undefined,
-		setPrompt: (value: string) => void,
-		runOnce: (
-			resumeThread: string | undefined,
-			forkFrom?: string,
-			kind?: AttemptKind,
-			repair?: { prompt: string; attempt: number },
-		) => Promise<RunResult>,
-		getAttemptCount: () => number,
-	): Promise<RunResult> => {
-		let latest = result;
-		let current = await recoverTransportAndReport(result, {
-			signal,
-			policy: { validationEnabled, retryTransport: RETRY_TRANSPORT, schedulerEnabled: !!scheduler },
-			agent: phase.agent,
-			hasBudget: Boolean(phase.budget),
-			runDir: p.runDir,
-			attemptCount: () => (scheduler ? getAttemptCount() : 1),
-			setPrompt,
-			resumeThread: p.resumeThread,
-			retry: async (threadId) => (latest = await runOnce(threadId, undefined, "transport")),
-			repair: async () => latest,
-			updateMeta: (patch) => updateMeta(p.runDir, patch as Parameters<typeof updateMeta>[1]),
-		});
-		const useV2 = STRUCTURED && phase.repairReports;
-		// 已经通过 MCP `submit_report` 提交过合法报告 = 终态：正文只是附带说明，没有"格式待修"这回事
-		// （实测：SDK 传输的返工走的是 repairReport 这条，不是 recoverTransportAndReport）。
-		/* A report rewrite cannot restore a shifted comparison baseline or undo a path violation. */ if (
-			readSubmittedReport(p.runDir) === undefined &&
-			(useV2 || current.validation?.repairable) &&
-			!current.validation?.errors.some(({ code }) => ["escape-repo", "protected-path", "base-drift"].includes(code))
-		)
-			current = await repairReport(
-				current,
-				(candidate) => [
-					...(useV2 ? reportContractViolations(candidate.lastMessage) : []),
-					...(candidate.validation?.repairable ? candidate.validation.errors.map(({ message }) => message) : []),
-				],
-				(threadId, prompt, attempt) => runOnce(threadId, undefined, "repair", { prompt, attempt }),
-				parseAgentReport,
-				signal,
-				useV2 ? undefined : 1,
-			);
-		if (phase.validationContext) {
-			/* Recovery may replace the initial attempt, so verify the selected result. */ await verifyResult(
-				current,
-				phase.validationContext,
-				signal,
-			);
-			if (!writeValidation(current, getAttemptCount(), current.reportRepairs ? "repair" : "initial")) scheduler?.stop();
-			current.attempts = getAttemptCount();
-			if (current.status === "completed" && !accepted(current)) {
-				/* Agent completion alone cannot establish that the delegation passed acceptance. */ current.status = "failed";
-				current.error =
-					current.validation?.errors
-						.map((error: { code: string; message: string }) => `${error.code}: ${error.message}`)
-						.join("; ") ||
-					current.bridgeError ||
-					"validation rejected";
-			}
-			updateMeta(p.runDir, {
-				validation: current.validation,
-				validationRef: current.validationRef,
-				reportRef: current.reportRef,
-				attempts: current.attempts,
-				status: current.status,
-			});
-		}
-		return current;
 	};
 	const spawnOne = async (
 		spec: TaskSpec,
@@ -550,20 +472,21 @@ export function createOrchestrator(
 						}),
 				};
 				const firstResult = await runOnce(resume, forkFrom, "initial", undefined, steering);
-				return retryAndValidatePhase(
-					firstResult,
-					turn === 1 ? p : { ...p, resumeThread: resume },
+				return retryAndValidatePhase({
+					result: firstResult,
+					p: turn === 1 ? p : { ...p, resumeThread: resume },
 					phase,
 					signal,
 					// A retry can replace its prompt once a thread is known. Keep the delta
 					// attached until a transport has accepted it.
-					(value) => (prompt = delta && !promptAccepted ? value + "\n\n" + delta : value),
+					setPrompt: (value) => (prompt = delta && !promptAccepted ? value + "\n\n" + delta : value),
 					// Report repair is a separate text-only attempt. Keep user changes queued
 					// for the task's next turn instead of sending them to the repair process.
-					(resumeThread, forkSource, kind, repair) =>
+					runOnce: (resumeThread, forkSource, kind, repair) =>
 						runOnce(resumeThread, forkSource, kind, repair, repair ? undefined : steering),
-					() => attemptCount,
-				);
+					getAttemptCount: () => attemptCount,
+					policy: { validationEnabled, schedulerEnabled: !!scheduler, onSchedulerStop: () => scheduler?.stop() },
+				});
 			},
 		});
 		if (p.baseline) res.baselineCommit ??= p.baseline;
