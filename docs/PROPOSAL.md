@@ -169,8 +169,8 @@ MCP 只用于外部挂载，内部契约自研。
 
 | 机制 | 做法 | 出处 |
 |---|---|---|
-| 一条会话一个文件 | 首行 header（`version/id/timestamp/cwd/parentSession`） | `:40-48,1080` |
-| 条目 | 12 种 type；公共字段仅 `type/id/parentId/timestamp`，**无 seq** | `:55-60,183-194` |
+| 一条会话一个文件 | 首行 header（`version/id/timestamp/cwd/parentSession`） | `:43-50,1080` |
+| 条目 | **11 种 type**；公共字段仅 `type/id/parentId/timestamp`，**无 seq** | `:55-60,183-194` |
 | 写 | `appendFileSync` 追一行；**无 fsync**；坏行跳过、坏尾补 `\n` 自愈 | `:1187,646-668` |
 | 派生 | 上下文/成本/名称/标签/分支**全部读时现算**，无第二真相文件 | `:476-583`、`usage-totals.ts:61-80` |
 | 压缩 | 追加一条 compaction entry（带 `firstKeptEntryId` + system prompt 快照），旧内容永不删 | `:1261-1287` |
@@ -607,7 +607,7 @@ graph TD
 > **结论**（结构上已解决 / 需补契约 / 仍是环境事实）。
 > 代码用的都是原语的真实签名（`PhaseHandler` = `(task, runtime, ctx) => Promise<void>`，`runtime.commit` 返回下一相位）。
 
-#### 5.13.0 通用骨架：一次派发就是一个 task
+#### 5.13.0 通用骨架：一次派发就是一个 task（**API 已按 `pi-durable` 真实签名修正**）
 
 ```mermaid
 sequenceDiagram
@@ -631,11 +631,16 @@ sequenceDiagram
 ```
 
 ```ts
-// orchestration/dispatch.ts —— 一次派发 = 一个自定义 task；外部 agent 是「外部副作用」
+// orchestration/dispatch-task.ts —— 真实 API：tx.appendEntry(token, conversationId, draft)
+// runtime.commit 必须返回 NextTaskState（{status:"running",checkpoint} | waiting | completing | terminal）
 import { defineTask, type TaskRuntime, type RunningTask } from "@earendil-works/pi-durable";
+import type { Context } from "@earendil-works/chord";
 
-type Phase = "prepared" | "launched" | "awaiting" | "settled";
-type State = { phase: Phase; attemptId: string; pid?: number; questionId?: string };
+type State =
+	| { phase: "prepared"; attemptId: string }
+	| { phase: "launched"; attemptId: string; pid?: number }
+	| { phase: "awaiting"; attemptId: string; questionId: string }
+	| { phase: "settled"; attemptId: string };
 
 export const Dispatch = defineTask<DispatchInput, State, DispatchResult>({
 	name: "dispatch",
@@ -643,55 +648,75 @@ export const Dispatch = defineTask<DispatchInput, State, DispatchResult>({
 	initial: (input) => ({ phase: "prepared", attemptId: newAttemptId() }),
 
 	phases: {
-		// ① 先落「我打算干什么」——这一步之后崩溃，恢复时知道意图已存在
-		prepared: async (task: RunningTask<DispatchInput, State, DispatchResult>, rt: TaskRuntime<DispatchInput, State, DispatchResult>, ctx) => {
+		// ① 先落「我打算干什么」——此后崩溃，恢复时知道意图已存在
+		prepared: async (task: RunningTask<DispatchInput, State, DispatchResult>, rt: TaskRuntime<DispatchInput, State, DispatchResult>, ctx: Context) => {
 			const argv = dialect(task.input.agent).argv(task.input);
-			await rt.commit(async (tx) => {
-				await tx.entry(BriefEntry, { runId: task.input.runId, briefRef: task.input.briefRef, argv });
-				return { phase: "launched", attemptId: task.state.attemptId }; // ← 相位推进，原子
+			// 意图 + 相位在同一个 commit 里落盘：不是两次写
+			await rt.commit(async (tx, cur) => {
+				await tx.appendEntry(BriefEntry, rt.conversationId, {
+					runId: task.input.runId, briefRef: task.input.briefRef, argv,
+				});
+				return { status: "running", checkpoint: { phase: "launched", attemptId: cur.checkpoint.attemptId } };
 			}, ctx);
 		},
 
-		// ② 真正起进程：外部副作用不在事务里（invariant 4）
+		// ② 起进程：外部副作用不在事务里（invariant 4）；相位已在上一 commit 落盘
 		launched: async (task, rt, ctx) => {
-			const handle = await spawnExternal(task.input);            // 外部副作用
-			await rt.commit((tx) => tx.entry(LaunchedEntry, { pid: handle.pid }), ctx);
+			const handle = await spawnExternal(task.input);            // 我们自己的原语
+			await rt.commit(async (tx, cur) => {
+				await tx.appendEntry(LaunchedEntry, rt.conversationId, { pid: handle.pid });
+				return { status: "running", checkpoint: { ...cur.checkpoint, pid: handle.pid } };
+			}, ctx);
 
-			for await (const ev of watch(handle)) {                    // 归一化事件流
+			for await (const ev of watch(handle)) {
 				if (ev.kind === "question") {
-					await rt.commit(async (tx) => {
-						const q = await placeQuestion(tx, ev);             // 进 Inbox，等 submit
-						return { phase: "awaiting", attemptId: task.state.attemptId, questionId: q.id };
+					const q = await placeQuestion(rt, ev);                 // 我们自己的 message ledger
+					await rt.commit(async (tx, cur) => {
+						await tx.appendEntry(QuestionEntry, rt.conversationId, { questionId: q.id, text: ev.text });
+						return { status: "running", checkpoint: { phase: "awaiting", attemptId: cur.checkpoint.attemptId, questionId: q.id } };
 					}, ctx);
 					return;
 				}
-				buffer.push(toEntry(ev));                              // 进度：窗口批量
-				if (buffer.ready()) await rt.commit((tx) => writeBatch(tx, buffer.drain()), ctx);
+				buffer.push(toEntry(ev));                                  // 进度：窗口批量
+				if (buffer.ready()) await flushBuffer(rt, ctx);
 			}
 
-			const outcome = await foldOutcome(task.input.runId);
-			await rt.commit((tx) => settleTerminal(tx, outcome), ctx); // ← 终态＝回执，一次写完
+			const outcome = await foldOutcome(task.input.runId);           // 我们自己的 reducer（包内无通用 fold）
+			await rt.commit(async (tx) => ({
+				status: "completing",
+				outcome: { status: "completed", result: toDispatchResult(outcome) },   // 终态＝回执
+			}), ctx);
 		},
 
-		// ③ 等回答：awaiting 是**非终态**；重启后仍是 awaiting，不会被判失败
+		// ③ 等回答：awaiting 是**非终态**；恢复后仍是 awaiting，不判失败
 		awaiting: async (task, rt, ctx) => {
-			const answer = await waitForSubmission(task.state.questionId, ctx);
-			await rt.commit(async (tx) => {
-				await tx.entry(AnswerEntry, { questionId: task.state.questionId, answer });
-				return { phase: "launched", attemptId: task.state.attemptId };
+			const answer = await waitForAnswer(task.state.questionId, ctx);  // 我们自己的等待
+			await rt.commit(async (tx, cur) => {
+				await tx.appendEntry(AnswerEntry, rt.conversationId, { questionId: task.state.questionId, answer });
+				return { status: "running", checkpoint: { phase: "launched", attemptId: cur.checkpoint.attemptId } };
 			}, ctx);
 		},
 
-		settled: async () => {},
+		// ④ **不能空实现**：无 durable progress 的 handler 会被 scheduler 判 faulted
+		settled: async (task, rt, ctx) => {
+			await rt.commit(async () => ({ status: "completed", result: toDispatchResult(await foldOutcome(task.input.runId)) }), ctx);
+		},
 	},
 
-	// 取消：写一条 abort 事实，杀进程，终态由 settleTerminal 统一落
 	abort: async (task, rt, ctx) => {
 		await killIfRunning(task.input.runId);
-		await rt.commit((tx) => settleTerminal(tx, { status: "aborted" }), ctx);
+		await rt.commit(async () => ({ status: "aborted", reason: "caller-cancel" }), ctx);
 	},
 });
 ```
+
+**三条与评审对齐的实现约束**：
+
+1. **恢复顺序必须是 `open(paused) → inspectLive() → recover() → resume()`**。
+   重开时 scheduler 会把"幸存 running"改成 `pending` 并按相位重进 handler（`scheduler.ts:288-315`），
+   如果先 `resume()` 再 `recover()`，**自动重跑会抢在足迹判定之前** → 重复执行。
+2. **`createTask(task, input, options)` 的参数顺序**是 `(definition, input, options)`，options 里给 `ownership`。
+3. **`inspect()` 返回 `{scheduling, tasks, submissions}`**，task 记录在每项的 `.record` 字段，不是直接数组。
 
 #### 5.13.1 场景：两个写任务并行 + worktree + 冲突
 
@@ -715,30 +740,25 @@ sequenceDiagram
 
 ```ts
 // 决策在日志之外（纯函数），结果作为 task 输入被 commit
-const plan = planDispatch(params, deps);          // 不写日志、不碰 ctx
+const plan = planDispatch(params, deps);
 const conc = decideConcurrency({
 	writers: plan.specs.filter((s) => s.sandbox !== "read").length,
 	gitRepo: isGitRepo(baseCwd),
 	sharedLeases: cfg.sharedLeases === true,
 	localCeiling: cfg.parallel,
-	leaseSlots: 2,
+	leaseSlots: readLeaseSlots(),          // ← 从租约目录读，不再写死 2（G13）
+	otherLiveLeases: scanLiveLeases(baseCwd), // ← 同 repo+cwd 的活租约（G13）
 });
-// conc = { limit: 2, isolation: "worktree-per-run", lockKey: undefined, queueCap: 8 }
 
 await session.commit(async (tx) => {
-	const ids = [];
 	for (const spec of plan.specs) {
-		ids.push(await tx.createTask(Dispatch, {
+		// 真实签名：(definition, input, options)，ownership 必填
+		await tx.createTask(Dispatch, { ...spec, worktree: conc.isolation === "worktree-per-run" }, {
 			ownership: { kind: "conversation" },
-			input: { ...spec, worktree: conc.isolation === "worktree-per-run" }, // 隔离策略随输入落盘
-		}));
+		});
 	}
-	return ids;
 }, ctx);
 ```
-
-**结论**：并行写不再是"`writers>1` 才开 worktree"的隐式判据，而是 `isolation` 字段的显式结果；
-两个任务各自一棵 worktree，合并走 `merge` 原语 + `queue-lock`（保留现状）。
 
 #### 5.13.2 场景：detach 作业，owner Pi 退出
 
@@ -841,16 +861,20 @@ sequenceDiagram
 ```
 
 ```ts
-// 提问：进 Inbox，task 转 awaiting（非终态）
-await rt.commit(async (tx) => {
-	const q = await tx.placeSubmission({ mode: "followUp", content: ev.question, requestId: `q:${task.state.attemptId}` });
-	return { phase: "awaiting", attemptId: task.state.attemptId, questionId: q.id };
+// 提问/回答走**我们自己的 message ledger**（task 级 entries + document）。
+// 不能用 pi-durable 的高层 Conversation.submit：那条路会启动 Pi 内部的 pi.generation
+// （submissions.ts:188-205，且只有 pi.generation 能拥有 pi.live.run），对外部 CLI 不成立。
+await rt.commit(async (tx, cur) => {
+	await tx.appendEntry(QuestionEntry, rt.conversationId, {
+		questionId, attemptId: cur.checkpoint.attemptId, text: ev.text,
+		requestId: `q:${cur.checkpoint.attemptId}`,      // 去重键由我们维护
+	});
+	return { status: "running", checkpoint: { phase: "awaiting", attemptId: cur.checkpoint.attemptId, questionId } };
 }, ctx);
 
-// 回答：requestId 去重，重复投递不会产生第二个回答
-const handle = (await rt.conversation(rt.conversationId, ctx))!;
-const settled = await (await handle.submit({ type: "input", content: answer, requestId: `a:${questionId}` }, ctx)).wait(ctx);
-if (settled.status !== "done") throw new Error(`answer not accepted: ${settled.status}`);
+// 回答：同一个 requestId 只接受一次；重复投递写成同一条 entry 的幂等 no-op
+const accepted = await acceptAnswer({ questionId, answer, requestId: `a:${questionId}` });
+if (!accepted) throw new Error("duplicate answer or question already expired");
 ```
 
 **结论**：现状"awaiting 不写回执 + 对账不认 awaiting + 30 天被 prune"三件事叠加导致的"问题静默作废"
@@ -875,14 +899,17 @@ stateDiagram-v2
 ```
 
 ```ts
-// 投递四态全留痕；超限就 dropped，并且**进回执**——不再静默丢弃
-const delivery = await deliver({ runId, content: patch, requestId: `steer:${runId}:${seq}` });
-await session.commit((tx) => tx.entry(DeliveryEntry, { deliveryId: delivery.id, state: "sent" }), ctx);
+// 六态是**我们自己的投递账本**（document + entries），不是 pi-durable 的 submission 状态。
+// 上游真实状态只有 queued/placed/done/unanswered（types.ts:370-448），且高层 submit 会启动内部 generation。
+const d = await beginDelivery({ runId, content: patch, requestId: `steer:${runId}:${seq}`, expiresAt: now + 10 * 60_000 });
+await appendDelivery(rt, ctx, { deliveryId: d.id, state: "sent", nextAttemptAt: now + 30_000 });
 
-const ok = await waitForConsumption(delivery.id, { timeoutMs: 30_000 });   // 观测到事件或回答
-await session.commit((tx) => tx.entry(DeliveryEntry, {
-	deliveryId: delivery.id, state: ok ? "acked" : "dropped", reason: ok ? undefined : "no-consumption-within-timeout",
-}), ctx);
+// 到期检查从**日志**算，不靠内存 timer：重开后扫到过期记录即生成 retried
+const resumed = await scanDeliveries({ state: "sent", dueBefore: now });
+for (const x of resumed) await appendDelivery(rt, ctx, { deliveryId: x.id, state: "retried", attempt: x.attempt + 1 });
+
+// 两档 ack：协议层「内容已进入对方输入」vs 观测层「随后看到对方消费」
+await appendDelivery(rt, ctx, { deliveryId: d.id, state: "acked", ackKind: "protocol", deliveredAtTurn: turn });
 ```
 
 **结论**：现状"静默丢弃无法事后证明"变成"四态可查、`dropped` 进回执"。
@@ -1070,6 +1097,75 @@ flowchart TD
 
 ## 6 自由度契约与裁决
 
+### 5.14 存储层故障与一致性（评审新增；原方案把故障域从 per-run 收敛成了 per-storage）
+
+一份日志即真相的代价：**故障域从"一个 run 目录坏了"变成"存储开不了 = 全部 run 停摆"**。
+下表是必须写进方案的默认行为（评审指出原方案五种故障一种都没写）。
+
+| 故障 | 现象 | 是否可用 | 允许重派吗 | 谁告警 |
+|---|---|---|---|---|
+| **open 失败**（sidecar 缺失 / 必需 confirmed 数据缺失） | `Harness.open` 抛错 | **只读降级**：能列出历史，不接新派发 | **禁止**（无法判定跑到哪一步） | 启动时一条醒目告警 + `PI_STORAGE_READONLY=1` 提示 |
+| **poison**（append 不确定失败，如 ENOSPC 中途） | 后端整体不可用，必须重开（`storage.ts:91`） | 只读降级 | **禁止** | 同上；并记录"污染前最后一条 entry" |
+| **ENOSPC（磁盘满）** | 写失败 → 若积压则 poison | 丢弃进度、保里程碑 → 拒绝新派发（`refusalStage:"disk-full"`） | 当前 run 禁止自动重派 | 容量阈值告警（见 §8 度量） |
+| **sidecar 被外部删除** | open 失败 | 只读降级 | 禁止 | 明确提示"缺 `doc-*/task-*.jsonl`，请从备份恢复" |
+| **存储目录整体被删** | 等同首装（空存储） | 可写 | **禁止自动重派**（可能重复执行已跑完的活） | 提示"历史整体缺失，疑似目录被删" |
+
+**硬规矩（写进不变量）**：
+1. **存储不可开时不许"假装首装"**——必须进只读模式并告警；"空存储"与"历史被删"要能区分（首装没有 `main.jsonl`，被删通常留下目录）。
+2. **日志不完整时一律禁止重派**，落 `settled(failed, log-incomplete)`。理由：恢复动作完全由 fold 出的相位决定，
+   phase 一旦被"猜错"，代价是把已执行的活再跑一遍（重复改代码 + 重复花钱）。
+
+#### 5.14.1 日志必须带 `seq` 与缺口检测（现在没有，是危险源）
+
+| 事实 | 后果 |
+|---|---|
+| 上游 entry **无 seq**（`session-manager.ts:55-60`） | 重排/重复/缺失**都不可检出**，fold 会给出"看起来合理"的相位 |
+| 现网已经在产生重复行 | 实测 `~/.pi/agent/codex-runs/mxbymoq-dm-qa-excel-79cb87b8/events.jsonl:1-5` 同一行 `session.started` 连写 5 次 |
+| 掉电可能让"已 ack 的尾部 commit"消失（`spec.md:4940-4942`，`fsync:false`） | 终态可能消失 ⇒ 恢复看到 `launched` ⇒ 若允许重派就会重复执行 |
+
+**补法**：我们的 entry 信封加 `{seq, prevSeq}`（由我们自己维护，不改上游）；
+读侧做三项校验——**单调递增、无缺口、无重复**；任一失败 → `log-incomplete` → 只读 + 禁止重派。
+
+#### 5.14.2 写放大重算（按评审给的算式，含实测校准）
+
+| 项 | 数字 | 说明 |
+|---|---|---|
+| entry 大小实测 | **70–130B** | 实测归一化 entry；原方案的 256B 偏保守 |
+| marker | ~128B/commit | 一次 commit 一个 main marker |
+| 单 agent（100 ev/s，200ms 窗口） | 100×130 + 5×128 ≈ **13.6KB/s** | 比原估算的 26KB/s 低一半 |
+| 3 agent | ≈ **41KB/s** | |
+| 8 小时工作日 | ≈ **1.2GB/天** | 24h 连续才是 3.5GB/天 |
+| 7 天保留 | ≈ **8.4GB**（8h 模型） | 需配合 §5.14.3 的保留机制 |
+
+**但主导项不是 entry，是 sidecar**（原方案没给预算）。二义必须裁决：
+> **裁决：sidecar 只存"我们自己的里程碑快照与原始流的指针"，不复制外部 agent 的原始输出。**
+> 我们记 `{source: "codex", path, offset, length}`，回放时回读第三方文件。
+> 代价：可回放性依赖第三方保留期（与 §6.8.3 的"会话只存指针"同一类风险），**必须在回执里写"原件在对方目录"**。
+
+#### 5.14.3 G14 拆成两条（否则保留期在所选后端上无法落地）
+
+| 编号 | 契约 | 机制 |
+|---|---|---|
+| **G14a 保留期** | 终态摘要**永久**；进度 entries 保留 N 天（默认 7，可配） | **按天轮换 storage root**（`runs/<date>/main.jsonl`）；过期 root 只读归档、可整体删 |
+| **G14b 主日志不可压缩** | 上游 `main.jsonl` 不压缩（`spec.md:4963-4964`） | 所以保留期只能靠**换 root**，不能靠原地压缩；同时终态摘要单独写一份 `archive/terminal.jsonl`（不受 root 轮换影响） |
+
+**顺序问题（评审指出）**：写放大从 B1 就开始（B1 的压测门就是 3×100 ev/s），而保留期原来排在 B3。
+→ **把 G14a 提前到 B1**，B1 验收加"连续写 1 小时后磁盘增量 ≤ 预算"。
+
+#### 5.14.4 长跑退化清单（8 小时 / 200 次派发后）
+
+| 结构 | 退化方式 | 补法 |
+|---|---|---|
+| 心跳（改成 document 后） | 每次心跳 = 一条 delta，无 base 节奏 ⇒ delta 链单调变长，footer 每次读 base + 全 tail | 定 base 节奏（如每 5 分钟或被读 20 次写一次 base） |
+| `main.jsonl` | 不压缩；冷启动 `inspect()` 线性扫 | 与 G14a 的按天轮换一起解决；启动只扫当天 + 归档索引 |
+| resume 索引 | "扫日志 + 索引"但谁建/何时失效/崩溃后怎么重建未定义 | 索引是可重建 cache：`{重建命令, 失效条件}` 写进契约 |
+| lease 槽 | 固定 2 槽（`leases.ts:136`）+ `release()` 在 child 活着时直接 return（`:196`）⇒ 挂住的外部 agent 或永不终态的 awaiting 无限占槽 | ① awaiting **让位**：释放槽、保留 task 状态；② 运维级 `force-release`；③ 槽数可配（G13 已要求） |
+| `.prepare-*` 目录 | mkdir 与 rename 之间被 kill -9 ⇒ 残留且无 GC | 启动时清理超时 `.prepare-*`（幂等） |
+| 模块级无界缓存 | `appServerProbe: Map`（`transport.ts:70-85`）**五批内容里一次都没出现** | 补进 B1：换有上限 LRU + 一条"不会无限长"用例 |
+| 非终态 task | awaiting + expired 都不判 failed ⇒ 只增不减 | 度量里加"非终态数量/最老 awaiting 年龄"，超阈值告警 |
+
+---
+
 ### 6.1 什么交给 agent，什么由程序守
 
 | 事项 | 交给谁 | 为什么 |
@@ -1129,6 +1225,16 @@ durable     deps: chord ^1.1, pi-ai ^1.1, photon 0.3.3, diff 8.0.4, typebox 1.3.
 
 **不变量在这里降低了一格（必须写明）**：从"所有可见进度必然持久" → **"所有可见相位必然持久；进度细节允许
 一个窗口延迟，且必须能从 sidecar 补齐"**。
+
+#### 投递语义必须明说（评审要求）
+
+| 声明 | 取值 | 含义 |
+|---|---|---|
+| 投递保证 | **at-least-once** | 可能重复投递，不会静默丢失 |
+| 去重 | **`requestId` 幂等** | 消费侧按 `requestId` 去重 ⇒ 效果上 effectively-once |
+| `acked` 分两档 | `acked(protocol)`：内容已进入对方下一次输入；`acked(observed)`：随后观测到对方消费 | 前者我们**能证**，后者只能**推断** |
+| `dropped` | 显式终止点（DLQ 语义） | 必须进回执，附原因与最后尝试时间 |
+| 掉电口径 | `fsync:false` 只保证**进程崩溃**一致 | **不保证掉电**；README 与回执都要写 |
 
 ### 6.4 自由度边界：结构化报告从"硬门槛"降为"加分项"
 
@@ -1219,17 +1325,40 @@ JSON-RPC 错误**，于是只有两条路——失败，或者绕过（写脚本
 
 **改成（契约）**：
 
-```ts
-// approval 和 question 走同一条通道：Inbox
-await session.commit((tx) => tx.placeSubmission({
-	mode: "approval",
-	requestId: `approval:${threadId}:${reqId}`,
-	content: { command, paths, risk, sandboxEscalation?: "workspace-write" },
-}), ctx);
+> ⚠ 评审修正：**不能用 `InboxItem.mode:"approval"`**——上游 `mode` 是封闭联合 `steer|followUp|write`
+> （`spec.md:2254-2256`），而且高层 `Conversation.submit` 会启动 Pi 内部的 `pi.generation`
+> （`submissions.ts:188-205`），对**外部 CLI** 不成立。审批必须走**我们自己的 message ledger**（task 级 entries + document）。
 
-// 策略引擎（程序侧，不在模型里）三档
-policy.decide(req) → "allow" | "deny" | "ask-human";
+```ts
+// 我们自己的 approval 账本（不是 pi-durable 的 submission）
+await rt.commit(async (tx, cur) => {
+	await tx.appendEntry(ApprovalEntry, rt.conversationId, {
+		approvalId: `ap:${threadId}:${reqId}`,
+		request: { command, paths, risk, sandboxEscalation },
+		state: "pending",
+	});
+	return { status: "running", checkpoint: cur.checkpoint };   // 审批不改变相位
+}, ctx);
+
+const verdict = policy.decide(req);        // "allow" | "deny" | "ask-human"（策略在程序侧）
+await recordVerdict(rt, ctx, { approvalId, verdict, by: verdict === "ask-human" ? "human" : "policy" });
 ```
+
+**逐传输能不能真双向（评审要求补表，否则就是"名义双向"）**
+
+| 传输 | 通道 | 能否真回写 | 做不到时 |
+|---|---|---|---|
+| app-server | JSON-RPC 对称；`-32601` 只是我们没写 handler（`app-server.ts:177-180`） | **能**：实现 handler + 异步响应信封（方法名要按实际版本探测，不写死） | — |
+| SDK（codex/qoder） | `canUseTool` 回调（进程内同步） | **能**，真双向 | — |
+| MCP 侧 | `elicitation`（`2025-06-18` 规范） | 依赖对方实现了 MCP client 端 | 未验证 → 按 false 处理 |
+| **exec** | 无中途通道（`SPEC-012:38-44`） | **不能** | `approvalResponse=false` → 直接 `deny(no-backchannel)` + 留痕，**不许假装问了** |
+
+能力位：`capabilities.approvalResponse: boolean`。为 false 时，"放开审批"退化为"明确拒绝并说明"，
+回执里写 `approval: {mode:"deny-no-backchannel"}`，不能写成"已询问"。
+
+**starter allowlist（否则 deny-by-default 只是"问了必拒"）**：默认只放三类——
+① 只读命令（`rg/ls/cat/git status/git diff`）；② 项目声明的构建与测试命令（`package.json` 里的 script 名）；③ `--version` 类探测。
+其余一律 `ask-human`。**空 allowlist 等于没放开**，这条写进 README。
 
 | 策略档 | 谁决定 | 什么时候用 |
 |---|---|---|
@@ -1340,7 +1469,7 @@ flowchart LR
 
 ---
 
-## 7 迁移路线
+## 7 迁移路线（含"单向门"标注：不是每批都能回滚）
 
 ```mermaid
 gantt
@@ -1359,11 +1488,20 @@ gantt
 
 | 批 | 内容 | 验收（真跑） | 回滚 | 中止条件 |
 |---|---|---|---|---|
-| **B0 接原语** | 引入 `pi-durable` + `orchestration/port.ts`；跑通"假 task 落盘 + 重开续跑" | `kill -9` 后重开：task 仍在 `running` 且相位正确 | 开关关掉即回旧路径 | 重开后相位错 → 停 |
-| **B1 派发改为 task** | 一次派发 = 一个自定义 task；外部 agent 作为外部副作用（三明治） | ① 三传输同一输入 → 同一组 entry 形状；② **压测门**：3 并发 × 100 事件/秒，记录 entry/marker 字节、commit p50/p99、`kill -9` 丢失条数；p99 超窗口或已提交进度回退即不通过 | 旧派发保留一版 | 压测不过 → 停 |
+| **B0 接原语** | 引入 `pi-durable` + `orchestration/port.ts`（`open(paused)→inspectLive()→recover()→resume()` 顺序）；跑通"假 task 落盘 + 重开续跑" | `kill -9` 后重开：**task 在 `pending`（不是 running）且 checkpoint 不变**；`recover()` 先于 `resume()` | 开关关掉即回旧路径 | 重开后相位错，或 scheduler 抢在 recover 前重跑 → 停 |
+| **B1 派发改为 task** | 一次派发 = 一个自定义 task；外部 agent 作为外部副作用（三明治）；**同时双写**（写 entry 也写旧 meta/result）并落 **G14a 保留期契约**；修 `appServerProbe` 无界缓存 | ① 三传输同一输入 → 同一组 entry 形状；② **压测门**：3 并发 × 100 事件/秒，记录 entry/marker 字节、commit p50/p99、`kill -9` 丢失条数；p99 超窗口或已提交进度回退即不通过 | 旧派发保留一版（**双写是回滚前提**） | 压测不过，或连续写 1 小时磁盘增量超预算 → 停 |
 | **B2 通信改 Submission** | steer / ask / answer 全走 Inbox；`requestId` 去重 | 投递丢失用例：对方不消费 → `dropped` 进回执 | 双写一版 | 出现"投递成功但无记录" → 停 |
 | **B3 派生替换** | 回执/看板/footer/成本改 `fold()`；删 `meta/result/heartbeat/checkpoint/attempts/questions`；补 G13 跨进程协商、G14 保留期契约、G15 实际模型入回执 | ① 删文件后视图数值不变；② **两个 Pi 各派 1 写任务不再互踩**；③ 保留期到期后终态摘要仍在 | 快照对比不过则回滚 | 任一数值变化或保留期删掉终态 → 停 |
 | **B4 放开自由度 + 验证器自验 + 卸载注入** | ①去掉硬 schema 门槛与 `pi_message` 仿造工具；② **审批改双向消息**（§6.8.1）；③ **一 run 多轮**、退订只在终态（§6.8.2）；④ 会话只存指针（§6.8.3）；⑤ G16 验证器自验；⑥ 按 §6.9 停止注入并清理存量 | ① 真机 3 任务：格式漂移不再返工、插话三条传输可送达；② **agent 的 approval.request 能被允许/拒绝并留痕**；③ 一次派发内 agent 自己连做 ≥2 轮；④ 伪 runner 六种输出全部 fail-closed | 四个独立开关（`approvalPolicy` / `multiTurn` / `homeMount` / `mount`） | ①种伪输出仍 exit 0；②审批默认变成"放行"；③任一条退化为"静默拒绝" → 停 |
+
+**哪些是单向门（落盘后回不去，必须先做前置快照）**
+
+| 批 | 性质 | 前置条件 |
+|---|---|---|
+| B0 / B1 / B2 | 可回滚（B1 靠双写） | — |
+| **B2c 退役 `result.json` + 回填** | **单向门** | 先备份原件 + 回填脚本幂等可重跑 |
+| **B3 删 meta/heartbeat/checkpoint/attempts/questions** | **单向门** | B0 之前的历史 run **只有这些文件**，删掉即永久不可读 → 必须先跑完回填 + 抽查 |
+| **B4 里的"会话只存指针"、`homeMount` 改动** | **单向门** | 正文从此不在我们盘上，关掉开关也拿不回来；需保留"复制正文"开关一版 |
 
 **批间硬规则**：每批一个提交；`pnpm run check:fast` → `verify-by-name`（新增失败 0）→ `smoke.sh` → CI 绿；
 `DEVLOG` 与 `TRACEABILITY` 同批更新；每批结束重跑 `arch-map.mjs` 确认 0 反向依赖。
@@ -1394,6 +1532,9 @@ gantt
 | skills/MCP 挂载代码量 | 811 行（mount 477 + test 242 + command 92） | ≤300 行（只留发现/冲突/显式挂载/清理） | `wc -l` 三个文件 |
 | 默认是否改外部 agent 的 home | 是 | **否** | `git diff` 后跑一次派发，检查 `$CODEX_HOME` 未变 |
 | commit p99（3 并发 × 100 事件/s） | 未测 | ≤ 窗口（200ms） | 压测脚本 |
+| 磁盘日增量（3 agent 持续写） | 未测 | ≤ 1.5GB/8h | `du` 采样 + 压测脚本 |
+| 非终态 task 数量 / 最老 awaiting 年龄 | 不可见 | ≤10 / ≤24h，超阈值告警 | `fold` 聚合 + 看板 |
+| lease 占用率 | 不可见 | <80%，满时排队而非静默超时 | 租约目录扫描 |
 
 ---
 
@@ -1450,6 +1591,53 @@ gantt
 
 `docs/ISSUES.md` 里 **I-030 缺 `## I-030` 标题**（正文在 919-927 行），按标题 grep 会漏掉它；
 I-029 与 I-030 视觉相连。本轮已修正标题行。
+
+---
+
+#### 5.13.12 评审补的 5 个高频漏场景（原 29 个没覆盖）
+
+| # | 场景 | 为什么高频 | 现在怎么答 |
+|---|---|---|---|
+| **M1** | agent 中途要装依赖（npm/pip/apt） | 实测最常见的卡点，写任务失败的首要原因 | 走 §6.8.1 审批：`approval.request` → starter allowlist（构建/测试命令放行，`npm install` 默认 `ask-human`）→ 批准后放行；**未批准不得绕过** |
+| **M2** | verify 失败是环境而非代码（缺依赖/DB 未起/Node 版本） | 用户最常误判成"agent 写错了" | 验证输出记 `{path, sha, exitCode, firstErrorKind}`；`firstErrorKind` 区分 `env`（ECONNREFUSED/ENOENT/版本）与 `code`，**env 类不许自动返工** |
+| **M3** | owner 还活着，用户问"跑到哪了" | detach 后最高频操作 | `fold(runId)` 出相位 + 最近里程碑；footer/看板读**已提交**投影（最坏落后 700ms），回执给指针不给正文 |
+| **M4** | chain/DAG 单步失败只重试该步 | 全链重跑 = 双倍额度 | 每个节点是独立 task；重试 = 该 task 新 attemptId，父节点不再跑（`waiting{on}` 已 terminal 的不会重入） |
+| **M5** | 多轮（§6.8.2）下 agent 自身上下文溢出 | 放开多轮后必然遇到 | 溢出归 agent 自己的 harness（它有自己的 compaction）；我们只做两件事：`maxTurns` 上限 + 溢出信号进日志（`kind:"context.overflow"`） |
+
+**同时标注 3 个"占位而非推演"的场景**（评审指出）：`env#4 浏览器`、`env#8 Windows/非 git`、`G24`——
+它们的答案是"不解决问题"，属产品边界（见 §9 待拍板），不能算作方案已覆盖。
+
+---
+
+## 9 待拍板清单（评审指出：这些是产品决策，不是技术缺口）
+
+> 每一条都**阻塞**对应批次；不给默认值是因为它们改的是"承诺"，不是"实现"。
+
+| # | 问题 | 选项 | 阻塞 | 不决定的后果 |
+|---|---|---|---|---|
+| **P1** | 编排层对 `browser / deploy / db` 是**代理执行**还是**只审计**？ | ①代理执行（成本高，"程序防越界"成立）②只审计（便宜，但 14 条历史问题 0 改善） | B4 / G24 | 文档与实现口径分裂：一边说"拦住"，一边只记录 |
+| **P2** | `entries` 保留多久？终态摘要是否永久？ | 7 天 / 30 天 / 永久摘要 | B1（G14a） | 磁盘无限增长，或删掉唯一真相 |
+| **P3** | detach 是否承诺"关终端后任务继续跑"？ | ①承诺（要做独立 supervisor，B5）②不承诺（只保证记录连续、终态可判） | B4 | 用户的头号期望落空而不自知 |
+| **P4** | Windows / 非 git 仓库是否 in-scope？ | ①是（要有真机证据）②否（README 明确不支持） | B4 | README 承诺与 CI 无证据 |
+| **P5** | 并发上限（lease 槽）固定 2 还是可配？默认几？ | 2 / 可配 | B3（G13） | 多账户团队必然排满 |
+| **P6** | `delegate` 的入参体验要不要改（命名/默认值/报错文案）？ | 改 / 不改 | 无（可独立做） | 每次派发的摩擦照旧 |
+| **P7** | 跨进程协商形态：文件锁 / 轻量 registry / 允许中心依赖？ | 三选一 | B3（G13） | 两个 Pi 互踩无法根治 |
+
+**已经替你裁掉、不需要再决定的**（均有证据）：
+
+- **mount 注入**：砍（§6.9）——使用率近零（`~/.pi/agent/mounts/` 为空，I-006），且与"保留它自己的 harness"矛盾；
+- **结构化报告**：降为加分项（§6.4）；
+- **审批默认**：`deny-by-default + starter allowlist`（与 P1 独立）。
+
+---
+
+## 10 评审指出的三条"会变差的地方"（写进风险，不许装看不见）
+
+| # | 变差点 | 为什么比以前差 | 缓解 |
+|---|---|---|---|
+| **Z1** | WSL 重启会静默吃掉尾部进度 | 现在 `heartbeat.json` 是覆盖写，重启后至少知道"最后活着的时间"；新方案 `fsync:false` + 窗口，掉电时尾部 entry 丢失且**无告警**，用户看到 `running` 实际已死 | ① 掉电口径写进 README/回执；② 恢复时若发现"最后 entry 早于进程启动时间"→ 判 `log-incomplete` 并告警；③ 提供 `fsync:true` 档（性能换安全） |
+| **Z2** | 审批"问了必拒"比"不问"更挫败 | 现在 `-a never`，agent 知道不能问就自己想办法；新方案若 allowlist 为空，agent 会反复请求反复被拒，浪费轮次 | starter allowlist 默认值（§6.8.1）+ 连续 N 次被拒后**改走 ask-human**，不再重试 |
+| **Z3** | `home.mount=preserve` 让 agent 自己的 hooks 与我们的策略打架 | agent 自己的 `hooks.json` / 15 处 `approval_mode` 可能 auto-approve，绕过 deny-by-default；用户不知道"谁批的" | ① 回执写 `effectiveApprovalPolicy` **与来源**（agent-hook / our-policy / human）；② 派发时探测并记录"哪些 hook 生效"；③ 提供 `strict` 模式一键隔离 |
 
 ---
 
