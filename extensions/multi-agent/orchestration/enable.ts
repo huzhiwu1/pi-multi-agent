@@ -72,9 +72,24 @@ export async function enableOrchestration(state: ExtensionState, cwd: string, de
 		state.orchestrationUnavailable = undefined;
 		state.orchestrationReadOnly = result.readOnly;
 		state.orchestrationRecovery = result.recovery;
+		// 自动补齐提问事实：文件是权威源、日志是副本，缺的部分是**可重建的**，
+		// 不该让用户去敲 `backfill`（实测用户抱怨"为什么需要我手动打"）。
+		// 只补"文件有日志没有"的事实，绝不改写日志已有结论；失败不影响启用。
+		let backfilled = 0;
+		try {
+			const { backfillQuestions, readFileQuestions } = await import("./question-reconcile.js");
+			if (state.orchestration && state.runsDir) {
+				const files = readFileQuestions(state.runsDir).questions;
+				const applied = await backfillQuestions(state.orchestration, files, { apply: true });
+				backfilled = applied.applied;
+			}
+		} catch {
+			/* 补齐失败不影响使用：`/codex orchestration questions` 仍能看到差异 */
+		}
 		const interrupted = result.recovery?.filter((decision) => decision.action === "settle-interrupted").length ?? 0;
 		const parts = [
 			result.readOnly ? `只读（${result.readOnly}）` : "可写",
+			backfilled > 0 ? `已自动补齐 ${backfilled} 条提问记录` : undefined,
 			`存储：${orchestrationStorageRoot(cwd)}`,
 			interrupted > 0 ? `待结算 ${interrupted} 个中断的 run` : undefined,
 			pruned.removed.length > 0 ? `已清理 ${pruned.removed.length} 天旧日志` : undefined,
