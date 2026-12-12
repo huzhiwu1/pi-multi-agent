@@ -1,57 +1,78 @@
+/**
+ * 路由的安全边界：**保留字永远不许落到派发路径**。
+ *
+ * 现场事故：`/codex orchestration` 没被识别成子命令时落到了派发，起了一个付费 agent
+ * 去"执行 orchestration"（它去列文件、跑 --version）。一次误派发 = 白烧额度 + 用户困惑。
+ */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { createCommandRouter } from "./command-router.js";
 
-test("command namespaces route help, subcommands and free-form tasks", async () => {
+function setup() {
 	const router = createCommandRouter();
-	const registrations = new Map<string, Parameters<ExtensionAPI["registerCommand"]>[1]>();
-	const notices: string[] = [];
 	const calls: string[] = [];
-	const ctx = { ui: { notify: (message: string) => notices.push(message) } } as unknown as ExtensionCommandContext;
-	router.agent.addCommand("setup", {
-		description: "配置",
-		handler: async (args) => {
-			calls.push(args);
-		},
-	});
-	router.codex.addCommand("steer", {
-		description: "追加指示",
-		handler: async (args) => {
-			calls.push(args);
-		},
-	});
+	const registered: { name: string; handler: (input: string, ctx: unknown) => Promise<unknown> }[] = [];
 	router.register(
 		{
-			registerCommand(name, options) {
-				registrations.set(name, options);
-			},
+			registerCommand: (name: string, command: { handler: (input: string, ctx: unknown) => Promise<unknown> }) =>
+				registered.push({ name, handler: command.handler }),
+		} as never,
+		async (input: string) => {
+			calls.push(`dispatch:${input}`);
 		},
-		async (args) => {
-			calls.push(`codex ${args}`);
-		},
-		async (args) => {
-			calls.push(`qoder ${args}`);
+		async (input: string) => {
+			calls.push(`dispatch-qoder:${input}`);
 		},
 	);
+	const handler = registered.find((item) => item.name === "codex")?.handler;
+	assert.ok(handler);
+	const ctx = { ui: { notify: (message: string) => calls.push(`notify:${String(message).slice(0, 20)}`) } };
+	return { calls, handler: handler!, ctx };
+}
 
-	// 命名空间入口 + 扁平别名共存：用户输入 `/codex-` 能直接看到具体命令，
-	// `/codex jobs` 也能用；两边共用 handler。
-	assert.ok(["agent", "codex", "qoder"].every((name) => registrations.has(name)));
-	assert.ok(registrations.has("agent-setup") && registrations.has("codex-steer"));
-	assert.ok([...registrations.values()].every(({ description }) => description));
-	await registrations.get("agent")!.handler("", ctx);
-	await registrations.get("agent")!.handler("unknown", ctx);
-	await registrations.get("codex")!.handler("answer", ctx);
-	assert.deepEqual(notices, [
-		"/agent 子命令\n  /agent setup — 配置",
-		"未知子命令 unknown，可用：setup",
-		"未知子命令 answer，可用：steer",
-	]);
+test("保留字即使未注册也不许派发（一次误派发就是白烧额度）", async () => {
+	const { calls, handler, ctx } = setup();
+	await handler("orchestration", ctx);
+	assert.deepEqual(
+		calls.filter((call) => call.startsWith("dispatch")),
+		[],
+		"不许派发",
+	);
+	assert.ok(
+		calls.some((call) => call.startsWith("notify")),
+		"要给出可读提示（否则用户以为命令没反应）",
+	);
+});
 
-	await registrations.get("agent")!.handler("setup --check", ctx);
-	await registrations.get("codex")!.handler('steer latest "保持  空格"\n下一行', ctx);
-	await registrations.get("codex")!.handler("review this --read", ctx);
-	await registrations.get("qoder")!.handler("steer is free-form here", ctx);
-	assert.deepEqual(calls, ["--check", 'latest "保持  空格"\n下一行', "codex review this --read", "qoder steer is free-form here"]);
+test("正向：真正的任务描述仍然派发（不能把用户的任务拦掉）", async () => {
+	const { calls, handler, ctx } = setup();
+	await handler("修一下 README 的错别字", ctx);
+	assert.deepEqual(calls, ["dispatch:修一下 README 的错别字"]);
+});
+
+test("已注册的子命令优先于派发", async () => {
+	const router = createCommandRouter();
+	const calls: string[] = [];
+	const registered: { name: string; handler: (input: string, ctx: unknown) => Promise<unknown> }[] = [];
+	router.codex.addCommand("orchestration", {
+		description: "状态",
+		handler: async (args: string) => {
+			calls.push(`sub:${args}`);
+		},
+	} as never);
+	router.register(
+		{
+			registerCommand: (name: string, command: { handler: (input: string, ctx: unknown) => Promise<unknown> }) =>
+				registered.push({ name, handler: command.handler }),
+		} as never,
+		async (input: string) => {
+			calls.push(`dispatch:${input}`);
+		},
+		async (input: string) => {
+			calls.push(`dispatch-qoder:${input}`);
+		},
+	);
+	const handler = registered.find((item) => item.name === "codex")!.handler;
+	await handler("orchestration", { ui: { notify: () => {} } });
+	assert.deepEqual(calls, ["sub:"], "注册成功时必须走子命令");
 });

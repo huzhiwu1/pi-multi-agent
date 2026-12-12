@@ -60,6 +60,29 @@ function nearestName(name: string, keys: string[]): string | undefined {
 	return ranked[0]?.key;
 }
 
+/**
+ * 永远不会被当成任务描述的名字。
+ *
+ * 为什么不是"先查是否注册"：注册失败（开关关闭、模块加载出错）时更要安全——
+ * 那时落到派发路径就会起一个付费 agent 去执行一个它根本不该执行的名字。
+ */
+const RESERVED = new Set([
+	"orchestration",
+	"jobs",
+	"runs",
+	"log",
+	"steer",
+	"merge",
+	"resume",
+	"open",
+	"tasks",
+	"messages",
+	"budget",
+	"discuss",
+	"cost",
+	"answer",
+]);
+
 export function createCommandRouter() {
 	const commands = { codex: new Map<string, Command>(), agent: new Map<string, Command>() };
 	const registrar = (namespace: CommandNamespace): CommandRegistrar => ({
@@ -90,9 +113,10 @@ export function createCommandRouter() {
 					}
 					const command = table.get(name);
 					if (command) return command.handler(args, ctx);
-					// A disabled feature name is still reserved: intending to inspect
-					// costs or answer a question must never start a paid delegation.
-					if (dispatch && name !== "cost" && name !== "answer") return dispatch(input, ctx);
+					// 保留字：这些名字**永远**不许落到派发路径。一次误派发 = 白烧额度 + 用户看到
+					// 莫名其妙的任务（实测：`/codex orchestration` 被当成任务，agent 去列文件、跑 --version）。
+					// 判据是"名字长得像我们的子命令"，而不是"当前是否注册成功"——注册失败也必须安全。
+					if (dispatch && !RESERVED.has(name)) return dispatch(input, ctx);
 					const suggestion = nearestName(name, [...table.keys()]);
 					return ctx.ui.notify(
 						`未知子命令 ${name}，可用：${[...table.keys()].join("、")}${suggestion ? `\n你是不是想输入 ${suggestion}？` : ""}`,
