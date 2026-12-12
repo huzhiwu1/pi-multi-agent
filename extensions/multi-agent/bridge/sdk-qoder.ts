@@ -2,6 +2,7 @@ import { importSdk } from "../core/sdk-install.js";
 import type { MountedMcpServers } from "../core/mount.js";
 import { reportServerMount } from "./report-mcp.js";
 import { createHash } from "node:crypto";
+import { delimiter, dirname } from "node:path";
 import { registerDaemon, unregisterDaemons } from "../core/daemon-registry.js";
 import { bareQoderPids } from "../core/reap-daemons.js";
 import { approvalPolicyFromEnv, createApprovalCollector, decideApproval, type ApprovalDecisionEntry } from "../core/approval-policy.js";
@@ -81,6 +82,8 @@ export interface QoderSdkLike {
 			model?: string;
 			cwd: string;
 			permissionMode: (typeof permissionModes)[keyof typeof permissionModes];
+			/** full 档附加：SDK 会据此给 CLI 加 --dangerously-skip-permissions（跳过全部权限检查）。 */
+			allowDangerouslySkipPermissions?: boolean;
 			resume?: string;
 			forkSession?: boolean;
 			env?: Record<string, string | undefined>;
@@ -142,7 +145,8 @@ const FILE_TOOLS = ["Edit", "Write", "Read", "Grep", "Glob"];
  * 单独导出是为了能单测：每条映射都能对上一个公开字段名。
  *
  * approvalDecisions 是外部传入的有界收集器（createApprovalCollector），canUseTool 每次判定
- * 往里 push 一条。off 档时不挂 canUseTool，收集器保持空——回执不写 approvalDecisions。
+ * 往里 push 一条。写档**必须**挂 canUseTool（P2 真因：不挂时 SDK 对要审批的动作无人应答，
+ * 自动拒绝）；off 档只是不建收集器（runQoderSdk 里策略非 off 才建），回执不写 approvalDecisions。
  */
 export function buildQoderQueryOptions(
 	spec: SdkRunSpec,
@@ -156,6 +160,10 @@ export function buildQoderQueryOptions(
 		cwd: spec.cwd,
 		permissionMode: permissionModes[options.readOnly ? "read" : spec.sandbox],
 	};
+	// full 档：bypassPermissions 只放开普通命令，带管道/重定向的仍会被审批拦截（P2 实测）。
+	// CLI 侧真正"跳过全部权限检查"的开关是 --dangerously-skip-permissions，由本字段触发。
+	// 不许把 permissionMode 改成 yolo/dontAsk：daemon 只认 default|acceptEdits|auto|bypassPermissions，写别的会抛错。
+	if (!options.readOnly && spec.sandbox === "full") queryOptions.allowDangerouslySkipPermissions = true;
 	if (options.resume) {
 		queryOptions.resume = options.resume;
 		if (options.fork) queryOptions.forkSession = true;
@@ -184,46 +192,43 @@ export function buildQoderQueryOptions(
 			const name = tool?.name ?? "";
 			// 只读档下写类工具始终拒绝——审批策略不改变只读语义
 			if (WRITE_TOOLS.includes(name)) return { behavior: "deny", message: `${name} 在只读派发中不可用` };
-			// 非 off 档时，非文件工具也走审批（只读档下的「其余」理论上已被 allowedTools 限制，此处兜底）
-			if (policy !== "off" && !READ_ONLY_TOOLS.includes(name) && approvalDecisions) {
-				const command = typeof tool?.input?.command === "string" ? tool.input.command : name;
-				const decision = decideApproval({ command });
-				approvalDecisions.push({
-					tool: name,
-					command,
-					verdict: decision.verdict,
-					reason: decision.reason,
-					category: decision.category,
-					transport: "sdk-qoder",
-				});
-				if (decision.verdict === "allow") return { behavior: "allow" };
-				if (decision.verdict === "ask-human") return { behavior: "deny", message: `ask-human-unavailable: ${decision.reason}` };
-				return { behavior: "deny", message: decision.reason };
-			}
-			return { behavior: "allow" };
+			// off 档与只读白名单直接放行；其余（理论上已被 allowedTools 限制）走审批兜底。
+			// 兜底不看收集器在不在：判定结果不许取决于"有没有人记账"。
+			if (policy === "off" || READ_ONLY_TOOLS.includes(name)) return { behavior: "allow" };
+			return toolVerdict(name, tool?.input, approvalDecisions);
 		};
-	} else if (policy !== "off" && approvalDecisions) {
-		// 写档 + 审批开启：文件操作放行（permissionMode=acceptEdits 管权限），其余走 decideApproval
-		queryOptions.canUseTool = async (tool) => {
-			const name = tool?.name ?? "";
-			if (FILE_TOOLS.includes(name)) return { behavior: "allow" };
-			const command = typeof tool?.input?.command === "string" ? tool.input.command : name;
-			const decision = decideApproval({ command });
-			approvalDecisions.push({
-				tool: name,
-				command,
-				verdict: decision.verdict,
-				reason: decision.reason,
-				category: decision.category,
-				transport: "sdk-qoder",
-			});
-			if (decision.verdict === "allow") return { behavior: "allow" };
-			// ask-human 在非交互会话里无人可问，必须 fail-closed
-			if (decision.verdict === "ask-human") return { behavior: "deny", message: `ask-human-unavailable: ${decision.reason}` };
-			return { behavior: "deny", message: decision.reason };
-		};
+	} else {
+		// 写档必须挂 canUseTool（P2 真因：不挂时 SDK 对要审批的动作无人应答 → 自动拒绝）。
+		// 文件操作直接放行（permissionMode 管它们的权限），其余由审批策略裁决；off 档恒 deny(approval-off)。
+		queryOptions.canUseTool = async (tool) => toolVerdict(tool?.name ?? "", tool?.input, approvalDecisions);
 	}
 	return queryOptions;
+}
+
+/**
+ * canUseTool 的单次裁决：文件工具直接 allow（写档下 permissionMode 已管权限），其余把 command
+ * 交给 decideApproval；每条判定 push 进 collector 留痕（allow-all 也不例外）。
+ * ask-human 在非交互会话里无人可问，必须 fail-closed 成 deny（ask-human-unavailable）。
+ */
+async function toolVerdict(
+	name: string,
+	input: Record<string, unknown> | undefined,
+	approvalDecisions?: ApprovalDecisionEntry[],
+): Promise<{ behavior: "allow" | "deny"; message?: string }> {
+	if (FILE_TOOLS.includes(name)) return { behavior: "allow" };
+	const command = typeof input?.command === "string" ? input.command : name;
+	const decision = decideApproval({ command });
+	approvalDecisions?.push({
+		tool: name,
+		command,
+		verdict: decision.verdict,
+		reason: decision.reason,
+		category: decision.category,
+		transport: "sdk-qoder",
+	});
+	if (decision.verdict === "allow") return { behavior: "allow" };
+	if (decision.verdict === "ask-human") return { behavior: "deny", message: `ask-human-unavailable: ${decision.reason}` };
+	return { behavior: "deny", message: decision.reason };
 }
 
 export async function loadQoderSdk(): Promise<QoderSdkLike> {
@@ -236,14 +241,20 @@ export async function loadQoderSdk(): Promise<QoderSdkLike> {
 }
 
 /**
- * daemon 级环境：configDir 是显式声明的隔离根，优先级最高（先铺 envExtra 再覆盖）。
+ * daemon 级环境：configDir 是显式声明的隔离根，优先级最高（先铺继承项，再盖 envExtra，最后压 configDir）。
  * 反过来的顺序会让调用方传一个同名环境变量就悄悄换掉隔离目录——事后极难查。
+ *
+ * PATH 用 dirname(process.execPath) 打头是反直觉但必要：Pi 自己的 PATH 里未必有 node，
+ * 用"Pi 正在用的那个 node 的目录"兜底，`node scripts/*.mjs` 才一定可解（P1 探针：node -v 127）。
+ * 只传 PATH/HOME/LANG + 调用方自己的 envExtra，不整包 process.env——避免把 Pi 的其它密钥带进 agent。
  */
 function daemonEnv(options: QoderRunOptions): Record<string, string> {
-	return {
-		...(options.envExtra ?? {}),
-		...(options.configDir ? { QODERCN_CONFIG_DIR: options.configDir } : {}),
-	};
+	const home = process.env.HOME ?? process.env.USERPROFILE;
+	const inherited: Record<string, string> = {};
+	if (process.env.PATH) inherited.PATH = `${dirname(process.execPath)}${delimiter}${process.env.PATH}`;
+	if (home) inherited.HOME = home;
+	if (process.env.LANG) inherited.LANG = process.env.LANG;
+	return { ...inherited, ...(options.envExtra ?? {}), ...(options.configDir ? { QODERCN_CONFIG_DIR: options.configDir } : {}) };
 }
 
 interface DaemonSlot {
@@ -294,8 +305,20 @@ async function startDaemonTracked(sdk: QoderSdkLike, options: QoderRunOptions): 
  */
 function credentialFingerprint(options: QoderRunOptions): string {
 	const token = options.envExtra?.QODERCN_PERSONAL_ACCESS_TOKEN ?? options.envExtra?.QODER_PERSONAL_ACCESS_TOKEN ?? "";
-	if (!token) return "notoken";
-	return createHash("sha256").update(token).digest("hex").slice(0, 8);
+	return token ? createHash("sha256").update(token).digest("hex").slice(0, 8) : "notoken";
+}
+
+/**
+ * env 指纹：daemon 只在首启时吃 env，复用键必须感知 PATH/HOME 变化——否则换 node 版本
+ * 或换 HOME 后仍会连上绑着旧 env 的 daemon（E1 分支）。sha1 前 8 位足够区分，
+ * 也不会把完整 env 写进任何地方。
+ */
+function envFingerprint(options: QoderRunOptions): string {
+	const env = daemonEnv(options);
+	return createHash("sha1")
+		.update(`${env.PATH ?? ""}|${env.HOME ?? ""}`)
+		.digest("hex")
+		.slice(0, 8);
 }
 
 interface BorrowedDaemon {
@@ -313,12 +336,8 @@ export async function readyDaemonForTest(sdk: QoderSdkLike, options: QoderRunOpt
  * 测试用：把"现在"作为参数传入，而不是改全局 Date.now。
  * 全局 Date.now 篡改会污染并发跑的其它文件（实测：app-server 用例集体超时）。
  */
-export async function reapIdleForTest(now: number): Promise<void> {
-	return reapIdleDaemons(now);
-}
-export function daemonSlotCountForTest(): number {
-	return daemons.size;
-}
+export const reapIdleForTest = (now: number): Promise<void> => reapIdleDaemons(now);
+export const daemonSlotCountForTest = (): number => daemons.size;
 
 /**
  * 空闲 daemon 回收：换 profile / configDir / 凭据都会产生新键，旧槽位与它背后的
@@ -344,9 +363,10 @@ async function reapIdleDaemons(now = Date.now()): Promise<void> {
 async function getDaemon(sdk: QoderSdkLike, options: QoderRunOptions): Promise<BorrowedDaemon> {
 	if (pendingShutdown) await pendingShutdown;
 	await reapIdleDaemons();
-	// 键里带 configDir（换隔离目录=另一个账户环境）+ 凭据指纹（换 PAT=另一个凭证）。
+	// 键里带 configDir（换隔离目录=另一个账户环境）+ 凭据指纹（换 PAT=另一个凭证）
+	// + env 指纹（换 PATH/HOME=另一个 shell 环境，daemon 只在首启时吃 env）。
 	// 不带凭据指纹时，同一 profile 改过 token 仍会复用绑着旧 token 的 daemon。
-	const key = `${options.profile}::${options.configDir ?? ""}::${credentialFingerprint(options)}`;
+	const key = `${options.profile}::${options.configDir ?? ""}::${credentialFingerprint(options)}::${envFingerprint(options)}`;
 	const cached = daemons.get(key);
 	if (cached) {
 		cached.lastUsedAt = Date.now();
@@ -389,9 +409,7 @@ export function shutdownAll(): Promise<void> {
 		unregisterDaemons(handles.flatMap((h) => (h.status === "fulfilled" && h.value.pid !== undefined ? [h.value.pid] : [])));
 		const errors = outcomes.flatMap((outcome) => (outcome.status === "rejected" ? [outcome.reason] : []));
 		if (errors.length) throw new AggregateError(errors, "Qoder daemon shutdown failed");
-	})().finally(() => {
-		pendingShutdown = undefined;
-	});
+	})().finally(() => (pendingShutdown = undefined));
 	return pendingShutdown;
 }
 
@@ -425,9 +443,7 @@ function createPrompt(initial: string) {
 					next.accept?.();
 					yield { type: "user", message: { role: "user", content: next.content }, parent_tool_use_id: null };
 				} else {
-					await new Promise<void>((resolve) => {
-						wake = resolve;
-					});
+					await new Promise<void>((resolve) => (wake = resolve));
 					wake = undefined;
 				}
 			}

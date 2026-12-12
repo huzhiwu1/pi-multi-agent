@@ -39,12 +39,21 @@
 | D2 | 文档写"能力未知则拒绝启动"，实现按"依赖才拒绝" | **文档过粗** | 已改 SPEC-004 为分情况 |
 | D3 | `bridge/event-log.ts` 曾被判"不存在" | **审查脚本误报** | 已更正，勿再当缺失 |
 | D4 | v1 报告兼容（`acceptLegacy`）与"新能力不背包袱"冲突 | **方向反复** | 已裁决：严格 v2，无兼容层；迁的是测试不是契约 |
+| D5 | DESIGN-AGENT-FULL-ACCESS §4 写 full→`yolo`，任务书裁定不许用 yolo/dontAsk（daemon 只认 default\|acceptEdits\|auto\|bypassPermissions） | **方案文档落后于任务书** | 代码按任务书：`bypassPermissions` + `allowDangerouslySkipPermissions: true`；方案 §4 待 Pi 同步 |
 
 ## D. 维护节奏
 
 - 每批实现完成 → 更新本表状态 + `docs/DEVLOG.md` 一条记录
 - 每轮 review → 优先挑"表里写 ✅ 但代码没有"的条目
 - 目标本身变了 → 先改 A 表，再改 SPEC，最后改代码（顺序不许反）
+
+## P1/P2/P3 + allow-all：qoder SDK 路径跑命令（2026-12-12）
+
+| 目标 | SPEC | PLAN | 代码与验证证据 |
+|---|---|---|---|
+| daemon env 继承 PATH/HOME/LANG；复用键含 env 指纹（E1 分支） | DESIGN-AGENT-FULL-ACCESS P1 | — | `bridge/sdk-qoder.ts` `daemonEnv()`/`envFingerprint()`。证据：`sdk-qoder.test.ts` 三条（铺设顺序、改 PATH 必换 daemon、还原后复用旧槽）。🔨 四道闸未运行（本会话无审批面） |
+| 写档恒挂 `canUseTool`；`allow-all` 档恒 allow 且逐条留痕 | DESIGN-AGENT-FULL-ACCESS P2 | — | `bridge/sdk-qoder.ts` `toolVerdict()`、`core/approval-policy.ts` allow-all 分支。证据：`approval-wiring.test.ts`、`approval-policy.test.ts`。🔨 同上 |
+| full 档 = `bypassPermissions` + `--dangerously-skip-permissions`（不用 yolo/dontAsk） | DESIGN-AGENT-FULL-ACCESS P3 | — | `bridge/sdk-qoder.ts` `buildQoderQueryOptions()`。证据：`approval-wiring.test.ts` full 档用例。🔨 同上 |
 
 ## M2.10 / M2.11 派发追踪
 

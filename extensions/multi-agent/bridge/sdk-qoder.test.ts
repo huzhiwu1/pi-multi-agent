@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { delimiter, dirname } from "node:path";
 import { test } from "node:test";
 
 test("daemon 复用带 ready 标记：第二次才是 warm，且换 PAT 会换 daemon", async (t) => {
@@ -35,6 +36,122 @@ test("daemon 复用带 ready 标记：第二次才是 warm，且换 PAT 会换 d
 	// 换 PAT：键里含凭据指纹 → 必须重新起 daemon，而不是继续用旧 token 的实例
 	await mod.readyDaemonForTest(sdk, { ...options, envExtra: { QODERCN_PERSONAL_ACCESS_TOKEN: "b" } });
 	assert.equal(starts, 2, "换 PAT 必须换 daemon");
+	await mod.shutdownAll().catch(() => undefined);
+	rmSync(dir, { recursive: true, force: true });
+});
+
+/**
+ * P1：daemon env 的铺设顺序与内容（agent 的 shell 里必须能跑 node）。
+ *
+ * 顺序固定：继承项（PATH/HOME/LANG）→ profile envExtra → QODERCN_CONFIG_DIR 最后覆盖。
+ * PATH 必须由 dirname(process.execPath) 打头——Pi 自己的 PATH 里未必有 node，
+ * 只有"Pi 正在用的那个 node 的目录"能保证 `node scripts/*.mjs` 一定可解。
+ */
+test("daemonEnv：PATH 以 node 目录打头、HOME 缺失回退 USERPROFILE、LANG 继承、configDir 最后覆盖", async (t) => {
+	const { mkdtempSync, rmSync } = await import("node:fs");
+	const { tmpdir } = await import("node:os");
+	const { join } = await import("node:path");
+	const dir = mkdtempSync(join(tmpdir(), "qoder-env-"));
+	const previousAgentDir = process.env.PI_AGENT_DIR;
+	process.env.PI_AGENT_DIR = dir;
+	t.after(() => {
+		if (previousAgentDir === undefined) delete process.env.PI_AGENT_DIR;
+		else process.env.PI_AGENT_DIR = previousAgentDir;
+	});
+	const previous = { HOME: process.env.HOME, LANG: process.env.LANG, PATH: process.env.PATH, USERPROFILE: process.env.USERPROFILE };
+	t.after(() => {
+		for (const [name, value] of Object.entries(previous)) {
+			if (value === undefined) delete process.env[name];
+			else process.env[name] = value;
+		}
+	});
+	const mod = await import(`./sdk-qoder.js?t=${Math.random()}`);
+	let captured: Record<string, string> | undefined;
+	const sdk = {
+		accessTokenFromEnv: () => "tok",
+		startDaemon: async (startOptions: { env?: Record<string, string> }) => {
+			captured = startOptions.env;
+			return { state: "ready", id: "d" };
+		},
+		shutdownDaemon: async () => undefined,
+		query: (() => ({ async *[Symbol.asyncIterator]() {}, interrupt: async () => undefined })) as never,
+	};
+	process.env.PATH = "/usr/bin:/bin";
+	delete process.env.HOME;
+	process.env.USERPROFILE = "C:\\Users\\tester";
+	process.env.LANG = "C.UTF-8";
+	await mod.readyDaemonForTest(sdk, {
+		profile: "env-p",
+		pathToQoderCLIExecutable: "/bin/qoderclicn",
+		configDir: "/tmp/isolated",
+		envExtra: { PATH: "/opt/bin", QODERCN_CONFIG_DIR: "/tmp/from-env-extra" },
+	});
+	// 本地常量接住闭包赋值：captured 在 startDaemon 闭包里被写，函数调用后窄化会失效
+	const env = captured;
+	assert.ok(env, "startDaemon 必须收到 env");
+	assert.equal(env.PATH, "/opt/bin", "envExtra 盖继承项");
+	assert.equal(env.HOME, "C:\\Users\\tester", "HOME 缺失时回退 USERPROFILE");
+	assert.equal(env.LANG, "C.UTF-8");
+	assert.equal(env.QODERCN_CONFIG_DIR, "/tmp/isolated", "configDir 最后覆盖 envExtra 的同名项");
+	// 不带 envExtra 时：PATH 必须以 dirname(process.execPath) 打头，原 PATH 保留在尾部
+	await mod.readyDaemonForTest(sdk, { profile: "env-p2", pathToQoderCLIExecutable: "/bin/qoderclicn" });
+	const inheritedPath = captured?.PATH;
+	assert.ok(
+		inheritedPath?.startsWith(`${dirname(process.execPath)}${delimiter}`),
+		`PATH 必须以 dirname(process.execPath) 打头：${inheritedPath}`,
+	);
+	assert.ok(inheritedPath?.includes("/usr/bin:/bin"), "原 PATH 保留在尾部");
+	await mod.shutdownAll().catch(() => undefined);
+	rmSync(dir, { recursive: true, force: true });
+});
+
+/**
+ * E1 分支：daemon 长存活 × env 只在首启生效。
+ *
+ * daemon 只在 startDaemon 时吃 env，复用键必须含 env 指纹（sha1(PATH|HOME)[:8]），
+ * 否则换 node 版本（PATH 变）或换 HOME 后仍连上绑着旧 env 的 daemon。
+ */
+test("daemon 复用键含 env 指纹：同一 profile 改 PATH 必须换 daemon，还原后复用旧槽", async (t) => {
+	const { mkdtempSync, rmSync } = await import("node:fs");
+	const { tmpdir } = await import("node:os");
+	const { join } = await import("node:path");
+	const dir = mkdtempSync(join(tmpdir(), "qoder-envfp-"));
+	const previousAgentDir = process.env.PI_AGENT_DIR;
+	process.env.PI_AGENT_DIR = dir;
+	t.after(() => {
+		if (previousAgentDir === undefined) delete process.env.PI_AGENT_DIR;
+		else process.env.PI_AGENT_DIR = previousAgentDir;
+	});
+	const previousPath = process.env.PATH;
+	t.after(() => {
+		if (previousPath === undefined) delete process.env.PATH;
+		else process.env.PATH = previousPath;
+	});
+	const mod = await import(`./sdk-qoder.js?t=${Math.random()}`);
+	let starts = 0;
+	const sdk = {
+		accessTokenFromEnv: () => "tok",
+		startDaemon: async () => {
+			starts += 1;
+			return { state: "ready", id: `daemon-${starts}` };
+		},
+		shutdownDaemon: async () => undefined,
+		query: (() => ({ async *[Symbol.asyncIterator]() {}, interrupt: async () => undefined })) as never,
+	};
+	const options = { profile: "envfp", pathToQoderCLIExecutable: "/bin/true", envExtra: { QODERCN_PERSONAL_ACCESS_TOKEN: "a" } };
+	await mod.readyDaemonForTest(sdk, options);
+	assert.equal(starts, 1);
+	// 只改 PATH（profile/凭据/configDir 都不动）：env 指纹变 → 键变 → 必须新起 daemon
+	process.env.PATH = `${process.env.PATH ?? ""}${delimiter}/opt/other-node/bin`;
+	const afterChange = await mod.readyDaemonForTest(sdk, options);
+	assert.equal(starts, 2, "改 PATH 后必须换 daemon");
+	assert.equal(afterChange.warm, false);
+	// PATH 还原 → 键回到原值 → 命中第一个 daemon 槽（warm=true 证明是复用而非重起）
+	if (previousPath === undefined) delete process.env.PATH;
+	else process.env.PATH = previousPath;
+	const back = await mod.readyDaemonForTest(sdk, options);
+	assert.equal(starts, 2, "PATH 还原后必须复用旧 daemon，不能再起新的");
+	assert.equal(back.warm, true);
 	await mod.shutdownAll().catch(() => undefined);
 	rmSync(dir, { recursive: true, force: true });
 });

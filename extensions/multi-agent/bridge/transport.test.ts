@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { runCodexSdk, type CodexLike, type ThreadLike } from "./sdk-codex.js";
 import { buildQoderQueryOptions, runQoderSdk, shutdownAll, type QoderSdkLike } from "./sdk-qoder.js";
 import { rememberProbe, selectTransport, type SdkRunSpec } from "./transport.js";
@@ -195,7 +195,15 @@ test("Qoder steers one stream, maps credits and permissions, and reuses a profil
 		await fullSession.cancel();
 		assert.deepEqual(prompts, ["first", "follow up"]);
 		assert.deepEqual(permissions.sort(), ["acceptEdits", "bypassPermissions", "default"]);
-		assert.deepEqual(started, [{ auth: "QODERCN_PERSONAL_ACCESS_TOKEN", pathToQoderCLIExecutable: "/bin/qoderclicn" }]);
+		// P1：startDaemon 必须收到铺设好的 env（PATH 以 dirname(process.execPath) 打头）
+		assert.equal(started.length, 1, "同 profile 同 env 只起一次 daemon");
+		const daemonStart = started[0] as { auth: string; pathToQoderCLIExecutable: string; env?: Record<string, string> };
+		assert.equal(daemonStart.auth, "QODERCN_PERSONAL_ACCESS_TOKEN");
+		assert.equal(daemonStart.pathToQoderCLIExecutable, "/bin/qoderclicn");
+		assert.ok(
+			daemonStart.env?.PATH?.startsWith(`${dirname(process.execPath)}${delimiter}`),
+			`daemon env 的 PATH 必须以 node 目录打头：${daemonStart.env?.PATH}`,
+		);
 	} finally {
 		await shutdownAll();
 	}

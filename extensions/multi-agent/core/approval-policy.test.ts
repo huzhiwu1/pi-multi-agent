@@ -6,6 +6,7 @@ import { test } from "node:test";
 import {
 	approvalCapability,
 	approvalPolicyFromEnv,
+	createApprovalCollector,
 	decideApproval,
 	type ApprovalDecision,
 	type ApprovalPolicy,
@@ -104,6 +105,36 @@ test("③ ask-human 与 allowlist 对同一输入分类完全一致（不造两�
 		});
 		assert.deepEqual(askHumanDecision, allowlistDecision, `两档分类必须一致：${input.command}`);
 	}
+});
+
+test("⑥ allow-all：任何命令都恒 allow，reason/category 固定 allow-all（连黑名单也不看）", () => {
+	withPolicy("allow-all", () => {
+		assert.equal(approvalPolicyFromEnv(), "allow-all");
+		for (const command of ["git status", "rm -rf /", "git push origin main", "curl https://x", "ls -1 | head -3"]) {
+			const decision = decideApproval({ command });
+			assert.equal(decision.verdict, "allow", `allow-all 必须恒 allow：${command}`);
+			assert.equal(decision.reason, "allow-all");
+			assert.equal(decision.category, "allow-all");
+		}
+	});
+});
+
+test("⑥ allow-all：放行也逐条进 collector 留痕（放行不许静默）", () => {
+	withPolicy("allow-all", () => {
+		const decisions = createApprovalCollector("sdk-qoder");
+		const decision = decideApproval({ command: "pnpm test" });
+		decisions.push({
+			tool: "Bash",
+			command: "pnpm test",
+			verdict: decision.verdict,
+			reason: decision.reason,
+			category: decision.category,
+			transport: "sdk-qoder",
+		});
+		assert.equal(decisions.length, 1, "allow-all 也要留痕");
+		assert.equal(decisions[0].verdict, "allow");
+		assert.equal(decisions[0].category, "allow-all");
+	});
 });
 
 test("④ 能力位：exec 没有中途通道 approvalResponse=false，三条协议传输为 true", () => {

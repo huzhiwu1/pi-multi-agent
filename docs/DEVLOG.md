@@ -34,6 +34,42 @@
      `reasoning` item，SDK 路径退化成 `message.delta`，都没有时如实显示「这条传输不投递思考正文」。
 - **下一步**：正常环境跑四道闸；`docs/TRACEABILITY.md` 的 W1 状态待同步（表里目前只有 G 行）。
 
+## 2026-12-12 · P1/P2/P3 + allow-all：让 qoder 的 SDK 路径真的能跑命令
+
+- **意图**：外派 agent 的 shell 里没有 node（P1）、复合命令被"无人应答"自动拒绝（P2）、
+  full 档权限词表没用对（P3）。目标口径见 `docs/DESIGN-AGENT-FULL-ACCESS.md`，本轮按任务书
+  实现其中的 P1/P2/P3 与 allow-all 档。
+- **改了什么**：
+  - `bridge/sdk-qoder.ts` `daemonEnv()`：铺继承项 PATH（`dirname(process.execPath)` 打头、
+    `path.delimiter` 拼接）/ HOME（缺失回退 USERPROFILE）/ LANG，顺序 = 继承项 → envExtra →
+    QODERCN_CONFIG_DIR 最后覆盖。
+  - `bridge/sdk-qoder.ts` daemon 复用键加 env 指纹 `sha1(PATH|HOME)[:8]`（`envFingerprint()`）：
+    daemon 只在首启吃 env，不改键的话换 node/HOME 后仍连旧 daemon（E1 分支）。
+  - `bridge/sdk-qoder.ts` `buildQoderQueryOptions()`：full 档 = `permissionMode: "bypassPermissions"`
+    + `allowDangerouslySkipPermissions: true`（SDK 给 CLI 加 `--dangerously-skip-permissions`）。
+    写档**恒挂** `canUseTool`（含 off 档——P2 真因就是不挂时 SDK 无人应答自动拒绝）：
+    文件工具直接 allow，其余走 `toolVerdict()` → `decideApproval`，ask-human 记
+    ask-human-unavailable 并拒。读档兜底同样收敛到 `toolVerdict()`，判定不再依赖收集器是否传入。
+  - `core/approval-policy.ts`：新增 `allow-all` 档（恒 allow、`category:"allow-all"`、连黑名单
+    也不看）；默认仍 off。回执/收集器路径无需改动（非 off 即生效）。
+  - 行数守门：sdk-qoder.ts 有效行 450 → 439（抽 `toolVerdict()` 去重 + 行为中性的压缩）。
+- **验证**：⚠ 本会话无审批面（Bash 被自动拒绝），四道闸**未运行**。新用例已写好：
+  `sdk-qoder.test.ts`（daemonEnv 铺设顺序与 PATH 打头、env 指纹换 daemon/还原复用）、
+  `approval-wiring.test.ts`（off 档写模式也挂 canUseTool、full 档参数、allow-all 恒 allow 留痕）、
+  `approval-policy.test.ts`（allow-all 判定与留痕）、`transport.test.ts`（startDaemon 收到 env）。
+- **偏离与裁决**：
+  1) 任务书与 DESIGN-AGENT-FULL-ACCESS §4 冲突：方案写 full→`yolo`，任务书（评审后修正）规定
+     不许用 yolo/dontAsk（daemon 只认 default|acceptEdits|auto|bypassPermissions，会抛错），
+     按任务书：`bypassPermissions` + `allowDangerouslySkipPermissions`。方案文档待 Pi 同步。
+  2) 任务书"只改三个文件"与测试契约冲突：`approval-wiring.test.ts` 原有「off 档写模式不给
+     canUseTool」用例断言的是旧行为，按任务书 P2 口径改写（old/new 见报告）；`transport.test.ts`
+     startDaemon 断言改为"必须收到 env"。未动 app-server.ts / continuation.ts / ui/follow-view.ts。
+  3) 全局视角：三条传输里 exec 的 `noBackchannelDecisions` 在 allow-all 下仍会记一条
+     deny(no-backchannel)（结构事实，非命令裁决），未在允许文件范围内，留 Pi 裁决是否要随档位改写。
+- **下一步**：正常环境复跑四道闸（quick-check / verify-by-name / smoke / CI）；同步
+  DESIGN-AGENT-FULL-ACCESS §4 的 yolo→bypassPermissions+allowDangerouslySkipPermissions；
+  exec 分支在 allow-all 档下的留痕口径裁决。
+
 ## 2026-12-12 · W2 后半：到上游上限后自动续跑同一 thread（continuation 相位）
 
 - **意图**：接上一条的"13 分钟换气"另一半——`status==="timeout"` 且回执未提交且有 threadId 时，

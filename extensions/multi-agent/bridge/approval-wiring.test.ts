@@ -4,9 +4,10 @@
  * 验证目标：
  *  1. qoder SDK canUseTool 在非 off 档下正确映射 allow/deny/ask-human → behavior
  *  2. ask-human 无人时 fail-closed（deny + reason 可辨）
- *  3. off 档 canUseTool 形态与今天一致（写档不给、读档只拒写工具）
- *  4. app-server 未知方法仍 -32601（不被审批逻辑吞掉）
- *  5. exec 的 approvalResponse=false 且不产生任何询问动作
+ *  3. 写档恒挂 canUseTool（P2 真因：不挂 = SDK 无人应答自动拒绝）；off 档文件放行、其余 deny(approval-off)
+ *  4. full 档 = bypassPermissions + allowDangerouslySkipPermissions；allow-all 恒 allow 且逐条留痕
+ *  5. app-server 未知方法仍 -32601（不被审批逻辑吞掉）
+ *  6. exec 的 approvalResponse=false 且不产生任何询问动作
  */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -80,10 +81,41 @@ test("qoder SDK: file tools (Edit/Write/Read/Grep/Glob) always allowed under non
 	}
 });
 
-test("qoder SDK: off 档写模式不给 canUseTool（与今天一致）", () => {
+test("qoder SDK: off 档写模式也挂 canUseTool（P2：不挂=自动拒绝），文件放行、其余 deny(approval-off)", async () => {
 	delete process.env.PI_MULTI_AGENT_APPROVAL;
 	const opts = buildQoderQueryOptions(baseSpec, baseOptions, {});
-	assert.equal(opts.canUseTool, undefined, "off 档写模式不应有 canUseTool");
+	assert.ok(opts.canUseTool, "off 档写模式必须挂 canUseTool（不挂时 SDK 无人应答自动拒绝）");
+	assert.equal((await opts.canUseTool({ name: "Edit" })).behavior, "allow", "文件工具在写档直接放行");
+	const bash = await opts.canUseTool({ name: "Bash", input: { command: "git status" } });
+	assert.equal(bash.behavior, "deny");
+	assert.ok(bash.message?.includes("approval-off"), `off 档拒绝理由应为 approval-off，实际: ${bash.message}`);
+});
+
+test("qoder SDK: full 档 = bypassPermissions + allowDangerouslySkipPermissions 且挂 canUseTool", () => {
+	delete process.env.PI_MULTI_AGENT_APPROVAL;
+	const fullSpec: SdkRunSpec = { prompt: "test", cwd: "/repo", sandbox: "full" };
+	const opts = buildQoderQueryOptions(fullSpec, baseOptions, {});
+	// 不许用 yolo/dontAsk：daemon 只认 default|acceptEdits|auto|bypassPermissions，写别的会抛错
+	assert.equal(opts.permissionMode, "bypassPermissions");
+	// SDK 据此给 CLI 加 --dangerously-skip-permissions（CLI 侧真正跳过全部权限检查的开关）
+	assert.equal(opts.allowDangerouslySkipPermissions, true);
+	assert.ok(opts.canUseTool, "full 档必须挂 canUseTool");
+});
+
+test("qoder SDK: allow-all 档写模式恒 allow 且逐条留痕（连黑名单命令也不拒）", async () => {
+	process.env.PI_MULTI_AGENT_APPROVAL = "allow-all";
+	try {
+		const decisions: ApprovalDecisionEntry[] = createApprovalCollector("sdk-qoder");
+		const fullSpec: SdkRunSpec = { prompt: "test", cwd: "/repo", sandbox: "full" };
+		const opts = buildQoderQueryOptions(fullSpec, baseOptions, {}, decisions);
+		const result = await opts.canUseTool!({ name: "Bash", input: { command: "rm -rf /" } });
+		assert.equal(result.behavior, "allow", "allow-all 必须恒 allow");
+		assert.equal(decisions.length, 1, "allow-all 也要逐条留痕");
+		assert.equal(decisions[0].verdict, "allow");
+		assert.equal(decisions[0].category, "allow-all");
+	} finally {
+		delete process.env.PI_MULTI_AGENT_APPROVAL;
+	}
 });
 
 test("qoder SDK: off 档读模式 canUseTool 形态不变（只拒写工具）", async () => {

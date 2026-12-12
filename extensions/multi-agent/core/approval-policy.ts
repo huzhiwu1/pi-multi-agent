@@ -8,6 +8,8 @@
  *    等价今天「没有审批面」的行为：默认必须安全，绝不默认 allow。
  *  - allowlist 与 ask-human 两档**共用同一套分类**（classify），差别只允许体现在回执文案，
  *    不造两套策略——否则两档判定漂移，审计对不上。
+ *  - allow-all 档恒 allow（连黑名单也不看：这一档的语义就是用户已把执行权交给 agent），
+ *    但调用方仍要逐条进 collector 留痕——放行不许静默（DESIGN-AGENT-FULL-ACCESS 不变量 3）。
  *  - approvalCapability(transport) 回答「这条传输有没有中途审批通道」。exec=false：它一次性
  *    spawn、跑完才回，没有 backchannel。**approvalResponse=false 时调用方必须记 deny(no-backchannel)，
  *    禁止假装「问过人」**——没有通道的「问了」是谎言，会让回执失真、把没批准的命令洗成已批准。
@@ -18,7 +20,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { TransportName } from "../bridge/transport.js";
-export type ApprovalPolicy = "off" | "allowlist" | "ask-human";
+export type ApprovalPolicy = "off" | "allowlist" | "ask-human" | "allow-all";
 /**
  * 判定分类：字面量联合而不是裸 string——回执、用例、审计都按它对齐，
  * 写错一个名字要在编译期报错，而不是在回执里多一个没人认识的字符串。
@@ -28,6 +30,7 @@ export type ApprovalCategory =
 	| "deny-blacklist"
 	| "deny-no-backchannel"
 	| "ask-human"
+	| "allow-all"
 	| "allow-version-probe"
 	| "allow-readonly"
 	| "allow-package-script";
@@ -58,7 +61,7 @@ export interface ApprovalRequest {
  */
 export function approvalPolicyFromEnv(env: NodeJS.ProcessEnv = process.env): ApprovalPolicy {
 	const raw = env.PI_MULTI_AGENT_APPROVAL;
-	return raw === "allowlist" || raw === "ask-human" ? raw : "off";
+	return raw === "allowlist" || raw === "ask-human" || raw === "allow-all" ? raw : "off";
 }
 
 /** 只读单字命令：无副作用、不写盘。含 shell 元字符的会被前置闸门拦掉，故这里只需认首个 token。 */
@@ -114,6 +117,9 @@ export function createApprovalCollector(transport: TransportName): ApprovalDecis
 }
 
 export function decideApproval(request: ApprovalRequest): ApprovalDecision {
+	// allow-all 档：恒 allow、reason/category 固定 allow-all。判定不读命令内容（连黑名单也不看），
+	// 这一档的语义是"用户已把执行权交给 agent"；逐条留痕由调用方的 collector 负责，不在这里做。
+	if (approvalPolicyFromEnv() === "allow-all") return { verdict: "allow", reason: "allow-all", category: "allow-all" };
 	// off 是默认档：任何命令都 deny，reason 固定 approval-off（与今天「没有审批面」逐条等价）。
 	if (approvalPolicyFromEnv() === "off") return { verdict: "deny", reason: "approval-off", category: "approval-off" };
 	// allowlist 与 ask-human 走同一套分类；两档的差异只允许出现在回执文案，不在这里分叉。
