@@ -4,6 +4,7 @@ import { resolveControlLevel } from "../core/control.js";
 import { validateSpawnArgv } from "../core/argv-guard.js";
 import { mirrorIntent } from "../orchestration/mirror.js";
 import { argvArgsFor } from "./orchestrator/argv-args.js";
+import { attemptDirFor, captureRepairBaseline, enforceRepairWorkspace } from "./orchestrator/repair-guard.js";
 import { prepareOutputSchema, type DelegationPreflightOptions } from "../core/brief-lint.js";
 import type { TransportName } from "../bridge/transport.js";
 import { randomUUID } from "node:crypto";
@@ -43,14 +44,7 @@ import { readNativeInventory } from "../core/native-inventory.js";
 import { homedir } from "node:os";
 import { prepareQoderMcp, resolveMountedCodexHome } from "../core/mount.js";
 import { buildArgv } from "../core/argv.js";
-import {
-	captureWorkspace,
-	prepareWorkspace,
-	type ValidationContext,
-	checkRepairWorkspace,
-	resetFinalMessage,
-	writeValidation,
-} from "./validation.js";
+import { prepareWorkspace, type ValidationContext, resetFinalMessage, writeValidation } from "./validation.js";
 import { createAttemptBudget, type AttemptKind } from "../bridge/termination.js";
 import { planDag, runDag } from "./dag.js";
 import { runSelectedAttempt } from "./orchestrator/sdk-attempt.js";
@@ -311,9 +305,8 @@ export function createOrchestrator(
 			const repairing = !!repair;
 			const attemptPrompt =
 				repair?.prompt ?? (STRUCTURED && phase.repairReports ? `${prompt}\n\n${REPORT_INDEX_INSTRUCTIONS}` : prompt);
-			/* Separate repair artifacts preserve the original attempt’s evidence. */ const attemptDir = repair
-				? join(p.runDir, `report-repair-${repair.attempt}`)
-				: p.runDir;
+			/* Separate repair artifacts preserve the original attempt’s evidence. */
+			const attemptDir = attemptDirFor(p.runDir, repair);
 			const execute = async (lease?: Lease) => {
 				if (!repairing && budget && !budget.take(kind)) return skipResult(p.name, "attempt-cap");
 				// Pin the MCP artifact after admission so cancelled queue entries leave no mount output.
@@ -349,9 +342,8 @@ export function createOrchestrator(
 						readSandbox: SANDBOX.read,
 					}),
 				);
-				/* A fresh baseline attributes workspace changes specifically to the report rewrite. */ const repairBaseline = repairing
-					? captureWorkspace(runCwd)
-					: undefined;
+				/* A fresh baseline attributes workspace changes specifically to the report rewrite. */
+				const repairBaseline = captureRepairBaseline(repairing, runCwd);
 				if (validationContext || (questions && spec.answer)) resetFinalMessage(attemptDir);
 				attemptCount++;
 				if (!didStart) {
@@ -434,8 +426,12 @@ export function createOrchestrator(
 					nativeInventory,
 					promptHash: phase.promptHash,
 				});
-				if (repairBaseline && !repairBaseline.error)
-					checkRepairWorkspace(result, runCwd, repairBaseline, { readOnly: (spec.sandbox ?? "workspace") === "read" });
+				enforceRepairWorkspace({
+					baseline: repairBaseline,
+					result,
+					runCwd,
+					readOnly: (spec.sandbox ?? "workspace") === "read",
+				});
 				if (validationContext && !writeValidation({ ...result, runDir: p.runDir }, attemptCount, kind)) scheduler?.stop();
 				scheduler?.observe(quotaGroup, result, result.feedback);
 				markReport(attemptDir, result.status === "completed" ? undefined : (result.error ?? result.status)); // 边界取证第三点
