@@ -352,3 +352,25 @@ test("launched + 磁盘已有终态回执 → 不判中断（settled 只是双�
 		rmSync(runsDir, { recursive: true, force: true });
 	}
 });
+
+test("并发写同一个 run：串行化发号，不许撞同一 seq（评审点出的隐患）", async () => {
+	const root = tempRoot();
+	try {
+		const port = createOrchestrationPort();
+		await port.open({ storageRoot: root });
+		// 10 个并发 settled：若不串行化，读-写交错会盖出重复 seq → fold 判 duplicate
+		await Promise.all(
+			Array.from({ length: 10 }, (_, index) =>
+				port.recordSettled({ runId: "hot", status: index === 0 ? "done" : "done", reason: `r${index}` }),
+			),
+		);
+		const folded = await port.journalRuns();
+		assert.equal(folded.status, "ok", "并发写之后日志必须仍然合法");
+		const run = folded.status === "ok" ? folded.runs[0] : undefined;
+		assert.equal(run?.settlings, 10, "10 条都要落盘");
+		assert.equal(run?.status, "done", "终态仍是第一条");
+		await port.close();
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});

@@ -320,29 +320,43 @@ export function createOrchestrationPort(): OrchestrationPort {
 	};
 
 	/** 追加一条派发事实：先 fold 出"该 run 的最后一条信封"，再续盖（每个 run 一条链）。 */
-	const appendDispatch = async (
-		input: Omit<DispatchPayload, "seq" | "prevSeq" | "at"> & { kind: "intent" | "settled" },
-	): Promise<void> => {
-		const h = requireWritable();
-		const before = foldJournal(await readJournalEntries());
-		if (before.status !== "ok") {
-			// 日志已经坏了：继续写只会扩大损坏面，交给对账（§5.14 禁止在这种情况下推进相位）
-			throw new Error(`refused: log-incomplete (${before.reason})`);
-		}
-		const chain = await readJournalEntries();
-		const sameRun = chain
-			.filter((item): item is { kind: unknown; data: DispatchPayload } => item.kind === DispatchEntry.kind)
-			.map((item) => item.data)
-			.filter((payload) => payload.runId === input.runId);
-		const last = sameRun.at(-1);
-		const stamper = createSeqStamper(last ? { seq: last.seq, prevSeq: last.prevSeq } : undefined);
-		const envelope = stamper.stamp();
-		const payload = { ...input, seq: envelope.seq, prevSeq: envelope.prevSeq, at: Date.now() } as DispatchPayload;
-		const conversationId = await ensureConversation();
-		await h.commit(async (tx) => {
-			await tx.appendEntry(DispatchEntry, conversationId as never, { data: payload });
-		}, portContext);
+	/**
+	 * 追加一条派发事实。
+	 *
+	 * **串行化**：读日志取链尾 → 盖新号 → 写，这三步之间若插入另一个写者，两者会盖出同一个 seq
+	 * （评审点出的隐患），post-hoc 只会表现为 "duplicate" 一条日志损坏。所以整个读-写序列过一把
+	 * 进程内互斥锁；跨进程由 owner.lock 的只读降级挡住（第二个进程根本不写）。
+	 */
+	let appendQueue: Promise<unknown> = Promise.resolve();
+	const withAppendLock = <T>(work: () => Promise<T>): Promise<T> => {
+		const next = appendQueue.then(work, work);
+		appendQueue = next.catch(() => undefined); // 前一个失败不堵后面的写
+		return next;
 	};
+
+	const appendDispatch = (input: Omit<DispatchPayload, "seq" | "prevSeq" | "at"> & { kind: "intent" | "settled" }): Promise<void> =>
+		withAppendLock(async () => {
+			const h = requireWritable();
+			// 只读一次：读两次会让"判定是否损坏"与"取链尾"看到不同快照（评审点过）
+			const entries = await readJournalEntries();
+			const folded = foldJournal(entries);
+			if (folded.status !== "ok") {
+				// 日志已经坏了：继续写只会扩大损坏面，交给对账（§5.14 禁止在这种情况下推进相位）
+				throw new Error(`refused: log-incomplete (${folded.reason})`);
+			}
+			const last = entries
+				.filter((item): item is { kind: unknown; data: DispatchPayload } => item.kind === DispatchEntry.kind)
+				.map((item) => item.data)
+				.filter((payload) => payload.runId === input.runId)
+				.at(-1);
+			const stamper = createSeqStamper(last ? { seq: last.seq, prevSeq: last.prevSeq } : undefined);
+			const envelope = stamper.stamp();
+			const payload = { ...input, seq: envelope.seq, prevSeq: envelope.prevSeq, at: Date.now() } as DispatchPayload;
+			const conversationId = await ensureConversation();
+			await h.commit(async (tx) => {
+				await tx.appendEntry(DispatchEntry, conversationId as never, { data: payload });
+			}, portContext);
+		});
 
 	return {
 		async open(options) {

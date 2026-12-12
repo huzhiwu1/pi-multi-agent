@@ -52,6 +52,8 @@ export function registerOrchestrationCommand(codex: CommandRegistrar, state: Ext
 				const journal = await port.journalRuns();
 				const scan = scanReceipts(state.runsDir, journal);
 				// 丢写的唯一可查证据：磁盘有回执、日志里没有
+				// ensureBaseline 在这里是**一次性回填**：早期版本没有基线文件，读不到就会把
+				// 历史 run 全算成丢写（实测 180 条误报）。补写一次之后不再变化。
 				const { ensureBaseline: baselineOf, orchestrationRoot } = await import("../orchestration/paths.js");
 				const untracked = scanUntracked(state.runsDir, journal, { since: baselineOf(orchestrationRoot(ctx.cwd)) });
 				const interrupted = recovery.filter((decision) => decision.action === "settle-interrupted").length;
