@@ -1186,12 +1186,16 @@ flowchart TD
 
 ### 6.2 真相层：**C 混合**（语义用原语、外部进程适配与产物布局自己写、**storage 不自写**）
 
-先说明一个被证据推翻的担心：引 `pi-durable` **不增加传递依赖**。
+先纠正一处**我之前的错误结论**：我曾写"引 pi-durable 不增加传递依赖"，那是拿**本地 monorepo 的 1.1.0**
+与 `coding-agent` 的依赖集比出来的，不成立。npm 上的实际差异：
 
-```
-coding-agent deps: chord, pi-agent-core, pi-ai, pi-codemode, pi-mcp, pi-tui, photon-node, diff, typebox…
-durable     deps: chord ^1.1, pi-ai ^1.1, photon 0.3.3, diff 8.0.4, typebox 1.3.27
-```
+| 版本 | 依赖 | 备注 |
+|---|---|---|
+| `1.1.0` | `chord ^1.1`、`pi-ai ^1.1`、`diff`、`typebox` | **与评审核过的本地源码同版本**；有 `./storage/jsonl/node` 入口 |
+| `1.10.0` | 上述 + `photon`、**`pi-images`、`pi-schema`、`pi-codemode`、`pi-telemetry`** | 多 4 个重包 |
+
+**结论：钉死 `1.1.0`（精确版本，不加 `^`）**。代价诚实写清：实际新增 `chord`、`pi-ai`、`diff` 三个包
+（`typebox` 已是 devDependency），**不是"零新增"**。
 
 | 面 | 归谁 | 具体 |
 |---|---|---|
