@@ -48,6 +48,13 @@ export function setSpawnStub(next: SpawnStub): () => void {
 	};
 }
 
+// TaskRuntime.commit 的第二个参数是 chord 的 Context（pi-durable 的传递依赖，类型拿不到）。
+// 从提交签名推导类型，空对象读作"没有取消信号"；`undefined` 会让上游读 abortSignal 时抛。B1 换成 Pi 的 ctx。
+type RuntimeContext = Parameters<TaskRuntime<DispatchInput, DispatchState, DispatchResult, {}>["commit"]>[1];
+const taskContext = {} as unknown as RuntimeContext;
+
+// B0 的 attemptId 用进程内计数器；B1 必须由 task 状态（checkpoint.attemptId）推进，
+// 否则重开进程会从头计数，幂等键重复。
 const attemptCounter = { value: 0 };
 export function nextAttemptId(): string {
 	attemptCounter.value += 1;
@@ -70,7 +77,7 @@ export const DispatchTask = defineTask<DispatchInput, DispatchState, DispatchRes
 					status: "running",
 					checkpoint: { phase: "launched", attemptId: current.state.checkpoint.attemptId },
 				}),
-				{} as never,
+				taskContext,
 			);
 		},
 
@@ -85,7 +92,7 @@ export const DispatchTask = defineTask<DispatchInput, DispatchState, DispatchRes
 					status: "running",
 					checkpoint: { phase: "settled", attemptId: current.state.checkpoint.attemptId, pid: handle.pid },
 				}),
-				{} as never,
+				taskContext,
 			);
 		},
 
@@ -99,7 +106,7 @@ export const DispatchTask = defineTask<DispatchInput, DispatchState, DispatchRes
 					status: "terminal",
 					outcome: { status: "completed", result: { runId: task.input.runId, attempts: 1 } },
 				}),
-				{} as never,
+				taskContext,
 			);
 		},
 	},
@@ -108,6 +115,6 @@ export const DispatchTask = defineTask<DispatchInput, DispatchState, DispatchRes
 		task: RunningTask<DispatchInput, DispatchState, DispatchResult>,
 		rt: TaskRuntime<DispatchInput, DispatchState, DispatchResult, {}>,
 	) => {
-		await rt.commit(async () => ({ status: "terminal", outcome: { status: "aborted", reason: "caller-cancel" } }), {} as never);
+		await rt.commit(async () => ({ status: "terminal", outcome: { status: "aborted", reason: "caller-cancel" } }), taskContext);
 	},
 });

@@ -1,16 +1,18 @@
 /**
- * 编排真相层的端口（B0）。
+ * 编排真相层的端口（B0）。**只暴露我们自己的 DTO**，上游类型不出这个文件。
  *
- * 存在的理由：上游 `@earendil-works/pi-durable` 提供的是「记录 / 任务 / 文档」原语，但它没有
- * 「派发」这个概念——一次派发的相位、恢复策略、并发准入都是我们的事。把这些散在调用方会让
- * 换后端时改到业务代码，所以只在这里出现一个接口。
+ * 为什么存在：上游 `@earendil-works/pi-durable` 给的是「记录 / 任务 / 文档」原语，没有「派发」这个概念。
+ * 一次派发的相位、恢复策略、准入、幂等键都是我们的事；散在调用方就等于把换后端的成本摊到全仓。
  *
- * 边界与契约：
- * - 端口只暴露我们自己的 DTO（RunId / RunProjection / RunReceipt / Page / Watch），
- *   不泄漏上游的 TaskId / Tx / Harness / EntryRecord / Context——否则换后端要改全部调用方。
- * - 上游真实入口与我们的名字不同（评审实测）：`open({paused:true})` → `Harness.open`；
- *   `inspectLive()` → `harness.inspect()`；`resume()` → `harness.resume()`；`recover()` 上游没有，是我们自己写的。
- * - 存储根可注入：B1 要按天轮换 root，测试也要能指到临时目录（绝不能写真实的 ~/.pi/agent/codex-runs）。
+ * 边界与契约（评审逐条盯过的几条）：
+ * - **判定只认 `phase`**：上游 `taskStatus`（pending/running/waiting/terminal…）只作展示字段，
+ *   不参与恢复决策——上游改词表不该改变我们的行为。
+ * - **调用方的 `runId` 就是我们的 `RunId`**：`input.runId` 落进 task input，投影与查询都用它；
+ *   上游 task id 只在本文件内部用于排序，不外泄（否则 B1 的幂等键会两套）。
+ * - **存储不可用时不许静默**：open 失败后所有读写都抛 `StorageReadOnlyError`，
+ *   调用方不可能拿到「空结果」而误以为无事可做（§5.14：不许假装首装）。
+ * - **seq 闸**：`recover()` 消费 `checkSeqChain()` 的结论；B0 由调用方传入判定（B1 读回 entries 后自动算）。
+ * - 端口方法名是我们的；与上游的映射写在每个实现上方，避免下一个实现者去调不存在的方法。
  */
 import { Harness, createRegistry, defineExtension } from "@earendil-works/pi-durable";
 import { openNodeJsonlStorage } from "@earendil-works/pi-durable/storage/jsonl/node";
@@ -25,17 +27,10 @@ export interface RunProjection {
 	readonly runId: RunId;
 	readonly phase: RunPhase;
 	readonly attemptId: string;
-	/** 上游 task 状态的原样透出，便于排障；业务判断只认 phase。 */
-	readonly taskStatus: string;
-	readonly updatedAt: number;
-}
-
-export type RunTerminalStatus = "done" | "blocked" | "failed" | "stalled" | "cancelled";
-
-export interface RunReceipt {
-	readonly runId: RunId;
-	readonly status: RunTerminalStatus;
-	readonly reason?: string;
+	/** 上游词表，**仅供展示/排障**；任何业务判断都用 phase。 */
+	readonly displayStatus: string;
+	/** 本进程第一次见到这个 run 的时间（不是"最近更新"，重开后统一重置）。 */
+	readonly firstSeenAt: number;
 }
 
 export interface Page<T> {
@@ -43,10 +38,9 @@ export interface Page<T> {
 	readonly next?: string;
 }
 
-/** 恢复决策：B0 只做判定（谁需要 settle、谁可以重派），不落终态；B1 才接结算。 */
 export interface RecoveryDecision {
-	readonly runId: RunId;
-	readonly phase: RunPhase;
+	readonly runId: RunId | "*";
+	readonly phase: RunPhase | "unknown";
 	readonly action: "resume" | "settle-interrupted" | "keep-awaiting" | "none";
 	readonly reason: string;
 }
@@ -54,21 +48,33 @@ export interface RecoveryDecision {
 export interface OpenOptions {
 	/** 存储根目录（JSONL 后端）。测试必须传临时目录。 */
 	readonly storageRoot: string;
-	/** 打开后不启用调度，等 recover() 走完再 resume()；默认 true。 */
+	/** 打开后是否立即启用调度；默认 false（必须先 inspectLive → recover 再 resume）。 */
 	readonly paused?: boolean;
 }
 
+/** 存储层不可用（打不开 / 日志不完整）。抛出而不是返回空结果：空结果会被当成"没事"。 */
+export class StorageReadOnlyError extends Error {
+	readonly reason: string;
+	constructor(reason: string) {
+		super(`storage-readonly: ${reason}`);
+		this.name = "StorageReadOnlyError";
+		this.reason = reason;
+	}
+}
+
 export interface OrchestrationPort {
-	/** 打开存储并装载任务；**不**启用调度（等价于上游 open + openTasks 后仍 paused）。 */
+	/** 映射上游 `Harness.open`：打开存储并装载任务，**不**启用调度。重复 open 直接抛错（避免泄漏旧 harness）。 */
 	open(options: OpenOptions): Promise<void>;
-	/** 读当前状态（上游 inspect 的投影）。 */
+	/** 映射上游 `harness.inspect()`。 */
 	inspectLive(): Promise<{ readonly scheduling: "paused" | "running" | "closing"; readonly runs: readonly RunProjection[] }>;
-	/** 按相位给出恢复决策；必须在 resume() 之前调用，否则调度器会抢跑重进 handler。 */
-	recover(): Promise<readonly RecoveryDecision[]>;
-	/** 启用调度。 */
+	/**
+	 * 按相位给出恢复决策。**必须在 resume() 之前调用**：scheduling 已是 running 时直接抛错，
+	 * 因为调度器会抢在足迹判定之前重进 handler（等于重复执行）。
+	 */
+	recover(options?: { readonly logIncomplete?: string }): Promise<readonly RecoveryDecision[]>;
+	/** 映射上游 `harness.resume()`。 */
 	resume(): void;
 	close(): Promise<void>;
-	/** 派发一次假任务（B0 没有真实 spawn）。 */
 	dispatch(input: DispatchInput): Promise<RunId>;
 	getRun(runId: RunId): Promise<RunProjection | undefined>;
 	scanRuns(limit: number, cursor?: string): Promise<Page<RunProjection>>;
@@ -76,52 +82,69 @@ export interface OrchestrationPort {
 	readOnly(): string | undefined;
 }
 
-// `@earendil-works/chord` 的 Context 与 `pi-ai` 的 Models 是 pi-durable 的**传递**依赖，
-// 顶层解析不到；B0 只用到 Context 的 abortSignal（可空）与 Models 的生成路径（不触发），
-// 所以用空值占位而不新增第二个直接依赖。B1 接真实派发时由 Pi 的 ctx 与真实 models 替换。
-const portContext = {} as never;
-const modelsStub = {} as never;
+// `@earendil-works/chord` 的 Context 与 `pi-ai` 的 Models 是 pi-durable 的**传递**依赖，顶层解析不到，
+// 所以类型从 API 自己推导（`Parameters<typeof Harness.open>`），不 import 不存在的包，也不用 `as never`
+// （`never` 能赋给任何类型，B1 换真 Context 时签名错了也不会报错）。
+// Context 目前只被读 `abortSignal`，空对象读作"没有取消信号"；`undefined` 会直接抛（实测）。
+// B1 替换点：这两行换成 Pi 的 ctx 与真实 models。
+const portContext = {} as unknown as Parameters<typeof Harness.open>[2];
+const modelsStub = {} as unknown as Parameters<typeof Harness.open>[1]["models"];
+
+/** task input 是 JsonValue；我们只认其中的 `runId` 字符串，其余形状一律回退到上游 id。 */
+function runIdOf(input: unknown, taskId: number | string): string {
+	if (input !== null && typeof input === "object" && !Array.isArray(input)) {
+		const value = (input as { runId?: unknown }).runId;
+		if (typeof value === "string" && value.length > 0) return value;
+	}
+	return String(taskId);
+}
 
 export function createOrchestrationPort(): OrchestrationPort {
 	let harness: Harness | undefined;
 	let scheduling: "paused" | "running" | "closing" = "paused";
-	let storageClosed = false;
-	// 存储打不开时不许"假装首装"（会把历史当新库覆盖）：进只读、拒绝新派发，并保留原因给调用方展示。
 	let readOnlyReason: string | undefined;
-	const runIds = new Map<string, number>(); // taskId → 首次见到它的时间（稳定排序用）
+	const firstSeen = new Map<string, number>();
 
-	const requireHarness = (): Harness => {
+	const requireWritable = (): Harness => {
+		if (readOnlyReason !== undefined) throw new StorageReadOnlyError(readOnlyReason);
 		if (!harness) throw new Error("port not open");
 		return harness;
 	};
 
+	/** 相位：只从 checkpoint 取；terminal 一律 settled。 */
+	const phaseOf = (state: { status: string; checkpoint?: unknown; outcome?: { status?: string } }): RunPhase => {
+		if (state.status === "terminal") return "settled";
+		const phase = (state.checkpoint as { phase?: RunPhase } | undefined)?.phase;
+		return phase ?? "prepared";
+	};
+
 	const project = async (): Promise<readonly RunProjection[]> => {
-		const h = requireHarness();
-		if (readOnlyReason !== undefined) return [];
+		const h = requireWritable();
 		const inspection = await h.inspect(portContext);
 		scheduling = inspection.scheduling;
 		const now = Date.now();
-		return inspection.tasks
-			.map((task) => {
-				const record = task.record;
-				const checkpoint = record.state.status === "terminal" ? undefined : record.state.checkpoint;
-				const phase = (checkpoint as { phase?: RunPhase } | undefined)?.phase ?? "settled";
-				const attemptId = (checkpoint as { attemptId?: string } | undefined)?.attemptId ?? "unknown";
-				const key = String(record.id);
-				if (!runIds.has(key)) runIds.set(key, now);
-				return {
+		const rows = inspection.tasks.map((task) => {
+			const record = task.record;
+			const key = runIdOf(record.input, record.id);
+			if (!firstSeen.has(key)) firstSeen.set(key, now);
+			return {
+				row: {
 					runId: key,
-					phase,
-					attemptId,
-					taskStatus: record.state.status,
-					updatedAt: runIds.get(key) ?? now,
-				} satisfies RunProjection;
-			})
-			.sort((a, b) => Number(a.runId) - Number(b.runId));
+					phase: phaseOf(record.state as never),
+					attemptId: (record.state as never as { checkpoint?: { attemptId?: string } }).checkpoint?.attemptId ?? "unknown",
+					displayStatus: record.state.status,
+					firstSeenAt: firstSeen.get(key) ?? now,
+				} satisfies RunProjection,
+				// 上游 task id 单调，用它排序；runId 由调用方给，可能是任意字符串
+				sortKey: Number(record.id),
+			};
+		});
+		return rows.sort((a, b) => a.sortKey - b.sortKey).map((r) => r.row);
 	};
 
 	return {
 		async open(options) {
+			if (harness) throw new Error("port already open: close() before reopening");
 			readOnlyReason = undefined;
 			let storage;
 			try {
@@ -131,56 +154,72 @@ export function createOrchestrationPort(): OrchestrationPort {
 				scheduling = "paused";
 				return;
 			}
-			// 自定义 task 必须 install 到 registry：createRegistry() 只有内置任务，
-			// 未注册的 kind 会被调度器判 blocked 并**静默跳过**（实测：任务永远停在 pending，不报错）。
+			// 自定义 task 必须 install 到 registry：createRegistry() 只含内置任务，
+			// 未注册的 kind 会被调度器判 blocked 并**静默跳过**（实测：任务永远 pending，不报错）。
 			const registry = createRegistry();
 			registry.install(defineExtension({ name: "orchestration", tasks: [DispatchTask] }));
-			// 上游 open 只在返回后仍是 paused；resume 由我们显式触发（顺序见 §5.15/§7 B0）。
 			harness = await Harness.open(storage, { models: modelsStub, registry }, portContext);
 			scheduling = "paused";
-			storageClosed = false;
 			if (options.paused === false) harness.resume();
 		},
 
 		async inspectLive() {
-			const runs = await project();
-			return { scheduling, runs };
+			return { scheduling, runs: await project() };
 		},
 
-		async recover() {
-			// 只看相位，不重跑：launched 之后崩溃的，一律判 interrupted（是否重派由人决定）。
+		async recover(options) {
+			const h = requireWritable();
+			if (scheduling === "running") {
+				throw new Error("recover() must run before resume(): scheduler would re-enter handlers before footprint checks");
+			}
+			// 日志不完整时一律禁止恢复/重派（§5.14 硬规矩）。B0 由调用方传判定，B1 读回 entries 后自动算。
+			if (options?.logIncomplete !== undefined) {
+				return [{ runId: "*", phase: "unknown", action: "none", reason: `log-incomplete: ${options.logIncomplete}` }];
+			}
 			const runs = await project();
+			const inspection = await h.inspect(portContext);
+			const outcomes = new Map(
+				inspection.tasks.map((task) => [runIdOf(task.record.input, task.record.id), task.record.state] as const),
+			);
 			return runs.map((run) => {
-				if (run.taskStatus === "terminal")
-					return { runId: run.runId, phase: run.phase, action: "none", reason: "terminal" } as const;
-				if (run.taskStatus === "waiting")
-					return { runId: run.runId, phase: run.phase, action: "keep-awaiting", reason: "waiting-on-dependency" } as const;
-				if (run.phase === "launched" || run.phase === "awaiting") {
-					return {
-						runId: run.runId,
-						phase: run.phase,
-						action: "settle-interrupted",
-						reason: "owner-exited-after-launch",
-					} as const;
+				const state = outcomes.get(run.runId) as { status?: string; outcome?: { status?: string } } | undefined;
+				// faulted 是"需要人工"：不许当成可重派（否则把坏任务重跑一遍还是坏）
+				if (state?.outcome?.status === "faulted") {
+					return { runId: run.runId, phase: run.phase, action: "none", reason: "task-faulted-needs-human" } as const;
 				}
-				return { runId: run.runId, phase: run.phase, action: "resume", reason: "no-side-effect-yet" } as const;
+				switch (run.phase) {
+					case "settled":
+						return { runId: run.runId, phase: run.phase, action: "none", reason: "terminal" } as const;
+					case "awaiting":
+						return { runId: run.runId, phase: run.phase, action: "keep-awaiting", reason: "未答问题仍在" } as const;
+					case "launched":
+						// 副作用可能已发生：只判中断，不重派（是否重派由人决定）
+						return {
+							runId: run.runId,
+							phase: run.phase,
+							action: "settle-interrupted",
+							reason: "owner-exited-after-launch",
+						} as const;
+					case "admitted":
+						// spawn 与「已 spawn」之间是唯一窄窗口：可重派，但必须带告警（§5.6 表）
+						return { runId: run.runId, phase: run.phase, action: "resume", reason: "may-have-run-empty" } as const;
+					case "prepared":
+					case "fenced":
+						return { runId: run.runId, phase: run.phase, action: "resume", reason: "no-side-effect-yet" } as const;
+				}
 			});
 		},
 
 		resume() {
-			requireHarness().resume();
+			if (readOnlyReason !== undefined) throw new StorageReadOnlyError(readOnlyReason);
+			if (!harness) throw new Error("port not open");
+			harness.resume();
 			scheduling = "running";
 		},
 
-		/** 只读原因（undefined = 可写）。存储 open 失败或日志不完整时由 open()/recover() 置位。 */
-		readOnly(): string | undefined {
-			return readOnlyReason;
-		},
-
 		async close() {
-			if (!harness || storageClosed) return;
+			if (!harness) return;
 			await harness.close(portContext);
-			storageClosed = true;
 			harness = undefined;
 			scheduling = "closing";
 		},
@@ -188,16 +227,16 @@ export function createOrchestrationPort(): OrchestrationPort {
 		async dispatch(input) {
 			// 只读判定必须在 requireHarness 之前：存储没打开时 harness 是 undefined，
 			// 先抛 "port not open" 会把"存储坏了"这个真实原因盖掉。
-			if (readOnlyReason !== undefined) throw new Error(`refused: storage-readonly (${readOnlyReason})`);
-			const h = requireHarness();
+			const h = requireWritable();
 			return h
 				.commit(async (tx) => {
 					const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
-					const id = await tx.createTask(DispatchTask, input, {
+					await tx.createTask(DispatchTask, input, {
 						ownership: { kind: "conversation" },
 						conversationId: conversation.id,
 					});
-					return { runId: String(id) };
+					// 返回调用方自己的 runId（幂等键），不是上游 task id
+					return { runId: input.runId };
 				}, portContext)
 				.then((out) => out.runId);
 		},
@@ -213,6 +252,10 @@ export function createOrchestrationPort(): OrchestrationPort {
 			const items = runs.slice(from, from + limit);
 			const next = from + limit < runs.length ? String(from + limit) : undefined;
 			return next === undefined ? { items } : { items, next };
+		},
+
+		readOnly() {
+			return readOnlyReason;
 		},
 	};
 }
