@@ -134,3 +134,32 @@ export function setEnabledFlag(value: boolean, env: NodeJS.ProcessEnv = process.
 		/* 落盘失败只影响"下次自动开启"，不该让当前会话失败 */
 	}
 }
+
+/**
+ * 已确认的缺口清单（owner 根下的 `acked.json`）。
+ *
+ * 为什么需要：有些缺口是**已知且不会复发**的历史（例如某次 bug 期间漏写的 run）。
+ * 没有出口的话，'磁盘有回执、日志里没有' 会永久挂在体检里，人就会开始忽略整条体检——
+ * 那比少一条检查更糟。确认后只影响展示，**不删任何日志**，也不伪造事实。
+ */
+const ACK_FILE = "acked.json";
+
+export function readAck(ownerRoot: string): Set<string> {
+	try {
+		const parsed = JSON.parse(readFileSync(join(ownerRoot, ACK_FILE), "utf8")) as unknown;
+		return new Set(Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : []);
+	} catch {
+		return new Set();
+	}
+}
+
+export function addAck(ownerRoot: string, ids: readonly string[]): number {
+	const merged = new Set([...readAck(ownerRoot), ...ids]);
+	try {
+		mkdirSync(ownerRoot, { recursive: true });
+		writeFileSync(join(ownerRoot, ACK_FILE), `${JSON.stringify([...merged].sort(), null, 2)}\n`, "utf8");
+	} catch {
+		/* 写不进去只是不能记住确认，不影响判定本身 */
+	}
+	return merged.size;
+}

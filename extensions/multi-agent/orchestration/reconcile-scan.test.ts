@@ -5,7 +5,7 @@
  * 3. 日志损坏 → 只给一条全局不一致，不做逐条比对（逐条比对信任不了坏日志）。
  */
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -141,6 +141,22 @@ test("lastAt 让调用方能区分「历史缺口」与「真丢写」：早于�
 			.filter((item) => item.mtime > newest)
 			.map((item) => (item.name.includes("after") ? "after" : "before"));
 		assert.deepEqual(stale, ["after"], "只有晚于最近一次记录的那条才算真丢写");
+	} finally {
+		rmSync(runsDir, { recursive: true, force: true });
+	}
+});
+
+test("已确认的缺口不再提示（只影响展示，不删日志）", () => {
+	const runsDir = mkdtempSync(join(tmpdir(), "untracked-"));
+	try {
+		runDirWithReceipt(runsDir, "known-gap", "done");
+		runDirWithReceipt(runsDir, "other-gap", "done");
+		const fold = { status: "ok" as const, runs: [] };
+		const names = scanUntracked(runsDir, fold).untracked.map((item) => item.name);
+		const scan = scanUntracked(runsDir, fold, { acked: new Set([names[0]]) });
+		assert.equal(scan.untracked.length, 1, "确认过的要从提示里去掉");
+		assert.equal(scan.untracked[0].name, names[1]);
+		assert.equal(existsSync(join(runsDir, names[0], "receipt.json")), true, "确认不许删任何东西");
 	} finally {
 		rmSync(runsDir, { recursive: true, force: true });
 	}

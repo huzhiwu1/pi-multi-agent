@@ -87,7 +87,7 @@ export interface UntrackedScan {
 export function scanUntracked(
 	runsDir: string,
 	fold: FoldResult,
-	options: { days?: number; now?: number; since?: number } = {},
+	options: { days?: number; now?: number; since?: number; acked?: ReadonlySet<string> } = {},
 ): UntrackedScan {
 	if (fold.status === "log-incomplete") return { untracked: [], scanned: 0 };
 	const known = new Set(fold.runs.map((run) => run.runId));
@@ -116,6 +116,8 @@ export function scanUntracked(
 		scanned += 1;
 		// run 目录名形如 <时间戳>-<slug>-<hash>，只要日志里有任何 runId 被目录名包含就算已跟踪
 		if ([...known].some((runId) => entry.name.includes(runId))) continue;
+		// 已确认的历史缺口不再提示（只影响展示，不删日志、不伪造事实）
+		if (options.acked?.has(entry.name)) continue;
 		untracked.push({ name: entry.name, mtime });
 	}
 	return { untracked, scanned };

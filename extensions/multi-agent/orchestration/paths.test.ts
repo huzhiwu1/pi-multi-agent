@@ -4,11 +4,20 @@
  * 2. 默认路径必须在 AGENT_DIR 的独立子目录下、且按 host+repo 分根（不要与 runs/ 混在一起）。
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { ensureBaseline, orchestrationEnabled, orchestrationOwnerKey, orchestrationRoot, readBaseline, setEnabledFlag } from "./paths.js";
+import {
+	addAck,
+	ensureBaseline,
+	orchestrationEnabled,
+	orchestrationOwnerKey,
+	orchestrationRoot,
+	readAck,
+	readBaseline,
+	setEnabledFlag,
+} from "./paths.js";
 
 test("显式 env 覆盖：原样使用，不拼 owner 子目录", () => {
 	assert.equal(orchestrationRoot("/repo", { PI_MULTI_AGENT_ORCHESTRATION_DIR: "/tmp/orch" }), "/tmp/orch");
@@ -88,5 +97,18 @@ test("env=0 是强制关：文件标记还在也不许开（显式关闭的直�
 		assert.equal(orchestrationEnabled({ ...env, PI_MULTI_AGENT_ORCHESTRATION: "0" }), false, "写 0 的意图就是别开");
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("确认清单：追加不覆盖、幂等、坏文件当空", () => {
+	const root = mkdtempSync(join(tmpdir(), "ack-"));
+	try {
+		assert.equal(addAck(root, ["a", "b"]), 2);
+		assert.equal(addAck(root, ["b", "c"]), 3, "重复确认不重复计数");
+		assert.deepEqual([...readAck(root)].sort(), ["a", "b", "c"]);
+		writeFileSync(join(root, "acked.json"), "not json", "utf8");
+		assert.deepEqual([...readAck(root)], [], "坏文件当空，不许抛");
+	} finally {
+		rmSync(root, { recursive: true, force: true });
 	}
 });

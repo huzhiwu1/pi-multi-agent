@@ -14,6 +14,26 @@ export function registerOrchestrationCommand(codex: CommandRegistrar, state: Ext
 		handler: async (args, ctx) => {
 			const action = (args ?? "").trim().toLowerCase();
 			// 运行期开关：环境变量改不了已启动的进程，所以开/关必须能就地做
+			if (action === "ack") {
+				// 确认当前所有"晚于最近一次记录"的缺口，之后不再提示
+				const { addAck, orchestrationRoot: rootOf } = await import("../orchestration/paths.js");
+				const { scanUntracked } = await import("../orchestration/reconcile-scan.js");
+				const port = state.orchestration;
+				if (!port) {
+					ctx.ui.notify("先开启（/codex orchestration on）再确认缺口。", "warning");
+					return;
+				}
+				const journal = await port.journalRuns();
+				const scan = scanUntracked(state.runsDir, journal);
+				const newest = journal.status === "ok" ? Math.max(0, ...journal.runs.map((run) => run.lastAt)) : 0;
+				const names = scan.untracked.filter((item) => item.mtime > newest).map((item) => item.name);
+				const total = addAck(rootOf(ctx.cwd), names);
+				ctx.ui.notify(
+					names.length > 0 ? `已确认 ${names.length} 条缺口，累计确认 ${total} 条（日志未改动）` : "没有需要确认的缺口。",
+					"info",
+				);
+				return;
+			}
 			if (action === "on" || action === "off") {
 				const { enableOrchestration, disableOrchestration } = await import("../orchestration/enable.js");
 				const result = action === "on" ? await enableOrchestration(state, ctx.cwd) : await disableOrchestration(state);
@@ -62,7 +82,11 @@ export function registerOrchestrationCommand(codex: CommandRegistrar, state: Ext
 				const journal = await port.journalRuns();
 				const scan = scanReceipts(state.runsDir, journal);
 				const { ensureBaseline: baselineOf, orchestrationRoot } = await import("../orchestration/paths.js");
-				const untracked = scanUntracked(state.runsDir, journal, { since: baselineOf(orchestrationRoot(ctx.cwd)) });
+				const { readAck } = await import("../orchestration/paths.js");
+				const untracked = scanUntracked(state.runsDir, journal, {
+					since: baselineOf(orchestrationRoot(ctx.cwd)),
+					acked: readAck(orchestrationRoot(ctx.cwd)),
+				});
 				// 判据：晚于"最近一次成功记录"的缺口 = 真丢写；更早的 = 日志开始记录之前的历史 run
 				const newest = journal.status === "ok" ? Math.max(0, ...journal.runs.map((run) => run.lastAt)) : 0;
 				const stale = { untracked: untracked.untracked.filter((item) => item.mtime > newest) };
