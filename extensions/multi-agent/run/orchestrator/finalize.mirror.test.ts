@@ -52,3 +52,33 @@ test("finalize 会把回执终态抄进编排日志（接线，而不是只测 m
 		rmSync(runDir, { recursive: true, force: true });
 	}
 });
+
+test("端到端对账：真端口落盘 → journalRuns 与回执一致（B1c 的验收形态）", async () => {
+	const runDir = mkdtempSync(join(tmpdir(), "finalize-e2e-run-"));
+	const storageRoot = mkdtempSync(join(tmpdir(), "finalize-e2e-store-"));
+	const { createOrchestrationPort } = await import("../../orchestration/port.js");
+	const port = createOrchestrationPort();
+	try {
+		await port.open({ storageRoot });
+		// 必须与 finalize 用**同一个** state：在飞队列挂在它身上，换一个对象就等不到
+		const mirrorState = { orchestration: port, orchestrationEnabled: true, orchestrationPending: new Set() };
+		await finalizeSpawnPhase(
+			{ name: "demo", task: "t", acceptance: ["a"] } as never,
+			fakePrepared(runDir),
+			fakeResult(),
+			undefined,
+			mirrorState as unknown as Partial<ExtensionState>,
+		);
+		const { flushMirror } = await import("../../orchestration/mirror.js");
+		await flushMirror(mirrorState as unknown as ExtensionState, 1000);
+		const fold = await port.journalRuns();
+		assert.equal(fold.status, "ok");
+		const run = fold.status === "ok" ? fold.runs.find((item) => item.runId === "run-1") : undefined;
+		assert.equal(run?.phase, "settled", "真端口必须落盘出终态（不是只在 stub 里通过）");
+		assert.equal(run?.status, "done", "回执 completed → 日志 done，两处必须一致");
+	} finally {
+		await port.close();
+		rmSync(runDir, { recursive: true, force: true });
+		rmSync(storageRoot, { recursive: true, force: true });
+	}
+});

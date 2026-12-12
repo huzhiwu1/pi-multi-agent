@@ -540,6 +540,10 @@ export interface ExtensionState extends BoardState {
 	/** 双写失败计数（B1b）。失败必须可见：静默失败等于日志里悄悄少一条事实。 */
 	orchestrationMirrorFailures?: number;
 	orchestrationMirrorLastError?: string;
+	/** 最近 N 条失败（带 runId）：计数与 lastError 不配对时靠它定位是哪几条。 */
+	orchestrationMirrorRecent?: readonly { runId: string; error: string; at: number }[];
+	/** 在飞的镜像写（有界由调用方控制：mirror 里每写一次登记一次，落定即删）。 */
+	orchestrationPending?: Set<Promise<unknown>>;
 	/** 启动时 recover() 的决策（要留痕：判定结果不能只活在内存里一拍就没了）。 */
 	orchestrationRecovery?: readonly import("../orchestration/port.js").RecoveryDecision[];
 	appServerPool?: import("../bridge/app-server-pool.js").AppServerPool;

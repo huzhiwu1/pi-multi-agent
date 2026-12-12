@@ -84,6 +84,9 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_shutdown", async () => {
 		// 先收编排端口：它为同一存储根持有 harness，重载前不关就会与下一实例双开。
 		try {
+			// 先等在飞的镜像写落定（有上限），再关端口：顺序反了会丢最后一条终态
+			const { flushMirror } = await import("./multi-agent/orchestration/mirror.js");
+			await flushMirror(state);
 			await state.orchestration?.close();
 			// 会话切换（newSession/fork）也会先发 session_shutdown：不清空的话下一次 session_start 会以为已经开过。
 			state.orchestration = undefined;

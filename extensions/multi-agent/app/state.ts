@@ -42,6 +42,7 @@ export function createExtensionState(leaseService?: SharedLeases, options: { run
 	const orchestrationOn = orchestrationEnabled();
 	const state: ExtensionState & { runnerHooks: RunnerHooks } = {
 		orchestrationEnabled: orchestrationOn,
+		orchestrationPending: new Set(),
 		lifecycle: createLifecycleBus(),
 		runnerHooks: createRunnerSettlement(),
 		runsDir,

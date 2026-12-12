@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ExtensionState } from "../core/types.js";
 import { foldJournal } from "./journal.js";
-import { mirrorIntent, mirrorSettled, reconcileReceipt } from "./mirror.js";
+import { flushMirror, mirrorIntent, mirrorSettled, reconcileReceipt } from "./mirror.js";
 import type { OrchestrationPort } from "./port.js";
 
 const stateWith = (port?: Partial<OrchestrationPort>): ExtensionState =>
@@ -60,4 +60,43 @@ test("对账：四种不一致都要给出可读原因", () => {
 	assert.match(mismatch.ok === false ? mismatch.reason : "", /终态不一致/);
 	assert.match(notSettled.ok === false ? notSettled.reason : "", /未终结/);
 	assert.match(broken.ok === false ? broken.reason : "", /日志不完整/);
+});
+
+test("开关开着但端口缺失：必须计为失败（不能静默 no-op）", async () => {
+	const state = { orchestrationEnabled: true, orchestrationPending: new Set() } as unknown as ExtensionState;
+	await mirrorSettled(state, { runId: "r9", status: "done" });
+	assert.equal(state.orchestrationMirrorFailures, 1);
+	assert.match(String(state.orchestrationMirrorLastError), /port missing/);
+});
+
+test("失败带 runId 且环形有界（不无限长）", async () => {
+	const state = {
+		orchestrationPending: new Set(),
+		orchestration: {
+			async recordSettled() {
+				throw new Error("boom");
+			},
+		},
+	} as unknown as ExtensionState;
+	for (let i = 0; i < 30; i++) await mirrorSettled(state, { runId: `r${i}`, status: "done" });
+	assert.equal(state.orchestrationMirrorFailures, 30, "计数照实累加");
+	assert.equal(state.orchestrationMirrorRecent?.length, 20, "最近的明细必须有上限");
+	assert.equal(state.orchestrationMirrorRecent?.at(-1)?.runId, "r29", "保留的是最近的");
+});
+
+test("在飞写会被登记，flushMirror 等它落定（shutdown 收口）", async () => {
+	let done = false;
+	const state = {
+		orchestrationPending: new Set(),
+		orchestration: {
+			async recordSettled() {
+				await new Promise((resolve) => setTimeout(resolve, 10));
+				done = true;
+			},
+		},
+	} as unknown as ExtensionState;
+	void mirrorSettled(state, { runId: "r1", status: "done" });
+	assert.equal(state.orchestrationPending?.size, 1, "写操作必须登记，否则退出时无从等待");
+	await flushMirror(state, 500);
+	assert.equal(done, true);
 });

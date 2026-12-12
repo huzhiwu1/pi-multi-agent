@@ -36,6 +36,10 @@ export function registerOrchestrationCommand(codex: CommandRegistrar, state: Ext
 				const active = live.runs.filter((run) => run.phase !== "settled");
 				const settled = live.runs.length - active.length;
 				const recovery = state.orchestrationRecovery ?? [];
+				// 对账门接在生产里（评审：只在单测里调用等于死代码）
+				const { scanReceipts } = await import("../orchestration/reconcile-scan.js");
+				const journal = await port.journalRuns();
+				const scan = scanReceipts(state.runsDir, journal);
 				const interrupted = recovery.filter((decision) => decision.action === "settle-interrupted").length;
 				const lines = [
 					`调度：${live.scheduling}`,
@@ -47,6 +51,10 @@ export function registerOrchestrationCommand(codex: CommandRegistrar, state: Ext
 					(state.orchestrationMirrorFailures ?? 0) > 0
 						? `⚠ 双写失败 ${state.orchestrationMirrorFailures} 次（最后：${state.orchestrationMirrorLastError ?? "unknown"}）`
 						: undefined,
+					scan.mismatches.length > 0
+						? `⚠ 对账不一致 ${scan.mismatches.length} 条（已比对 ${scan.checked}，跳过 ${scan.skipped}）`
+						: undefined,
+					...scan.mismatches.slice(0, 5).map((item) => `  ✖ ${item.runId}：${item.reason}`),
 				].filter((line): line is string => line !== undefined);
 				ctx.ui.notify(lines.join("\n"), readOnly || interrupted > 0 ? "warning" : "info");
 			} catch (error) {

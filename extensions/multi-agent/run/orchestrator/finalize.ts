@@ -45,13 +45,15 @@ export async function finalizeSpawnPhase(
 	if (receipt) writeReceipt(prepared.runDir, receipt);
 	// 双写（B1b）：回执落盘之后把同一终态抄进编排日志。**fire-and-forget**：
 	// 端口不在/只读/抛错都不许影响派发结果（失败由 mirror 计数，/codex orchestration 可见）。
+	// 不 await：观测设施不该拖慢派发。但 promise 会被登记到 state.orchestrationPending，
+	// 由 session_shutdown 带超时 flush —— 否则一次性 CLI 退出时这条会丢且不可见（评审 F2）。
 	if (receipt) {
 		void mirrorSettled(services as ExtensionState, {
 			runId: prepared.runId,
 			status: receipt.status,
 			reason: receipt.reason,
 			receiptRef: "receipt.json",
-		});
+		}).catch(() => undefined);
 	}
 	// 生命周期事件：**生产唯一发射点**。评审 P1 指出 emit 只出现在测试里，
 	// 于是 QualityHook 订阅了却永远收不到事件——门禁静默失效。
