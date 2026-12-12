@@ -270,3 +270,25 @@ test("B1a 写入面：两个 run 各自从 1 起号，互不判损坏（F1 回�
 		rmSync(root, { recursive: true, force: true });
 	}
 });
+
+test("B2：恢复以日志为唯一输入——日志里有 run 时不许用 task 投影给相反答案", async () => {
+	const root = tempRoot();
+	try {
+		const first = createOrchestrationPort();
+		await first.open({ storageRoot: root });
+		await first.recordIntent({ runId: "settled-run", agent: "codex" });
+		await first.recordSettled({ runId: "settled-run", status: "done" });
+		await first.recordIntent({ runId: "crashed-run", agent: "codex" });
+		await first.close(); // 模拟进程退出（没结算 crashed-run）
+
+		const second = createOrchestrationPort();
+		await second.open({ storageRoot: root, paused: true });
+		const decisions = await second.recover();
+		const byRun = new Map(decisions.map((decision) => [decision.runId, decision]));
+		assert.equal(byRun.get("settled-run")?.action, "none", "已终结的 run 不能再动手");
+		assert.equal(byRun.get("crashed-run")?.action, "settle-interrupted", "只有 intent 的 run 判中断，绝不自动重派");
+		await second.close();
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});

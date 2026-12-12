@@ -20,7 +20,7 @@ import { join } from "node:path";
 import { Harness, createRegistry, defineExtension } from "@earendil-works/pi-durable";
 import { openNodeJsonlStorage } from "@earendil-works/pi-durable/storage/jsonl/node";
 import { DispatchTask, type DispatchInput, type DispatchResult } from "./dispatch-task.js";
-import { DispatchEntry, foldJournal, type DispatchPayload, type FoldResult, type JournalEntry } from "./journal.js";
+import { DispatchEntry, foldJournal, type DispatchPayload, type FoldResult, type JournalEntry, type JournalRun } from "./journal.js";
 import { createSeqStamper } from "./seq.js";
 
 export type RunId = string;
@@ -233,6 +233,18 @@ async function projectRuns(harness: Harness, firstSeen: Map<string, number>): Pr
 	return rows.sort((a, b) => a.sortKey - b.sortKey).map((r) => r.row);
 }
 
+/**
+ * 从日志恢复（B2）。日志只有两种相位，所以决策也只有两种结果：
+ * settled → 无事可做；launched → **判中断**（副作用可能已发生，绝不自动重派，由人决定）。
+ * 这与 A2A 的「input-required 是非终态」一致：日志里没有 awaiting，就不会被误判成中断。
+ */
+function decideFromJournal(run: JournalRun): RecoveryDecision {
+	if (run.phase === "settled") {
+		return { runId: run.runId, phase: "settled", action: "none", reason: `terminal: ${run.status ?? "unknown"}` };
+	}
+	return { runId: run.runId, phase: "launched", action: "settle-interrupted", reason: "owner-exited-after-launch" };
+}
+
 /** 恢复决策：只认 phase；上游 outcome.status==="faulted" 视为需要人工（不许当可重派）。 */
 function decideRecovery(run: RunProjection, state: { outcome?: { status?: string } } | undefined): RecoveryDecision {
 	if (state?.outcome?.status === "faulted") {
@@ -382,6 +394,15 @@ export function createOrchestrationPort(): OrchestrationPort {
 			if (options?.logIncomplete !== undefined) {
 				return [{ runId: "*", phase: "unknown", action: "none", reason: `log-incomplete: ${options.logIncomplete}` }];
 			}
+			// **日志优先**（B2）：日志里有这个 run 就以日志为唯一输入，task 投影只在日志为空时兜底。
+			// 原因：一旦双写开始，task 投影与日志会给出**互相矛盾**的答案（评审 F3），
+			// 而"日志即真相"要求恢复只认一份事实。
+			const journal = await foldJournal(await readJournalEntries());
+			if (journal.status === "log-incomplete") {
+				return [{ runId: "*", phase: "unknown", action: "none", reason: `log-incomplete: ${journal.reason}` }];
+			}
+			if (journal.runs.length > 0) return journal.runs.map(decideFromJournal);
+
 			const runs = await projectRuns(h, firstSeen);
 			const inspection = await h.inspect(portContext);
 			const outcomes = new Map(
