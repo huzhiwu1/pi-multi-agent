@@ -41,6 +41,13 @@ export type DispatchPayload =
 			readonly status: string;
 			readonly reason?: string;
 			readonly receiptRef?: string;
+			/** 以下字段是为"删掉派生文件后仍能重建视图"而记（评审 F2：JournalRun 装不下就等于数值会变）。 */
+			readonly agent?: string;
+			readonly model?: string;
+			readonly modelResolved?: string;
+			readonly effortResolved?: string;
+			readonly agentVersion?: string;
+			readonly durationMs?: number;
 	  };
 
 export const DispatchEntry = defineEntry<DispatchPayload>("orchestration.dispatch");
@@ -53,6 +60,11 @@ export interface JournalRun {
 	readonly status?: string;
 	readonly reason?: string;
 	readonly receiptRef?: string;
+	readonly agentResolved?: string;
+	readonly modelResolved?: string;
+	readonly effortResolved?: string;
+	readonly agentVersion?: string;
+	readonly durationMs?: number;
 	readonly intents: number;
 	readonly settlings: number;
 	/** 该 run 最近一条事实的时间。用来判断"某个缺口是不是早于日志真正开始记录之后"。 */
@@ -155,6 +167,12 @@ function applyPayload(runId: string, previous: JournalRun | undefined, payload: 
 		status: settledAlready ? previous?.status : payload.status,
 		reason: settledAlready ? previous?.reason : payload.reason,
 		receiptRef: settledAlready ? previous?.receiptRef : payload.receiptRef,
+		// 终态之后不再改写这些"实际用了什么"的事实（与 status 同一口径）
+		agentResolved: settledAlready ? previous?.agentResolved : payload.agent,
+		modelResolved: settledAlready ? previous?.modelResolved : payload.modelResolved,
+		effortResolved: settledAlready ? previous?.effortResolved : payload.effortResolved,
+		agentVersion: settledAlready ? previous?.agentVersion : payload.agentVersion,
+		durationMs: settledAlready ? previous?.durationMs : payload.durationMs,
 		intents: previous?.intents ?? 0,
 		settlings: (previous?.settlings ?? 0) + 1,
 		lastAt: payload.at,

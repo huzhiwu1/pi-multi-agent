@@ -23,16 +23,27 @@ export function registerOrchestrationCommand(codex: CommandRegistrar, state: Ext
 				}
 				const { backfillFromReceipts } = await import("../orchestration/backfill.js");
 				const apply = action.endsWith("--apply");
-				const result = await backfillFromReceipts(port, state.runsDir, { apply });
+				let result;
+				try {
+					result = await backfillFromReceipts(port, state.runsDir, { apply });
+				} catch (error) {
+					// 端口只读时折叠读取就会抛：给出可操作提示，而不是把异常抛给用户
+					ctx.ui.notify(`回填读不到日志：${error instanceof Error ? error.message : String(error)}`, "error");
+					return;
+				}
 				if (result.errors.length > 0) {
 					ctx.ui.notify(`回填出错：${result.errors.slice(0, 3).join("；")}`, "error");
 					return;
 				}
+				const orphanNote =
+					result.orphans.length > 0
+						? `\n⚠ 另有 ${result.orphans.length} 个 run 没有回执（跑一半崩的），回填无从取证——删派生文件前必须先人工确认：${result.orphans.slice(0, 3).join("、")}`
+						: "";
 				ctx.ui.notify(
 					apply
-						? `已回填 ${result.applied} 条（跳过已在日志里的 ${result.skipped} 条）`
-						: `待回填 ${result.candidates.length} 条（只报告，未写盘）。确认后执行 /codex orchestration backfill --apply`,
-					"info",
+						? `已回填 ${result.applied} 条（跳过 ${result.skipped} 条）${orphanNote}`
+						: `待回填 ${result.candidates.length} 条（只报告，未写盘）。确认后执行 /codex orchestration backfill --apply${orphanNote}`,
+					result.orphans.length > 0 ? "warning" : "info",
 				);
 				return;
 			}

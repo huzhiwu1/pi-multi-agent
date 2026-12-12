@@ -22,7 +22,10 @@ export interface BackfillCandidate {
 
 export interface BackfillResult {
 	readonly candidates: readonly BackfillCandidate[];
+	/** 有 run 目录、既不在日志里也**没有回执**的 run：删派生文件前必须由人确认（评审 F1）。 */
+	readonly orphans: readonly string[];
 	readonly applied: number;
+	/** 已经在日志里、因此被跳过的候选数（不是"日志里全部 run 数"）。 */
 	readonly skipped: number;
 	readonly errors: readonly string[];
 }
@@ -30,9 +33,20 @@ export interface BackfillResult {
 /** 只认这些终态词：其它（如 awaiting 派生）不是终态，不该被回填成 settled。 */
 const TERMINAL = new Set(["done", "blocked", "failed", "stalled", "cancelled"]);
 
-function readReceipt(runDir: string): { status?: string } {
+interface ReceiptFacts {
+	status?: string;
+	agent?: string;
+	model?: string;
+	modelResolved?: string;
+	effortResolved?: string;
+	agentVersion?: string;
+	durationMs?: number;
+	reason?: string;
+}
+
+function readReceipt(runDir: string): ReceiptFacts {
 	try {
-		return JSON.parse(readFileSync(join(runDir, "receipt.json"), "utf8")) as { status?: string };
+		return JSON.parse(readFileSync(join(runDir, "receipt.json"), "utf8")) as ReceiptFacts;
 	} catch {
 		return {};
 	}
@@ -59,6 +73,20 @@ export function findBackfillCandidates(runsDir: string, known: ReadonlySet<strin
 	return out.sort((a, b) => a.runId.localeCompare(b.runId));
 }
 
+/** 无回执的 run：跑到一半崩掉的，回填无从取证——只能报出来让人决定。 */
+export function findOrphans(runsDir: string, known: ReadonlySet<string>): string[] {
+	let entries;
+	try {
+		entries = readdirSync(runsDir, { withFileTypes: true });
+	} catch {
+		return [];
+	}
+	return entries
+		.filter((entry) => entry.isDirectory() && !known.has(entry.name) && !existsSync(join(runsDir, entry.name, "receipt.json")))
+		.map((entry) => entry.name)
+		.sort();
+}
+
 export async function backfillFromReceipts(
 	port: OrchestrationPort,
 	runsDir: string,
@@ -67,27 +95,36 @@ export async function backfillFromReceipts(
 	const fold = await port.journalRuns();
 	if (fold.status === "log-incomplete") {
 		// 日志本身坏了：先修日志，回填只会把坏状态扩大
-		return { candidates: [], applied: 0, skipped: 0, errors: [`日志不完整：${fold.reason}`] };
+		return { candidates: [], orphans: [], applied: 0, skipped: 0, errors: [`日志不完整：${fold.reason}`] };
 	}
 	const known = new Set(fold.runs.map((run) => run.runId));
 	const candidates = findBackfillCandidates(runsDir, known);
-	if (!options.apply) return { candidates, applied: 0, skipped: known.size, errors: [] };
+	const orphans = findOrphans(runsDir, known);
+	if (!options.apply) return { candidates, orphans, applied: 0, skipped: 0, errors: [] };
 
 	const errors: string[] = [];
 	let applied = 0;
 	for (const candidate of candidates) {
 		try {
 			const at = statSync(candidate.receiptPath).mtimeMs;
+			const facts = readReceipt(join(runsDir, candidate.runId));
 			await port.recordSettled({
 				runId: candidate.runId,
 				status: candidate.status,
-				reason: `backfilled-from-receipt@${new Date(at).toISOString()}`,
+				// 原始 reason 与回填来源都留：删掉 receipt 之后，"为什么是这个结论"只有这里能回答
+				reason: [facts.reason, `backfilled-from-receipt@${new Date(at).toISOString()}`].filter(Boolean).join(" | "),
 				receiptRef: "receipt.json",
+				agent: facts.agent,
+				model: facts.model,
+				modelResolved: facts.modelResolved,
+				effortResolved: facts.effortResolved,
+				agentVersion: facts.agentVersion,
+				durationMs: facts.durationMs,
 			});
 			applied += 1;
 		} catch (error) {
 			errors.push(`${candidate.runId}: ${error instanceof Error ? error.message : String(error)}`);
 		}
 	}
-	return { candidates, applied, skipped: known.size, errors };
+	return { candidates, orphans, applied, skipped: candidates.length - applied, errors };
 }

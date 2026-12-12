@@ -57,6 +57,13 @@ export interface SettledFacts {
 	readonly status: string;
 	readonly reason?: string;
 	readonly receiptRef?: string;
+	/** 删派生文件后重建视图要用的"实际用了什么"（与 receipt 同名同义）。 */
+	readonly agent?: string;
+	readonly model?: string;
+	readonly modelResolved?: string;
+	readonly effortResolved?: string;
+	readonly agentVersion?: string;
+	readonly durationMs?: number;
 }
 
 export interface RecoveryDecision {
