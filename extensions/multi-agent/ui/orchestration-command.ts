@@ -83,8 +83,9 @@ export function registerOrchestrationCommand(codex: CommandRegistrar, state: Ext
 					scan.mismatches.length > 0 ? `✖ ${scan.mismatches.length} 条「回执与日志结论不一致」` : undefined,
 					...scan.mismatches.slice(0, 5).map((item) => `    ${item.runId}：${item.reason}`),
 					untracked.untracked.length > 0
-						? `✖ ${untracked.untracked.length} 条「磁盘有回执、日志里没有」——可能是日志写失败`
+						? `✖ ${untracked.untracked.length} 条「磁盘有回执、日志里没有」：多为开关开启之前/关闭期间派发的 run（那份日志本来就没记）；若都发生在开启之后，才说明双写丢了`
 						: undefined,
+					...untracked.untracked.slice(0, 3).map((name) => `    ${name}`),
 				].filter((line): line is string => line !== undefined);
 				ctx.ui.notify(lines.join("\n"), problems === 0 && !readOnly ? "info" : "warning");
 			} catch (error) {
