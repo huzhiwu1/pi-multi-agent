@@ -7,6 +7,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createQuestions, questionJobStatus, registerAskUserTool } from "./questions.js";
+import { createMemoryQuestionJournal } from "../../../test/helpers/question-journal-memory.js";
 import { registerAnswerCommand, registerAnswerShortcut } from "./answer-ui.js";
 import { createExtensionState } from "../app/state.js";
 import { createOrchestrator } from "../run/orchestrator.js";
@@ -46,11 +47,12 @@ function flags(t: TestContext, values: Record<string, string>) {
 	}
 }
 
-function fixture(t: TestContext, report = blocked) {
+async function fixture(t: TestContext, report = blocked) {
 	const root = temp(t),
 		runDir = join(root, "run-one");
 	mkdirSync(runDir);
-	const questions = createQuestions(root);
+	const journal = createMemoryQuestionJournal();
+	const questions = createQuestions(root, journal.deps);
 	const result: RunResult = {
 		...skipResult("one", ""),
 		id: "run-one",
@@ -66,13 +68,13 @@ function fixture(t: TestContext, report = blocked) {
 			join(runDir, "meta.json"),
 			JSON.stringify({ status: result.status, threadId: result.threadId, questionRevision: result.questionRevision }),
 		);
-	questions.finish(result, args);
+	await questions.finish(result, args);
 	persist();
-	return { root, runDir, questions, result, args, persist };
+	return { root, runDir, questions, result, args, persist, journal };
 }
 
-test("extracts one question, preserves original text, bounds context, atomically persists and deduplicates notifications", (t) => {
-	const f = fixture(t);
+test("extracts one question, preserves original text, bounds context, atomically persists and deduplicates notifications", async (t) => {
+	const f = await fixture(t);
 	assert.equal(f.result.status, "awaiting");
 	assert.equal(isTransportFailure(f.result), false);
 	const [q] = f.questions.open();
@@ -82,22 +84,27 @@ test("extracts one question, preserves original text, bounds context, atomically
 	assert.equal(q.agent, "codex");
 	assert.equal(q.revision, 1);
 	assert.match(f.questions.claimNotifications([f.result]), /codex answer q-/);
-	assert.equal(createQuestions(f.root).claimNotifications([f.result]), "");
+	await f.questions.ready();
+	const restarted = createQuestions(f.root, f.journal.deps);
+	await restarted.ready();
+	assert.equal(restarted.claimNotifications([f.result]), "");
 	f.result.status = "completed";
-	f.questions.finish(f.result, f.args);
+	await f.questions.finish(f.result, f.args);
 	f.persist();
 	assert.equal(f.questions.open().length, 1);
 	assert.equal(f.questions.open()[0].questionId, q.questionId);
 	assert.equal(f.questions.claimNotifications([f.result]), "");
-	assert.equal(JSON.parse(readFileSync(join(f.runDir, "questions.json"), "utf8")).schemaVersion, 1);
+	assert.equal(f.journal.entries.filter((entry) => entry.data.kind === "asked").length, 1);
+	assert.equal(existsSync(join(f.runDir, "questions.json")), false);
 });
 
-test("restart rebuilds open questions; answer is one line, same thread, same run and consumed once", (t) => {
-	const f = fixture(t),
-		restarted = createQuestions(f.root);
+test("restart rebuilds open questions; answer is one line, same thread, same run and consumed once", async (t) => {
+	const f = await fixture(t),
+		restarted = createQuestions(f.root, f.journal.deps);
+	await restarted.ready();
 	assert.equal(restarted.open().length, 1);
-	assert.throws(() => restarted.consume(f.result.questionId!, "yes", 0), /revision.*可用 questionId/s);
-	const spec = restarted.consume(f.result.id, "option A\n carry on", 1);
+	await assert.rejects(() => restarted.consume(f.result.questionId!, "yes", 0), /revision.*可用 questionId/s);
+	const spec = await restarted.consume(f.result.id, "option A\n carry on", 1);
 	assert.equal(spec.resume, threadId);
 	assert.equal(spec.answer!.runId, f.result.id);
 	assert.equal(spec.answer!.revision, 1);
@@ -105,47 +112,48 @@ test("restart rebuilds open questions; answer is one line, same thread, same run
 	assert.ok(!spec.answer!.prompt.includes("\n"));
 	assert.ok(!spec.answer!.prompt.includes("original goal"));
 	assert.equal(restarted.open().length, 0);
-	assert.throws(() => restarted.consume(f.result.questionId!, "again"), /answered.*可用 questionId/s);
+	await assert.rejects(() => restarted.consume(f.result.questionId!, "again"), /answered.*可用 questionId/s);
 	assert.equal(JSON.parse(readFileSync(join(f.runDir, "meta.json"), "utf8")).status, "enqueued");
 });
 
-test("rejects expired, stale revision, missing thread, unknown and cancelled questions with available IDs", (t) => {
-	const f = fixture(t),
-		path = join(f.runDir, "questions.json");
-	const original = readFileSync(path, "utf8");
+test("rejects expired, stale revision, missing thread, unknown and cancelled questions with available IDs", async (t) => {
+	const f = await fixture(t);
+	const original = structuredClone(f.journal.entries[0].data);
 	for (const [change, expected] of [
 		[{ expiresAt: 0 }, /过期/],
 		[{ threadId: "" }, /缺 threadId/],
 		[{ revision: 9 }, /revision/],
-		[{ state: "cancelled" }, /cancelled/],
+		[{ kind: "cancelled" }, /cancelled/],
 	] as const) {
-		const data = JSON.parse(original);
-		Object.assign(data.questions[0], change);
-		writeFileSync(path, JSON.stringify(data));
-		assert.throws(() => f.questions.consume(f.result.questionId!, "yes"), expected);
+		Object.assign(f.journal.entries[0].data, structuredClone(original), change);
+		const questions = createQuestions(f.root, f.journal.deps);
+		await questions.ready();
+		await assert.rejects(() => questions.consume(f.result.questionId!, "yes"), expected);
 	}
-	writeFileSync(path, original);
-	assert.throws(() => f.questions.consume("unknown", "yes"), new RegExp(`不存在.*可用 questionId：\\n${f.result.questionId}`, "s"));
+	Object.assign(f.journal.entries[0].data, original);
+	const questions = createQuestions(f.root, f.journal.deps);
+	await questions.ready();
+	await assert.rejects(() => questions.consume("unknown", "yes"), new RegExp(`不存在.*可用 questionId：\\n${f.result.questionId}`, "s"));
 });
 
-test("new question cancels the previous revision; two runs cannot consume answers concurrently on one thread", (t) => {
-	const f = fixture(t),
+test("new question cancels the previous revision; two runs cannot consume answers concurrently on one thread", async (t) => {
+	const f = await fixture(t),
 		oldId = f.result.questionId!;
 	f.result.status = "completed";
 	f.result.lastMessage = JSON.stringify({ ...blocked, blocker: "New decision?" });
-	f.questions.finish(f.result, f.args);
+	await f.questions.finish(f.result, f.args);
 	f.persist();
 	assert.equal(f.questions.open()[0].revision, 2);
-	assert.throws(() => f.questions.consume(oldId, "old answer"), /cancelled/);
+	await assert.rejects(() => f.questions.consume(oldId, "old answer"), /cancelled/);
 	const otherDir = join(f.root, "other");
 	mkdirSync(otherDir);
 	writeFileSync(join(otherDir, "meta.json"), JSON.stringify({ status: "enqueued", threadId }));
-	assert.throws(() => f.questions.consume(f.result.questionId!, "yes"), /同 thread/);
+	await assert.rejects(() => f.questions.consume(f.result.questionId!, "yes"), /同 thread/);
 	assert.equal(f.questions.open().length, 1);
 });
 
-test("recovery marks dead running processes orphaned without replaying and preserves live processes", (t) => {
-	const f = fixture(t);
+test("recovery marks dead running processes orphaned without replaying and preserves live processes", async (t) => {
+	const f = await fixture(t);
 	for (const [id, extra] of [
 		["dead", {}],
 		["live", { pid: process.pid }],
@@ -153,7 +161,7 @@ test("recovery marks dead running processes orphaned without replaying and prese
 		mkdirSync(join(f.root, id));
 		writeFileSync(join(f.root, id, "meta.json"), JSON.stringify({ status: "running", ...extra }));
 	}
-	f.questions.recover();
+	await f.questions.recover();
 	assert.equal(JSON.parse(readFileSync(join(f.root, "dead", "meta.json"), "utf8")).status, "orphaned");
 	assert.equal(JSON.parse(readFileSync(join(f.root, "live", "meta.json"), "utf8")).status, "running");
 	assert.equal(f.questions.open().length, 1);
@@ -187,8 +195,9 @@ process.stdin.on('end', () => {
 test("orchestrator releases scheduler slot on awaiting, does not retry and resumes once without rewriting the brief", async (t) => {
 	flags(t, { PI_CODEX_QUESTIONS: "1", PI_CODEX_SCHEDULER: "1", PI_CODEX_VALIDATE: "0", PI_CODEX_BRIDGE_EVENTS: "0" });
 	const f = fakeCli(t),
-		state = createExtensionState(),
-		orchestrator = createOrchestrator(state.board, state);
+		state = createExtensionState();
+	state.questions = createQuestions(state.runsDir, createMemoryQuestionJournal().deps);
+	const orchestrator = createOrchestrator(state.board, state);
 	const [first] = await orchestrator.runBatch({
 		baseCwd: f.cwd,
 		task: { task: "substantial original task", binPath: f.bin, sandbox: "read", transport: "exec" },
@@ -198,7 +207,7 @@ test("orchestrator releases scheduler slot on awaiting, does not retry and resum
 	assert.equal(first.structured!.blocker, blocked.blocker); // last.md is authoritative even without strict validation.
 	assert.equal(readFileSync(f.inputs, "utf8").trim().split("\n").length, 1);
 	const before = readFileSync(join(first.runDir, "briefing.md"), "utf8");
-	const spec = state.questions!.consume(first.questionId!, "A");
+	const spec = await state.questions!.consume(first.questionId!, "A");
 	const second = await orchestrator.spawnOne(spec, f.cwd);
 	assert.equal(second.status, "completed");
 	assert.equal(second.id, first.id);
@@ -214,7 +223,7 @@ test("orchestrator releases scheduler slot on awaiting, does not retry and resum
 	assert.ok(calls[1].prompt.includes("人工答复"));
 	assert.ok(!calls[1].prompt.includes("substantial original task"));
 	assert.equal(state.scheduler!.snapshot().active, 0);
-	assert.throws(() => state.questions!.consume(first.questionId!, "again"), /answered/);
+	await assert.rejects(() => state.questions!.consume(first.questionId!, "again"), /answered/);
 });
 
 test("strict validation keeps awaiting distinct from failed and lets independent DAG branches finish", async (t) => {
@@ -228,8 +237,9 @@ test("strict validation keeps awaiting distinct from failed and lets independent
 	]) {
 		assert.equal(spawnSync("git", args, { cwd: repoCwd }).status, 0);
 	}
-	const state = createExtensionState(),
-		orchestrator = createOrchestrator(state.board, state);
+	const state = createExtensionState();
+	state.questions = createQuestions(state.runsDir, createMemoryQuestionJournal().deps);
+	const orchestrator = createOrchestrator(state.board, state);
 	const results = await orchestrator.runBatch({
 		baseCwd: repoCwd,
 		tasks: [
@@ -278,12 +288,12 @@ test("flag disabled preserves blocked posterior report, creates no file and does
 	assert.equal("ownerPid" in meta, false);
 });
 
-test("missing thread is explicitly refused and cannot become a transport retry", (t) => {
-	const f = fixture(t);
+test("missing thread is explicitly refused and cannot become a transport retry", async (t) => {
+	const f = await fixture(t);
 	f.result.status = "completed";
 	f.result.threadId = undefined;
 	f.result.lastMessage = JSON.stringify({ ...blocked, blocker: "超时后怎么办？" });
-	f.questions.finish(f.result, f.args);
+	await f.questions.finish(f.result, f.args);
 	assert.equal(f.result.status, "failed");
 	assert.match(f.result.error!, /缺 threadId/);
 	assert.match(f.result.error!, /可用 questionId/);
@@ -327,6 +337,7 @@ for (const wakeOn of ["fail", "done", "never"])
 			});
 			const f = fakeCli(t),
 				state = createExtensionState();
+			state.questions = createQuestions(state.runsDir, createMemoryQuestionJournal().deps);
 			const messages: { text: string; options: unknown }[] = [];
 			let tool: any;
 			const pi = {
@@ -376,9 +387,9 @@ for (const wakeOn of ["fail", "done", "never"])
 	}
 
 test("codex-jobs and codex-answer rebuild pending list from disk without in-memory jobs", async (t) => {
-	const f = fixture(t),
+	const f = await fixture(t),
 		state = createExtensionState();
-	state.questions = createQuestions(f.root);
+	state.questions = createQuestions(f.root, f.journal.deps);
 	const handlers = new Map<string, any>(),
 		notices: string[] = [];
 	registerCommands(
@@ -407,8 +418,8 @@ test("codex-jobs and codex-answer rebuild pending list from disk without in-memo
 	);
 });
 
-test("question notification remains pending when rendering is empty, incomplete, or throws", (context) => {
-	const { questions, result } = fixture(context);
+test("question notification remains pending when rendering is empty, incomplete, or throws", async (context) => {
+	const { questions, result } = await fixture(context);
 	assert.equal(
 		questions.renderNotification(result, () => ""),
 		"",
@@ -429,10 +440,11 @@ test("question notification remains pending when rendering is empty, incomplete,
 	assert.equal(questions.claimNotifications([result]), "");
 });
 
-test("brief receipt displays an oversized human question verbatim before marking it notified", (context) => {
+test("brief receipt displays an oversized human question verbatim before marking it notified", async (context) => {
 	const questionText = "第一行\n  保留缩进与间距  \n" + "人工问题".repeat(700);
-	const { questions, result } = fixture(context, { ...blocked, blocker: questionText });
+	const { questions, result } = await fixture(context, { ...blocked, blocker: questionText });
 	const { text } = renderDelegateReceipts([result], { questions });
+	await questions.ready();
 	const receiptPath = join(result.runDir, "receipt.json");
 	assert.ok(text.indexOf("状态：awaiting") < text.indexOf(receiptPath));
 	assert.ok(text.indexOf(receiptPath) < text.indexOf(`待人工回答 ${result.questionId}`));
@@ -441,12 +453,12 @@ test("brief receipt displays an oversized human question verbatim before marking
 	assert.equal(questions.claimNotifications([result]), "");
 });
 
-test("答复预检失败时问题保持 open，答复不会被消费", (t) => {
-	const f = fixture(t);
+test("答复预检失败时问题保持 open，答复不会被消费", async (t) => {
+	const f = await fixture(t);
 	const rejected = (): string[] => ["预算超限"];
-	assert.throws(() => f.questions.consume(f.result.questionId!, "yes", undefined, rejected), /答复无法派发.*预算超限/s);
+	await assert.rejects(() => f.questions.consume(f.result.questionId!, "yes", undefined, rejected), /答复无法派发.*预算超限/s);
 	// 仍能消费一次：说明上次拒绝没有把状态改成 answered
-	const spec = f.questions.consume(f.result.questionId!, "yes");
+	const spec = await f.questions.consume(f.result.questionId!, "yes");
 	assert.equal(spec.answer?.runId, f.result.id);
 });
 
@@ -485,6 +497,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
 	);
 	chmodSync(bin, 0o755);
 	const state = createExtensionState();
+	state.questions = createQuestions(state.runsDir, createMemoryQuestionJournal().deps);
 	const orchestrator = createOrchestrator(state.board, state);
 	const [result] = await orchestrator.runBatch({
 		baseCwd: cwd,
@@ -558,7 +571,7 @@ test("ask_user 的选项永远带「其他（自己描述）」，选中后走�
 	assert.equal(other.details.answered, true);
 });
 
-test("ask_user 在 PI_CODEX_QUESTIONS 关闭时不注册", (t) => {
+test("ask_user 在 PI_CODEX_QUESTIONS 关闭时不注册", async (t) => {
 	flags(t, { PI_CODEX_QUESTIONS: "0" });
 	const state = createExtensionState();
 	const tools: unknown[] = [];
@@ -572,7 +585,7 @@ test("ask_user 在 PI_CODEX_QUESTIONS 关闭时不注册", (t) => {
  */
 test("无参数 /codex answer 走交互：选中问题-输入答复后派发，取消则保留", async (t) => {
 	flags(t, { PI_CODEX_QUESTIONS: "1" });
-	const f = fixture(t);
+	const f = await fixture(t);
 	const state = createExtensionState();
 	state.questions = f.questions;
 	const commands: Record<string, { handler: (args: string, ctx: unknown) => Promise<unknown> }> = {};
@@ -614,55 +627,49 @@ test("无参数 /codex answer 走交互：选中问题-输入答复后派发，�
  * recover 只处理 status=running（进程没了才判 orphaned）。若它也扫 awaiting，
  * 用户离开一会儿回来就发现「问题已过期」——那这套问答等于不可用。
  */
-test("awaiting 的问题在 recover 后仍可回答（搁置不丢）", (t) => {
+test("awaiting 的问题在 recover 后仍可回答（搁置不丢）", async (t) => {
 	flags(t, { PI_CODEX_QUESTIONS: "1" });
-	const f = fixture(t);
+	const f = await fixture(t);
 	// 模拟「run 的进程早已退出」：awaiting 不是 running，不应该被回收
 	writeFileSync(
 		join(f.runDir, "meta.json"),
 		JSON.stringify({ status: "awaiting", threadId, questionRevision: f.result.questionRevision, pid: 2147483647 }),
 	);
-	f.questions.recover();
+	await f.questions.recover();
 	assert.equal(f.questions.open().length, 1, "awaiting 不能被 recover 清掉");
-	const spec = f.questions.consume(f.result.questionId!, "迟到的答复");
+	const spec = await f.questions.consume(f.result.questionId!, "迟到的答复");
 	assert.equal(spec.answer?.prompt.includes("迟到的答复"), true);
 });
 
-test("待答列表按等待时间排序，最久的在最前", (t) => {
+test("待答列表按等待时间排序，最久的在最前", async (t) => {
 	flags(t, { PI_CODEX_QUESTIONS: "1" });
 	const root = temp(t);
-	const questions = createQuestions(root);
-	const make = (runId: string, createdAt: number) => {
+	const journal = createMemoryQuestionJournal();
+	const make = async (runId: string, createdAt: number) => {
 		mkdirSync(join(root, runId), { recursive: true });
-		writeFileSync(
-			join(root, runId, "questions.json"),
-			JSON.stringify({
-				schemaVersion: 1,
+		await journal.deps.write([
+			{
 				runId,
-				questions: [
-					{
-						questionId: `q-${runId}`,
-						runId,
-						threadId,
-						agent: "codex",
-						question: `question of ${runId}`,
-						context: "",
-						nextStep: "continue",
-						createdAt,
-						expiresAt: Date.now() + 86400_000,
-						revision: 1,
-						state: "open",
-						resumeSpec: { task: "t", cwd: root },
-					},
-				],
-			}),
-		);
+				questionId: `q-${runId}`,
+				kind: "asked",
+				askedAt: createdAt,
+				prompt: `question of ${runId}`,
+				threadId,
+				agent: "codex",
+				nextStep: "continue",
+				expiresAt: Date.now() + 86400_000,
+				revision: 1,
+				resumeSpec: { task: "t", cwd: root },
+			},
+		]);
 		writeFileSync(join(root, runId, "meta.json"), JSON.stringify({ status: "awaiting", threadId, questionRevision: 1 }));
 	};
-	make("newer", Date.now());
-	make("older", Date.now() - 7_200_000);
+	await make("newer", Date.now());
+	await make("older", Date.now() - 7_200_000);
+	const questions = createQuestions(root, journal.deps);
+	await questions.ready();
 	assert.deepEqual(
-		questions.open().map((q) => q.runId),
+		questions.open().map((question) => question.runId),
 		["older", "newer"],
 	);
 });
@@ -672,7 +679,7 @@ test("待答列表按等待时间排序，最久的在最前", (t) => {
  * 注册**两个键**：`alt+o` 在很多终端/tmux 里是 XON 流控（0x11），按键到不了 Pi——
  * 用户按了"没反应"而页脚还写着 ctrl+q（当时注册的键）（实测反馈）。`alt+a` 走 ESC 序列，终端不拦。
  */
-test("回答快捷键在开关打开时注册 alt+a 与 alt+o，关闭时不注册", (t) => {
+test("回答快捷键在开关打开时注册 alt+a 与 alt+o，关闭时不注册", async (t) => {
 	flags(t, { PI_CODEX_QUESTIONS: "1" });
 	const state = createExtensionState();
 	const shortcuts: { key: string; description: string }[] = [];
@@ -703,43 +710,35 @@ test("回答快捷键在开关打开时注册 alt+a 与 alt+o，关闭时不注�
  * 实测事故：测试 fixture 的临时目录被删后，假问题仍挂在真实列表，用户按 alt+a（当时是 ctrl+q）
  * 选中后只得到「delegate cwd ... 不是可访问目录」——一个点了必然报错的选项。
  */
-test("cwd 已不存在的问题不出现在待答列表，且被 recover 回收", (t) => {
+test("cwd 已不存在的问题不出现在待答列表，且被 recover 回收", async (t) => {
 	flags(t, { PI_CODEX_QUESTIONS: "1" });
 	const root = temp(t);
 	const deadCwd = join(root, "gone");
 	mkdirSync(join(root, "run-dead"), { recursive: true });
 	mkdirSync(deadCwd, { recursive: true });
-	writeFileSync(
-		join(root, "run-dead", "questions.json"),
-		JSON.stringify({
-			schemaVersion: 1,
-			runId: "run-dead",
-			questions: [
-				{
-					questionId: "q-dead",
-					runId: "run-dead",
-					threadId,
-					agent: "codex",
-					question: "还答得了吗？",
-					context: "",
-					nextStep: "continue",
-					createdAt: Date.now(),
-					expiresAt: Date.now() + 86400_000,
-					revision: 1,
-					state: "open",
-					resumeSpec: { task: "t", cwd: deadCwd },
-				},
-			],
-		}),
-	);
 	writeFileSync(join(root, "run-dead", "meta.json"), JSON.stringify({ status: "awaiting", threadId, questionRevision: 1 }));
-	const questions = createQuestions(root);
+	const journal = createMemoryQuestionJournal();
+	await journal.deps.write([
+		{
+			runId: "run-dead",
+			questionId: "q-dead",
+			kind: "asked",
+			prompt: "还答得了吗？",
+			threadId,
+			agent: "codex",
+			nextStep: "continue",
+			expiresAt: Date.now() + 86400_000,
+			revision: 1,
+			resumeSpec: { task: "t", cwd: deadCwd },
+		},
+	]);
+	const questions = createQuestions(root, journal.deps);
+	await questions.ready();
 	rmSync(deadCwd, { recursive: true, force: true });
 	assert.deepEqual(questions.open(), [], "cwd 没了就不该列出");
-	// recover 把它标成 cancelled，文件里不再反复出现
-	questions.recover();
-	const stored = JSON.parse(readFileSync(join(root, "run-dead", "questions.json"), "utf8"));
-	assert.equal(stored.questions[0].state, "cancelled");
+	await questions.recover();
+	const folded = await journal.deps.hydrate();
+	assert.equal(folded[0].state, "cancelled");
 });
 
 /**
@@ -749,16 +748,16 @@ test("cwd 已不存在的问题不出现在待答列表，且被 recover 回收"
  * `status: "partial"` + blocker（缺三个输入路径），旧的 finish() 只认 blocked，
  * 于是 run 被判 failed、用户的答复等于白给。
  */
-test("partial + 完整 blocker 进 awaiting；partial 无 blocker 仍失败", (t) => {
+test("partial + 完整 blocker 进 awaiting；partial 无 blocker 仍失败", async (t) => {
 	flags(t, { PI_CODEX_QUESTIONS: "1" });
-	const withBlocker = fixture(t, { ...blocked, status: "partial" });
+	const withBlocker = await fixture(t, { ...blocked, status: "partial" });
 	withBlocker.result.status = "completed";
-	withBlocker.questions.finish(withBlocker.result, withBlocker.args);
+	await withBlocker.questions.finish(withBlocker.result, withBlocker.args);
 	assert.equal(withBlocker.result.status, "awaiting", "partial + blocker 应当停下来问人");
 
-	const withoutBlocker = fixture(t, { ...blocked, status: "partial", blocker: "", nextStep: "" });
+	const withoutBlocker = await fixture(t, { ...blocked, status: "partial", blocker: "", nextStep: "" });
 	withoutBlocker.result.status = "completed";
-	withoutBlocker.questions.finish(withoutBlocker.result, withoutBlocker.args);
+	await withoutBlocker.questions.finish(withoutBlocker.result, withoutBlocker.args);
 	assert.equal(withoutBlocker.result.status, "completed", "没说清卡点就不该打扰人");
 });
 
@@ -780,8 +779,8 @@ test("待裁决登记为持久问题：可查、可答、答后不再出现在�
 	// 讨论目录里必须有 manifest：待裁决的"还新鲜吗"按它判（没有 manifest 说明讨论已被回收）
 	writeFileSync(join(discussionDir, "manifest.json"), JSON.stringify({ runId: "run-decide-1" }));
 	t.after(() => rmSync(discussionDir, { recursive: true, force: true }));
-	const questions = createQuestions();
-	const registered = questions.askDecision({
+	const questions = createQuestions(discussionDir, createMemoryQuestionJournal().deps);
+	const registered = await questions.askDecision({
 		runId: "run-decide-1",
 		question: "侧边栏等待回复要不要引入状态机？",
 		options: ["引入状态机", "沿用轮询+超时"],
@@ -797,7 +796,7 @@ test("待裁决登记为持久问题：可查、可答、答后不再出现在�
 	);
 	const peeked = questions.peek(registered.questionId);
 	assert.equal(peeked?.kind, "decision", "answerQuestion 靠 peek 区分待裁决与 agent 提问");
-	questions.markAnswered(registered.questionId, "引入状态机");
+	await questions.markAnswered(registered.questionId, "引入状态机");
 	assert.equal(questions.peek(registered.questionId), undefined, "答过的不该再被 peek 到");
 	assert.ok(!questions.open().some((entry) => entry.questionId === registered.questionId));
 });

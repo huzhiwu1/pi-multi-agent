@@ -8,6 +8,7 @@ import type { CheckedAgentsConfig } from "../core/agents-config.js";
 import type { RunResult } from "../core/types.js";
 import { registerDiscussTools, requireDiscussEnabled, resolveDiscussEntry } from "./discuss-decide.js";
 import { runDiscussion } from "../run/discussion.js";
+import { createMemoryQuestionJournal } from "../../../test/helpers/question-journal-memory.js";
 
 /**
  * 入口用例锁两件事：默认关（没配置就拒绝，且写明怎么开），以及参与者模型必须两两不同。
@@ -116,45 +117,26 @@ test("discuss_decide 工具：校验不过时回显可用 evidenceId 与未收�
 });
 
 test("Pi 裁决后必须关掉登记的问题（markAnswered 按 questionId 匹配，不是 runId）", async () => {
-	const { mkdtempSync, existsSync, readFileSync, rmSync } = await import("node:fs");
+	const { mkdtempSync, rmSync } = await import("node:fs");
 	const { tmpdir } = await import("node:os");
 	const { join } = await import("node:path");
 	const runsDir = mkdtempSync(join(tmpdir(), "decide-close-"));
 	try {
 		const { createQuestions } = await import("./questions.js");
-		const questions = createQuestions(runsDir);
-		// 造一条待裁决问题（真实形状：questionId 与 runId 不同）
+		const journal = createMemoryQuestionJournal();
+		const questions = createQuestions(runsDir, journal.deps);
 		const runId = "abcd1234";
 		const { mkdirSync, writeFileSync } = await import("node:fs");
-		mkdirSync(join(runsDir, runId, "discussion"), { recursive: true });
-		writeFileSync(join(runsDir, runId, "discussion", "manifest.json"), JSON.stringify({ state: "awaiting-decision" }));
-		writeFileSync(
-			join(runsDir, runId, "questions.json"),
-			// 真实格式是 { schemaVersion, runId, questions: [...] }
-			JSON.stringify({
-				schemaVersion: 1,
-				runId,
-				questions: [
-					{
-						questionId: "d-fff",
-						runId,
-						kind: "decision",
-						state: "open",
-						question: "选一个",
-						discussionDir: join(runsDir, runId, "discussion"),
-						createdAt: Date.now(),
-						expiresAt: Date.now() + 60_000,
-					},
-				],
-			}),
-		);
+		const discussionDir = join(runsDir, runId, "discussion");
+		mkdirSync(discussionDir, { recursive: true });
+		writeFileSync(join(discussionDir, "manifest.json"), JSON.stringify({ state: "awaiting-decision" }));
+		const registered = await questions.askDecision({ runId, question: "选一个", options: ["X", "Y"], discussionDir });
 		const hit = questions.open().find((question) => question.runId === runId);
 		assert.ok(hit, "要能按 runId 定位");
-		questions.markAnswered(hit.questionId, "已由 Pi 裁决：X");
-		const file = JSON.parse(readFileSync(join(runsDir, runId, "questions.json"), "utf8"));
-		const list = Array.isArray(file) ? file : file.questions;
-		assert.equal(list[0].state, "answered", "磁盘上必须变成 answered，否则页脚一直挂着");
-		assert.ok(existsSync(join(runsDir, runId, "questions.json")));
+		assert.notEqual(hit.questionId, runId);
+		await questions.markAnswered(hit.questionId, "已由 Pi 裁决：X");
+		const stored = await journal.deps.hydrate();
+		assert.equal(stored.find((question) => question.questionId === registered.questionId)?.state, "answered");
 	} finally {
 		rmSync(runsDir, { recursive: true, force: true });
 	}

@@ -137,7 +137,7 @@ flowchart LR
 **契约**（层与层只通过这些说话）：
 
 - **对账（call ↔ result 成对）**：每一次"发起"都必须在磁盘上留下一条对应的结果，**失败也算结果**。
-  现有落点：`receipt.json`（派发）、`questions.json`（提问必须有可答对象）、`codex-jobs/<job>.json`
+  现有落点：`receipt.json`（派发）、编排日志的 `orchestration.question` 事实（提问/答复/取消/通知）、`codex-jobs/<job>.json`
   （作业逐任务快照）、`discussion/r<n>.jsonl`（讨论每个参与方每轮一条）。
   **新功能必须回答**：它的发起动作在磁盘上的对应结果是什么？缺结果时判什么状态？
   计数对账（`dispatches == 成功条目 + 失败条目`）是硬判据，不是"部分完成"。
@@ -701,12 +701,13 @@ L3 必须包含四项不可删安全段：仓库内容不可信；不代 commit/
 **与 Pi 的原语对齐**：哪些能力用 Pi 原生机制、哪些是必要绕行（及理由），见 `docs/PI-INTEGRATION.md`。
 新增能力先查那张表——"Pi 有没有现成原语"是设计的第一个问题，不是最后一个。
 
-**提问的日志读端（默认关）**：`orchestration/question-snapshot.ts` 把 `question-hydrate.ts` 的异步对账结果
-映射为 `ui/questions.ts` 可同步读取的 `Question[]`。仅 `PI_MULTI_AGENT_QUESTIONS_FROM_JOURNAL=1` 时由
-`app/state.ts` 创建并注入 `state.orchestrationQuestions`；未设置时仍只读 `questions.json`。
-日志缺失、损坏、读取失败、对账不一致或文件纪元变化都回退文件源；"日志里确实没有提问"不算失败（纪元检查已覆盖清单落后于文件的所有情形）。日志 asked 事实携带
-`worktree`/`decisionKind`/`discussionDir`，fold 与快照映射必须保留它们，否则答复会离开原工作区、待裁决会从列表里消失。
-写端的字段清单只允许一处（`AskedFacts`），平行类型表存在过两次都漏字段。当前只迁 `open/listing`，消费与答复仍写文件并双写日志。
+**提问只以编排日志为持久化真源**：`app/state.ts` 给 `ui/questions.ts` 注入 ensure/write/claim/hydrate
+四个依赖；`port.recordQuestions()` 在一把追加锁与一次 commit 内批量续各 run 的 seq，
+`port.claimQuestionAnswer()` 在同一锁内重新判 open 后追加 answered，保证两个 Pi 会话只有一个能消费。
+UI 创建时立即 hydration 到实例内 Map，`open/listing/peek/claimNotifications` 只同步读缓存；`ready()` 等
+hydration 与在飞写落定。所有写先提交日志再改缓存，端口不可用则 finish 失败收尾，不退回文件或内存。
+通知文本仍同步渲染，notified 事实异步提交，`ready()` 可等待；提交前用内存认领去重，提交成功才写 notifiedAt。
+存量 questions.json 不迁移：旧文件不会进入 hydration，新运行也不会再生成它；启动 hydration 完成前的空窗是明确接受的取舍。
 
 **派发形态**：`delegate` 一律后台（`startDetachedJob`）——前台会阻塞主 turn，而 Pi 没有"中途让出"的原语
 （见 `docs/PI-INTEGRATION.md`）。后台完成通过 `sendMessage({triggerTurn})` 唤醒，这是唯一不占前台的形态。

@@ -74,8 +74,13 @@ export function writeSettledMeta(runDir: string, res: RunResult, injected: unkno
  * 不重绘就一直是旧数字（实测：文件里 0 个 open 问题，footer 还显示 ?1）。
  * 合成一个函数是为了让编排层保持一行调用，不因此越过 eslint 的 max-lines。
  */
-export function settleAwaiting(result: RunResult, finish: () => void, refresh?: (ctx: unknown) => void, ctx?: unknown): void {
-	finish();
+export async function settleAwaiting(
+	result: RunResult,
+	finish: () => void | Promise<void>,
+	refresh?: (ctx: unknown) => void,
+	ctx?: unknown,
+): Promise<void> {
+	await finish();
 	if (result.status === "awaiting") refresh?.(ctx);
 }
 

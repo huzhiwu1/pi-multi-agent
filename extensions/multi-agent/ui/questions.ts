@@ -1,10 +1,15 @@
+/**
+ * 提问通道：编排日志负责持久化，内存缓存负责 footer / 快捷键等同步读端。
+ * 所有改变状态的操作都先提交日志再改缓存；答复由端口在锁内认领，避免双会话重复消费。
+ * 本模块仍读写 meta.json 与 DAG manifest，但不再创建 questions.json 或自己的文件锁。
+ */
 import { Type } from "typebox";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { AgentName, ExtensionState, RunResult, SpawnArgs, TaskSpec } from "../core/types.js";
-import { toAskedFacts, type QuestionJournalHooks } from "../orchestration/question-journal.js";
+import { journalStateToQuestionFields, toAskedFacts, type QuestionFacts, type QuestionState } from "../orchestration/question-journal.js";
 import { KEEP_DAYS, RUNS_DIR } from "../core/config.js";
 import { lintDelegateTasks } from "../core/brief-lint.js";
 import { classifyQuestionOwner } from "../core/question-owner.js";
@@ -24,18 +29,10 @@ export interface Question {
 	expiresAt: number;
 	revision: number;
 	state: "open" | "answered" | "cancelled";
-	/** `decision` = 讨论待裁决（不续跑 agent，作答直接写决策卡）；缺省 = 外部 agent 的提问 */
 	kind?: "agent" | "decision";
-	/**
-	 * 这条提问该由谁回答：`pi`（默认——它能查仓库/跑只读命令，不必让人当传话筒）或 `user`（产品取舍/凭据/删数据）。
-	 * 见 `core/question-owner.ts`。决定它会出现在"待你回答"还是"我处理中"。
-	 */
 	owner?: "pi" | "user";
-	/** 待裁决的候选项；作答界面用它做选择器，并自动追加「其他（自己描述）」 */
 	options?: string[];
-	/** 讨论目录：裁决落盘要知道写哪个 discussion/ */
 	discussionDir?: string;
-	/** 取消时间：回收测试 fixture / 失效工作目录时写入，便于排查"问题为什么消失" */
 	cancelledAt?: number;
 	notifiedAt?: number;
 	answer?: string;
@@ -43,78 +40,30 @@ export interface Question {
 	resumeSpec: TaskSpec;
 	worktree?: string;
 }
-interface QuestionFile {
-	schemaVersion: 1;
-	runId: string;
-	questions: Question[];
+
+export interface QuestionDependencies {
+	ensure(): Promise<void>;
+	write(facts: readonly QuestionFacts[]): Promise<void>;
+	claim(runId: string, questionId: string, answer: string): Promise<{ readonly claimed: boolean }>;
+	hydrate(): Promise<readonly QuestionState[]>;
 }
+
 function read<T>(path: string): T {
 	return JSON.parse(readFileSync(path, "utf8"));
 }
 function atomic(path: string, data: unknown) {
-	const tmp = `${path}.${randomUUID()}.tmp`;
-	writeFileSync(tmp, JSON.stringify(data, null, 2));
-	renameSync(tmp, path);
+	const temporary = `${path}.${randomUUID()}.tmp`;
+	writeFileSync(temporary, JSON.stringify(data, null, 2));
+	renameSync(temporary, path);
 }
-function createQuestionStore(root: string, source?: () => readonly Question[] | undefined) {
-	const dir = (runId: string) => join(root, runId);
-	const path = (runId: string) => join(dir(runId), "questions.json");
-	const load = (runId: string): QuestionFile =>
-		existsSync(path(runId)) ? read<QuestionFile>(path(runId)) : { schemaVersion: 1, runId, questions: [] };
-	const locked = <T>(runId: string, action: () => T): T => {
-		const lock = join(dir(runId), ".questions.lock");
-		mkdirSync(lock);
-		try {
-			return action();
-		} finally {
-			rmdirSync(lock);
-		}
-	};
-	const meta = (runId: string) => read<Record<string, any>>(join(dir(runId), "meta.json"));
-	const patch = (runId: string, extra: Record<string, unknown>) => atomic(join(dir(runId), "meta.json"), { ...meta(runId), ...extra });
-	const all = (): Question[] => {
-		if (!existsSync(root)) return [];
-		return readdirSync(root, { withFileTypes: true })
-			.filter((entry) => entry.isDirectory() && existsSync(path(entry.name)))
-			.flatMap((entry) => load(entry.name).questions);
-	};
-	const current = (q: Question) => {
-		// 待裁决不续跑 agent，也没有 thread/meta 参与判定：它的"还新鲜吗"只看讨论本身，
-		// 用 meta 去判会把它从待答列表里误删（讨论 run 的 meta 可能已被回收）。
-		if (q.kind === "decision") return existsSync(q.discussionDir ? join(q.discussionDir, "manifest.json") : path(q.runId));
-		let m: Record<string, any>;
-		try {
-			m = meta(q.runId);
-		} catch {
-			return false;
-		}
-		// A stale question must not resume a thread after a newer revision or run transition.
-		return m.status === "awaiting" && m.questionRevision === q.revision && m.threadId === q.threadId;
-	};
-	// Keep expired questions out of the answerable list even when their run still awaits input.
-	// 最久没答的排最前：新问题不断进来时，老问题不该被淹没（选择器只显示前几条时尤其重要）。
-	// cwd 已失效的问题一律不列：选中它只会得到「不是可访问目录」（实测踩过——测试 fixture
-	// 的临时目录被删后，假问题仍挂在真实列表里，用户按 alt+a 选中就报错）。
-	const usable = (q: Question) => {
-		const cwd = q.resumeSpec?.cwd;
-		return typeof cwd !== "string" || existsSync(cwd);
-	};
-	const open = () =>
-		(source?.() ?? all())
-			.filter((q) => q.state === "open" && q.expiresAt > Date.now() && current(q) && usable(q))
-			.sort((a, b) => a.createdAt - b.createdAt);
-	const listing = () =>
-		open()
-			.map((q) => `${q.questionId}  run=${q.runId}  revision=${q.revision}\n    ${q.question}`)
-			.join("\n") || "（无可用 questionId）";
-	return { dir, path, load, locked, meta, patch, all, current, open, listing };
-}
+// 映射本身在 journal 侧（它解读的是日志的数据结构）；这里只做 AgentName/TaskSpec 的类型收窄。
+const fromJournal = (state: QuestionState): Question => journalStateToQuestionFields(state, KEEP_DAYS) as unknown as Question;
+
 // Keep the manifest consistent with the visible run status for later continuations.
 function settleDag(results: RunResult[]) {
-	for (const ref of new Set(results.map((r) => r.dagManifestRef).filter((ref): ref is string => !!ref))) {
+	for (const ref of new Set(results.map((result) => result.dagManifestRef).filter((ref): ref is string => !!ref))) {
 		const manifest = read<{ nodes: { id: string; status: string }[] }>(ref);
 		for (const result of results) {
-			// Match by task ID so parallel branches retain their own outcomes.
 			const node = manifest.nodes.find((item) => item.id === result.taskId);
 			if (node)
 				node.status =
@@ -129,76 +78,72 @@ function settleDag(results: RunResult[]) {
 		atomic(ref, manifest);
 	}
 }
-function recoverQuestions(root: string) {
-	const { dir, meta, patch } = createQuestionStore(root);
-	if (!existsSync(root)) return;
-	for (const entry of readdirSync(root, { withFileTypes: true })) {
-		if (!entry.isDirectory() || !existsSync(join(dir(entry.name), "meta.json"))) continue;
-		const m = meta(entry.name);
-		if (m.status !== "running") continue;
-		let alive = false;
-		for (const pid of m.pid ? [m.pid] : [m.ownerPid]) {
-			if (!Number.isInteger(pid) || pid <= 0) continue;
-			try {
-				process.kill(pid, 0);
-				alive = true;
-			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code === "EPERM") alive = true;
-			}
-		}
-		if (!alive) patch(entry.name, { status: "orphaned" });
+
+export function createQuestions(root = process.env.PI_CODEX_RUNS_DIR ?? RUNS_DIR, deps: QuestionDependencies) {
+	// 缓存归会话服务所有，不做模块级单例；会话释放后整棵 Map 可回收。
+	const cache = new Map<string, Question>();
+	const pendingWrites = new Set<Promise<unknown>>();
+	const notificationClaims = new Set<string>();
+	// meta.json 仍然读：同 thread 的并发冲突判定、以及 awaiting 状态的对外可见性都依赖它。
+	// 但提问本身不再写任何自有文件——旧 questions.json 既不读也不删（存量留在盘上，不迁移）。
+	const meta = (runId: string) => read<Record<string, any>>(join(root, runId, "meta.json"));
+	const patch = (runId: string, extra: Record<string, unknown>) => atomic(join(root, runId, "meta.json"), { ...meta(runId), ...extra });
+	const track = <T>(work: Promise<T>): Promise<T> => {
+		pendingWrites.add(work);
+		void work.finally(() => pendingWrites.delete(work)).catch(() => undefined);
+		return work;
+	};
+	// Hydration starts immediately so normal UI reads converge without an explicit startup hook.
+	// Until it settles, synchronous reads intentionally expose the accepted empty startup window.
+	// A rejected hydration stays rejected: later writes must not mistake an unreadable journal for an empty one.
+	const hydration = track(
+		(async () => {
+			await deps.ensure();
+			for (const state of await deps.hydrate()) cache.set(state.questionId, fromJournal(state));
+		})(),
+	);
+	void hydration.catch(() => undefined);
+	async function ready(): Promise<void> {
+		await hydration;
+		while (pendingWrites.size > 0) await Promise.all([...pendingWrites]);
 	}
-	// 顺手回收"工作目录已不存在"的问题：它们永远派不出去，留着只会污染待答列表。
-	for (const entry of readdirSync(root, { withFileTypes: true })) {
-		if (!entry.isDirectory()) continue;
-		const file = join(root, entry.name, "questions.json");
-		if (!existsSync(file)) continue;
+	const current = (question: Question) => {
+		if (question.kind === "decision") return existsSync(join(question.discussionDir ?? "", "manifest.json"));
 		try {
-			const data = JSON.parse(readFileSync(file, "utf8")) as QuestionFile;
-			let changed = false;
-			for (const q of data.questions ?? []) {
-				const cwd = q.resumeSpec?.cwd;
-				if (q.state === "open" && typeof cwd === "string" && !existsSync(cwd)) {
-					q.state = "cancelled";
-					q.cancelledAt = Date.now();
-					changed = true;
-				}
-			}
-			if (changed) writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`);
+			const value = meta(question.runId);
+			return value.status === "awaiting" && value.questionRevision === question.revision && value.threadId === question.threadId;
 		} catch {
-			/* 坏文件交给 recover 之外的路径处理，这里不阻塞其它 run */
+			return false;
 		}
+	};
+	const usable = (question: Question) => typeof question.resumeSpec?.cwd !== "string" || existsSync(question.resumeSpec.cwd);
+	const open = () =>
+		[...cache.values()]
+			.filter((question) => question.state === "open" && question.expiresAt > Date.now() && current(question) && usable(question))
+			.sort((left, right) => left.createdAt - right.createdAt);
+	const listing = () =>
+		open()
+			.map((question) => `${question.questionId}  run=${question.runId}  revision=${question.revision}\n    ${question.question}`)
+			.join("\n") || "（无可用 questionId）";
+	/**
+	 * 顺序就是耐久性本身：**先提交日志，成功后才改缓存**。
+	 * 反过来（先改缓存再写日志）在端口拒绝时会留下"界面显示已答复、账本里没有"的假状态，
+	 * 重启后答复消失、任务却已经按答复派发过——这类错最难查。
+	 */
+	async function write(facts: readonly QuestionFacts[], apply: () => void): Promise<void> {
+		const work = deps.write(facts).then(apply);
+		// `.then(apply)` 是耐久性顺序本身：端口拒绝时缓存必须保留旧状态，让调用方能重试。
+		track(work);
+		await work;
 	}
-}
-export function createQuestions(
-	root = process.env.PI_CODEX_RUNS_DIR ?? RUNS_DIR,
-	hooks: QuestionJournalHooks = {},
-	source?: () => readonly Question[] | undefined,
-) {
-	// 默认根在**调用时**读环境：模块级常量在 import 时就算死了，单跑某个测试文件
-	// （不经 scripts/test.mjs 设 env）会把 fixture 写进真实的 ~/.pi/agent/codex-runs。
-	// 实测后果：52 个 `Which option?` 测试假问题挂在用户的待答列表里。
-	const { dir, path, load, locked, meta, patch, all, current, open, listing } = createQuestionStore(root, source);
-	/** 提问只依赖这几个字段：exec 的 settle 与 app-server 的编排层都要能直接调。 */
+
 	type QuestionContext = Pick<SpawnArgs, "agent" | "cwd" | "questionTask" | "questionWorktree">;
-	function finish(result: RunResult, args: QuestionContext) {
-		// Only a normally exited agent can ask for input. Transport/cancel precedence stays intact.
+	async function finish(result: RunResult, args: QuestionContext): Promise<void> {
 		if (result.status !== "completed") return;
 		result.structured = parseAgentReport(result.lastMessage);
 		const report = result.structured;
-		// partial 也要能提问：模型做完了能做的、卡在缺一个输入时，习惯报
-		// `status: "partial"` + blocker（实测 a-share 的 research-eval 任务：
-		// 347 笔结算已完成，只缺冻结 bundle 路径，却因为报 partial 被直接判 failed，
-		// 用户的答复等于白给）。判据必须是"有没有说清卡点"，而不是状态枚举的字面值。
 		const knowsBlocker = report?.status === "blocked" || report?.status === "partial";
-		if (
-			!knowsBlocker ||
-			typeof report.blocker !== "string" ||
-			!report.blocker.trim() ||
-			typeof report.nextStep !== "string" ||
-			!report.nextStep.trim()
-		)
-			return;
+		if (!knowsBlocker || !report.blocker?.trim() || !report.nextStep?.trim()) return;
 		if (!result.threadId) {
 			result.status = "failed";
 			result.retryable = false;
@@ -206,49 +151,48 @@ export function createQuestions(
 			return;
 		}
 		try {
-			const q = locked(result.id, () => {
-				const file = load(result.id);
-				const last = file.questions.at(-1);
-				if (last?.state === "open" && last.question === report.blocker && last.threadId === result.threadId) return last;
-				const cancelled: string[] = [];
-				for (const previous of file.questions)
-					if (previous.state === "open") {
-						previous.state = "cancelled";
-						cancelled.push(previous.questionId);
-					}
-				const revision = (last?.revision ?? 0) + 1;
-				const questionId = `q-${createHash("sha256").update(`${result.id}:${revision}:${report.blocker}`).digest("hex").slice(0, 20)}`;
-				const question: Question = {
-					questionId,
-					runId: result.id,
-					threadId: result.threadId!,
-					agent: args.agent,
-					question: report.blocker!,
-					context: `${report.summary ?? ""}\n${report.report ?? ""}`.slice(0, 2000),
-					nextStep: report.nextStep!,
-					createdAt: Date.now(),
-					expiresAt: Date.now() + KEEP_DAYS * 86400_000,
-					revision,
-					state: "open",
-					owner: classifyQuestionOwner(report.blocker),
-					resumeSpec: { ...(args.questionTask ?? { task: "继续原任务", cwd: args.cwd }), answer: undefined },
-					worktree: args.questionWorktree,
-				};
-				file.questions.push(question);
-				atomic(path(result.id), file);
-				// 双写：**真实 agent 提问**也要进日志（原来只挂了讨论裁决与 markAnswered，
-				// 于是主链路的提问根本没写进日志——评审 S1）
-				try {
-					for (const questionId of cancelled)
-						hooks.onCancelled?.({ runId: question.runId, questionId }, "replaced-by-newer-question");
-					hooks.onAsked?.(toAskedFacts(question));
-				} catch {
-					/* 日志是第二份事实，失败不许影响提问持久化 */
-				}
-				return question;
+			await ready();
+			const previous = [...cache.values()].filter((question) => question.runId === result.id).sort((a, b) => a.revision - b.revision);
+			const last = previous.at(-1);
+			if (last?.state === "open" && last.question === report.blocker && last.threadId === result.threadId) {
+				result.questionId = last.questionId;
+				result.questionRevision = last.revision;
+				result.status = "awaiting";
+				return;
+			}
+			const cancelled = previous.filter((question) => question.state === "open");
+			const revision = (last?.revision ?? 0) + 1;
+			const question: Question = {
+				questionId: `q-${createHash("sha256").update(`${result.id}:${revision}:${report.blocker}`).digest("hex").slice(0, 20)}`,
+				runId: result.id,
+				threadId: result.threadId,
+				agent: args.agent,
+				question: report.blocker,
+				context: `${report.summary ?? ""}\n${report.report ?? ""}`.slice(0, 2000),
+				nextStep: report.nextStep,
+				createdAt: Date.now(),
+				expiresAt: Date.now() + KEEP_DAYS * 86400_000,
+				revision,
+				state: "open",
+				owner: classifyQuestionOwner(report.blocker),
+				resumeSpec: { ...(args.questionTask ?? { task: "继续原任务", cwd: args.cwd }), answer: undefined },
+				worktree: args.questionWorktree,
+			};
+			const facts: QuestionFacts[] = [
+				...cancelled.map((item) => ({
+					runId: item.runId,
+					questionId: item.questionId,
+					kind: "cancelled" as const,
+					reason: "replaced-by-newer-question",
+				})),
+				{ ...toAskedFacts(question), kind: "asked" },
+			];
+			await write(facts, () => {
+				for (const item of cancelled) cache.set(item.questionId, { ...item, state: "cancelled", cancelledAt: Date.now() });
+				cache.set(question.questionId, question);
 			});
-			result.questionId = q.questionId;
-			result.questionRevision = q.revision;
+			result.questionId = question.questionId;
+			result.questionRevision = question.revision;
 			result.status = "awaiting";
 		} catch (error) {
 			result.status = "failed";
@@ -256,167 +200,179 @@ export function createQuestions(
 			result.error = result.bridgeError;
 		}
 	}
-	function consume(
+
+	async function consume(
 		ref: string,
 		answer: string,
 		expectedRevision?: number,
 		validate?: (spec: TaskSpec) => string[] | undefined,
-	): TaskSpec {
+	): Promise<TaskSpec> {
 		try {
-			const matches = all().filter((q) => q.questionId === ref || q.runId === ref);
+			await ready();
+			const matches = [...cache.values()].filter((question) => question.questionId === ref || question.runId === ref);
 			const selected = matches.at(-1);
 			if (!selected) throw new Error("问题不存在");
-			return locked(".", () =>
-				locked(selected.runId, () => {
-					const file = load(selected.runId);
-					const q = file.questions.find((item) => item.questionId === selected.questionId)!;
-					if (q.state !== "open") throw new Error(`问题已 ${q.state}，答复只允许消费一次`);
-					if (!q.threadId) throw new Error("缺 threadId，拒绝恢复");
-					if (q.expiresAt <= Date.now()) throw new Error("问题已过期");
-					if ((expectedRevision !== undefined && q.revision !== expectedRevision) || !current(q))
-						throw new Error("revision 已过期或 run 不处于 awaiting");
-					for (const entry of readdirSync(root, { withFileTypes: true })) {
-						if (!entry.isDirectory() || entry.name === q.runId || !existsSync(join(dir(entry.name), "meta.json"))) continue;
-						const other = meta(entry.name);
-						if (other.threadId === q.threadId && ["running", "enqueued"].includes(other.status))
-							throw new Error("同 thread 已有运行中/排队的答复");
-					}
-					const oneLine = answer.replace(/\s+/g, " ").trim();
-					if (!oneLine) throw new Error("答复不能为空");
-					// Resume against the original worktree so the answer sees the changes that prompted the question.
-					const spec: TaskSpec = {
-						...q.resumeSpec,
-						resume: q.threadId,
-						worktree: false,
-						answer: {
-							runId: q.runId,
-							revision: q.revision,
-							worktree: q.worktree,
-							prompt: `继续上一次未完成的同一任务：你已有完整上下文，不要重读仓库或 brief。人工答复（${q.questionId} revision=${q.revision}）：${oneLine}。按原 brief 第 7 / 7.1 节交付最终答复。`,
-						},
-					};
-					// 预检在**落盘之前**跑：拒绝时必须把问题留在 open 状态，否则这条答复就永久丢了。
-					const problems = validate?.(spec);
-					if (problems?.length) throw new Error(`答复无法派发：\n${problems.join("\n")}`);
-					// Consume only after preflight so a rejected continuation leaves the revision usable.
-					q.state = "answered";
-					q.answer = oneLine;
-					q.answeredAt = Date.now();
-					atomic(path(q.runId), file); // Consume before enqueue: crashes never replay an answer.
-					try {
-						hooks.onAnswered?.({ runId: q.runId, questionId: q.questionId }, String(q.answer ?? ""));
-					} catch {
-						/* 同上：双写失败不影响答复被消费 */
-					}
-					// Record which revision owns the continuation before handing it to the caller.
-					patch(q.runId, { status: "enqueued", answerRevision: q.revision });
-					return spec;
-				}),
-			);
+			if (selected.state !== "open") throw new Error(`问题已 ${selected.state}，答复只允许消费一次`);
+			if (!selected.threadId) throw new Error("缺 threadId，拒绝恢复");
+			if (selected.expiresAt <= Date.now()) throw new Error("问题已过期");
+			if ((expectedRevision !== undefined && selected.revision !== expectedRevision) || !current(selected))
+				throw new Error("revision 已过期或 run 不处于 awaiting");
+			for (const entry of readdirSync(root, { withFileTypes: true })) {
+				if (!entry.isDirectory() || entry.name === selected.runId || !existsSync(join(root, entry.name, "meta.json"))) continue;
+				const other = meta(entry.name);
+				if (other.threadId === selected.threadId && ["running", "enqueued"].includes(other.status))
+					throw new Error("同 thread 已有运行中/排队的答复");
+			}
+			const oneLine = answer.replace(/\s+/g, " ").trim();
+			if (!oneLine) throw new Error("答复不能为空");
+			const spec: TaskSpec = {
+				...selected.resumeSpec,
+				resume: selected.threadId,
+				worktree: false,
+				answer: {
+					runId: selected.runId,
+					revision: selected.revision,
+					worktree: selected.worktree,
+					prompt: `继续上一次未完成的同一任务：你已有完整上下文，不要重读仓库或 brief。人工答复（${selected.questionId} revision=${selected.revision}）：${oneLine}。按原 brief 第 7 / 7.1 节交付最终答复。`,
+				},
+			};
+			const problems = validate?.(spec);
+			if (problems?.length) throw new Error(`答复无法派发：\n${problems.join("\n")}`);
+			// 端口在锁内重新判 open；本地 ready() 不能替代跨 Pi 会话的认领。
+			const claim = track(deps.claim(selected.runId, selected.questionId, oneLine));
+			if (!(await claim).claimed) throw new Error("问题已被另一会话答复或取消");
+			cache.set(selected.questionId, { ...selected, state: "answered", answer: oneLine, answeredAt: Date.now() });
+			patch(selected.runId, { status: "enqueued", answerRevision: selected.revision });
+			return spec;
 		} catch (error) {
 			throw new Error(`${error instanceof Error ? error.message : error}；可用 questionId：\n${listing()}`);
 		}
 	}
+
 	function renderNotification(result: RunResult, render: (notice: string) => string): string {
 		if (result.status !== "awaiting" || !result.questionId) return render("");
-		return locked(result.id, () => {
-			const file = load(result.id);
-			const question = file.questions.find((item) => item.questionId === result.questionId);
-			if (!question || question.notifiedAt || question.state !== "open") return render("");
-			const notice = `待人工回答 ${question.questionId} (revision=${question.revision})：${question.question}\n/codex answer ${question.questionId} <answer>`;
-			const text = render(notice);
-			if (text.trim() && text.includes(notice)) {
-				question.notifiedAt = Date.now();
-				atomic(path(result.id), file);
-			}
-			return text;
-		});
+		const question = cache.get(result.questionId);
+		if (!question || question.notifiedAt || question.state !== "open" || notificationClaims.has(question.questionId)) return render("");
+		const notice = `待人工回答 ${question.questionId} (revision=${question.revision})：${question.question}\n/codex answer ${question.questionId} <answer>`;
+		const text = render(notice);
+		if (text.trim() && text.includes(notice)) {
+			// UI 渲染不能改成异步，所以只把通知事实挂进 ready() 的在飞写集合。
+			// notificationClaims 在提交前就去重；notifiedAt 则仍等提交成功，失败允许下次重试通知。
+			notificationClaims.add(question.questionId);
+			const work = deps
+				.write([{ runId: question.runId, questionId: question.questionId, kind: "notified" }])
+				.then(() => {
+					const latest = cache.get(question.questionId);
+					if (latest) latest.notifiedAt = Date.now();
+				})
+				.catch(() => undefined)
+				.finally(() => notificationClaims.delete(question.questionId));
+			track(work);
+		}
+		return text;
 	}
-	function claimNotifications(results: RunResult[]): string {
-		return results
+	const claimNotifications = (results: RunResult[]) =>
+		results
 			.map((result) => renderNotification(result, (notice) => notice))
 			.filter(Boolean)
 			.join("\n");
-	}
-	/**
-	 * 登记一条「待裁决」：它必须落盘（而不是只存在内存里），否则重启后没人知道有东西等人拍板。
-	 * 与 agent 提问共用同一个 questions.json：`/codex answer`、alt+a、footer 计数因此自动生效。
-	 */
-	function askDecision(input: { runId: string; question: string; options: string[]; discussionDir: string; context?: string }): Question {
-		// 讨论目录可能比 run 目录先就位（例如从磁盘恢复的讨论），这里补一次 mkdir：
-		// locked() 会在这个目录下建 .questions.lock，父目录不存在就直接 ENOENT。
-		mkdirSync(dir(input.runId), { recursive: true });
-		return locked(input.runId, () => {
-			const file = load(input.runId);
-			for (const previous of file.questions) if (previous.state === "open") previous.state = "cancelled";
-			const revision = (file.questions.at(-1)?.revision ?? 0) + 1;
-			const question: Question = {
-				questionId: `d-${createHash("sha256").update(`${input.runId}:${revision}:${input.question}`).digest("hex").slice(0, 20)}`,
-				runId: input.runId,
-				threadId: "",
-				agent: "codex",
-				kind: "decision",
-				owner: "user",
-				options: input.options,
-				discussionDir: input.discussionDir,
-				question: input.question,
-				context: input.context ?? "",
-				nextStep: "选一个候选，或用「其他（自己描述）」写下你的决定",
-				createdAt: Date.now(),
-				expiresAt: Date.now() + KEEP_DAYS * 86400_000,
-				revision,
-				state: "open",
-				resumeSpec: { task: "（讨论待裁决）", cwd: input.discussionDir },
-			};
-			file.questions.push(question);
-			atomic(path(input.runId), file);
-			try {
-				hooks.onAsked?.(toAskedFacts(question));
-			} catch {
-				/* 双写失败不影响登记 */
-			}
-			return question;
-		});
-	}
 
-	/** 只读查一条问题（不消费）：answerQuestion 用它判断"这是待裁决还是 agent 提问"。 */
-	function peek(ref: string): Question | undefined {
-		const key = ref.trim();
-		return all().find((question) => question.questionId === key && question.state === "open");
+	async function askDecision(input: {
+		runId: string;
+		question: string;
+		options: string[];
+		discussionDir: string;
+		context?: string;
+	}): Promise<Question> {
+		await ready();
+		const previous = [...cache.values()].filter((question) => question.runId === input.runId && question.state === "open");
+		const revision =
+			Math.max(0, ...[...cache.values()].filter((question) => question.runId === input.runId).map((question) => question.revision)) +
+			1;
+		const question: Question = {
+			questionId: `d-${createHash("sha256").update(`${input.runId}:${revision}:${input.question}`).digest("hex").slice(0, 20)}`,
+			runId: input.runId,
+			threadId: "",
+			agent: "codex",
+			kind: "decision",
+			owner: "user",
+			options: input.options,
+			discussionDir: input.discussionDir,
+			question: input.question,
+			context: input.context ?? "",
+			nextStep: "选一个候选，或用「其他（自己描述）」写下你的决定",
+			createdAt: Date.now(),
+			expiresAt: Date.now() + KEEP_DAYS * 86400_000,
+			revision,
+			state: "open",
+			resumeSpec: { task: "（讨论待裁决）", cwd: input.discussionDir },
+		};
+		await write(
+			[
+				...previous.map((item) => ({ runId: item.runId, questionId: item.questionId, kind: "cancelled" as const })),
+				{ ...toAskedFacts(question), kind: "asked" },
+			],
+			() => {
+				for (const item of previous) cache.set(item.questionId, { ...item, state: "cancelled", cancelledAt: Date.now() });
+				cache.set(question.questionId, question);
+			},
+		);
+		return question;
 	}
-
-	/** 把一条问题标成已答（不派发）：待裁决走这条，决策卡由调用方落盘。 */
-	function markAnswered(ref: string, answer: string): Question | undefined {
-		const key = ref.trim();
-		const hit = all().find((question) => question.questionId === key && question.state === "open");
+	const peek = (ref: string) => [...cache.values()].find((question) => question.questionId === ref.trim() && question.state === "open");
+	async function markAnswered(ref: string, answer: string): Promise<Question | undefined> {
+		await ready();
+		const hit = peek(ref);
 		if (!hit) return undefined;
-		locked(hit.runId, () => {
-			const file = load(hit.runId);
-			const target = file.questions.find((question) => question.questionId === hit.questionId);
-			if (target && target.state === "open") {
-				target.state = "answered";
-				target.answer = answer;
-				target.answeredAt = Date.now();
-				atomic(path(target.runId), file);
-				// 双写：**文件成功之后**才记日志，避免日志里有"答了"而文件里还是 open
+		const claim = track(deps.claim(hit.runId, hit.questionId, answer));
+		if (!(await claim).claimed) return undefined;
+		const answered = { ...hit, state: "answered" as const, answer, answeredAt: Date.now() };
+		cache.set(hit.questionId, answered);
+		return answered;
+	}
+	async function recover(): Promise<void> {
+		await ready();
+		if (!existsSync(root)) return;
+		for (const entry of readdirSync(root, { withFileTypes: true })) {
+			if (!entry.isDirectory() || !existsSync(join(root, entry.name, "meta.json"))) continue;
+			const value = meta(entry.name);
+			if (value.status !== "running") continue;
+			let alive = false;
+			for (const pid of value.pid ? [value.pid] : [value.ownerPid]) {
+				if (!Number.isInteger(pid) || pid <= 0) continue;
 				try {
-					hooks.onAnswered?.({ runId: target.runId, questionId: target.questionId }, answer);
-				} catch {
-					/* 日志是第二份事实，失败不许影响答复本身 */
+					process.kill(pid, 0);
+					alive = true;
+				} catch (error) {
+					if ((error as NodeJS.ErrnoException).code === "EPERM") alive = true;
 				}
 			}
-		});
-		return hit;
+			if (!alive) patch(entry.name, { status: "orphaned" });
+		}
+		const stale = [...cache.values()].filter((question) => question.state === "open" && !usable(question));
+		if (stale.length)
+			await write(
+				stale.map((question) => ({
+					runId: question.runId,
+					questionId: question.questionId,
+					kind: "cancelled",
+					reason: "cwd-missing",
+				})),
+				() => {
+					for (const question of stale)
+						cache.set(question.questionId, { ...question, state: "cancelled", cancelledAt: Date.now() });
+				},
+			);
 	}
-
 	return {
+		ready,
 		finish,
 		consume,
 		open,
 		listing,
 		claimNotifications,
 		renderNotification,
-		recover: () => recoverQuestions(root),
+		recover,
 		settleDag,
 		askDecision,
 		peek,
@@ -425,16 +381,8 @@ export function createQuestions(
 }
 export type Questions = ReturnType<typeof createQuestions>;
 
-/**
- * 回答一个 awaiting 问题并续跑同一会话。
- *
- * 命令与工具共用这一段：消费粒度（consume 先于 enqueue）和 job 状态回写必须同一处，
- * 否则 /codex answer 与 codex_answer 会出现两套不同的丢失/重放行为。
- * 与 agent 无关：codex / qoder 的结果都经过同一 `launch`，qoder 的 SDK 也支持 resume。
- */
-/** 答复的两种终局：同步拿到结果，或"已提交到后台作业"（job id）。 */
+/** 命令与工具共用一个答复入口，保证 claim-before-enqueue 与 job 回写只有一套语义。 */
 export type AnswerOutcome = { kind: "result"; result: RunResult } | { kind: "detached"; jobId: string };
-
 export async function answerQuestion(
 	questions: Questions,
 	state: ExtensionState,
@@ -443,70 +391,51 @@ export async function answerQuestion(
 	cwd: string,
 	launch: (spec: TaskSpec, cwd: string) => Promise<RunResult | { kind: "detached"; jobId: string }>,
 ): Promise<RunResult | { kind: "detached"; jobId: string }> {
-	questions.recover();
-	// 待裁决不派发 agent：人的回答直接写决策卡（decidedBy=user），校验不过则保持 open。
+	await questions.recover();
 	const pending = questions.peek(ref);
 	if (pending?.kind === "decision") return answerDecisionQuestion(questions, pending, answer);
-	const spec = questions.consume(ref, answer, undefined, (candidate) => lintDelegateTasks([candidate], cwd).errors);
+	const spec = await questions.consume(ref, answer, undefined, (candidate) => lintDelegateTasks([candidate], cwd).errors);
 	const outcome = await launch(spec, cwd);
-	// 后台答复：作业状态由 detach-job 维护，这里不再回写（避免两处各写一半）。
 	if ("kind" in outcome && outcome.kind === "detached") return outcome;
-	// 同上：联合收窄 TS 认不出，显式收窄。
 	const result = outcome as RunResult;
 	const job = spec.jobId ? state.jobs.get(spec.jobId) : undefined;
 	if (job) {
-		job.results = job.results.map((r) => (r.id === result.id ? result : r));
+		job.results = job.results.map((item) => (item.id === result.id ? result : item));
 		job.status = questionJobStatus(job.results);
 		job.finishedAt = Date.now();
 	}
 	return result;
 }
 
-/**
- * 选一个待答问题：一个就直接用，多个让用户挑。
- *
- * 为什么不要求用户记 questionId：footer 只写了「?N 待回答」，人回来时多半已经忘了 id；
- * 让他从问题原文里认，比让他翻 /codex log 找 20 位哈希现实。
- */
-
 export function questionJobStatus(results: RunResult[]): "done" | "failed" | "awaiting" {
-	// Awaiting settles the current dispatch with a continuation available to the caller.
-	// DAG descendants blocked solely by that pause must not make the whole job fail.
-	const waiting = new Set(results.filter((r) => r.status === "awaiting").map((r) => r.taskId));
+	const waiting = new Set(results.filter((result) => result.status === "awaiting").map((result) => result.taskId));
 	let changed = true;
 	while (changed) {
 		changed = false;
-		for (const r of results)
-			// Require every blocker to be waiting so mixed failures stay visible.
-			if (r.blockedBy?.length && r.blockedBy.every((id) => waiting.has(id)) && !waiting.has(r.taskId)) {
-				waiting.add(r.taskId);
+		for (const result of results)
+			if (result.blockedBy?.length && result.blockedBy.every((id) => waiting.has(id)) && !waiting.has(result.taskId)) {
+				waiting.add(result.taskId);
 				changed = true;
 			}
 	}
-	// A failure unrelated to a pending answer still takes precedence over the waiting branch.
-	if (results.some((r) => r.status !== "completed" && r.status !== "awaiting" && !(r.taskId && waiting.has(r.taskId)))) return "failed";
-	return results.some((r) => r.status === "awaiting") ? "awaiting" : "done";
+	if (
+		results.some(
+			(result) => result.status !== "completed" && result.status !== "awaiting" && !(result.taskId && waiting.has(result.taskId)),
+		)
+	)
+		return "failed";
+	return results.some((result) => result.status === "awaiting") ? "awaiting" : "done";
 }
 
-/**
- * ask_user 工具：主 agent 把「只有人能定」的问题问出来，并等到答复。
- *
- * 为什么要有它：外部 agent 的问题里混着两类——一类主 agent 查代码就能定（codex_answer），
- * 另一类是产品取舍/外部约束，只能问人。没有这个工具时，主 agent 只能把问题贴在回复里
- * 等用户下次开口，awaiting 的 run 就干等着（实测：一次派发要等用户自己发现）。
- *
- * 取消（undefined）必须显式区分：不能把「用户没答」当成答案转给外部 agent。
- */
-/** 选择器里永远追加的"自己描述"出口。集中一处，测试与讨论裁决共用同一个字符串。 */
+/** ask_user 只收集人的决定，不消费外部 agent 问题；取消与空答复必须区分。 */
 export const OTHER_OPTION = "其他（自己描述）";
-
 export function registerAskUserTool(pi: ExtensionAPI, state: ExtensionState) {
 	if (!state.questions) return;
 	pi.registerTool({
 		name: "ask_user",
 		label: "Ask the user a question",
 		description:
-			"Ask the user a question and wait for the answer. Use it when an external agent's question cannot be settled from the repo or the user's instructions (product tradeoffs, external constraints, credentials). Then pass the answer to codex_answer.",
+			"Ask the user a question and wait for the answer. Use it when an external agent's question cannot be settled from the repo or the user's instructions.",
 		promptSnippet: "Ask the user when a decision is theirs",
 		promptGuidelines: ["Ask the user only after trying the repo, docs and prior receipts; then relay the answer with codex_answer."],
 		parameters: Type.Object({
@@ -514,15 +443,12 @@ export function registerAskUserTool(pi: ExtensionAPI, state: ExtensionState) {
 			options: Type.Optional(Type.Array(Type.String(), { description: "Optional choices; shown as a picker" })),
 		}),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-			// 选项里永远追加「其他（自己描述）」：待裁决的问题常常"选项都不完全对"，
-			// 只给固定选项会逼用户选一个最接近的，等于替他把取舍做掉（讨论场景尤其明显）。
 			const picked = params.options?.length
 				? await ctx.ui.select(params.question, [...params.options, OTHER_OPTION])
 				: await ctx.ui.input(params.question);
 			const typed = picked === OTHER_OPTION ? await ctx.ui.input(`${params.question}\n（自己描述你的决定）`) : picked;
 			const answer = typed?.trim();
-			if (!answer) {
-				// 显式区分取消：这条回给模型的是「没拿到答案」，它不能拿它去 codex_answer。
+			if (!answer)
 				return {
 					content: [
 						{
@@ -532,7 +458,6 @@ export function registerAskUserTool(pi: ExtensionAPI, state: ExtensionState) {
 					],
 					details: { answered: false },
 				};
-			}
 			return { content: [{ type: "text" as const, text: answer }], details: { answered: true } };
 		},
 	});

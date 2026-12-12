@@ -7,7 +7,7 @@ import { createAppServerPool } from "../bridge/app-server-pool.js";
 import { createLiveSessions } from "../bridge/live-sessions.js";
 import { createQuestions } from "../ui/questions.js";
 import type { Board, ExtensionState } from "../core/types.js";
-import { mirrorQuestion } from "../orchestration/mirror.js";
+import { ensureOrchestrationPort } from "../orchestration/mirror.js";
 import { orchestrationEnabled } from "../orchestration/paths.js";
 import { createBoard, subscribeBoard } from "../ui/board.js";
 import type { RunnerHooks } from "../bridge/runner-hooks.js";
@@ -23,7 +23,6 @@ import { createRunRecovery } from "../store/runs.js";
 import { readRepositoryFacts } from "../bridge/git.js";
 import { createMemory } from "../store/memory.js";
 import { createCostMetrics } from "../store/metrics.js";
-import { createQuestionSnapshot } from "../orchestration/question-snapshot.js";
 
 /**
  * @param options.runsDir 覆盖 run 产物根目录：测试必须显式传入。
@@ -42,14 +41,8 @@ export function createExtensionState(leaseService?: SharedLeases, options: { run
 	const questionsOn = options.questions ?? (envQuestions === undefined ? (loadAgentsConfig().questions ?? true) : envQuestions === "1");
 	// 编排真相层默认关：关掉时不 import port.js（它静态依赖 pi-durable）、不 open、不写文件。
 	const orchestrationOn = orchestrationEnabled();
-	// 读端迁移默认关：未显式开启时不创建快照，也不改变 state 的既有字段形状。
-	const orchestrationQuestions =
-		process.env.PI_MULTI_AGENT_QUESTIONS_FROM_JOURNAL === "1"
-			? createQuestionSnapshot({ port: () => state.orchestration, runsDir })
-			: undefined;
 	const state: ExtensionState & { runnerHooks: RunnerHooks } = {
 		orchestrationEnabled: orchestrationOn,
-		...(orchestrationQuestions ? { orchestrationQuestions } : {}),
 		orchestrationPending: new Set(),
 		lifecycle: createLifecycleBus(),
 		runnerHooks: createRunnerSettlement(),
@@ -60,36 +53,28 @@ export function createExtensionState(leaseService?: SharedLeases, options: { run
 		...(process.env.PI_CODEX_MEMORY_V2 === "1" ? { memory: createMemory(readRepositoryFacts) } : {}),
 		...(leases ? { leases, runRecovery: createRunRecovery(undefined, undefined, leases, process.cwd()) } : {}),
 		delegations: 0,
-		// 双写：提问/答复同时记进编排日志；文件是默认读端，日志快照只由显式开关启用。
-		// 端口没开时 hooks 内部直接返回，不影响文件提问通道。
+		// 日志是提问的唯一真源；端口不可用时写端显式失败，不退回内存或文件。
 		questions: questionsOn
-			? createQuestions(
-					runsDir,
-					{
-						// 钩子入参已经是映射结果（AskedFacts），直接展开：手抄字段清单已漏过两次
-						// （worktree、decisionKind/discussionDir），且 TY 不会报错。
-						onAsked: (facts) => {
-							void mirrorQuestion(state, { ...facts, kind: "asked" });
-						},
-						onAnswered: (question: { runId: string; questionId: string }, answer: string) => {
-							void mirrorQuestion(state, {
-								runId: question.runId,
-								questionId: question.questionId,
-								kind: "answered",
-								answer,
-							});
-						},
-						onCancelled: (question: { runId: string; questionId: string }, reason?: string) => {
-							void mirrorQuestion(state, {
-								runId: question.runId,
-								questionId: question.questionId,
-								kind: "cancelled",
-								reason,
-							});
-						},
+			? createQuestions(runsDir, {
+					ensure: async () => {
+						if (!(await ensureOrchestrationPort(state)) || !state.orchestration)
+							throw new Error(state.orchestrationUnavailable ?? "orchestration port unavailable");
 					},
-					orchestrationQuestions?.take,
-				)
+					write: async (facts) => {
+						if (!state.orchestration) throw new Error("orchestration port unavailable");
+						await state.orchestration.recordQuestions(facts);
+					},
+					claim: async (runId, questionId, answer) => {
+						if (!state.orchestration) throw new Error("orchestration port unavailable");
+						return state.orchestration.claimQuestionAnswer(runId, questionId, answer);
+					},
+					hydrate: async () => {
+						if (!state.orchestration) throw new Error("orchestration port unavailable");
+						const folded = await state.orchestration.journalQuestions();
+						if (folded.status !== "ok") throw new Error(`question journal incomplete: ${folded.reason}`);
+						return folded.questions;
+					},
+				})
 			: undefined,
 		costs: createCostLedger(),
 		scheduler:

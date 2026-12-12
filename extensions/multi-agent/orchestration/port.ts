@@ -21,14 +21,8 @@ import { Harness, createRegistry, defineExtension } from "@earendil-works/pi-dur
 import { openNodeJsonlStorage } from "@earendil-works/pi-durable/storage/jsonl/node";
 import { DispatchTask, type DispatchInput, type DispatchResult } from "./dispatch-task.js";
 import { readReceiptStatus } from "./reconcile-scan.js";
-import {
-	QuestionEntry,
-	foldQuestions,
-	nextQuestionPayload,
-	type QuestionFacts,
-	type QuestionPayload,
-	type QuestionFold,
-} from "./question-journal.js";
+import { QuestionEntry, foldQuestions, type QuestionFacts, type QuestionPayload, type QuestionFold } from "./question-journal.js";
+import { createQuestionLedger } from "./question-ledger.js";
 import { DispatchEntry, foldJournal, type DispatchPayload, type FoldResult, type JournalEntry } from "./journal.js";
 import { createSeqStamper } from "./seq.js";
 
@@ -126,9 +120,11 @@ export interface OrchestrationPort {
 	recordSettled(input: SettledFacts): Promise<void>;
 	/** 读回日志并 fold（**恢复决策的唯一输入**；B0 的 task 投影只做演示，不参与判定）。 */
 	journalRuns(): Promise<FoldResult>;
-	/** 提问/答复的写入口（B2 双写阶段：文件仍是读端，日志只追加事实）。 */
-	recordQuestion(input: QuestionFacts): Promise<void>;
-	/** 读回提问事实（迁读端用；与 journalRuns 同一口径：链坏即 log-incomplete）。 */
+	/** 单锁内批量续 seq：一次提问及其取消前题必须同生同死。 */
+	recordQuestions(inputs: readonly QuestionFacts[]): Promise<void>;
+	/** 锁内确认 open 后才追加 answered；两个会话同时答复只有一个成功。 */
+	claimQuestionAnswer(runId: RunId, questionId: string, answer: string): Promise<{ readonly claimed: boolean }>;
+	/** 读回提问事实（hydrate 用；与 journalRuns 同一口径：链坏即 log-incomplete）。 */
 	journalQuestions(): Promise<QuestionFold>;
 }
 
@@ -391,6 +387,25 @@ export function createOrchestrationPort(): OrchestrationPort {
 			}, portContext);
 		});
 
+	const questionLedger = createQuestionLedger({
+		withAppendLock,
+		readLedger: async () => {
+			// 读并折叠账本；harness 类型留在本文件
+			const entries = await readJournalEntries();
+			const folded = foldQuestions(entries);
+			const payloads = entries.filter((item) => item.kind === QuestionEntry.kind).map((item) => item.data as QuestionPayload);
+			const base = { status: folded.status, questions: folded.status === "ok" ? folded.questions : [], payloads };
+			return folded.status === "ok" ? base : { ...base, reason: folded.reason };
+		},
+		appendFacts: async (payloads) => {
+			const handler = requireWritable();
+			const conversationId = await ensureConversation();
+			await handler.commit(async (tx) => {
+				for (const payload of payloads) await tx.appendEntry(QuestionEntry, conversationId as never, { data: payload });
+			}, portContext);
+		},
+	});
+
 	return {
 		async open(options) {
 			if (harness) throw new Error("port already open: close() before reopening");
@@ -569,20 +584,9 @@ export function createOrchestrationPort(): OrchestrationPort {
 			return foldQuestions(await readJournalEntries());
 		},
 
-		async recordQuestion(input) {
-			await withAppendLock(async () => {
-				const h = requireWritable();
-				const ours = (await readJournalEntries())
-					.filter((item): item is { kind: unknown; data: QuestionPayload } => item.kind === QuestionEntry.kind)
-					.map((item) => item.data)
-					.filter((payload) => payload.runId === input.runId);
-				const payload = nextQuestionPayload(input, ours.at(-1));
-				const conversationId = await ensureConversation();
-				await h.commit(async (tx) => {
-					await tx.appendEntry(QuestionEntry, conversationId as never, { data: payload });
-				}, portContext);
-			});
-		},
+		// 两个原子写原语搬去 question-ledger.ts（port 是装配根，不长业务逻辑）；
+		// 契约见该模块模块头：批量一次提交、锁内认领、日志不完整一律拒绝。
+		...questionLedger,
 	};
 }
 

@@ -13,11 +13,11 @@ import { buildUserDecision, decideDiscussion } from "../run/discussion.js";
 import type { RunResult } from "../core/types.js";
 import type { Questions } from "./questions.js";
 
-export function answerDecisionQuestion(
+export async function answerDecisionQuestion(
 	questions: Questions,
 	pending: { runId: string; questionId: string; discussionDir?: string },
 	answer: string,
-): RunResult {
+): Promise<RunResult> {
 	if (!pending.discussionDir) throw new Error("这条待裁决缺少讨论目录，无法落盘裁决。");
 	const built = buildUserDecision(pending.discussionDir, answer);
 	if (!built.input) throw new Error(`裁决无法落盘：${built.error}`);
@@ -33,7 +33,7 @@ export function answerDecisionQuestion(
 		throw new Error(`裁决被拒（问题仍待答，可重新作答）：\n${hints.join("\n")}`);
 	}
 	if (!attempt.decision) throw new Error("裁决落盘后没有读到决策卡，请检查 discussion/decision.json。");
-	questions.markAnswered(pending.questionId, answer);
+	await questions.markAnswered(pending.questionId, answer);
 	return {
 		id: pending.runId,
 		name: `讨论 ${pending.runId}`,

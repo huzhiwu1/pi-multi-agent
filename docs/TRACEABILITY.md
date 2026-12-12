@@ -121,21 +121,22 @@
 | **B0** 接原语 | port + `open(paused)→inspectLive→recover→resume` 顺序 | ✅ 完成 | `orchestration/port.ts`、`port.test.ts`（含真 SIGKILL 用例） |
 | **B0.5/B0.6** 接线与自愈 | 开关、惰性 import、`/codex orchestration`、reload/切会话安全 | ✅ 完成（含评审返工 F1-F7 + 锁接管 + 进程内单例） | `enable.ts`、`paths.ts`、`wiring.test.ts`、I-059 |
 | **B1** 派发双写 + 保留期 | intent/settled 双写、对账门、`PI_RETENTION` | ✅ 完成（实现改为 entry 日志层，非 ExternalDispatch task） | `journal.ts`、`mirror.ts`、`reconcile-scan.ts`、`retention.ts` |
-| **B2** 通信改 Submission | steer / ask / answer 全走 Inbox，`requestId` 去重 | 🟡 **一半**：提问契约（asked/answered/cancelled，含 worktree/decisionKind/discussionDir）+ 双写 + 对账（missing/staleOpen/journalOnly/mismatched/incomplete）+ 回填 + 默认关的日志快照读端全部完成并过评审 | **未做**：写端异步化（`questions.finish/consume` 仍同步写文件）、`requestId` 去重、`dropped` 进回执。这也是 `questions.json` 仍不能删的唯一原因 |
+| **B2** 通信改 Submission | steer / ask / answer 全走 Inbox，`requestId` 去重 | 🟡 **提问写端已日志化**：asked/answered/cancelled/notified 事实、批量原子写、锁内 claim、缓存 hydration 与异步结算均已接线，questions.json 及三件过渡件删除 | **未做**：steer 全面改走 Submission/Inbox、`requestId` 去重、`dropped` 进回执。六条契约用例在 `test/regressions/20261213-question-write-async.test.ts`；本隔离环境缺 node_modules，完整闸门待补跑 |
 | **B2a/B2b** 恢复改日志 | 恢复只认日志 + intent 打点 | ✅ 完成 | `port.recover`（journal ∪ 投影、journal-missing、terminal-on-disk）、端到端用例 |
 | **B3** 派生替换 | 回执/看板/footer/成本改 fold；删 meta/result/heartbeat/checkpoint/attempts/questions | 🟡 **派发类已收口**：`result.json` 完全退役（停写 + 读端并入 meta + 存量删 + 回填模块移除）、`checkpoint.json` 整模块退役、`attempts.json` 退役（是 bridge-events 的副本）、`attempt.json` 与 `heartbeat.json` 判明是**运行时状态不删**（删 heartbeat 会让崩掉的 run 永远补不上回执） | **剩**：`meta.json`（16 个读端，卡在「日志默认开」这个产品决策）、`questions.json`（卡在 B2 写端）、看板/成本改 fold、G13/G14/G15 |
 | **B4** 放开自由度 | 去硬 schema 门槛、审批双向、一 run 多轮、会话只存指针、G16、§6.9 停注入 | 🟡 **三件已落地**：①审批权限控制与开关已删除，三传输收到请求固定 allow + `no-permission-control` 留痕，回执恒写 `effectiveApprovalPolicy="allow-all"`；②`mount` 停注入（改 `--add-dir` 只读根 + `--with-mcp` opt-in + 幂等清理与备份）；③`multiTurn`（`PI_AGENT_MAX_TURNS`，默认 1；报告判停 + turn-limit + thread lease + app-server 非终态保留 writer） | **剩**：`homeMount`、会话只存指针（单向门）、去硬 schema 门槛。证据：`approval-policy.test.ts`、`approval-wiring.test.ts`、`app-server.test.ts` 固定放行契约；`test/regressions/20261213-multiturn-contract.test.ts` 六条、`run/thread-lease.test.ts` 两条。需要人拍板时只接 agent 的 blocked/提问通道 |
+| **B3** 派生替换 | 回执/看板/footer/成本改 fold；删 meta/result/heartbeat/checkpoint/attempts/questions | 🟡 **questions.json 已退役**：提问唯一真源改为编排日志；`result.json`/`checkpoint.json`/`attempts.json` 亦已退役，`attempt.json` 与 `heartbeat.json` 是运行时状态不删 | **剩**：`meta.json`、看板/成本改 fold、G13/G14/G15 |
+| **B4** 放开自由度 | 去硬 schema 门槛、审批双向、一 run 多轮、会话只存指针、G16、§6.9 停注入 | 🟡 **三件已落地**：①`approvalPolicy`（off/allowlist/ask-human/**allow-all**）+ 三传输接线 + 回执留痕；②`mount` 停注入（改 `--add-dir` 只读根 + `--with-mcp` opt-in + 幂等清理与备份）；③`multiTurn`（`PI_AGENT_MAX_TURNS`，默认 1；报告判停 + turn-limit + thread lease + app-server 非终态保留 writer） | **剩**：`homeMount`、会话只存指针（单向门）、去硬 schema 门槛。证据：`test/regressions/20261213-multiturn-contract.test.ts` 六条、`run/thread-lease.test.ts` 两条。审批按用户裁决为声明式（不做分类器、只接「咨询 Pi」） |
 
-**更新（B2 收尾阶段）**：提问通道已有 ①日志契约（asked/answered/cancelled 全字段，含 worktree/decisionKind/discussionDir）
-②真实链路双写（finish/consume）③对账（missing/staleOpen/journalOnly/mismatched/errors）
-④回填（默认 dry-run，启用时自动补齐）⑤切换判据（hydrate，含文件纪元稳定检查）
-⑥默认关的同步读端快照（`PI_MULTI_AGENT_QUESTIONS_FROM_JOURNAL=1` 才启用；失败、缺日志或纪元变化均回退文件）。
-证据：`orchestration/question-snapshot.test.ts` 九条（干净切换、读失败、纪元变化、missing、缺 expiresAt、重启后提问/答复一致、待裁决不丢 kind/discussionDir、回填后切换且顺序不变、旧事实缺字段→回填后恢复）；
-真实数据副本复验：14/13 → 缺 1 条停在文件源 → `backfillQuestions --apply` → 切到日志源且两条待答都在；
-`quick-check` 全绿 + `verify-by-name` 新增失败 0 + `smoke.sh` = 10 tools + 26 commands（2026-12-12 实测）。
-**未做**：steer/ask/answer 全面改走 Submission/Inbox、删 `questions.json`；当前仅 `open/listing` 可经开关读日志，
-consume/peek/markAnswered 仍读文件。审计现状：questions.json 明确读 2 / 可能读 3。
+**更新（B2 写端异步化）**：`recordQuestions` 在单锁单 commit 内取消旧题并新增；`claimQuestionAnswer`
+在锁内判 open 后追加 answered。`questions.ts` 从 540 行减到约 410 行，文件 IO 改为实例 Map + ready()，
+finish/consume/askDecision/markAnswered/recover 全部 async，runner 与编排层均 await。新增 notified 事实，
+通知提交成功才更新 notifiedAt。`question-hydrate/reconcile/snapshot`、自动回填、命令分支与 mirrorQuestion 已删。
+六条契约用例覆盖答复恢复、竞争消费、崩溃后已答、端口失败、启动空窗、finish 原子性；存量 questions.json
+不读取、不回填、不生成。当前隔离 worktree 缺 node_modules，quick-check 仅能运行注释与 README 守门，
+verify-by-name/smoke 的结果见本轮 DEVLOG，不能把未运行写成通过。
 
-**一句话结论**：**"日志即真相"的闭环已成立**（写、读、恢复、对账、保留期、可视观测面），
-但**"删掉派生文件"与"放开自由度"两批没做**——前者是单向门（不可回滚），后者是产品行为变更。
-按 §7 的批次定义，整体完成度约 **B0/B1 全部 + B2 一半 + B3 三成**。
+**未做**：steer/ask/answer 全面改走 Submission/Inbox、`requestId` 去重、`dropped` 进回执。
+
+**一句话结论**：提问的“日志即真相”读写闭环已成立，questions.json 已删出契约；
+Submission/Inbox 全面迁移、meta.json 与看板/成本派生替换仍未完成。

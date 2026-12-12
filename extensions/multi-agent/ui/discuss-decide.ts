@@ -142,10 +142,10 @@ function dispatchPosition(
  * 进入待裁决就登记一条 Question：重启后它还在待答列表里，用户可以用 ctrl+q / /codex answer 作答，
  * 作答会直接写决策卡（decidedBy=user），不必等主 agent 回来。
  */
-function registerDecisionQuestion(state: ExtensionState, run: DiscussionRun): void {
+async function registerDecisionQuestion(state: ExtensionState, run: DiscussionRun): Promise<void> {
 	if (run.manifest.state !== "awaiting-decision" || !state.questions?.askDecision) return;
 	try {
-		state.questions.askDecision({
+		await state.questions.askDecision({
 			runId: run.runId,
 			question: run.manifest.agenda.problem,
 			options: run.manifest.agenda.options,
@@ -239,7 +239,7 @@ export function registerDiscussTools(
 					});
 				if (params.detach === false && process.env.PI_ALLOW_FOREGROUND === "1") {
 					const resumed = await resume(signal);
-					registerDecisionQuestion(state, resumed);
+					await registerDecisionQuestion(state, resumed);
 					return {
 						content: [{ type: "text" as const, text: renderDiscussionRun(resumed, state) }],
 						details: { runId: resumed.runId, state: resumed.manifest.state },
@@ -308,7 +308,7 @@ export function registerDiscussTools(
 				});
 			if (params.detach === false && process.env.PI_ALLOW_FOREGROUND === "1") {
 				const run = await start(signal);
-				registerDecisionQuestion(state, run);
+				await registerDecisionQuestion(state, run);
 				return {
 					content: [{ type: "text" as const, text: renderDiscussionRun(run, state) }],
 					details: { runId: run.runId, state: run.manifest.state },
@@ -372,6 +372,12 @@ export function registerDiscussTools(
 					flipConditions: params.flip_conditions,
 				},
 			});
+			if (attempt.ok) {
+				const pending = state.questions
+					?.open()
+					.find((question) => question.runId === params.run_id && question.kind === "decision");
+				if (pending) await state.questions?.markAnswered(pending.questionId, params.decision);
+			}
 			const text = attempt.ok
 				? [`裁决已落盘（讨论 ${params.run_id}）：`, attempt.decision ? projectDecision(attempt.decision) : ""].join("\n")
 				: [

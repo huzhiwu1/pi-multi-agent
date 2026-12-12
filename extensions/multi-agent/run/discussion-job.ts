@@ -21,7 +21,7 @@ export interface DetachedDiscussionOptions {
 	cwd: string;
 	execute: (signal: AbortSignal) => Promise<DiscussionRun>;
 	render: (run: DiscussionRun, state: ExtensionState) => string;
-	onSettled?: (run: DiscussionRun) => void;
+	onSettled?: (run: DiscussionRun) => void | Promise<void>;
 	/** 用例显式指向临时目录，避免作业索引写进真实 ~/.pi/agent。 */
 	snapshotsDir?: string;
 }
@@ -97,8 +97,8 @@ export function startDetachedDiscussion(options: DetachedDiscussionOptions): { j
 
 	void options
 		.execute(controller.signal)
-		.then((run) => {
-			options.onSettled?.(run);
+		.then(async (run) => {
+			await options.onSettled?.(run);
 			const failed = run.aborted || run.manifest.state === "blocked";
 			finish(failed ? "failed" : "done", discussionResult(run, startedAt), run.manifest.blockedReason);
 			notify(options.render(run, state), run.manifest.state);

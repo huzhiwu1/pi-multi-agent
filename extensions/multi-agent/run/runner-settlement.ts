@@ -72,7 +72,12 @@ function updateThreadIndex(context: RunnerLifecycle): void {
 	saveThreads(registry);
 }
 
-function finishRun(context: RunnerLifecycle, exit: AgentExit, log: (text: string) => void, stopWatching: () => void): RunResult {
+async function finishRun(
+	context: RunnerLifecycle,
+	exit: AgentExit,
+	log: (text: string) => void,
+	stopWatching: () => void,
+): Promise<RunResult> {
 	const { a, result, started, questions, bridgeEvents, board, attempt } = context;
 	context.phase = "finalizing";
 	beat(a.runDir, context.phase, "validating final response and persisting artifacts");
@@ -100,7 +105,7 @@ function finishRun(context: RunnerLifecycle, exit: AgentExit, log: (text: string
 	if (!questions && !bridgeEvents) board.boardDone(result.id, result.status, result.durationMs);
 	const streamResponse = result.lastMessage;
 	readFinalMessage(result, join(a.runDir, "last.md"), a.validation);
-	questions?.finish(result, a);
+	await questions?.finish(result, a);
 	if (questions && !bridgeEvents) board.boardDone(result.id, result.status, result.durationMs);
 	updateThreadIndex(context);
 	log(

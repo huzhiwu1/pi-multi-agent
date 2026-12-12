@@ -58,7 +58,7 @@ export async function answerInteractive(
 	ctx: ExtensionContext,
 	launch: (spec: TaskSpec, cwd: string) => Promise<RunResult | { kind: "detached"; jobId: string }>,
 ): Promise<void> {
-	questions.recover();
+	await questions.recover();
 	const target = await pickOpenQuestion(questions, ctx);
 	if (!target) return;
 	const typed = await ctx.ui.input(

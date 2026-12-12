@@ -103,37 +103,6 @@ export async function settleLazyOpen(timeoutMs = 3_000): Promise<void> {
 	await Promise.race([lazyOpen, new Promise<void>((resolve) => setTimeout(resolve, timeoutMs).unref?.())]);
 }
 
-export interface MirrorQuestionFacts {
-	readonly runId: string;
-	readonly questionId: string;
-	readonly kind: "asked" | "answered" | "cancelled";
-	readonly prompt?: string;
-	readonly options?: string[];
-	readonly answer?: string | null;
-	readonly reason?: string;
-	readonly expiresAt?: number;
-	readonly revision?: number;
-	readonly threadId?: string;
-	readonly resumeSpec?: { task?: string; cwd?: string; worktree?: string | boolean };
-	readonly agent?: string;
-	readonly context?: string;
-	readonly nextStep?: string;
-	readonly owner?: string;
-	readonly worktree?: string;
-	readonly decisionKind?: string;
-	/** 待裁决的讨论目录：读端的 `current()` 靠它判断“这条裁决还新鲜吗”。 */
-	readonly discussionDir?: string;
-}
-
-/** 提问/答复的双写（B2 第一阶段：文件仍是读端，日志只追加事实）。 */
-export async function mirrorQuestion(state: ExtensionState, facts: MirrorQuestionFacts): Promise<void> {
-	if (readOnlyNow(state)) return;
-	if (!(await ensureOrchestrationPort(state))) return;
-	const port = state.orchestration;
-	if (!port) return;
-	await track(state, facts.runId, () => port.recordQuestion(facts));
-}
-
 /** 只读是**正常状态**（同仓库另一个 Pi 正在用这份日志）：不写、也不算失败。 */
 function readOnlyNow(state: ExtensionState): boolean {
 	return state.orchestrationReadOnly !== undefined;

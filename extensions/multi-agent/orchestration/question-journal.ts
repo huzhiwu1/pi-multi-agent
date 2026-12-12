@@ -1,12 +1,11 @@
 /**
  * 提问/答复的日志契约（B2「通信改 Submission」的地基）。
  *
- * 为什么不能直接删 `questions.json`：它是**同步**文件存储（`list/current/claim` 都是同步读），
- * 而日志是异步的。一步换成异步会打断提问通道（`alt+a`、`/codex answer`、footer 计数全都读它）。
- * 所以顺序是：先有契约与 fold → 再双写 → 再把读端逐个迁到 fold → 最后删文件。
+ * 日志是唯一持久化真源；UI 的同步读端只读 hydration 后的内存缓存。
+ * 写端必须先提交事实再改缓存，答复认领还必须在端口锁内完成 check-and-append。
  *
  * 边界：本模块只定义**事实形状**与折叠规则，不碰磁盘、不发通知。
- * 事实分两类：`asked`（提了什么问题）与 `answered`（谁答的、答案是什么）。
+ * `asked` / `answered` / `cancelled` / `notified` 共用一条 run 级 seq 链。
  * 与 dispatch 分开一个 kind：提问不是"派发"，混进同一条 seq 链会让派发 fold 读到别人的条目。
  */
 import { defineEntry } from "@earendil-works/pi-durable";
@@ -53,6 +52,14 @@ export type QuestionPayload =
 	| {
 			readonly runId: string;
 			readonly questionId: string;
+			readonly kind: "notified";
+			readonly seq: number;
+			readonly prevSeq: number | null;
+			readonly at: number;
+	  }
+	| {
+			readonly runId: string;
+			readonly questionId: string;
 			readonly kind: "answered";
 			readonly seq: number;
 			readonly prevSeq: number | null;
@@ -67,10 +74,9 @@ export const QuestionEntry = defineEntry<QuestionPayload>("orchestration.questio
  * 提问对象 → 双写事实的字段映射（只有一个地方定义，避免两边漂移）。
  * 用结构化参数而不是 `Question` 类型：契约模块不反向依赖 UI 层。
  *
- * 输入键沿用 `Question` 的 `question`（正文），**输出键叫 `prompt`**（与 QuestionFacts /
- * MirrorQuestionFacts 同名）——这样写入端可以直接 `{ ...toAskedFacts(q), kind: "asked" }`，
- * 不必手抄字段。手抄过两次，两次都漏（先是 `worktree`，后是 `decisionKind`/`discussionDir`，
- * 后者会让待裁决在迁移后从待答列表里消失）。
+ * 输入键沿用 `Question` 的 `question`（正文），**输出键叫 `prompt`**（与 QuestionFacts 同名）。
+ * 写入端可以直接 `{ ...toAskedFacts(q), kind: "asked" }`，不必手抄字段；
+ * 手抄曾漏掉 worktree 与 decisionKind/discussionDir，导致待裁决恢复后消失。
  */
 export function toAskedFacts(question: {
 	runId: string;
@@ -109,21 +115,6 @@ export function toAskedFacts(question: {
 	};
 }
 
-/** 双写钩子：`questions.ts` 在**文件写成功之后**调用，失败不许影响提问通道。 */
-export type AskedFacts = ReturnType<typeof toAskedFacts>;
-
-/**
- * 钩子入参直接就是 `toAskedFacts` 的输出（`AskedFacts`），不再手写一份平行类型：
- * 两份类型平行存在的代价已经衴过——契约加了 `worktree`，钩子没加，于是写端静默丢掉它。
- * 写入端可以 `{ ...facts, kind: "asked" }` 直接用，不需要再跑一次映射。
- */
-export interface QuestionJournalHooks {
-	readonly onAsked?: (facts: AskedFacts) => void;
-	readonly onAnswered?: (question: { runId: string; questionId: string }, answer: string) => void;
-	/** 取消也是一条事实：不记就等于让迁移后的读端把旧问题当"还在等"。 */
-	readonly onCancelled?: (question: { runId: string; questionId: string }, reason?: string) => void;
-}
-
 export interface QuestionState {
 	readonly questionId: string;
 	readonly runId: string;
@@ -148,6 +139,7 @@ export interface QuestionState {
 	readonly answer?: string | null;
 	readonly cancelledAt?: number;
 	readonly cancelReason?: string;
+	readonly notifiedAt?: number;
 }
 
 export type QuestionFold =
@@ -163,8 +155,7 @@ function isValid(value: unknown): value is QuestionPayload {
 	if (typeof data.questionId !== "string" || data.questionId.length === 0) return false;
 	if (typeof data.seq !== "number" || !Number.isInteger(data.seq) || data.seq < 1) return false;
 	if (data.prevSeq !== null && (typeof data.prevSeq !== "number" || !Number.isInteger(data.prevSeq))) return false;
-	if (data.kind === "asked") return true;
-	if (data.kind === "cancelled") return true;
+	if (data.kind === "asked" || data.kind === "cancelled" || data.kind === "notified") return true;
 	return data.kind === "answered" && (data.answer === null || typeof data.answer === "string");
 }
 
@@ -214,6 +205,7 @@ export function foldQuestions(entries: readonly { readonly kind?: unknown; reado
 				answer: previous?.answer,
 				cancelledAt: previous?.cancelledAt,
 				cancelReason: previous?.cancelReason,
+				notifiedAt: previous?.notifiedAt,
 			});
 			continue;
 		}
@@ -230,6 +222,10 @@ export function foldQuestions(entries: readonly { readonly kind?: unknown; reado
 				cancelledAt: previous?.cancelledAt ?? payload.at,
 				cancelReason: previous?.cancelReason ?? payload.reason,
 			});
+			continue;
+		}
+		if (payload.kind === "notified") {
+			if (previous) byId.set(payload.questionId, { ...previous, notifiedAt: previous.notifiedAt ?? payload.at });
 			continue;
 		}
 		byId.set(payload.questionId, {
@@ -249,8 +245,10 @@ export function foldQuestions(entries: readonly { readonly kind?: unknown; reado
 			owner: previous?.owner,
 			worktree: previous?.worktree,
 			decisionKind: previous?.decisionKind,
+			discussionDir: previous?.discussionDir,
 			answeredAt: previous?.answeredAt ?? payload.at,
 			answer: previous?.answer !== undefined ? previous.answer : payload.answer,
+			notifiedAt: previous?.notifiedAt,
 		});
 	}
 	return { status: "ok", questions: [...byId.values()].sort((a, b) => a.askedAt - b.askedAt) };
@@ -260,7 +258,7 @@ export function foldQuestions(entries: readonly { readonly kind?: unknown; reado
 export interface QuestionFacts {
 	readonly runId: string;
 	readonly questionId: string;
-	readonly kind: "asked" | "answered" | "cancelled";
+	readonly kind: "asked" | "answered" | "cancelled" | "notified";
 	/** 原提问时刻（只有回填需要传；正常提问用写入时刻即可）。 */
 	readonly askedAt?: number;
 	readonly prompt?: string;
@@ -288,7 +286,7 @@ export function nextQuestionPayload(
 	input: {
 		runId: string;
 		questionId: string;
-		kind: "asked" | "answered" | "cancelled";
+		kind: "asked" | "answered" | "cancelled" | "notified";
 		askedAt?: number;
 		prompt?: string;
 		options?: string[];
@@ -312,6 +310,7 @@ export function nextQuestionPayload(
 	const envelope = last ? { seq: last.seq + 1, prevSeq: last.seq } : { seq: 1, prevSeq: null };
 	const base = { runId: input.runId, questionId: input.questionId, seq: envelope.seq, prevSeq: envelope.prevSeq, at: now };
 	if (input.kind === "answered") return { ...base, kind: "answered", answer: input.answer ?? null };
+	if (input.kind === "notified") return { ...base, kind: "notified" };
 	if (input.kind === "cancelled") return { ...base, kind: "cancelled", reason: input.reason };
 	const { kind: _kind, answer: _answer, reason: _reason, ...rest } = input;
 	return { ...base, ...rest, kind: "asked" } as QuestionPayload;
@@ -321,4 +320,38 @@ export function nextQuestionPayload(
 export function unanswered(questions: readonly QuestionState[]): QuestionState[] {
 	// 取消的问题不算待答（否则迁移后会一直催一个用户已经放弃的问题）
 	return questions.filter((question) => question.state === "open");
+}
+
+/**
+ * 日志事实 → 提问对象的字段映射。
+ *
+ * 为什么放在这里而不是 ui/questions.ts：这是**日志那种数据结构**的解读方式，
+ * 与"界面怎么用"无关；放在 journal 侧可以让 UI 侧只剩行为，也可以在别处（回执/看板）复用。
+ * 缺省值不是随手写：`expiresAt` 缺失时按 KEEP_DAYS 推（老事实没有这个字段），
+ * `threadId` 缺失给空串而不是 undefined（调用方一致按字符串比较）。
+ */
+export function journalStateToQuestionFields(state: QuestionState, keepDays: number) {
+	return {
+		questionId: state.questionId,
+		runId: state.runId,
+		threadId: state.threadId ?? "",
+		agent: state.agent ?? "codex",
+		question: state.prompt ?? "",
+		context: state.context ?? "",
+		nextStep: state.nextStep ?? "",
+		createdAt: state.askedAt,
+		expiresAt: state.expiresAt ?? state.askedAt + keepDays * 86400_000,
+		revision: state.revision ?? 1,
+		state: state.state,
+		kind: state.decisionKind === "decision" ? ("decision" as const) : ("agent" as const),
+		owner: state.owner,
+		options: state.options ? [...state.options] : undefined,
+		discussionDir: state.discussionDir,
+		cancelledAt: state.cancelledAt,
+		notifiedAt: state.notifiedAt,
+		answer: state.answer ?? undefined,
+		answeredAt: state.answeredAt,
+		resumeSpec: state.resumeSpec ?? { task: "继续原任务" },
+		worktree: state.worktree,
+	};
 }

@@ -128,7 +128,7 @@ function registerJobsCommand(router: CommandRegistrar, state: ExtensionState) {
 		description: "列出/取消后台任务：/codex jobs [--status running|done|failed] [cancel <job-id|latest>]",
 		handler: async (args, ctx) => {
 			state.runRecovery?.refresh(state.jobs);
-			if (!state.runRecovery) state.questions?.recover();
+			if (!state.runRecovery) await state.questions?.recover();
 			const a0 = (args ?? "").trim();
 			if (a0.startsWith("cancel")) {
 				const want = a0.replace(/^cancel\s*/, "").trim();

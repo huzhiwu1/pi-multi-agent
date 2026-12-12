@@ -416,7 +416,7 @@ export function createOrchestrator(
 					{ transport: prof.profile.transport as TransportName | undefined, loginSkipped: prof.profile.loginSkipped },
 				);
 				// app-server/sdk 不走 exec 的 runner settle：awaiting 判定必须在这里补（实测 app-server 里 blocked 会直接变 failed）。
-				if (!repairing) settleAwaiting(result, () => questions?.finish(result, attemptArgs), refreshAgentStatus, lastCtx);
+				if (!repairing) await settleAwaiting(result, () => questions?.finish(result, attemptArgs), refreshAgentStatus, lastCtx);
 				result.controlLevel = resolveControlLevel({ agent, configDir: launchConfigDir });
 				// 模型被服务端拒绝时把"下一步该敲什么"写进回执（不做自动换模型）
 				result.error = withModelFixHint(result.error, prof.name, spec.model);

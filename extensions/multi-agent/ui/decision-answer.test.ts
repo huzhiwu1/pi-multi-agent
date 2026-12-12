@@ -69,9 +69,9 @@ function fixture(t: { after: (fn: () => void) => void }) {
 	return { dir, questions, answered };
 }
 
-test("选项作答 → 决策卡 decidedBy=user，且问题被标记已答", (t) => {
+test("选项作答 → 决策卡 decidedBy=user，且问题被标记已答", async (t) => {
 	const f = fixture(t);
-	const result = answerDecisionQuestion(f.questions, { runId: "run-1", questionId: "d-1", discussionDir: f.dir }, "引入状态机");
+	const result = await answerDecisionQuestion(f.questions, { runId: "run-1", questionId: "d-1", discussionDir: f.dir }, "引入状态机");
 	const decision = readDecision(f.dir)!;
 	assert.equal(decision.decidedBy, "user");
 	assert.equal(decision.decision, "引入状态机");
@@ -80,9 +80,9 @@ test("选项作答 → 决策卡 decidedBy=user，且问题被标记已答", (t)
 	assert.match(String(result.lastMessage), /引入状态机/);
 });
 
-test("自由描述不匹配候选 → 抛错且不写决策卡（问题保持待答）", (t) => {
+test("自由描述不匹配候选 → 抛错且不写决策卡（问题保持待答）", async (t) => {
 	const f = fixture(t);
-	assert.throws(
+	await assert.rejects(
 		() => answerDecisionQuestion(f.questions, { runId: "run-1", questionId: "d-1", discussionDir: f.dir }, "我觉得都行吧"),
 		/裁决被拒/,
 	);

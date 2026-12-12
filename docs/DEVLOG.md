@@ -4,6 +4,24 @@
 > `ISSUES-PLAN.md`、`SDD.md`、`PLAN.md` 已删除（内容并入 `PROPOSAL.md` / `TRACEABILITY.md` / 本日志；
 > 按"不做旧版本兼容、仓库不许臃肿"的原则不留并行方案）。下文对它们的提及属历史记录，不再可点。
 
+## 2026-12-13 · B2：提问写端异步化，questions.json 退役
+
+- **意图**：编排日志成为提问唯一真源；同步 UI 读缓存，所有状态写先落日志，跨会话答复只能认领一次。
+- **改了什么**：port 新增批量 recordQuestions 与锁内 claimQuestionAnswer；新增 notified 事实；
+  questions.ts 改为 Map + ready()，结算/答复/讨论全链路 await；删 hydrate/reconcile/snapshot、自动回填、
+  orchestration questions/backfill 分支与 mirrorQuestion；b3 派生名单移除 questions.json。
+- **产品口径**：端口不可用时提问失败收尾，不静默退回文件；不迁移存量 questions.json；接受启动 hydration 空窗。
+  影响使用提问通道的会话，无新增开关；跨环境只依赖同一编排端口契约，不假设本机账户或 CLI。
+- **验证**：新增 `test/regressions/20261213-question-write-async.test.ts` 六条真实端口契约；本 worktree 无 node_modules。
+  quick-check 的注释与 README 守门通过，tsc/eslint/prettier 均 exit null；verify-by-name exit 2（`tsc: not found`，无用例汇总，
+  六条契约未实际执行）；smoke exit 1（加载时缺 `@earendil-works/pi-durable`）。这些是环境阻塞，不记为通过。
+- **偏离与裁决**：派发时引用的 docs/PLAN-B2-WRITE.md 不在 worktree，按任务书明确八步与四项裁决执行，未自创兼容层。
+  全局视角：exec/app-server/sdk 共用 finish；detach 通知仍同步读缓存；讨论裁决也走同一 claim；无 scheduler/worktree
+  特例；旧 questions.json 不读不写。steer/requestId/dropped 不属于本批。
+- **下一步**：在依赖齐全的合并环境补跑四道闸；若类型或用例失败，先修实现/调用点，不恢复文件兜底。
+
+
+
 ## 2026-12-13 · B4：一 run 多轮 + thread lease
 
 - **意图**：正常 `completed` 但 agent 尚未 `submit_report` 时，允许 resume 同一 thread 再干一轮；

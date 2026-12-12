@@ -2,7 +2,7 @@
  * B3「删派生文件」的前置审计：**先证明删了会坏哪里**，再删。
  *
  * 为什么要有这一步：方案的 §7.2 把删派生文件列为**单向门**（删掉即永久不可读），
- * 而 meta.json 目前仍有 16 个生产读取点（questions.json 等写端异步化之后才能谈）。
+ * 而 meta.json 目前仍有多个生产读取点；questions.json 已退役，不再占审计名额。
  * 所以顺序固定为：① 契约覆盖（日志里要有视图需要的字段）→ ② 消费者迁移 → ③ 审计为 0 才删。
  *
  * 边界：只读；只统计 `extensions/**` 里的**源码**（.ts 非测试），不判断"该不该删"。
@@ -33,7 +33,7 @@ import { join } from "node:path";
  *
  * 一句话判据：**能从日志/回执重建的才叫派生**；需要跳进程、秒级、同步可见的是运行时状态。
  */
-export const DERIVED_FILES = ["meta.json", "questions.json"] as const;
+export const DERIVED_FILES = ["meta.json"] as const;
 
 export interface FileAudit {
 	readonly file: string;

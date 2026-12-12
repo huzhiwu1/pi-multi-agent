@@ -15,15 +15,13 @@ test("引用即拦（fail-closed）：只写不读也必须先改掉写入方，
 		const dir = join(root, "multi-agent");
 		mkdirSync(join(dir, "store"), { recursive: true });
 		writeFileSync(join(dir, "store", "writer.ts"), 'writeFileSync(join(dir, "meta.json"), "{}")\n');
-		writeFileSync(join(dir, "store", "reader.ts"), 'const raw = readFileSync(join(dir, "questions.json"), "utf8")\n');
+		writeFileSync(join(dir, "store", "reader.ts"), 'const raw = readFileSync(join(dir, "meta.json"), "utf8")\n');
 		const audit = auditDerivedFiles(root);
 		const meta = audit.find((item) => item.file === "meta.json");
 		// 写入方也要算：删了文件它照样在写，等于把运行时错误留在原地
 		assert.equal(meta?.possibleReaders.length, 1, "只写不读算'可能读'，同样拦");
-		const questions = audit.find((item) => item.file === "questions.json");
-		assert.equal(questions?.readers.length, 1, "明确读的必须拦");
+		assert.equal(meta?.readers.length, 1, "明确读的必须拦");
 		assert.ok(!deletionReady(audit).ready.includes("meta.json"), "有写入方引用就不许删");
-		assert.ok(!deletionReady(audit).ready.includes("questions.json"));
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
@@ -98,7 +96,7 @@ test("精确文件名：durable task 的 state.checkpoint 字段不会被当成�
 		// 而真正在名单里的文件不受这段源码影响
 		assert.deepEqual(
 			audit.map((item) => item.file),
-			["meta.json", "questions.json"],
+			["meta.json"],
 		);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
@@ -135,6 +133,7 @@ test("fencing 身份文件不进派生名单：attempt.json 删了就等于 fenc
 	const retired: readonly string[] = DERIVED_FILES;
 	assert.ok(!retired.includes("attempt.json"), "fencing 身份不是派生文件");
 	assert.ok(!retired.includes("attempts.json"), "attempts.json 已退役（是 bridge-events 那条事实的副本）");
+	assert.ok(!retired.includes("questions.json"), "questions.json 已由编排日志取代");
 	assert.ok(DERIVED_FILES.includes("meta.json"), "真正的派生文件仍在名单里");
 });
 
@@ -156,7 +155,7 @@ test("已退役的 attempts.json 不再被审计（没人写也没人读后不�
 		);
 		assert.deepEqual(
 			audit.map((item) => item.file),
-			["meta.json", "questions.json"],
+			["meta.json"],
 			"名单要等于真实现状",
 		);
 	} finally {

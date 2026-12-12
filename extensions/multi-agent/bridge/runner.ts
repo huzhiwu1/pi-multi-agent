@@ -231,9 +231,9 @@ function runCodex(a: SpawnArgs, dependencies: RunnerDependencies): Promise<RunRe
 			timeoutMs: a.timeoutMs,
 			signal: a.signal,
 			onLine: (line) => onLine(context, line, () => child.kill()),
-			onFinish: (exit) =>
+			onFinish: async (exit) =>
 				done(
-					context.hooks.finish(
+					await context.hooks.finish(
 						context,
 						exit,
 						(text) => logLine(context, text),

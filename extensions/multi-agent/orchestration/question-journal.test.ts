@@ -36,6 +36,16 @@ test("问了没答 → 出现在未答列表；答了 → 不在", () => {
 	assert.equal(questions.find((question) => question.questionId === "q2")?.answer, "A");
 });
 
+test("notified 是日志事实：fold 保留首次通知时刻且不改答复状态", () => {
+	const fold = foldQuestions([
+		asked("r1", "q1", 1, null),
+		{ kind, data: { runId: "r1", questionId: "q1", kind: "notified", seq: 2, prevSeq: 1, at: 7 } },
+		{ kind, data: { runId: "r1", questionId: "q1", kind: "notified", seq: 3, prevSeq: 2, at: 9 } },
+	]);
+	const questions = fold.status === "ok" ? fold.questions : [];
+	assert.equal(questions[0].notifiedAt, 7);
+	assert.equal(questions[0].state, "open");
+});
 test("答了空串也算答过（与'没答'必须区分）", () => {
 	const fold = foldQuestions([asked("r1", "q1", 1, null), answered("r1", "q1", 2, 1, "")]);
 	const questions = fold.status === "ok" ? fold.questions : [];
@@ -71,7 +81,7 @@ test("别的 kind 被忽略（同一会话里有派发条目）", () => {
 	assert.equal(fold.status === "ok" ? fold.questions.length : 0, 1);
 });
 
-test("真实链路：createQuestions.finish 提问 → 钩子 → 日志能读回（不再直接调 port）", async () => {
+test("真实链路：createQuestions.finish 批量写日志，hydrate 能读回", async () => {
 	const { createQuestions } = await import("../ui/questions.js");
 	const { createOrchestrationPort } = await import("./port.js");
 	const { mkdtempSync, rmSync } = await import("node:fs");
@@ -81,17 +91,16 @@ test("真实链路：createQuestions.finish 提问 → 钩子 → 日志能读�
 	const runsDir = mkdtempSync(join(tmpdir(), "qchain-runs-"));
 	const storageRoot = mkdtempSync(join(tmpdir(), "qchain-store-"));
 	const port = createOrchestrationPort();
-	const asked: string[] = [];
-	/** 钩子是 fire-and-forget（生产上也不该拖住提问）；测试里要显式等它落盘。 */
-	const pending: Promise<unknown>[] = [];
 	try {
 		await port.open({ storageRoot });
-		// 用**真实的 createQuestions**：这条用例的价值就是证明主链路挂了钩子
 		const questions = createQuestions(runsDir, {
-			onAsked: (facts) => {
-				asked.push(facts.questionId);
-				// 钩子入参就是映射结果：手抄字段清单漏过两次，而这里正需要“写端漏字段”能被用例看见
-				pending.push(port.recordQuestion({ ...facts, kind: "asked" }));
+			ensure: async () => {},
+			write: (facts) => port.recordQuestions(facts),
+			claim: (runId, questionId, answer) => port.claimQuestionAnswer(runId, questionId, answer),
+			hydrate: async () => {
+				const folded = await port.journalQuestions();
+				if (folded.status !== "ok") throw new Error(folded.reason);
+				return folded.questions;
 			},
 		});
 		const runDir = join(runsDir, "run-1");
@@ -104,13 +113,11 @@ test("真实链路：createQuestions.finish 提问 → 钩子 → 日志能读�
 			threadId: "t1",
 			lastMessage: JSON.stringify({ status: "blocked", blocker: "选哪个？", nextStep: "等你答", summary: "s", report: "r" }),
 		} as unknown as Parameters<typeof questions.finish>[0];
-		questions.finish(result, { agent: "codex", cwd: runDir } as never);
-		assert.equal(asked.length, 1, "真实提问必须触发钩子（原来这里零调用）");
-		await Promise.all(pending);
+		await questions.finish(result, { agent: "codex", cwd: runDir } as never);
+		assert.equal(result.status, "awaiting");
 		const fold = await port.journalQuestions();
 		assert.equal(fold.status, "ok");
 		assert.equal(fold.status === "ok" ? fold.questions.length : 0, 1, "日志里要有这条提问");
-		await port.close();
 	} finally {
 		await port.close().catch(() => undefined);
 		rmSync(runsDir, { recursive: true, force: true });

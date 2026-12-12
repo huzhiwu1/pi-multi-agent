@@ -37,5 +37,5 @@ export interface RunnerHooks {
 	recordPid(runDir: string, pid: number | undefined): void;
 	// Final logging sits between question handling and settlement. The callback
 	// keeps that order while the driver retains ownership of progress delivery.
-	finish(context: RunnerLifecycle, exit: AgentExit, log: (text: string) => void, stopWatching: () => void): RunResult;
+	finish(context: RunnerLifecycle, exit: AgentExit, log: (text: string) => void, stopWatching: () => void): Promise<RunResult>;
 }
