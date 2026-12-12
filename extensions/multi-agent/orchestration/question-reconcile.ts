@@ -36,19 +36,27 @@ export interface FileQuestion {
 export interface QuestionReconcile {
 	/** 文件里有、日志里没有：迁移后这些待答会消失，必须先回填。 */
 	readonly missing: readonly FileQuestion[];
-	/** 两边都有但状态不同：回填不会覆盖（终态不可改写），只报给人看。 */
+	/**
+	 * 日志说 open、文件说已答/已取消：这是**双写丢终态**。
+	 * 迁移后会永远催一个已经处理过的问题——所以它也必须回填（评审 Q4）。
+	 */
+	readonly staleOpen: readonly FileQuestion[];
+	/** 两边结论冲突（都非 open 但不同）：终态不可改写，只报不改。 */
 	readonly mismatched: readonly { readonly questionId: string; readonly file: string; readonly journal: string }[];
 	readonly checked: number;
+	/** 读不了的文件：不许静默跳过（评审 Q2），要能看见。 */
+	readonly errors: readonly string[];
 }
 
-export function readFileQuestions(runsDir: string): FileQuestion[] {
+export function readFileQuestions(runsDir: string): { questions: FileQuestion[]; errors: string[] } {
 	let entries;
 	try {
 		entries = readdirSync(runsDir, { withFileTypes: true });
-	} catch {
-		return [];
+	} catch (error) {
+		return { questions: [], errors: [`$runsDir: ${error instanceof Error ? error.message : String(error)}`] };
 	}
 	const out: FileQuestion[] = [];
+	const errors: string[] = [];
 	for (const entry of entries) {
 		if (!entry.isDirectory()) continue;
 		const path = join(runsDir, entry.name, "questions.json");
@@ -56,29 +64,40 @@ export function readFileQuestions(runsDir: string): FileQuestion[] {
 		try {
 			const parsed = JSON.parse(readFileSync(path, "utf8")) as { questions?: FileQuestion[] };
 			for (const question of parsed.questions ?? []) if (question?.questionId && question?.runId) out.push(question);
-		} catch {
-			/* 坏文件跳过：对账不该因为一个坏文件整体失败 */
+		} catch (error) {
+			// 坏文件必须报出来：静默跳过会让"这个 run 的待答"在迁移时无声消失
+			errors.push(`${entry.name}/questions.json: ${error instanceof Error ? error.message : String(error)}`);
 		}
 	}
-	return out;
+	return { questions: out, errors };
 }
 
-export function reconcileQuestions(fileQuestions: readonly FileQuestion[], fold: QuestionFold): QuestionReconcile {
-	if (fold.status !== "ok") return { missing: [], mismatched: [], checked: 0 };
-	const byId = new Map(fold.questions.map((question) => [question.questionId, question] as const));
+export function reconcileQuestions(
+	fileQuestions: readonly FileQuestion[],
+	fold: QuestionFold,
+	errors: readonly string[] = [],
+): QuestionReconcile {
+	if (fold.status !== "ok") return { missing: [], staleOpen: [], mismatched: [], checked: 0, errors: [...errors] };
+	// 键必须带 runId：questionId 是 run 域内唯一的（questions.ts 用 `${runId}:${revision}:${blocker}` 的哈希），
+	// 不同 run 可能撞同一个短 id（评审 Q2）
+	const byKey = new Map(fold.questions.map((question) => [`${question.runId}|${question.questionId}`, question] as const));
 	const missing: FileQuestion[] = [];
+	const staleOpen: FileQuestion[] = [];
 	const mismatched: { questionId: string; file: string; journal: string }[] = [];
 	for (const question of fileQuestions) {
-		const known = byId.get(question.questionId);
+		const known = byKey.get(`${question.runId}|${question.questionId}`);
+		const fileState = question.state === "answered" || question.state === "cancelled" ? question.state : "open";
 		if (!known) {
 			missing.push(question);
 			continue;
 		}
-		// 文件里的字面值与日志状态不一一对应，这里只比"三类终态"
-		const fileState = question.state === "answered" || question.state === "cancelled" ? question.state : "open";
+		if (known.state === "open" && fileState !== "open") {
+			staleOpen.push(question); // 双写丢了终态：必须补，否则迁移后永远催
+			continue;
+		}
 		if (fileState !== known.state) mismatched.push({ questionId: question.questionId, file: fileState, journal: known.state });
 	}
-	return { missing, mismatched, checked: fileQuestions.length };
+	return { missing, staleOpen, mismatched, checked: fileQuestions.length, errors: [...errors] };
 }
 
 export interface QuestionBackfillResult {
@@ -95,11 +114,33 @@ export async function backfillQuestions(
 ): Promise<QuestionBackfillResult> {
 	const fold = await port.journalQuestions();
 	if (fold.status === "log-incomplete") return { applied: 0, skipped: 0, errors: [`日志不完整：${fold.reason}`] };
-	const { missing } = reconcileQuestions(fileQuestions, fold);
-	if (!options.apply) return { applied: 0, skipped: fold.questions.length, errors: [] };
+	const { missing, staleOpen, errors: readErrors } = reconcileQuestions(fileQuestions, fold);
+	if (!options.apply) return { applied: 0, skipped: fold.questions.length, errors: [...readErrors] };
 
-	const errors: string[] = [];
+	const errors: string[] = [...readErrors];
 	let applied = 0;
+	// 先补"缺终态"的：它们最危险（迁移后会永远催一个已处理的问题）
+	for (const question of staleOpen) {
+		try {
+			if (question.state === "answered")
+				await port.recordQuestion({
+					runId: question.runId,
+					questionId: question.questionId,
+					kind: "answered",
+					answer: question.answer ?? "",
+				});
+			else
+				await port.recordQuestion({
+					runId: question.runId,
+					questionId: question.questionId,
+					kind: "cancelled",
+					reason: "backfilled",
+				});
+			applied += 1;
+		} catch (error) {
+			errors.push(`${question.questionId}: ${error instanceof Error ? error.message : String(error)}`);
+		}
+	}
 	for (const question of missing) {
 		try {
 			// 先补 asked（保留原始 createdAt 只能近似：日志时间由写入时刻决定，这里用当下）
