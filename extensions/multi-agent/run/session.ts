@@ -109,8 +109,15 @@ export function compileTurnPrompt(input: TurnPromptInput): string {
 	return `${lines.join("\n")}\n`;
 }
 
-/** 是否还需要再来一轮：队列里有未送达消息，或目标没做完 */
-export function needsAnotherTurn(opts: { pending: number; remaining?: string[]; maxTurns: number; turn: number }): boolean {
+/** 是否还需要再来一轮：队列里有未送达消息、目标没做完，或显式开启的多轮还没收到报告。 */
+export function needsAnotherTurn(opts: {
+	pending: number;
+	remaining?: string[];
+	maxTurns: number;
+	turn: number;
+	submittedReport?: () => boolean;
+}): boolean {
 	if (opts.turn >= opts.maxTurns) return false;
-	return opts.pending > 0 || (opts.remaining?.length ?? 0) > 0;
+	// 没传报告判据的 steering 调用必须保持原行为；只有显式返回 false 才代表“ agent 尚未交卷”。
+	return opts.pending > 0 || (opts.remaining?.length ?? 0) > 0 || opts.submittedReport?.() === false;
 }

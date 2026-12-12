@@ -33,7 +33,7 @@ import { join } from "node:path";
  *
  * 一句话判据：**能从日志/回执重建的才叫派生**；需要跳进程、秒级、同步可见的是运行时状态。
  */
-export const DERIVED_FILES = ["meta.json", "checkpoint.json", "questions.json"] as const;
+export const DERIVED_FILES = ["meta.json", "questions.json"] as const;
 
 export interface FileAudit {
 	readonly file: string;

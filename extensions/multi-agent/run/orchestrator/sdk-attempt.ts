@@ -24,6 +24,8 @@ import { parseAgentReport } from "../../core/report.js";
 import { skipResult } from "../report.js";
 import { readFinalMessage } from "../validation.js";
 import type { LiveSession } from "../../bridge/live-sessions.js";
+import { readSubmittedReport } from "../../core/report-tool.js";
+import { threadLeaseHolder } from "../thread-lease.js";
 
 type SdkLoaders = Pick<TransportOptions, "loadCodex" | "loadQoder">;
 type AttemptContext = {
@@ -34,6 +36,8 @@ type AttemptContext = {
 	appServerPool?: AppServerPool;
 	board?: Board;
 	onPromptAccepted?: () => void;
+	/** 仅在 completed 且报告仍缺失时保留 thread writer。 */
+	holdThread?: boolean;
 };
 type MountedAttempt = SpawnArgs & { mountedMcp?: PreparedQoderMcp };
 type SdkAttemptOptions = MountedAttempt &
@@ -195,10 +199,7 @@ export async function runSdkAttempt(
 	stop.signal.addEventListener("abort", cancelSession, { once: true });
 
 	/**
-	 * 任务已经跑完之后的落盘（产物、报告、会话索引）。
-	 *
-	 * 必须与"传输失败"分开：这里的错误**不能**标 bridgeError，否则上层会以为传输挂了而回退 exec，
-	 * 把一个已经执行过的任务再跑一遍（真实事故：写产物失败 → 重复派发 → 双倍额度）。
+	 * 产物落盘失败不能标 bridgeError：传输已执行时回退 exec 会重复副作用。
 	 */
 	const persistOutcome = () => {
 		try {
@@ -292,6 +293,8 @@ export async function runSdkAttempt(
 					forkFrom: options.forkFrom ?? (options.planOnly ? options.resume : undefined),
 					outputSchema,
 					settleSteering: options.liveSession?.settle,
+					holdThread: options.holdThread,
+					hasLiveThreadLease: (threadId) => threadLeaseHolder(threadId) !== undefined,
 					attachSteering(target) {
 						stop.signal.throwIfAborted();
 						detachSteering = options.liveSession?.attach({
@@ -466,13 +469,11 @@ export async function runSdkAttempt(
 			const connection = await appServerStartup.catch(() => undefined);
 			if (connection && pool && poolKey !== undefined) {
 				connection.setSignal(undefined);
-				// turn 结束后主动退订 thread：`thread/unsubscribe` 是**连接级**的，
-				// 只要池里这个连接还订阅着，daemon 的 ad-store writer 就不会释放，
-				// 下一次 `thread/resume` 必然撞 `already has an active writer`
-				// （实测 3 小时内 2 次 failed，都是问答恢复/续跑时撞的）。
-				// 连接本身保留（热启动仍在），只把 writer 交还。
-				if (result.threadId && !result.bridgeError && !stop.signal.aborted) await releaseThread(connection, result.threadId);
-				pool.releaseAfterTurn(poolKey, connection, { keepForResume: !result.bridgeError && !stop.signal.aborted });
+				const reusable = !result.bridgeError && !stop.signal.aborted;
+				// 报告可能在 turn 内落盘，必须到 finally 再判：此时已交报告就是终态，不能泄漏 writer。
+				const holdThread = options.holdThread === true && reusable && result.status === "completed" && !readSubmittedReport(runDir);
+				if (result.threadId && reusable) await releaseThread(connection, result.threadId, holdThread);
+				pool.releaseAfterTurn(poolKey, connection, { keepForResume: reusable });
 			} else {
 				connection?.close();
 				await connection?.terminated;

@@ -29,6 +29,7 @@ import {
 	RUNS_DIR,
 	SANDBOX,
 	STRUCTURED,
+	readAgentMaxTurns,
 } from "../core/config.js";
 import { join, resolve } from "node:path";
 import { isGitRepo } from "../core/shell.js";
@@ -54,6 +55,7 @@ import { traceMcpMount } from "./orchestrator/mcp-trace.js";
 import { resolveDispatchRole } from "./orchestrator/roles.js";
 import { markConnect, markReport, prepareRunDir, spawnFailure } from "./orchestrator/boundary-step.js";
 import { retryAndValidatePhase } from "./orchestrator/retry-phase.js";
+import { readSubmittedReport } from "../core/report-tool.js";
 
 import { buildBriefingWithContext } from "./orchestrator/brief-context.js";
 import { resolveDispatchIntent } from "../core/sandbox.js";
@@ -66,14 +68,11 @@ type BatchOptions = {
 	chain?: (TaskSpec & DelegationPreflightOptions)[];
 	baseCwd: string;
 	serialize?: boolean;
-	/** 顶层会话名：chain/tasks 的各步另有自己的登记名，这里额外登记别名 */
 	name?: string;
-	/** detach 的后台任务 id（写进每个 run 的 meta，供 /codex log job 聚合） */
 	jobId?: string;
 	signal?: AbortSignal;
 	onProgress?: (t: string) => void;
 	onStarted?: () => void;
-	/** 每个任务一结算就回调（不等整批）：detach 作业靠它逐个落盘，owner 死掉也有已完成的部分。恰好一次。 */
 	onResult?: (result: RunResult) => void;
 };
 
@@ -293,6 +292,8 @@ export function createOrchestrator(
 		let prompt = phase.prompt,
 			didStart = false,
 			attemptCount = 0;
+		const maxTurns = readAgentMaxTurns();
+		let holdThread = false;
 		const quotaGroup = prof.profile.quotaGroup?.trim() || "default";
 		// codex 直通 configDir 的前置校验：没有 auth.json（从没登录过）就退回默认 home，绝不"挂载后再用"。
 		const launchConfigDir = agent === "qoder" ? configDir : resolveCodexLaunchHome(configDir);
@@ -398,6 +399,7 @@ export function createOrchestrator(
 						forkFrom,
 						appServerPool: services?.appServerPool,
 						board,
+						holdThread,
 						...steering,
 					},
 					async (spawn) => {
@@ -460,7 +462,10 @@ export function createOrchestrator(
 			signal,
 			liveSessions,
 			steeringHistory,
+			submittedReport: () => readSubmittedReport(p.runDir) !== undefined,
+			maxTurns,
 			attempt: async ({ turn, prompt: delta, resume, forkFrom, liveSession, confirmDelivery }) => {
+				holdThread = turn < maxTurns;
 				if (delta !== undefined) {
 					prompt = delta;
 					// Existing retry budgets count attempts within a turn, so a continuation needs its own.
@@ -482,11 +487,9 @@ export function createOrchestrator(
 					p: turn === 1 ? p : { ...p, resumeThread: resume },
 					phase,
 					signal,
-					// A retry can replace its prompt once a thread is known. Keep the delta
-					// attached until a transport has accepted it.
+					// Retry/continuation 需要自己的 prompt；delta 等到传输确认送达后才可移除。
 					setPrompt: (value) => (prompt = delta && !promptAccepted ? value + "\n\n" + delta : value),
-					// Report repair is a separate text-only attempt. Keep user changes queued
-					// for the task's next turn instead of sending them to the repair process.
+					// 报告修复是独立文本 attempt，用户增量留到任务的下一 turn。
 					runOnce: (resumeThread, forkSource, kind, repair) =>
 						runOnce(resumeThread, forkSource, kind, repair, repair ? undefined : steering),
 					getAttemptCount: () => attemptCount,
@@ -497,13 +500,10 @@ export function createOrchestrator(
 		if (p.baseline) res.baselineCommit ??= p.baseline;
 		// 结果对象也带上账户名：额度冷却要按"真正用过的账户"记，回执之外的消费方也读得到。
 		res.profile ??= prof.name;
-		// G15：回执要能回答"实际哪个模型、哪一版 CLI 跑的"。
-		// 取值必须用**真正传给运行器**的 model/effort（resolveModelSpec 的 task > profile > agents.json > env，
-		// 且已展开别名），不能自己按 profile ?? task 猜——优先级写反会记成另一个模型（评审 G15-F1）。
+		// G15：只记真正传入运行器的 model/effort；优先级为 task > profile > agents.json > env。
 		res.modelResolved ??= model;
 		res.effortResolved ??= effort;
-		// app-server 回退到服务端默认模型时**不许猜**：那时代码里没有真实模型名，
-		// 保留 modelFallback 说明原因，把"实际模型"留空（评审 G15-F2）。
+		// app-server 退回服务端默认模型时真实模型未知，只留 modelFallback。
 		if (res.modelFallback) {
 			res.modelResolved = undefined;
 			res.effortResolved = undefined;

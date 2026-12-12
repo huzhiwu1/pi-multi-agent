@@ -72,7 +72,7 @@ const names = [...ext.commands.keys()].sort();
 // 3 个命名空间入口 + 扁平别名。cost / answer 随功能开关条件注册，不能写死进期望值，
 // 否则默认配置与开开关的环境会互相对不上（只读核对任务实测发现）。
 const expected = [
-	"agent", "agent-bin", "agent-cleanup", "agent-mem", "agent-model", "agent-mount", "agent-parallel", "agent-profile", "agent-quota", "agent-setup", "agent-transport",
+	"agent", "agent-bin", "agent-cleanup", "agent-mem", "agent-model", "agent-mount", "agent-parallel", "agent-profile", "agent-quota", "agent-setup", "agent-sync-skills", "agent-transport",
 	"codex", "codex-answer", "codex-budget", "codex-discuss", "codex-follow", "codex-jobs", "codex-log", "codex-merge", "codex-messages", "codex-open", "codex-orchestration", "codex-resume", "codex-runs", "codex-steer", "codex-tasks",
 	"qoder",
 ];

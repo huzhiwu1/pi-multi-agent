@@ -78,21 +78,28 @@ test("fail-closed：只是提到文件名（包装器/常量抽走）也算可�
 	}
 });
 
-test("精确文件名：durable task 的 state.checkpoint 字段不算 checkpoint.json 的读者", () => {
+test("精确文件名：durable task 的 state.checkpoint 字段不会被当成磁盘读者", () => {
 	const root = mkdtempSync(join(tmpdir(), "b3-audit-"));
 	try {
 		mkdirSync(join(root, "orchestration"), { recursive: true });
 		// 复刻 port.ts 现场：只出现内存/编排日志里的 state.checkpoint 字段，与磁盘文件无关。
-		// 旧实现按子串 "checkpoint" 匹配，会把这类源码误判成读者，导致门禁永远达不成。
+		// 旧实现按子串 "checkpoint" 匹配，会把这类源码误判成 checkpoint.json 的读者，门禁永远达不成。
 		writeFileSync(
 			join(root, "orchestration", "port.ts"),
 			"const phase = (state.checkpoint as { phase?: string } | undefined)?.phase;\n",
 		);
 		const audit = auditDerivedFiles(root);
-		const checkpoint = audit.find((item) => item.file === "checkpoint.json");
-		assert.deepEqual(checkpoint?.readers, [], "state.checkpoint 不是磁盘读调用");
-		assert.deepEqual(checkpoint?.possibleReaders, [], "源码里连 checkpoint.json 这个文件名都没出现");
-		assert.ok(deletionReady(audit).ready.includes("checkpoint.json"), "读者为空就该判可删");
+		// checkpoint.json 已整模块退役：名单里没有它，也就不会被任何源码"误判成读者"
+		assert.equal(
+			audit.some((item) => item.file === "checkpoint.json"),
+			false,
+			"退役后不该再出现在审计名单里",
+		);
+		// 而真正在名单里的文件不受这段源码影响
+		assert.deepEqual(
+			audit.map((item) => item.file),
+			["meta.json", "questions.json"],
+		);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
@@ -136,10 +143,21 @@ test("已退役的 attempts.json 不再被审计（没人写也没人读后不�
 	try {
 		mkdirSync(join(root, "bridge"), { recursive: true });
 		writeFileSync(join(root, "bridge", "events.ts"), 'writeFileSync(join(dir, "attempts.json"), "{}")\n');
+		const audit = auditDerivedFiles(root);
 		assert.equal(
-			auditDerivedFiles(root).some((item) => item.file === "attempts.json"),
+			audit.some((item) => item.file === "attempts.json"),
 			false,
-			"退役后名单里不该再有它，否则它会永久占着一个“待删”位",
+			"退役后不该继续占位",
+		);
+		assert.equal(
+			audit.some((item) => item.file === "checkpoint.json"),
+			false,
+			"checkpoint 已整模块退役",
+		);
+		assert.deepEqual(
+			audit.map((item) => item.file),
+			["meta.json", "questions.json"],
+			"名单要等于真实现状",
 		);
 	} finally {
 		rmSync(root, { recursive: true, force: true });

@@ -56,4 +56,7 @@ test("是否需要下一轮：按预算、待送达消息、未完成目标判�
 	assert.equal(needsAnotherTurn({ pending: 1, remaining: [], maxTurns: 5, turn: 1 }), true);
 	assert.equal(needsAnotherTurn({ pending: 0, remaining: ["a.md"], maxTurns: 5, turn: 1 }), true);
 	assert.equal(needsAnotherTurn({ pending: 3, remaining: ["a.md"], maxTurns: 2, turn: 2 }), false);
+	assert.equal(needsAnotherTurn({ pending: 0, maxTurns: 3, turn: 1, submittedReport: () => false }), true);
+	assert.equal(needsAnotherTurn({ pending: 0, maxTurns: 3, turn: 1, submittedReport: () => true }), false);
+	assert.equal(needsAnotherTurn({ pending: 0, maxTurns: 2, turn: 2, submittedReport: () => false }), false);
 });

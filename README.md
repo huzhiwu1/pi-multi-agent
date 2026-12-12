@@ -137,6 +137,8 @@ delegate({
 Codex app-server 的当前轮或 Qoder SDK 的输入流可接收实时指示。exec、Codex SDK 或连接尚未就绪时，指示排到下一轮，页脚显示 `↳N 待投递`。
 最终回执记录实际投递轮次 `applied`，或者未投递的 `dropped` 和原因。已结束的 run 可用 `/codex log` 查看后决定是否续跑。
 
+需要 agent 在正常结束一轮但未提交报告时自动继续，可在启动 Pi 前设置 `PI_AGENT_MAX_TURNS=N`（默认 `1`，即不自动续轮）。开启后，每轮 `completed` 且没有 `report.json` 就 resume 同一 thread；提交报告立即收尾，达到 N 轮仍未提交则以 `endReason: "turn-limit"` 收尾。上游超时仍先走 `PI_AGENT_MAX_CONTINUATIONS` 控制的 continuation，回执的 `continuations` 与 `turns` 分开计数。
+
 ### 4. 引用原文事实（避免"凭记忆复述"）
 
 ```ts

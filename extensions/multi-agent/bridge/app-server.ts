@@ -351,6 +351,10 @@ export async function* runAppServerTurn(
 		onModelFallback?: (reason: string) => void;
 		attachSteering?: (target: TurnTarget) => () => void;
 		settleSteering?: () => Promise<unknown>;
+		/** 多轮编排保留 daemon writer；本地通知监听仍在每个 generator 结束时清理。 */
+		holdThread?: boolean;
+		/** 由 run 层注入，避免 bridge 反向依赖 lease 的磁盘实现。 */
+		hasLiveThreadLease?: (threadId: string) => boolean;
 	},
 ): AsyncGenerator<AgentEvent> {
 	const queue: Notification[] = [];
@@ -385,22 +389,8 @@ export async function* runAppServerTurn(
 			...(source ? { threadId: source, excludeTurns: true } : {}),
 		};
 		/**
-		 * 开 thread；同一 thread 的上一个 writer 未释放时退避重试。
-		 *
-		 * codex 的 ad-store 对同一个 thread 只允许一个 writer：并行派发后紧接的
-		 * report-repair / /codex resume 会在「turn 已结束、writer 尚未关闭」的窗口撞上
-		 * `already has an active writer`（实测：3 并行任务中 2 个因此被判 failed）。
-		 * 重试放在传输层而不是 repair 层，所有 resume 路径（重报、续跑、插话）都受益。
-		 */
-		/**
-		 * 撞 writer 锁时先卸载 thread，再重试。
-		 *
-		 * codex app-server 对同一个 thread 只允许一个 ad-store writer，而协议里释放它的
-		 * 官方手段是 `thread/unsubscribe`（`thread/loaded/list` 可查哪些 thread 还 loaded）。
-		 * 之前只做退避重试——站在原地等一个永远不会自己走的写者，19s 也不够。
-		 *
-		 * 卸载会把这个 thread 从 daemon 内存里摘掉，resume 时从磁盘恢复（多一次读盘），
-		 * 但这比"永远失败"划算；超时保护避免老版本不认该方法时卡住整轮。
+		 * ad-store 只允许一个 writer。无 lease 或 lease 已失效时沿用卸载兜底；
+		 * 活着的 lease 持有者可能正处在多轮间隔，此时只能退避，不能误杀它的 writer。
 		 */
 		const releaseWriter = async (threadId: string): Promise<void> => {
 			await Promise.race([
@@ -417,8 +407,8 @@ export async function* runAppServerTurn(
 				} catch (error) {
 					const message = error instanceof Error ? error.message : String(error);
 					if (!/already has an active writer/i.test(message)) throw error;
-					// 第一次撞锁就卸载；后续再用短退避兜住"卸载与释放之间"的竞态。
-					if (source) await releaseWriter(source);
+					// 活 lease 是多轮写者仍在使用 thread 的证据，只退避；失效 lease 才卸载兜底。
+					if (source && !spec.hasLiveThreadLease?.(source)) await releaseWriter(source);
 					const delay = delays[attempt];
 					if (delay === undefined) throw error;
 					await new Promise<void>((resolve) => setTimeout(resolve, delay));
@@ -537,7 +527,8 @@ export async function* runAppServerTurn(
  *
  * 1 秒超时保护：老版本 daemon 不认这个方法时不能让整轮卡住。
  */
-export async function releaseThread(connection: Pick<AppServerConnection, "request">, threadId: string): Promise<void> {
+export async function releaseThread(connection: Pick<AppServerConnection, "request">, threadId: string, holdThread = false): Promise<void> {
+	if (holdThread) return;
 	await Promise.race([
 		connection.request("thread/unsubscribe", { threadId }).catch(() => undefined),
 		new Promise<void>((resolve) => setTimeout(resolve, 1_000)),

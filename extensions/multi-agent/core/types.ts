@@ -404,8 +404,8 @@ export interface RunResult extends RunAudit {
 	 * 混在一起会让回执无法回答"它到底重做了多少工作"。
 	 */
 	continuations?: number;
-	/** 非正常收尾：拿不到续跑 thread、跨 attempt 无活动，或续跑没有新增工具调用。 */
-	endReason?: "upstream-ceiling" | "idle-stalled" | "no-progress";
+	/** 非正常收尾：续跑失败、自动多轮预算耗尽，或跨 attempt 无进展。 */
+	endReason?: "upstream-ceiling" | "idle-stalled" | "no-progress" | "turn-limit";
 	/** 审批判定留痕（仅非 off 档写）：每次 canUseTool / 服务端审批请求的 verdict 汇聚于此。 */
 	approvalDecisions?: import("./approval-policy.js").ApprovalDecisionEntry[];
 }

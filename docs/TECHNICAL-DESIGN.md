@@ -122,7 +122,7 @@ flowchart LR
 - **能力**：`capabilities.json`（版本 + 支持的 flag + SDK 版本），探测不到就不传（SPEC-004）
 - **权限**：意图 → 方言映射 → 运行期写守卫，三层缺一不可（SPEC-007）
 
-**治理**：SPEC/ADR 先行（`docs/SDD.md`）、派发期间冻结提交、可写白名单。
+**治理**：SPEC 先行（`docs/specs/`）、派发期间冻结提交、可写白名单。
 
 **单一真源（SPEC-015，2026-12-12 修订）** 属于第 6 层：默认 **mount=none**——Pi 不再往外部 CLI 的
 home 注入任何东西。skills 只维护 `~/.pi/agent/skills`，派发时作为**只读根**追加进 `--add-dir`
@@ -552,16 +552,18 @@ stateDiagram-v2
 
 ### 5.7 当前实现范围
 
-今天可以手工接下一轮，自动交接还在接线。
+今天可手工接下一轮，也可通过 `PI_AGENT_MAX_TURNS` 显式开启自动多轮；默认 `1` 保持单轮。
 
 | 能力 | 状态 |
 |---|---|
 | 单轮派发 + `resume` 同一 thread | 【已实现】 |
 | 取消（`/codex jobs cancel`） | 【已实现】后台 job 入口 |
-| 多轮自动循环（Turn 1 结束自动组 Turn 2） | 【部分】组 prompt 与续轮判定已有，派发生命周期待接入（M3.1） |
-| steering 入队、送达、回执 `steering[]` | 【部分】队列与结局标记已有，运行入口和回执待接入（M3.3） |
+| 多轮自动循环（Turn 1 结束自动组 Turn 2） | 【已实现】`completed` 且未交报告时续轮；默认关，上限耗尽记 `turn-limit` |
+| steering 入队、送达、回执 `steering[]` | 【已实现】独立四轮上限，与自动多轮预算分开 |
 | `mutate` 热改 + `policy.jsonl` | 【计划】M3.2 |
 | 本轮立即注入 | 【计划】默认走登录 + SDK（Codex SDK 已独立跑通，Qoder 需 PAT 验证）；exec 是拒绝登录/验证失败时的兜底，只能 turn 边界 |
+
+自动多轮由 `run/session-loop.ts` 统一负责：只有 `completed` 且 `readSubmittedReport(runDir)` 仍为空才发起下一 turn；`timeout` 先由 `continueAfterCeiling` 处理，`continuations` 跨 turn 累加但不与 `turns` 混算。开启多轮后，会话在 resume 前或首轮拿到 threadId 后获取 `~/.pi/agent/thread-leases/<threadId>.json`，终态按 attemptId 释放。app-server 在非终态保留 daemon writer，但每个事件 generator 的本地监听仍正常清理；撞 writer 锁时，活 lease 只退避，失效 lease 才走 `thread/unsubscribe` 兜底。
 
 ### 5.8 三条边界
 
@@ -1209,7 +1211,7 @@ flowchart TD
 | 账户注册、登录和模型发现 | SPEC-013 |
 | SDK 优先及 exec 兜底 | SPEC-014 |
 | 技能与工具连接只维护一份 | SPEC-015 |
-| 总路线和当前进度 | PLAN.md、STATUS.md |
+| 总路线和当前进度 | `docs/PROPOSAL.md` §7、`docs/TRACEABILITY.md` |
 
 推荐阅读顺序：摘要 → 五场景 → 生命周期图 → 对应 SPEC → 风险表 → PLAN 的阶段状态。
 
@@ -1226,6 +1228,7 @@ flowchart TD
 | `receipt.json`【部分】 | `finalize.ts` → `store/receipt.ts` | 到达收尾的终态 | 回执读取器和操作者；恢复与合并统一消费【计划】 | 派发收尾结论 |
 | `events.jsonl`【已实现】 | runner 与 event-log | 事件产生时 | 日志视图、故障分析 | 追加事实，按策略归档 |
 | `heartbeat.json` | bridge | 活跃期周期更新 | stalled 检查 | 最新状态快照，可覆盖 |
+| `~/.pi/agent/thread-leases/<threadId>.json` | `run/session-loop.ts` | 多轮 resume 前或首轮获得 threadId 后 | app-server writer 冲突判定、并发准入 | run 终态按 attemptId 删除；本机 owner 确认退出后可回收 |
 | `ledger/<仓库名>.md`【已实现】 | `store/ledger.ts` | 有结构化报告的成功派发 | 后续任务说明 | 仓库摘要 |
 | `ledger.jsonl`【计划】 | 计划中的持久化层 | 与 Pi 会话双写 | 重启后的恢复入口 | 机器索引 |
 | `policy.jsonl`【计划】 | session controller | 每次策略变化 | Session 恢复、审计 | 只追加，可重放 |

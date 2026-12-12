@@ -1,5 +1,29 @@
 # 开发日志（按批次倒序）
 
+> **2026-12-12 归档说明**：`docs/DESIGN-V3.md`、`PLAN-BAILIAN.md`、`PROPOSAL-V5.md`、`PROPOSAL-V6.md`、
+> `ISSUES-PLAN.md`、`SDD.md`、`PLAN.md` 已删除（内容并入 `PROPOSAL.md` / `TRACEABILITY.md` / 本日志；
+> 按"不做旧版本兼容、仓库不许臃肿"的原则不留并行方案）。下文对它们的提及属历史记录，不再可点。
+
+## 2026-12-13 · B4：一 run 多轮 + thread lease
+
+- **意图**：正常 `completed` 但 agent 尚未 `submit_report` 时，允许 resume 同一 thread 再干一轮；
+  不把上游 timeout 的 continuation 与内部未交报告的续轮混成一种计数。
+- **改了什么**：新增 `PI_AGENT_MAX_TURNS`（默认 1）与 `turn-limit`；`run/session-loop.ts` 在会话边界判报告、
+  续轮、累计 `continuations`，并持有 `~/.pi/agent/thread-leases/<threadId>.json`；app-server 仅在
+  `completed` 且无报告时保留 daemon writer，活 lease 撞锁只退避，报告提交/失败/上限到达仍退订。
+- **产品口径**：服务需要长任务续做的使用者；默认 1 不改变现有行为；只有显式开大多轮才增加 token 与常驻
+  thread 成本；lease 用 hostname + PID 判活，远端 hostname 无法确认死亡时保守保留，不误杀。
+- **验证**：`PI_TEST_OUT=/tmp/t-mt node scripts/quick-check.mjs` 全绿；
+  `env -u QODERCN_PERSONAL_ACCESS_TOKEN PI_TEST_OUT=/tmp/t-mt node scripts/verify-by-name.mjs` 失败 0；
+  `bash scripts/smoke.sh` = 10 tools + 28 commands。六条多轮契约与两条 lease 用例均真跑通过。
+- **偏离与裁决**：lease 生命周期放在 session-loop 而非 orchestrator，因为 turn/resume/终态都在这里，且避免
+  已超限的 orchestrator 继续增长；bridge 通过入参接收 lease 判活，保持 run → bridge 单向依赖。本地通知监听
+  仍在每个 generator 结束时清理，`holdThread` 只保留 daemon writer，不能用泄漏监听器换取线程常驻。
+  冒烟基线补登已有 `/agent sync-skills`，所以命令数是 28，不是旧断言的 27。
+- **环境注记**：宿主 `QODERCN_PERSONAL_ACCESS_TOKEN` 会让两个 PAT 用例把空 configDir 误判成已登录；
+  清除该变量后全量 1069 条新增失败为 0。生产代码未为此改变。
+- **下一步**：多轮首版不复制 continuation 的 idle/no-progress 关卡；后续如开放更大默认预算，先补这层停滞判据。
+
 ## 2026-12-12 · 裁决：`allow-all` 设为**代码默认值**
 
 - **决定**（用户）：不给外部 agent 设审批闸门，发挥最大 harness；判断交回 agent 自己，

@@ -8,7 +8,7 @@
 | # | 目标（原话提炼） | 对应 SPEC | PLAN 条目 | 代码位置 | 状态 | 验证证据 |
 |---|---|---|---|---|---|---|
 | G1 | 派发必须**调用↔回执成对闭环**，失败也有回执 | SPEC-001 | M2.15 / M3.5 | `store/receipt.ts`、`run/orchestrator/finalize.ts` | ✅ | `store/receipt.test.ts`；失败派发仍有 `receipt.json` |
-| G2 | **可会话化**：取消 / steering / 多轮 | SPEC-002 | M3.1/M3.3/M3.4 | `run/session-loop.ts`、`run/session.ts`、`bridge/agent-spawn.ts` | ✅ 文本 steering 多轮（≤8 条/≤4 轮）；`mutate(策略)` 仍属计划 | `run/session-loop.test.ts` 6/6；`sdk-cancellation.test.ts`；`process-group.test.ts` |
+| G2 | **可会话化**：取消 / steering / 多轮 | SPEC-002 | M3.1/M3.3/M3.4 | `run/session-loop.ts`、`run/session.ts`、`run/thread-lease.ts`、`bridge/agent-spawn.ts` | ✅ 文本 steering（≤8 条/≤4 轮）+ opt-in 自动多轮（默认 1）；`mutate(策略)` 仍属计划 | `run/session-loop.test.ts`；`test/regressions/20261213-multiturn-contract.test.ts`；`sdk-cancellation.test.ts`；`process-group.test.ts` |
 | G3 | **账户 × 模型二维解耦**（单账户多模型、多账户各持目录） | SPEC-011 | M2.19 前置 | `core/agents-config.ts` `resolveModelSpec` | ✅ | `core/agents-config` 单测；本机 `agents.json` 别名实跑 |
 | G4 | **skills/MCP 单一真源（2026-12-12 修订：mount=none，给只读根 + `withMcp` opt-in + 存量清理）** | SPEC-015 | M2.20/B4 | `core/mount.ts`、`ui/mount-command.ts`、`core/argv.ts`、`run/orchestrator.ts`、`bridge/sdk-qoder.ts` | ✅ | `core/mount.test.ts`（清理幂等/备份/conflict/withMcp 过滤）、`test/regressions/20261212-mount-cleanup-idempotent.test.ts`、`core/argv.test.ts`（skills 只读根闸门） |
 | G5 | **传输：Codex 常驻优先，Qoder 一次性默认** | SPEC-012/014 | M2.18/M3.9 | `bridge/{transport,sdk-codex,sdk-qoder,app-server}.ts` | ✅ 默认选路与降级矩阵已验证，失败集合较基线缩小 | `bridge/app-server.test.ts`；真实只读 turn 事件序列；`transport.test.ts` |
@@ -110,7 +110,7 @@
 | 保留期 7 天 | P2 | `orchestration/retention.ts`、`paths.ts` | `retention.test.ts` 4 条 |
 | 默认关时零影响 | 产品规矩 | `app/state.ts`（只读开关）、`extensions/pi-multi-agent.ts`（惰性 import） | `wiring.test.ts` 2 条 + 真机 `/codex orchestration` |
 
-**已知偏离**：B1 只抄终态（intent 在 B2b 补上）。B3 剩 `meta.json`（卡在「日志默认开」）、B4 剩 `homeMount`/`multiTurn`/会话指针；另新增一条用户裁决：**审批改声明式**（不做命令分类器），见 `DESIGN-AGENT-FULL-ACCESS.md` §10。
+**已知偏离**：B1 只抄终态（intent 在 B2b 补上）。B3 剩 `meta.json`（卡在「日志默认开」）、B4 剩 `homeMount`/会话指针；另新增一条用户裁决：**审批改声明式**（不做命令分类器），见 `DESIGN-AGENT-FULL-ACCESS.md` §10。
 
 ## 编排真相层：批次完成度快照（2026-12-12 16:2x）
 
@@ -124,7 +124,7 @@
 | **B2** 通信改 Submission | steer / ask / answer 全走 Inbox，`requestId` 去重 | 🟡 **一半**：提问契约（asked/answered/cancelled，含 worktree/decisionKind/discussionDir）+ 双写 + 对账（missing/staleOpen/journalOnly/mismatched/incomplete）+ 回填 + 默认关的日志快照读端全部完成并过评审 | **未做**：写端异步化（`questions.finish/consume` 仍同步写文件）、`requestId` 去重、`dropped` 进回执。这也是 `questions.json` 仍不能删的唯一原因 |
 | **B2a/B2b** 恢复改日志 | 恢复只认日志 + intent 打点 | ✅ 完成 | `port.recover`（journal ∪ 投影、journal-missing、terminal-on-disk）、端到端用例 |
 | **B3** 派生替换 | 回执/看板/footer/成本改 fold；删 meta/result/heartbeat/checkpoint/attempts/questions | 🟡 **派发类已收口**：`result.json` 完全退役（停写 + 读端并入 meta + 存量删 + 回填模块移除）、`checkpoint.json` 整模块退役、`attempts.json` 退役（是 bridge-events 的副本）、`attempt.json` 与 `heartbeat.json` 判明是**运行时状态不删**（删 heartbeat 会让崩掉的 run 永远补不上回执） | **剩**：`meta.json`（16 个读端，卡在「日志默认开」这个产品决策）、`questions.json`（卡在 B2 写端）、看板/成本改 fold、G13/G14/G15 |
-| **B4** 放开自由度 | 去硬 schema 门槛、审批双向、一 run 多轮、会话只存指针、G16、§6.9 停注入 | 🟡 **两件已落地**：①`approvalPolicy`（off/allowlist/ask-human/**allow-all**）+ 三传输接线 + 回执留痕；②`mount` 停注入（改 `--add-dir` 只读根 + `--with-mcp` opt-in + 幂等清理与备份） | **剩**：`homeMount`、`multiTurn`、会话只存指针（单向门）、去硬 schema 门槛。另：审批模型按用户裁决改为**声明式**（不做分类器、只接「咨询 Pi」），见 `docs/DESIGN-AGENT-FULL-ACCESS.md` §10 |
+| **B4** 放开自由度 | 去硬 schema 门槛、审批双向、一 run 多轮、会话只存指针、G16、§6.9 停注入 | 🟡 **三件已落地**：①`approvalPolicy`（off/allowlist/ask-human/**allow-all**）+ 三传输接线 + 回执留痕；②`mount` 停注入（改 `--add-dir` 只读根 + `--with-mcp` opt-in + 幂等清理与备份）；③`multiTurn`（`PI_AGENT_MAX_TURNS`，默认 1；报告判停 + turn-limit + thread lease + app-server 非终态保留 writer） | **剩**：`homeMount`、会话只存指针（单向门）、去硬 schema 门槛。证据：`test/regressions/20261213-multiturn-contract.test.ts` 六条、`run/thread-lease.test.ts` 两条。审批按用户裁决为声明式（不做分类器、只接「咨询 Pi」） |
 
 **更新（B2 收尾阶段）**：提问通道已有 ①日志契约（asked/answered/cancelled 全字段，含 worktree/decisionKind/discussionDir）
 ②真实链路双写（finish/consume）③对账（missing/staleOpen/journalOnly/mismatched/errors）

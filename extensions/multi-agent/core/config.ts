@@ -122,6 +122,17 @@ export function readAgentMaxContinuations(): number {
 	return Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : 6;
 }
 
+export const AGENT_MAX_TURNS = readAgentMaxTurns();
+
+/**
+ * 自动多轮默认关闭（1 = 只跑首轮）。运行期读取让每次会话边界都看到最新 env；
+ * 首轮始终存在，所以 0、负数与非数字都回落到 1，而不是造出“零次派发”的 run。
+ */
+export function readAgentMaxTurns(): number {
+	const raw = Number(process.env.PI_AGENT_MAX_TURNS ?? 1);
+	return Number.isFinite(raw) && raw >= 1 ? Math.floor(raw) : 1;
+}
+
 /**
  * 真·卡死判据：多久**没有任何事件**才算卡住（默认 30 分钟）。
  *
