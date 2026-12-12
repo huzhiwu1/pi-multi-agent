@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { parallelBudget } from "./memory-guard.js";
 
 test("内存充足时按请求并行", () => {
-	const budget = parallelBudget(4, { availableMb: 12_000 });
+	const budget = parallelBudget(4, { availableMb: 12_000, swapRatio: 0 });
 	assert.equal(budget.allowed, 4);
 	assert.equal(budget.note, undefined);
 });
@@ -11,7 +11,7 @@ test("内存充足时按请求并行", () => {
 test("内存紧张时按预算降并发，并给出原因（不静默）", () => {
 	// 6511 - 1500 = 5011，每任务 600MB → 8 个；请求 4 个仍够，用更小的可用值测
 	// 默认余量 2000MB（本机常年跑 IDE + 多个 Pi）：(3600-2000)/600 = 2.67 → 2
-	const tight = parallelBudget(4, { availableMb: 3_600, perTaskMb: 600 });
+	const tight = parallelBudget(4, { availableMb: 3_600, perTaskMb: 600, swapRatio: 0 });
 	assert.equal(tight.allowed, 2);
 	assert.match(tight.note!, /可用内存约 3600MB/);
 	assert.match(tight.note!, /最多并行 2 个/);

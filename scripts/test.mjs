@@ -1,41 +1,22 @@
 import * as os from "node:os";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { existsSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 // Compilation emits ES modules outside the repo; provide their package boundary.
 const output = "/tmp/pi-multi-agent-test";
 writeFileSync(join(output, "package.json"), '{"type":"module"}\n');
-// 产物在 /tmp，Node 解析不到仓库外的 typebox；它是 Pi 提供的包，从各安装渠道探测后链接进去。
-// 少了这一步，任何 import "typebox" 的模块（registerTool 的 schema）都会在加载阶段失败。
-const findTypebox = () => {
-	const pnpmRoots = [
-		join(homedir(), "Library/pnpm/global/5/.pnpm"),
-		join(process.env.XDG_DATA_HOME ?? join(homedir(), ".local/share"), "pnpm/global/5/.pnpm"),
-		join(homedir(), ".pnpm/global/5/.pnpm"),
-	];
-	for (const root of pnpmRoots) {
-		if (!existsSync(root)) continue;
-		const hit = readdirSync(root).find((entry) => entry.startsWith("typebox@"));
-		if (hit) return join(root, hit, "node_modules/typebox");
-	}
-	const npmRoot = spawnSync("npm", ["root", "-g"], { encoding: "utf8" }).stdout?.trim();
-	return npmRoot && existsSync(join(npmRoot, "typebox")) ? join(npmRoot, "typebox") : undefined;
-};
-const typebox = findTypebox();
-if (typebox) {
-	mkdirSync(join(output, "node_modules"), { recursive: true });
-	const link = join(output, "node_modules", "typebox");
-	// 重复跑同一目录时会命中旧链接（EEXIST）；目标随 pnpm 版本变，重建而不是跳过。
-	try {
-		lstatSync(link);
-		unlinkSync(link);
-	} catch {
-		/* 首次跑：还没有链接 */
-	}
-	symlinkSync(typebox, link, "dir");
-}
+// 产物在 /tmp，Node 解析不到仓库里的依赖。把仓库 node_modules 整体软链进输出目录：
+// typebox、@earendil-works/pi-durable 以及今后任何新依赖都能直接解析，不必逐包探测。
+// 不把 outDir 移回仓库内：很多用例靠 import.meta.url 推算仓库根，移了会成片红。
+const repoNodeModules = fileURLToPath(new URL("../node_modules", import.meta.url));
+const linkedNodeModules = join(output, "node_modules");
+// 重复跑同一目录时会命中旧链接（EEXIST），且链接目标随依赖变化；重建而不是跳过。
+// 用 rmSync 而不是 unlinkSync：旧版本在这里建过真实目录（内含 typebox 链接），unlink 对目录会抛 EISDIR。
+rmSync(linkedNodeModules, { recursive: true, force: true });
+if (existsSync(repoNodeModules)) symlinkSync(repoNodeModules, linkedNodeModules, "dir");
 const agentDir = mkdtempSync(join(tmpdir(), "codex-bridge-test-"));
 try {
 	// 递归收集：扩展已按 core/bridge/run/store/ui 分层，测试也在子目录里

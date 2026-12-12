@@ -1907,6 +1907,85 @@ P1 的只审计针对**浏览器/部署/DB/删除**；但一个 agent 想让 `np
 
 ---
 
+## 12 要不要一个"中转进程"（broker）统一管会话与池？——当前实现与三种分工
+
+> 你的问题：能不能有一个进程，夹在 Pi 和真实外部 agent 之间，管"开几个 codex/qoder 会话、进程池、
+> 任务转发、resume / new"。分工是否合理、我们现在是怎么做的。
+
+### 12.1 现在怎么做的（一句话：**没有中转，全是每个 Pi 各管各的**）
+
+| 职责 | 现在在哪 | 怎么实现的 |
+|---|---|---|
+| 与 codex 常驻连接 | `bridge/app-server-pool.ts:44` | **进程内** Map，键 `(bin, CODEX_HOME, cwd)`；跨进程只靠一个登记文件 `app-server-pool.json`，用于崩溃后清理，**不是协调** |
+| qoder daemon | `core/daemon-registry.ts` + `core/reap-daemons.ts` | 记 `pid + 启动标识 + owner`，只为"主人死了能安全回收"；谁在用哪个 daemon 互相不知道 |
+| 并发上限 | `run/scheduler.ts`（进程内自适应）+ `run/leases.ts:136`（跨进程固定 2 槽，默认关） | 两套各算各的（S6） |
+| 会话内投递（steer） | `bridge/live-sessions.ts:9` + `message-relay.ts:25` | 进程内句柄；owner 进程一死就没了 |
+| detach | `run/detach-job.ts:30` | **in-process promise**：owner 死 = 编排死（P3 的痛点） |
+
+**这套的直接后果**（都是我们踩过的）：
+两个 Pi 各开一条连接 → codex 的 ad-store writer 锁打架 → 我们只能 `turn/completed` 就 `thread/unsubscribe`（**用降能力换不冲突**）；
+关掉一个 Pi → 另一个不知道它占过什么（G13）；
+detach 执行不连续（P3）；
+并发上限每个 Pi 各算一遍（2 槽 vs 本地自适应）。
+
+### 12.2 三种分工
+
+```
+A 现状（每 Pi 自管）        B 控制面 broker（推荐）         C 数据面 broker（supervisor）
+Pi ──► agent                Pi ──► broker ──► agent          Pi ──► broker ══► agent(stdin/stdout)
+     （各开各的连接）              （只协调，不搬字节）              （字节也由 broker 持有）
+```
+
+| | A 现状 | **B 控制面** | C 数据面 |
+|---|---|---|---|
+| 谁持有 agent 进程/连接 | 每个 Pi | **每个 Pi**（broker 不碰字节） | broker |
+| 谁决定开几个会话 | 每个 Pi 自己 | **broker**（配额 + 账户路由） | broker |
+| 谁管 `resume` / `new` | 每个 Pi 自己猜 | **broker**（会话注册表：会话属于谁、上次到哪） | broker |
+| 关掉一个 Pi 影响别人吗 | 会（G13） | **不会**（owner 在 broker 里登记） | 不会 |
+| detach 执行连续性 | 没有 | **不解决**（不持有进程） | 解决 |
+| 新增组件 | 无 | **一个常驻进程 + unix socket** | 同 B，且要接管 stdio |
+| 重复上游职责 | — | 不重复（只做控制面） | **重复**：codex app-server 与 qoder SDK 本身已经是 daemon |
+
+### 12.3 我的判断：**方向合理，但应选 B（控制面），不要选 C**
+
+**为什么不该选 C**：`codex app-server` 和 `qoder SDK daemon` **本身已经是带会话管理与 writer 锁的 daemon**。
+再包一层持有 stdio，等于把它们的职责（线程存储、锁、会话恢复）复制一遍，还要额外承担
+"我崩了所有 agent 一起死"（I-005 那类 3.7GB 泄漏也会变成我们的锅）。C 的唯一独有收益是 detach 执行连续，
+而 P3 已经决定不做 supervisor。
+
+**为什么 B 值得做**（它正好是前面几个问题的公共解）：
+
+| 问题 | B 怎么解决 |
+|---|---|
+| 两个 Pi 互踩（G13） | 会话注册表：`repo+cwd → 谁在写`、`threadId → owner`；派发前查一次就够 |
+| 并发上限 | 从"每个 Pi 各自 2 槽"变成"全局配额"，按账户数分配 |
+| resume / new | 一个地方判断：有新输入→`resume` 同一 thread；`/new` 才建新会话；重启后按注册表恢复 |
+| P3 多会话互不影响 | owner 登记在 broker，关掉一个只回收自己的会话与连接 |
+| 插话不可达（exec/qoder） | broker 知道"这个会话现在有没有活着的连接/线程"，能回答"能不能插话"而不是猜 |
+
+**B 必须守住的三条**（否则它会变成"第三种真相"）：
+
+1. **broker 不存执行状态**：相位、终态、产物仍只由 §5.2 的 `commit` 流表达；broker 只存"会话→owner"这类**可重建**的注册信息。
+2. **broker 不是单点**：它不在时每个 Pi 退回 A（自管），行为不变、只是失去全局视图。启动时按登记文件重建。
+3. **broker 不读正文**：不解析报告、不判语义、不存对话内容（隐私与体积双重理由）。
+
+### 12.4 落地顺序（不是现在做）
+
+| 阶段 | 做什么 | 为什么这个顺序 |
+|---|---|---|
+| B3（本方案内） | 先做 **共享 registry 文件 + 文件锁**（G13）：`repo+cwd → owner + 意图摘要`，派发前读一次 | 成本 1–2 天，解决"互踩"这个最高频痛点；不引入新进程 |
+| B4 之后评估 | 若多 Pi / 多终端场景真的常见，再把 registry 升级成 broker 进程（unix socket，控制面） | 有真实使用数据再决定要不要常驻进程；此时协议已经在用（文件即协议） |
+| 不做 | C（持有 stdio 的 supervisor） | 与上游 daemon 重复，且 P3 已决定不做 |
+
+### 12.5 一句话结论
+
+**"一个中转进程管池子与 resume/new"方向是对的，但它的正确形态是"控制面"，不是"supervisor"**：
+只回答"谁拥有哪个会话、还能开几个、该 resume 还是 new"，不搬字节、不存真相；
+而我们现在**完全没有这一层**（池子、租约、daemon 登记都是每个 Pi 自己的进程内状态 + 只能用来清尸体的登记文件）。
+第一步不是写进程，而是把"谁在写哪里"落成共享 registry（G13）。
+
+---
+
 ## 附录 A 版本沿革
 
 | 版本 | 内容 | 结局 |
