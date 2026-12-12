@@ -67,6 +67,8 @@ export interface Receipt extends RunAudit, Pick<RunResult, "warm" | "handshakeMs
 	sourceStatus: Status;
 	/** 本次派发实际生效的审批档位；没有审批发生也要写，回答「当时到底放没放行」。 */
 	effectiveApprovalPolicy?: ApprovalPolicy;
+	/** 审批判定留痕（≤20 条，仅非 off 档写）：回答「哪些动作被审了、verdict 是什么」。 */
+	approvalDecisions?: import("../core/approval-policy.js").ApprovalDecisionEntry[];
 }
 
 /** 内部状态 → 契约里的五种终态；非终态返回 undefined（不写回执） */
@@ -220,6 +222,7 @@ export function buildReceipt(
 		// 只在非 off 档写：off 是默认值，写出来会改动默认回执的字节（steering-receipt 有字节级用例锁着），
 		// 而 off 档本来就没有任何审批需要归属。开了审批才需要回答「这次是谁批的」。
 		...(approvalPolicyFromEnv() === "off" ? {} : { effectiveApprovalPolicy: approvalPolicyFromEnv() }),
+		...(approvalPolicyFromEnv() === "off" || !result.approvalDecisions?.length ? {} : { approvalDecisions: result.approvalDecisions }),
 	};
 }
 

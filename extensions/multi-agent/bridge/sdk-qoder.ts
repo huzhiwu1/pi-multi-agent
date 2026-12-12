@@ -4,6 +4,7 @@ import { reportServerMount } from "./report-mcp.js";
 import { createHash } from "node:crypto";
 import { registerDaemon, unregisterDaemons } from "../core/daemon-registry.js";
 import { bareQoderPids } from "../core/reap-daemons.js";
+import { approvalPolicyFromEnv, createApprovalCollector, decideApproval, type ApprovalDecisionEntry } from "../core/approval-policy.js";
 import type { AgentEvent, SdkRunSpec } from "./transport.js";
 
 const permissionModes = {
@@ -96,7 +97,10 @@ export interface QoderSdkLike {
 			allowedTools?: string[];
 			disallowedTools?: string[];
 			maxTurns?: number;
-			canUseTool?: (tool: { name: string }) => Promise<{ behavior: "allow" | "deny"; message?: string }>;
+			canUseTool?: (tool: {
+				name: string;
+				input?: Record<string, unknown>;
+			}) => Promise<{ behavior: "allow" | "deny"; message?: string }>;
 		};
 	}): QoderQuery;
 }
@@ -130,15 +134,21 @@ export interface QoderRunOptions {
 /** 只读档允许的工具（官方文档示例用 Read/Grep；Glob 只读） */
 const READ_ONLY_TOOLS = ["Read", "Grep", "Glob"];
 const WRITE_TOOLS = ["Write", "Edit", "MultiEdit", "NotebookEdit", "Bash"];
+/** 文件操作类工具：审批策略下直接放行（permissionMode=acceptEdits 已经管了文件编辑的权限）。 */
+const FILE_TOOLS = ["Edit", "Write", "Read", "Grep", "Glob"];
 
 /**
  * 把「我们的传输参数」翻译成 qoder SDK 的 query options。
  * 单独导出是为了能单测：每条映射都能对上一个公开字段名。
+ *
+ * approvalDecisions 是外部传入的有界收集器（createApprovalCollector），canUseTool 每次判定
+ * 往里 push 一条。off 档时不挂 canUseTool，收集器保持空——回执不写 approvalDecisions。
  */
 export function buildQoderQueryOptions(
 	spec: SdkRunSpec,
 	options: QoderRunOptions,
 	daemon: object,
+	approvalDecisions?: ApprovalDecisionEntry[],
 ): Parameters<QoderSdkLike["query"]>[0]["options"] {
 	const queryOptions: Parameters<QoderSdkLike["query"]>[0]["options"] = {
 		daemon,
@@ -166,12 +176,51 @@ export function buildQoderQueryOptions(
 	};
 	if (Object.keys(extraArgs).length) queryOptions.extraArgs = extraArgs;
 	if (options.maxTurns && options.maxTurns > 0) queryOptions.maxTurns = options.maxTurns;
+	const policy = approvalPolicyFromEnv();
 	if (options.readOnly) {
 		queryOptions.allowedTools = [...READ_ONLY_TOOLS];
 		queryOptions.disallowedTools = [...WRITE_TOOLS];
 		queryOptions.canUseTool = async (tool) => {
 			const name = tool?.name ?? "";
-			return WRITE_TOOLS.includes(name) ? { behavior: "deny", message: `${name} 在只读派发中不可用` } : { behavior: "allow" };
+			// 只读档下写类工具始终拒绝——审批策略不改变只读语义
+			if (WRITE_TOOLS.includes(name)) return { behavior: "deny", message: `${name} 在只读派发中不可用` };
+			// 非 off 档时，非文件工具也走审批（只读档下的「其余」理论上已被 allowedTools 限制，此处兜底）
+			if (policy !== "off" && !READ_ONLY_TOOLS.includes(name) && approvalDecisions) {
+				const command = typeof tool?.input?.command === "string" ? tool.input.command : name;
+				const decision = decideApproval({ command });
+				approvalDecisions.push({
+					tool: name,
+					command,
+					verdict: decision.verdict,
+					reason: decision.reason,
+					category: decision.category,
+					transport: "sdk-qoder",
+				});
+				if (decision.verdict === "allow") return { behavior: "allow" };
+				if (decision.verdict === "ask-human") return { behavior: "deny", message: `ask-human-unavailable: ${decision.reason}` };
+				return { behavior: "deny", message: decision.reason };
+			}
+			return { behavior: "allow" };
+		};
+	} else if (policy !== "off" && approvalDecisions) {
+		// 写档 + 审批开启：文件操作放行（permissionMode=acceptEdits 管权限），其余走 decideApproval
+		queryOptions.canUseTool = async (tool) => {
+			const name = tool?.name ?? "";
+			if (FILE_TOOLS.includes(name)) return { behavior: "allow" };
+			const command = typeof tool?.input?.command === "string" ? tool.input.command : name;
+			const decision = decideApproval({ command });
+			approvalDecisions.push({
+				tool: name,
+				command,
+				verdict: decision.verdict,
+				reason: decision.reason,
+				category: decision.category,
+				transport: "sdk-qoder",
+			});
+			if (decision.verdict === "allow") return { behavior: "allow" };
+			// ask-human 在非交互会话里无人可问，必须 fail-closed
+			if (decision.verdict === "ask-human") return { behavior: "deny", message: `ask-human-unavailable: ${decision.reason}` };
+			return { behavior: "deny", message: decision.reason };
 		};
 	}
 	return queryOptions;
@@ -390,7 +439,9 @@ export async function runQoderSdk(sdk: QoderSdkLike, spec: SdkRunSpec, options: 
 	const borrowed = await getDaemon(sdk, options);
 	const daemon = borrowed.daemon;
 	const prompt = createPrompt(spec.prompt);
-	const query = sdk.query({ prompt, options: buildQoderQueryOptions(spec, options, daemon) });
+	// 审批留痕：非 off 档时收集每次 canUseTool 的判定，附到回执里
+	const approvalDecisions = approvalPolicyFromEnv() !== "off" ? createApprovalCollector("sdk-qoder") : undefined;
+	const query = sdk.query({ prompt, options: buildQoderQueryOptions(spec, options, daemon, approvalDecisions) });
 	const cancel = async () => {
 		try {
 			await query.interrupt();
@@ -406,6 +457,7 @@ export async function runQoderSdk(sdk: QoderSdkLike, spec: SdkRunSpec, options: 
 		close: prompt.close,
 		warm: borrowed.warm,
 		...(borrowed.handshakeMs !== undefined ? { handshakeMs: borrowed.handshakeMs } : {}),
+		...(approvalDecisions ? { approvalDecisions } : {}),
 	};
 }
 

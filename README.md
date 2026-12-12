@@ -250,6 +250,7 @@ codex 一侧直接读 app-server 的 `account/rateLimits/read`（与交互式 `/
 | `PI_MULTI_AGENT_QUESTIONS_FROM_JOURNAL` | **false** | 设为 `1` 时，待答列表优先读取已通过一致性对账的编排日志快照；默认关闭，关闭时与既有 `questions.json` 文件读端完全一致。日志缺失、损坏、读取失败或文件纪元变化都会自动回退文件源。 |
 | `reportTool` | **true** | 报告提交通道：给 qoder 挂一个 `submit_report` 的 MCP 工具，字段由函数调用强制（`status` 只能是 completed/partial/blocked…），不再靠提示词祈祷。只读任务不挂；关掉即回到"散文解析 + 返工"。`PI_REPORT_MCP=0` 可临时关（排障用）。 |
 | `discuss.enabled` | false | 多 agent 讨论（成本 = 参与方数 × 轮数 次派发，默认关）。开启后功能是完整的：立场、裁决、待裁决、磁盘产物、恢复都在。 |
+| `PI_MULTI_AGENT_APPROVAL` | **off** | 审批策略开关。`off`（默认）= 无审批面，行为与历史版本一致；`allowlist` = 只读命令 / `package.json` 里登记过的 scripts / `--version` 探测自动放行，其余需人确认（非交互会话无人可问 → 拒绝）；`ask-human` = 分类与 `allowlist` 完全相同，差别只在回执文案。**放开后程序保证的是「每条请求都有一次被拒绝的机会」，不是「命令不会造成损害」**。`exec` 传输没有中途通道，只记 `deny(no-backchannel)`，不会假装问过。关闭方式：不设该变量或设为 `off`。 |
 
 `install.sh` 会在安装时把 `questions` 补成 `true`（只补缺失键，不覆盖你已有的选择）。
 

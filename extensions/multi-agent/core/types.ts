@@ -390,6 +390,8 @@ export interface RunResult extends RunAudit {
 	structured?: AgentReport;
 	/** 跑了几次（传输层失败会自动重试一次） */
 	attempts?: number;
+	/** 审批判定留痕（仅非 off 档写）：每次 canUseTool / 服务端审批请求的 verdict 汇聚于此。 */
+	approvalDecisions?: import("./approval-policy.js").ApprovalDecisionEntry[];
 }
 
 export interface Job {

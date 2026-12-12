@@ -3,6 +3,28 @@
 > 每条：意图 → 改了什么 → 验证 → 偏离/裁决 → 下一步。
 > 判定标准只有一个：**说的和代码一致**。
 
+## 2026-12-12 · B4 第二件：审批接进三条传输 + 修掉三处放行漏洞
+
+- **接线**（`bridge/sdk-qoder.ts` / `app-server.ts` / `sdk-attempt.ts`）：qoder 保留 `acceptEdits`
+  （文件编辑不该变成需审批）并给 `canUseTool`：Edit/Write/Read/Grep/Glob 放行，其余交 `decideApproval`；
+  app-server 实现服务端请求 handler（**按实际方法名探测**，未知方法仍 `-32601`）；exec 只记
+  `deny(no-backchannel)`。留痕汇聚到回执 `approvalDecisions`（上限 20，仅非 off 档写）。
+- **只读评审抓出三处放行漏洞，我逐条复现后修掉**（都在 `core/approval-policy.ts`）：
+  1. `SHELL_METACHARACTERS` 不含换行 → `git status\necho pwned` 判 allow（换行是命令分隔符）。已加 `\n\r`。
+  2. 只读 git 只看 `tokens[1]` → `git log --output=<任意路径> --format=<自选内容>` 判 allow（文档化写盘）。
+     已改成"除子命令外任何 `-` 开头 token 一律 ask-human"。
+  3. 脚本放行不看语义 → 裸 `npm install` 会跑**依赖包**的 postinstall（任意代码）。已改成只认
+     `<pm> run <script>` 与 `<pm> test`。
+  另按 AGENTS 的 tagged-union 规则把 `ApprovalDecision.category` 从裸 `string` 收成字面量联合
+  `ApprovalCategory`（写错名字现在编译期就报）。
+- **行数触顶的处置**：这次接线让 `sdk-attempt.ts` 超 450 行上限（eslint `max-lines` 直接红）。
+  没有靠删注释过关，而是把两段纯逻辑抽成独立模块：`bridge/approval-wiring.ts`（收集器 + exec 留痕）
+  与 `run/orchestrator/attempt-fallback.ts`（`fallbackReason` + `turnStatuses` + `EventTransport`）。
+- **验证**：`quick-check` 绿、`verify-by-name` 新增失败 0、`smoke` = 10 tools + 26 commands；
+  四条反例用例新加（换行注入、`git --output`、裸 `npm install`、`rm -f` 必须 ask-human 而非 deny）。
+- **遗留**：`multiTurn` / `homeMount` / `mount` 三件未做；`ask-human` 的 `timeout/expired` 两种结果
+  要等有人可问（Pi 主 agent 或人）的通道落地后才有意义，现在只到 `deny`（失败关闭）。
+
 ## 2026-12-12 · B4 第一件：审批策略层（开关 + deny-by-default + 回执归属）
 
 - **口径（用户已批）**：`PI_MULTI_AGENT_APPROVAL` = `off`（默认）/`allowlist`/`ask-human`；开了是

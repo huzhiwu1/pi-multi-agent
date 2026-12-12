@@ -16,13 +16,14 @@ import { AppServerExitError, releaseThread, runAppServerTurn, startAppServer, st
 import { appServerConnectionKey, type AppServerPool } from "../../bridge/app-server-pool.js";
 import { eventToolCommand } from "../../bridge/state-machine.js";
 import { appServerLaunch, selectTransport, type Sandbox, type SdkRunSpec, type TransportOptions } from "../../bridge/transport.js";
+import { approvalCollectorFor, noBackchannelDecisions } from "../../bridge/approval-wiring.js";
+import { fallbackReason, turnStatuses, type EventTransport } from "./attempt-fallback.js";
 import { loadThreads, saveThreads, updateMeta, writeReportArtifact, writeRunningMeta } from "../../store/runs.js";
 import { parseAgentReport } from "../../core/report.js";
 import { skipResult } from "../report.js";
 import { readFinalMessage } from "../validation.js";
 import type { LiveSession } from "../../bridge/live-sessions.js";
 
-type EventTransport = "sdk-codex" | "sdk-qoder" | "app-server";
 type SdkLoaders = Pick<TransportOptions, "loadCodex" | "loadQoder">;
 type AttemptContext = {
 	spec: TaskSpec & DelegationPreflightOptions;
@@ -41,32 +42,6 @@ type SdkAttemptOptions = MountedAttempt &
 		sandbox: Sandbox;
 		appServer?: TransportOptions["appServer"];
 	};
-const turnStatuses = { done: "completed", failed: "failed", blocked: "skipped" } as const;
-function fallbackReason(spawn: SpawnArgs, context: AttemptContext, env: NodeJS.ProcessEnv, transport: EventTransport): string | undefined {
-	// 只保留「SDK 真的没有等价字段」的回退；其余一律走适配器映射（见 SPEC-014 能力表）。
-	// app-server 能自己 resume（且会先 thread/unsubscribe 释放 writer）；SDK 的续跑语义
-	// 不保证能把答复插进原会话，仍退回 exec。早先这里一律退回 exec，结果 exec 去 resume
-	// 正好撞上常驻 daemon 持有的 writer——answering 每次都 ad-store conflict（实测）。
-	if (context.spec.answer && transport !== "app-server" && transport !== "sdk-qoder")
-		return `${transport} cannot resume an interactive answer`;
-	if (spawn.reportOnly) return `${transport} cannot enforce text-only report repair`;
-	if (transport === "app-server") {
-		if (context.spec.maxTools) return "app-server has no tool-call limit (exec only)";
-		return undefined;
-	}
-	if (spawn.agent === "codex") {
-		// codex-sdk 只有 startThread/resumeThread，没有 fork；也没工具调用上限。
-		if (context.forkFrom || (spawn.planOnly && context.resume)) return "codex-sdk has no fork (app-server only)";
-		// The profile’s choice of CLI binary must take effect even when the SDK loads.
-		if (spawn.binPath || env.PI_CODEX_BIN) return "codex-sdk cannot use a custom CLI binary";
-		// Transport selection must preserve the caller’s tool cap.
-		if (context.spec.maxTools) return "codex-sdk has no tool-call limit (exec only)";
-		return undefined;
-	}
-	// qoder：resume / forkSession / env / settings / extraArgs / allowedTools / maxTurns 都有对应字段，
-	// 只读也能靠 allowedTools 白名单表达，所以这里没有需要回退的条件。
-	return undefined;
-}
 export async function runSelectedAttempt(
 	spawn: MountedAttempt,
 	context: AttemptContext,
@@ -87,6 +62,8 @@ export async function runSelectedAttempt(
 		result.transport = "exec";
 		if (options.loginSkipped === true) result.loginSkipped = true;
 		if (reason !== undefined) result.transportFallback = reason;
+		// exec 无中途通道：策略非 off 时记一条 deny(no-backchannel)，证明"不是我们放行的，是没法问"
+		result.approvalDecisions = noBackchannelDecisions();
 		return result;
 	};
 	let codex: ReturnType<typeof loadCodexSdk> | undefined;
@@ -282,12 +259,15 @@ export async function runSdkAttempt(
 			if (transport === "app-server") {
 				const outputSchema: unknown = options.outputSchema ? JSON.parse(readFileSync(options.outputSchema, "utf8")) : undefined;
 				const launch = options.appServer ?? appServerLaunch(options, process.env);
+				const appServerDecisions = approvalCollectorFor("app-server");
+				if (appServerDecisions) result.approvalDecisions = appServerDecisions;
 				const start = () =>
 					startAppServer({
 						...launch,
 						signal: stop.signal,
 						lease: options.lease,
 						stderrLog: join(options.runDir, "app-server.stderr.log"),
+						approvalDecisions: appServerDecisions,
 					});
 				poolKey = appServerConnectionKey(launch);
 				appServerStartup = pool
@@ -349,6 +329,7 @@ export async function runSdkAttempt(
 			// 暖启动证据：qoder 的复用判定来自"命中一个已起好的 daemon"，与 codex app-server 同口径
 			result.warm = session.warm;
 			if (session.handshakeMs !== undefined) result.handshakeMs = session.handshakeMs;
+			if ("approvalDecisions" in session) result.approvalDecisions = session.approvalDecisions;
 			// Qoder exposes an input stream. Its acknowledgement means the stream consumed the message.
 			if (stop.signal.aborted) await cancelSession();
 			else detachSteering = options.liveSession?.attach({ send: session.deliver });

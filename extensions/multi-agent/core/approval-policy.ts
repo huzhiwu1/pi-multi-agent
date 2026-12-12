@@ -19,6 +19,18 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { TransportName } from "../bridge/transport.js";
 export type ApprovalPolicy = "off" | "allowlist" | "ask-human";
+/**
+ * 判定分类：字面量联合而不是裸 string——回执、用例、审计都按它对齐，
+ * 写错一个名字要在编译期报错，而不是在回执里多一个没人认识的字符串。
+ */
+export type ApprovalCategory =
+	| "approval-off"
+	| "deny-blacklist"
+	| "deny-no-backchannel"
+	| "ask-human"
+	| "allow-version-probe"
+	| "allow-readonly"
+	| "allow-package-script";
 export type ApprovalVerdict = "allow" | "deny" | "ask-human";
 
 export interface ApprovalDecision {
@@ -58,11 +70,47 @@ export const SCRIPT_RUNNERS: readonly string[] = ["pnpm", "npm", "yarn"];
 /** 保护区路径：命中即 deny，优先级高于任何白名单。 */
 export const PROTECTED_PATH_PATTERNS = [/(^|\/)\.git(\/|$)/, /(^|\/)node_modules(\/|$)/, /(^|\/)\.env(\.|$)/] as const;
 /** 管道/重定向/串联/命令替换：含其一就无法静态判定真实副作用，一律不自动放行。 */
-const SHELL_METACHARACTERS = /[|&;`><]|\$\(/;
+const SHELL_METACHARACTERS = /[|&;`><]|\$\(|[\n\r]/;
 
 /** 这条传输能否在中途回审批应答。exec 没有 backchannel → false；三条 SDK/服务协议都能回 → true。 */
 export function approvalCapability(transport: TransportName): { approvalResponse: boolean } {
 	return { approvalResponse: transport !== "exec" };
+}
+
+/**
+ * 单次审批判定的留痕条目。汇聚到回执的 approvalDecisions 数组里，回答「这次运行里哪些动作被审了、结果如何」。
+ * transport 字段让同一份回执能区分"是 SDK 的 canUseTool 判的"还是"app-server 服务端请求判的"。
+ */
+export interface ApprovalDecisionEntry {
+	tool: string;
+	command: string;
+	verdict: ApprovalVerdict;
+	reason: string;
+	category: string;
+	transport: TransportName;
+}
+
+/** 回执里 approvalDecisions 数组的硬上限：超出后丢弃最旧条目，防止无限增长。 */
+export const APPROVAL_DECISIONS_LIMIT = 20;
+
+/**
+ * 有界收集器：push 到上限后静默丢弃最旧条目（不抛错——运行中抛错会打断派发）。
+ * 为什么不用 Ring Buffer：条目数量极少（≤20），Array.shift 的 O(n) 在此规模下无实际开销。
+ * 调用方传完整 ApprovalDecisionEntry（含 transport），收集器只负责限界。
+ */
+export function createApprovalCollector(transport: TransportName): ApprovalDecisionEntry[] {
+	const entries: ApprovalDecisionEntry[] = [];
+	const nativePush = entries.push.bind(entries);
+	// 重写 push 加上限界逻辑；类型签名不变，调用方无感。transport 由工厂闭包提供默认值，
+	// 调用方若显式传了 transport 则以传入值为准（覆盖闭包默认）。
+	entries.push = ((...items: ApprovalDecisionEntry[]) => {
+		for (const item of items) {
+			if (entries.length >= APPROVAL_DECISIONS_LIMIT) entries.shift();
+			nativePush(item.transport ? item : { ...item, transport });
+		}
+		return entries.length;
+	}) as typeof entries.push;
+	return entries;
 }
 
 export function decideApproval(request: ApprovalRequest): ApprovalDecision {
@@ -102,7 +150,12 @@ function isVersionProbe(command: string): boolean {
 
 function isReadonlyCommand(command: string): boolean {
 	const tokens = command.split(/\s+/);
-	if (tokens[0] === "git") return READONLY_GIT_SUBCOMMANDS.includes(tokens[1]);
+	if (tokens[0] === "git") {
+		if (!READONLY_GIT_SUBCOMMANDS.includes(tokens[1])) return false;
+		// 只读子命令也有写文件的选项：`git log --output=<任意路径> --format=<自选内容>`
+		// 是文档化行为。带任何选项就不自动放行——宁可多问一次，也别把任意写盘当成只读。
+		return !tokens.slice(2).some((token) => token.startsWith("-"));
+	}
 	return READONLY_COMMANDS.includes(tokens[0]);
 }
 
@@ -111,7 +164,12 @@ function matchedPackageScript(command: string, cwd: string): string | undefined 
 	const tokens = command.split(/\s+/);
 	if (!SCRIPT_RUNNERS.includes(tokens[0])) return undefined;
 	const rest = tokens.slice(1);
-	if (rest[0] === "run") rest.shift();
+	// 只认 `<pm> run <script>` 与 `<pm> test`。裸 `npm install` 即使 package.json 里登记了同名
+	// 生命周期脚本也不放行：npm install 会执行**依赖包**的 postinstall（任意代码），
+	// 那不是本地 scripts 定义的，白名单判据（"脚本名登记在 package.json"）在这里不成立。
+	const isRun = rest[0] === "run";
+	if (!isRun && rest[0] !== "test") return undefined;
+	if (isRun) rest.shift();
 	const script = rest[0];
 	if (!script) return undefined;
 	return readPackageScripts(cwd).has(script) ? script : undefined;

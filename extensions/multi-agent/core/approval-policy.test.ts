@@ -144,3 +144,39 @@ test("off 档不改默认回执的字节（开关关着就必须与今天逐字�
 		else process.env.PI_MULTI_AGENT_APPROVAL = before;
 	}
 });
+
+test("反例：换行是命令分隔符，含换行的命令不得自动放行", () => {
+	// 实测漏洞：`git status\necho pwned` 曾因只切首个 token 被判 allow——第二条命令完全不受审。
+	withPolicy("allowlist", () => {
+		assert.equal(decideApproval({ command: "git status\necho pwned" }).verdict, "ask-human");
+		// 含 rm -rf 的那条会被黑名单先命中（deny），比 ask-human 更安全，只要不是 allow
+		assert.notEqual(decideApproval({ command: "ls\rrm -rf /" }).verdict, "allow");
+	});
+});
+
+test("反例：只读 git 带写文件选项时不得自动放行", () => {
+	// `git log --output=<任意路径> --format=<自选内容>` 是文档化写盘行为，不是只读。
+	withPolicy("allowlist", () => {
+		assert.equal(decideApproval({ command: "git log --output=/home/u/.bashrc --format=x" }).verdict, "ask-human");
+		assert.equal(decideApproval({ command: "git status" }).verdict, "allow", "无选项的只读 git 仍要放行");
+		assert.equal(decideApproval({ command: "git diff --stat" }).verdict, "ask-human", "带任何选项一律人确认");
+	});
+});
+
+test("反例：裸 npm install 不得借『已登记脚本』放行（会跑依赖的 postinstall）", (context) => {
+	const cwd = tempProject(context, { install: "echo hi", build: "tsc" });
+	withPolicy("allowlist", () => {
+		assert.equal(decideApproval({ command: "npm install", cwd }).verdict, "ask-human", "生命周期动作不受本地 scripts 约束");
+		assert.equal(decideApproval({ command: "npm run install", cwd }).verdict, "allow", "显式 run 才算已登记脚本");
+		assert.equal(decideApproval({ command: "pnpm test", cwd }).verdict, "ask-human", "scripts 里没有 test 就不放行");
+	});
+});
+
+test("反例：普通 rm 是 ask-human 不是 deny；大写 -R 漏判也只能落到 ask-human", () => {
+	// 方向必须安全：判定不足 → 问人；绝不能把普通命令直接 deny，也不能把递归强删放行。
+	withPolicy("allowlist", () => {
+		assert.equal(decideApproval({ command: "rm -f x" }).verdict, "ask-human");
+		assert.notEqual(decideApproval({ command: "rm -R -f build" }).verdict, "allow");
+		assert.equal(decideApproval({ command: "rm -rf build" }).verdict, "deny");
+	});
+});
