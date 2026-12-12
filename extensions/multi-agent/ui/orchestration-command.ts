@@ -14,6 +14,22 @@ export function registerOrchestrationCommand(codex: CommandRegistrar, state: Ext
 		handler: async (args, ctx) => {
 			const action = (args ?? "").trim().toLowerCase();
 			// 运行期开关：环境变量改不了已启动的进程，所以开/关必须能就地做
+			if (action === "questions") {
+				// 只读：用真实数据回答"现在能不能把待答切到日志"
+				const port = state.orchestration;
+				if (!port) {
+					ctx.ui.notify("先开启（/codex orchestration on）再看提问对账。", "warning");
+					return;
+				}
+				const { hydrateQuestions } = await import("../orchestration/question-hydrate.js");
+				const result = await hydrateQuestions(port, state.runsDir);
+				const head =
+					result.source === "journal"
+						? `✅ 可以切换：日志与文件完全一致（${result.journal.length} 条提问）`
+						: `⛔ 暂不能切换：文件 ${result.file.length} 条 / 日志 ${result.journal.length} 条`;
+				ctx.ui.notify([head, ...result.warnings.slice(0, 5)].join("\n"), result.source === "journal" ? "info" : "warning");
+				return;
+			}
 			if (action === "backfill" || action === "backfill --apply") {
 				// 回填是"删派生文件"的前置：默认只报告，--apply 才写
 				const port = state.orchestration;
