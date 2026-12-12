@@ -11,11 +11,14 @@
  *
  * 边界：本模块**不负责**起 agent 进程、不管理 MCP 连接——只负责"把消息搬到 agent 当前能读到的地方"。
  */
-import { markSent, type ChannelMessage } from "../core/message-channel.js";
+import { isSent, markSent, type ChannelMessage } from "../core/message-channel.js";
+
+export type MessageDeliveryResult = { delivered: boolean; method: "steer" | "queue-only" | "already-sent" };
+export type DeliveryMetadata = { runDir: string; messageId: string };
 
 export interface MessageDelivery {
 	/** 把一条消息投递进 agent 的上下文。用了哪个投递方式也会写进去。 */
-	deliver(msg: ChannelMessage): Promise<{ delivered: boolean; method: "steer" | "queue-only" }>;
+	deliver(msg: ChannelMessage): Promise<MessageDeliveryResult>;
 }
 
 /**
@@ -23,21 +26,34 @@ export interface MessageDelivery {
  * exec 传输或已收工的 agent 退回 queue-only（消息留在磁盘，下次派发时读取）。
  */
 export function createSteerRelay(
-	steer: (run: string, message: string) => Promise<{ status: string; reason?: string }>,
+	steer: (run: string, message: string, metadata?: DeliveryMetadata) => Promise<{ status: string; reason?: string }>,
 	runId: string,
 	runDir: string,
 ): MessageDelivery {
+	// 同一个 relay 的并发调用共享 Promise；否则两个调用都可能在对方写 .sent 前通过检查。
+	const inFlight = new Map<string, Promise<MessageDeliveryResult>>();
 	return {
-		async deliver(msg) {
-			const prefix = msg.type === "answer" ? "回答" : msg.type === "discovery" ? "来自上游" : "消息";
-			const attempt = await steer(runId, `[${prefix}] ${msg.body}`);
-			if (attempt.status === "applied") {
-				// 走统一原语 markSent（atomicClaim 语义），不要自己 writeFileSync：
-				// 消息目录只经 atomicClaim 写入是不变量，绕过去就变成"两套写路径"（评审 P2）。
-				markSent(runDir, msg.id, "steer");
-				return { delivered: true, method: "steer" };
-			}
-			return { delivered: false, method: "queue-only" };
+		deliver(msg) {
+			if (isSent(runDir, msg.id)) return Promise.resolve({ delivered: true, method: "already-sent" });
+			const pending = inFlight.get(msg.id);
+			if (pending) return pending;
+			const delivery = (async (): Promise<MessageDeliveryResult> => {
+				const prefix = msg.type === "answer" ? "回答" : msg.type === "discovery" ? "来自上游" : "消息";
+				try {
+					const attempt = await steer(runId, `[${prefix}] ${msg.body}`, { runDir, messageId: msg.id });
+					if (attempt.status === "applied") {
+						// 走统一原语 markSent（atomicClaim 语义），不要自己 writeFileSync：
+						// 消息目录只经 atomicClaim 写入是不变量，绕过去就变成"两套写路径"（评审 P2）。
+						markSent(runDir, msg.id, "steer");
+						return { delivered: true, method: "steer" };
+					}
+				} catch {
+					// LiveSessions 已记录传输错误；磁盘消息保留给 resume，不能把传输异常变成消息丢失。
+				}
+				return { delivered: false, method: "queue-only" };
+			})().finally(() => inFlight.delete(msg.id));
+			inFlight.set(msg.id, delivery);
+			return delivery;
 		},
 	};
 }

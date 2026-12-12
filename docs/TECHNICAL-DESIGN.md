@@ -693,6 +693,13 @@ hydration 与在飞写落定。所有写先提交日志再改缓存，端口不�
 通知文本仍同步渲染，notified 事实异步提交，`ready()` 可等待；提交前用内存认领去重，提交成功才写 notifiedAt。
 存量 questions.json 不迁移：旧文件不会进入 hydration，新运行也不会再生成它；启动 hydration 完成前的空窗是明确接受的取舍。
 
+**过程消息只以 `<runDir>/messages/` 为真源**：`pi_message` 子进程用硬链接认领写不可变 JSON；
+`LiveSessions.open()` 监听活跃 run 的目录，将 discovery 复制到目标 run 的同类队列后经 `createSteerRelay`
+交给 app-server / sdk-qoder 共用的 steer 入口。Pi 的 `codex_steer` 与 `/codex steer` 同样先 `pushMessage`
+再投递；只有 applied 或下一轮 prompt 被接受才写 `<msgId>.sent`。终态 run 仅入队，`applyResumeNotes`
+把未投递消息写进 brief 后标为 `brief`，同一 id 不会在后续 resume 重放。`.sent` 是既有投递标记，
+不是第二份消息正文或平行真相表。
+
 **派发形态**：`delegate` 一律后台（`startDetachedJob`）——前台会阻塞主 turn，而 Pi 没有"中途让出"的原语
 （见 `docs/PI-INTEGRATION.md`）。后台完成通过 `sendMessage({triggerTurn})` 唤醒，这是唯一不占前台的形态。
 

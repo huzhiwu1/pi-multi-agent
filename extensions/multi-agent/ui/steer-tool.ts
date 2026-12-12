@@ -5,8 +5,8 @@
  * 而斜杠命令只有人能敲——模型手上没有任何工具能触达它（`delegate({steer})` 只是**派发时**预填，
  * 对已经在跑的会话无效）。于是"常驻进程可插话"这个能力对主 agent 实际不可用（用户实测发现）。
  *
- * 边界：只能对**本进程登记的、还在跑的**会话投递；已收工的 run 一律 `dropped`（不自动重启——
- * 要不要续跑是显式决定，走 `codex_answer` / `resumeRun`）。投递语义与斜杠命令完全一致（单一实现）。
+ * 边界：活跃会话实时 steer；已收工的 run 保留 queue-only 消息，下次 resume 注入。
+ * 不自动重启——要不要续跑仍是显式决定，走 `codex_answer` / `resumeRun`。投递语义与斜杠命令完全一致。
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -17,7 +17,7 @@ export function registerSteerTool(pi: ExtensionAPI, state: ExtensionState): void
 		name: "codex_steer",
 		label: "Steer a running delegation",
 		description:
-			"给**正在运行**的外部 agent 追加一句指示（改方向、加约束、补信息），会话不中断。只对本次 Pi 进程里还在跑的 run 有效；已结束的会被丢弃（要续跑用 codex_answer 或 delegate({resumeRun})）。",
+			"给外部 agent 追加一句指示（改方向、加约束、补信息）。仍在运行时实时投递；已收工时写入 messages/ 队列，下次 delegate({resumeRun}) 注入，不会自动重启。",
 		promptSnippet: "Steer a running external agent mid-flight (no restart)",
 		promptGuidelines: [
 			"Use codex_steer to correct a running delegation instead of cancelling and re-dispatching.",
@@ -39,19 +39,21 @@ export function registerSteerTool(pi: ExtensionAPI, state: ExtensionState): void
 					],
 					details: { status: "unsupported" },
 				};
-			const result = await sessions.steer(params.run, params.message);
-			if (result.status !== "dropped") {
-				// 工具事件写在 protocol:<runId> 行；事件总线另有一行只负责 started/ended。
+			// 组合两件事：relay 的 sendMessage（跑着→实时投递；已收工→落队列等下次 resume）
+			// 与 steer 生效留痕（只有"真的送进去了"才记基线，dropped/queued 不记，避免伪造）。
+			const result = await sessions.sendMessage(params.run, params.message);
+			if (result.status === "applied" || result.status === "deferred") {
 				const tools = state.boardRows.get(`protocol:${result.runId}`)?.tools ?? state.boardRows.get(result.runId)?.tools;
 				state.bridgeEvents?.steer(result.runId, params.message, tools);
 			}
-			// 用"正向判断 dropped"而不是 else 分支：`status` 是"字面量联合"，TS 无法从 ==="applied" 的否定里收窄。
 			const text =
 				result.status === "dropped"
-					? `投递失败（${result.reason}）。它可能已经收工——用 codex_job 看状态，需要续跑就用 delegate({resumeRun})。`
+					? `找不到 run 目录（${result.reason}）。请用 codex_job 核对 run id。`
 					: result.status === "applied"
 						? `${result.runId}：已投递（外部 agent 会在下一轮读到）`
-						: `${result.runId}：排队，下一轮边界投递`;
+						: result.status === "deferred"
+							? `${result.runId}：排队，下一轮边界投递`
+							: `${result.runId}：已写入消息队列；下次 resume 时注入`;
 			return { content: [{ type: "text" as const, text }], details: { status: result.status } };
 		},
 	});

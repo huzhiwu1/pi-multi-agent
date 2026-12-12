@@ -20,14 +20,16 @@ export function registerSteerCommand(
 			if (!match) return ctx.ui.notify("用法：/codex steer <run-id|latest> <text>", "warning");
 			const [, runRef, instruction] = match;
 			try {
-				const result = await liveSessions?.steer(runRef, instruction);
-				if (result && result.status !== "dropped") {
-					// 与 codex_steer 共用 protocol 行的工具计数；dropped/异常不落事实，避免伪造投递。
+				// relay 的 sendMessage 负责"跑着就投、收工就入队"；随后只对真正投递成功的
+				// 那条记 steer 生效基线（dropped 不记，避免伪造"我说过话"）。
+				const result = await liveSessions?.sendMessage(runRef, instruction);
+				if (result && (result.status === "applied" || result.status === "deferred")) {
 					const tools = state?.boardRows.get(`protocol:${result.runId}`)?.tools ?? state?.boardRows.get(result.runId)?.tools;
 					state?.bridgeEvents?.steer(result.runId, instruction, tools);
 				}
 				if (result?.status === "applied") return ctx.ui.notify(`${result.runId} applied：已投递`, "info");
 				if (result?.status === "deferred") return ctx.ui.notify(`${result.runId} deferred：待投递到下一轮`, "info");
+				if (result?.status === "queued") return ctx.ui.notify(`${result.runId} queued：已入队；下次 /codex resume 注入`, "info");
 				// Never restart a settled run from the command. An explicit resume keeps that decision with the user.
 				ctx.ui.notify(
 					`${result?.runId ?? runRef} dropped：${result?.status === "dropped" ? result.reason : "当前 Pi 会话没有可投递的 run"}。请用 /codex log 查看，再决定是否 resume。`,

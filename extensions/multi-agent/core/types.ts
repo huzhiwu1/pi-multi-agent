@@ -511,6 +511,8 @@ export interface PrepOk {
 	planOnly: boolean;
 	runId: string;
 	runDir: string;
+	/** DAG task identity used by the message relay; ordinary runs leave it unset. */
+	taskId?: string;
 	name: string;
 	resumeThread?: string;
 	resumeRecord?: ThreadRecord;

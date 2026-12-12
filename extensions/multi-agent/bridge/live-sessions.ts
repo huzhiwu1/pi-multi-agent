@@ -1,12 +1,31 @@
 /**
- * Keeps steer targets local to the Pi session that owns their transport.
- * The session loop owns delivery history. Adapters lend a target only for
- * its active lifetime, and the UI reads pending counts without opening runs.
+ * Owns live steering and the durable message relay for one Pi session.
+ * Transports lend their active turn here; MCP messages arrive through each run's
+ * messages/ directory, so a separate agent process never needs an in-memory handle.
+ * Delivery state stays in the existing .sent markers, not in another truth table.
  */
+import { existsSync, readdirSync, watch, type FSWatcher } from "node:fs";
+import { join } from "node:path";
+import {
+	ensureMessageDir,
+	isSent,
+	markSent,
+	nextMessageId,
+	pushMessage,
+	readMessages,
+	type ChannelMessage,
+} from "../core/message-channel.js";
+import { createSteerRelay, type DeliveryMetadata, type MessageDelivery, type MessageDeliveryResult } from "./message-relay.js";
+
 type Delivery = { turnId?: string; send(text: string, expectedTurnId?: string): Promise<void> };
 type Feedback = { status: "applied" | "deferred"; runId: string } | { status: "dropped"; runId: string; reason: string };
+type QueuedMessage = { outcome?: string };
 
-export function createLiveSessions() {
+export type ChannelSendResult =
+	| { status: "applied" | "deferred" | "queued"; runId: string; method: MessageDeliveryResult["method"] }
+	| { status: "dropped"; runId: string; reason: string };
+
+export function createLiveSessions(options: { runsDir?: string } = {}) {
 	const sessions = new Map<string, ReturnType<typeof open>>();
 	const listeners = new Set<(pending: number) => void>();
 	const pending = () => [...sessions.values()].reduce((count, session) => count + session.pending(), 0);
@@ -21,12 +40,53 @@ export function createLiveSessions() {
 		}
 	};
 
-	function open(runId: string, queue: { push(text: string): void; pending(): number }, record: (reason?: string) => void) {
+	/** A lead-addressed discovery is whiteboard input; task-addressed ones only reach that task. */
+	async function relayDiscoveries(sourceRunId: string, sourceRunDir: string): Promise<void> {
+		const discoveries = readMessages(sourceRunDir).filter(
+			(message) =>
+				message.from === "agent" && message.type === "discovery" && (message.to === "lead" || message.to.startsWith("task-")),
+		);
+		for (const message of discoveries) {
+			for (const [targetRunId, target] of sessions) {
+				if (targetRunId === sourceRunId || !target.runDir) continue;
+				if (message.to.startsWith("task-") && target.taskId !== message.to.slice("task-".length)) continue;
+				const routed = message.to === "lead" ? { ...message, to: "agent" } : message;
+				// atomicClaim preserves the original id in each target queue; .sent then provides
+				// cross-restart idempotency while the in-memory admitted set covers a live session.
+				pushMessage(target.runDir, routed);
+				await target.deliver(routed);
+			}
+		}
+	}
+
+	function open(
+		runId: string,
+		queue: { push(text: string): QueuedMessage; pending(): number },
+		record: (reason?: string) => void,
+		openOptions: { runDir?: string; taskId?: string } = {},
+	) {
 		let target: Delivery | undefined;
 		let active = true;
+		let watcher: FSWatcher | undefined;
+		let relay: MessageDelivery | undefined;
+		const runDir = openOptions.runDir && existsSync(openOptions.runDir) ? openOptions.runDir : undefined;
 		const inFlight = new Set<Promise<Feedback>>();
+		const relayWork = new Set<Promise<void>>();
+		const queuedMessages = new Map<QueuedMessage, DeliveryMetadata>();
+		const admitted = new Set<string>();
+		const pendingQueue = () => queue.pending();
+
+		const schedule = (sourceRunId: string, sourceRunDir: string) => {
+			const work = relayDiscoveries(sourceRunId, sourceRunDir)
+				.catch((error) => record(`message relay: ${error instanceof Error ? error.message : String(error)}`))
+				.finally(() => relayWork.delete(work));
+			relayWork.add(work);
+		};
 		const session = {
-			pending: queue.pending,
+			runId,
+			runDir,
+			taskId: openOptions.taskId,
+			pending: pendingQueue,
 			attach(delivery: Delivery) {
 				target = delivery;
 				// A stale cleanup must not detach a replacement transport.
@@ -34,13 +94,14 @@ export function createLiveSessions() {
 					if (target === delivery) target = undefined;
 				};
 			},
-			async steer(text: string, expectedTurnId?: string): Promise<Feedback> {
+			async steer(text: string, expectedTurnId?: string, metadata?: DeliveryMetadata): Promise<Feedback> {
 				if (!active) return dropped(runId);
 				const delivery = target;
 				if (expectedTurnId !== undefined && expectedTurnId !== delivery?.turnId)
 					throw new Error(`Cannot steer: expected turn ${expectedTurnId}, active turn ${delivery?.turnId ?? "none"}`);
 				if (!delivery) {
-					queue.push(text);
+					const queued = queue.push(text);
+					if (metadata) queuedMessages.set(queued, metadata);
 					notify();
 					return { status: "deferred", runId };
 				}
@@ -61,22 +122,52 @@ export function createLiveSessions() {
 					inFlight.delete(deliveryResult);
 				}
 			},
-			// Wait for acknowledgements belonging to this turn before advancing its receipt ordinal.
-			settle: () => Promise.allSettled(inFlight),
+			deliver(message: ChannelMessage): Promise<MessageDeliveryResult> {
+				if (!runDir || !relay) return Promise.resolve({ delivered: false, method: "queue-only" });
+				if (admitted.has(message.id) && !isSent(runDir, message.id))
+					return Promise.resolve({ delivered: false, method: "queue-only" });
+				admitted.add(message.id);
+				return relay.deliver(message);
+			},
+			/** Deferred steering becomes sent only when the next prompt is actually accepted. */
+			confirmDelivery(batch: readonly QueuedMessage[]) {
+				for (const queued of batch) {
+					const metadata = queuedMessages.get(queued);
+					if (metadata && queued.outcome === "applied") markSent(metadata.runDir, metadata.messageId, "steer");
+					queuedMessages.delete(queued);
+				}
+			},
+			// Wait for transport acknowledgements and file-relay work before closing the turn.
+			settle: () => Promise.allSettled([...inFlight, ...relayWork]),
 			close() {
 				active = false;
 				target = undefined;
+				watcher?.close();
 				if (sessions.get(runId) === session) sessions.delete(runId);
 				notify();
 			},
 		};
 		sessions.delete(runId);
 		sessions.set(runId, session);
+		if (runDir) {
+			relay = createSteerRelay((_run, text, metadata) => session.steer(text, undefined, metadata), runId, runDir);
+			ensureMessageDir(runDir);
+			watcher = watch(join(runDir, "messages"), () => schedule(runId, runDir));
+			watcher.on("error", (error) => record(`message watcher: ${error.message}`));
+			// A downstream run may start after the upstream emitted its discovery. Replaying
+			// existing queues at open closes that gap; .sent/admitted keep the replay idempotent.
+			if (options.runsDir && existsSync(options.runsDir)) {
+				for (const entry of readdirSync(options.runsDir, { withFileTypes: true }))
+					if (entry.isDirectory()) schedule(entry.name, join(options.runsDir, entry.name));
+			} else {
+				schedule(runId, runDir);
+			}
+		}
 		notify();
 		return session;
 	}
 
-	function dropped(runId: string): Feedback {
+	function dropped(runId: string): Extract<Feedback, { status: "dropped" }> {
 		return { status: "dropped", runId, reason: "run 已终态或当前 Pi 会话没有可投递的 run" };
 	}
 
@@ -85,6 +176,20 @@ export function createLiveSessions() {
 		async steer(runRef: string, text: string, expectedTurnId?: string): Promise<Feedback> {
 			const runId = runRef === "latest" ? ([...sessions.keys()].at(-1) ?? runRef) : runRef;
 			return sessions.get(runId)?.steer(text, expectedTurnId) ?? dropped(runId);
+		},
+		/** Pi's message entry point: live runs steer immediately; settled runs retain a queue-only message. */
+		async sendMessage(runRef: string, body: string): Promise<ChannelSendResult> {
+			const runId = runRef === "latest" ? ([...sessions.keys()].at(-1) ?? runRef) : runRef;
+			const target = sessions.get(runId);
+			const runDir = target?.runDir ?? (options.runsDir ? join(options.runsDir, runId) : undefined);
+			if (!runDir || !existsSync(runDir)) return dropped(runId);
+			const message: ChannelMessage = { id: nextMessageId(), from: "lead", to: "agent", type: "info", body, ts: Date.now() };
+			pushMessage(runDir, message);
+			if (!target) {
+				return { status: "queued", runId, method: "queue-only" };
+			}
+			const delivered = await target.deliver(message);
+			return { status: delivered.delivered ? "applied" : "deferred", runId, method: delivered.method };
 		},
 		subscribe(listener: (count: number) => void) {
 			listeners.add(listener);

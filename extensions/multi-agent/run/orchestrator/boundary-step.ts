@@ -5,7 +5,7 @@
  * 影响派发（钩子内部已 try/catch，这里再兜一层：取证是诊断手段，不是主路径）。
  */
 import { readSubmittedReport } from "../../core/report-tool.js";
-import { readMessages } from "../../core/message-channel.js";
+import { isSent, markSent, readMessages } from "../../core/message-channel.js";
 import { BOUNDARY_CODES, formatBoundaryError, formatBoundaryMeta } from "../../core/boundary-codes.js";
 import { leftoverNotesFor } from "../stale-worktree.js";
 import type { TaskSpec } from "../../core/types.js";
@@ -47,9 +47,17 @@ export function markReport(runDir: string, failure?: string): void {
  * 消息队列是"上一轮到底问了什么、发现了什么"的唯一真相——不读它，agent 只能重新问一遍。
  */
 export function applyResumeNotes(spec: TaskSpec, worktree: string | undefined, runDir: string): void {
-	const prior = readMessages(runDir).filter((m) => m.type === "discovery" || (m.type === "blocker" && !m.replyTo));
+	const prior = readMessages(runDir).filter(
+		(message) =>
+			!isSent(runDir, message.id) &&
+			(message.from === "lead" || message.type === "discovery" || (message.type === "blocker" && !message.replyTo)),
+	);
 	const notes = leftoverNotesFor(worktree, runDir) ?? [];
-	if (prior.length) notes.push("## 上一轮的消息", ...prior.slice(0, 5).map((m) => `- [${m.type}] ${m.body.slice(0, 200)}`));
+	if (prior.length) {
+		notes.push("## 上一轮的消息", ...prior.slice(0, 5).map((message) => `- [${message.type}] ${message.body.slice(0, 200)}`));
+		// 注入 brief 就是这条路径的投递边界；标记后即使多次 resume 也不会重放同一条消息。
+		for (const message of prior.slice(0, 5)) markSent(runDir, message.id, "brief");
+	}
 	spec.leftoverNotes = notes;
 }
 

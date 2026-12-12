@@ -49,6 +49,7 @@ export function prepareSpec(spec: TaskSpec, baseCwd: string, deps: PrepDeps): Pr
 		planOnly: dispatchIntent.intent.planOnly,
 		runId,
 		runDir: join(deps.runsDir, runId),
+		taskId: spec.id,
 		baseline,
 		name: spec.name ?? slug(spec.task, 32),
 		...session,

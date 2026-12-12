@@ -146,3 +146,13 @@ verify-by-name/smoke 的结果见本轮 DEVLOG，不能把未运行写成通过�
 
 **一句话结论**：提问的“日志即真相”读写闭环已成立，questions.json 已删出契约；
 Submission/Inbox 全面迁移、meta.json 与看板/成本派生替换仍未完成。
+
+## 消息 relay 生产接线（2026-12-13）
+
+| 目标 | SPEC / 设计 | 代码 | 验证证据 |
+|---|---|---|---|
+| agent → Pi 消息可见 | ARCHITECTURE-V4 §2.2、§3.7 | `bridge/report-mcp.ts` 的 `pi_message` → `messages/`；`ui/messages-view.ts` → `/codex messages` | `report-mcp.test.ts` 真 MCP 子进程；relay wiring 回归的时间线条目 |
+| Pi → 运行中 / 已收工 agent | ARCHITECTURE-V4 §3.7 | `ui/steer-tool.ts`、`ui/steer-command.ts` → `LiveSessions.sendMessage` → `createSteerRelay`；resume 由 `boundary-step.ts` 注入 | relay wiring 回归的 applied、queue-only、resume 一次与同 id 去重 |
+| 上游 discovery → 运行中下游 | ARCHITECTURE-V4 §4.1 | `LiveSessions.open` 监听 `messages/`，按 lead 白板或 DAG task id 路由到目标队列并 steer | relay wiring 回归「运行中的下游收到上游 discovery，且重复 relay 不重复注入」 |
+
+持久化仍只有消息 JSON 与既有 `.sent` 标记；app-server 和 sdk-qoder 在 `LiveSessions` 之下共用同一投递实现。

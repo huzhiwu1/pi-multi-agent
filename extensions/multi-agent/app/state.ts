@@ -44,7 +44,7 @@ export function createExtensionState(leaseService?: SharedLeases, options: { run
 		orchestrationPending: new Set(),
 		lifecycle: createLifecycleBus(),
 		runsDir,
-		liveSessions: createLiveSessions(),
+		liveSessions: createLiveSessions({ runsDir }),
 		appServerPool: createAppServerPool(),
 		...(process.env.PI_CODEX_COST === "1" ? { metrics: createCostMetrics() } : {}),
 		...(process.env.PI_CODEX_MEMORY_V2 === "1" ? { memory: createMemory(readRepositoryFacts) } : {}),

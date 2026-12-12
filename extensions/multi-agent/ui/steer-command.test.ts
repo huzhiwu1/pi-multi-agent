@@ -46,7 +46,7 @@ test("codex-steer records accepted delivery with the current tool baseline", asy
 			return true;
 		},
 	} as never;
-	const liveSessions = { steer: async () => ({ status: "applied", runId: "run-live" }) };
+	const liveSessions = { sendMessage: async () => ({ status: "applied", runId: "run-live", method: "steer" }) };
 	const router = createCommandRouter();
 	registerSteerCommand(router.codex, liveSessions as never, state);
 	let command: Parameters<ExtensionAPI["registerCommand"]>[1] | undefined;

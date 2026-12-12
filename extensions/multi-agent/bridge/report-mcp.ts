@@ -26,7 +26,7 @@ export function renderReportServerSource(): string {
 	const schema = JSON.stringify(RESULT_SCHEMA);
 	return `#!/usr/bin/env node
 // 由 pi-multi-agent 生成（勿手改）：MCP stdio server，唯一工具 submit_report。
-import { mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -111,7 +111,8 @@ function handle(message) {
 				const tmp = target + ".tmp-" + process.pid + "-" + Math.random().toString(36).slice(2, 8);
 				try {
 					writeFileSync(tmp, JSON.stringify(msg, null, 2));
-					renameSync(tmp, target);
+					// 与 core/atomic-write 的 atomicClaim 一致：硬链接让同 id 只有一个写者成功。
+					linkSync(tmp, target);
 				} catch (writeError) {
 					try { unlinkSync(tmp); } catch { /* best effort */ }
 					throw writeError;

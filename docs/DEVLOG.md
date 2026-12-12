@@ -2494,3 +2494,17 @@ app-server 固定协商 `on-request`；qoder SDK 总是创建收集器。`approv
 **偏离与裁决**：旧场景用例不删除，新增仅测试用的 app-server 协议包装器保留 DAG、报告修复、问答、成本与完整性断言；生产扩展不导入它。exec argv 构造、capabilities、codex-stream/qoder-stream 保留给 argv 审计和历史日志读取，不是可派发传输。影响面是所有派发；默认无降级；恢复可用性的动作写在各错误原文。
 
 **下一步**：复跑 quick-check 与 verify-by-name；预期剩余只需区分两条历史 PAT 失败。若仍有新增失败，先检查报告修复工具事件和成本重试，不恢复 exec fallback。
+
+---
+
+## 2026-12-13 接通消息 relay 的三条生产路径
+
+**意图**：`pi_message` 的磁盘队列、Pi 的实时插话和 agent 间 discovery 共用 `messages/` 与 `.sent`，不再让 `createSteerRelay` 只服务测试。
+
+**改了什么**：`LiveSessions` 在活跃 run 的消息目录上监听 MCP 写入，把 lead 白板 discovery 广播给其他活跃 run，把 `task-<id>` discovery 只送对应 DAG task；目标队列沿用原消息 id，实时确认后 `markSent("steer")`。`codex_steer` 工具与 `/codex steer` 改走统一 `sendMessage`，活跃目标实时/下轮投递，终态目标 queue-only。resume 只注入未投递消息，注入 brief 后标记 `brief`。MCP 子进程的消息写改为与 `atomicClaim` 相同的硬链接认领语义。
+
+**验证**：4 个新增回归覆盖 agent→Pi 时间线、Pi→运行中、终态 queue-only/resume 一次、运行中下游 discovery 与重复投递；message-relay、live-sessions、report-mcp、steer-tool、steer-command 单文件均通过。`PI_TEST_OUT=/tmp/relay node scripts/quick-check.mjs` 的类型、lint、注释、README、格式全绿。
+
+**偏离与裁决**：不新增消息真相表，不要求 agent 改输出格式。延迟到下一轮的消息只有 prompt 被接受才补写 `.sent`，失败或终态都保留磁盘队列。影响面是两条保留传输与两个 steer 入口；默认启用，无新增开关；测试产物全部在 `/tmp/relay`。
+
+**下一步**：以最终 `verify-by-name` 的新增失败集合为验收；运行中跨任务直投依赖 DAG task id，普通未命名 tasks 仍走 lead 白板广播。

@@ -127,9 +127,10 @@ delegate({
 
 这两句话会在**每轮结束的边界**投递给同一个会话（最多 4 轮、8 条），没送到的会记 `dropped` + 原因。
 
-后台派发进行中，在同一个 Pi 会话输入 `/codex steer <run-id|latest> <text>`。`latest` 选最近开始且仍在运行的派发。
+用 `/codex steer <run-id|latest> <text>` 给派发追加指示。`latest` 选最近开始且仍在运行的派发。
 Codex app-server 的当前轮或 Qoder SDK 的输入流可接收实时指示；连接尚未就绪时，指示排到下一轮，页脚显示 `↳N 待投递`。
-最终回执记录实际投递轮次 `applied`，或者未投递的 `dropped` 和原因。已结束的 run 可用 `/codex log` 查看后决定是否续跑。
+每条指示同时写入该 run 的 `messages/`。实时投递成功才写 `.sent`；已收工的 run 返回 `queued`，消息在下次 resume 时注入一次，不会自动重启。
+agent 可用 MCP 工具 `pi_message` 发送 question / blocker / discovery；用 `/codex messages [run-id]` 查看。运行中的下游会通过同一 steer 通道收到发给它的 discovery。
 
 需要 agent 在正常结束一轮但未提交报告时自动继续，可在启动 Pi 前设置 `PI_AGENT_MAX_TURNS=N`（默认 `1`，即不自动续轮）。开启后，每轮 `completed` 且没有 `report.json` 就 resume 同一 thread；提交报告立即收尾，达到 N 轮仍未提交则以 `endReason: "turn-limit"` 收尾。上游超时仍先走 `PI_AGENT_MAX_CONTINUATIONS` 控制的 continuation，回执的 `continuations` 与 `turns` 分开计数。
 
@@ -557,7 +558,8 @@ node scripts/diagnose-codex-model.mjs --model gpt-6.2-sol
 | `/codex runs` | 查看历史与运行目录占用 |
 | `/codex orchestration [on\|off\|ack\|backfill [--apply]\|questions]` | 一句话体检（正常/异常）+ 存储路径 + 运行中的 run；`on`/`off` 就地开关并**记住选择**（下次 `/reload` 自动沿用）。优先级：`PI_MULTI_AGENT_ORCHESTRATION=1` 强制开、`=0` 强制关、不设则看记住的选择；`ack` 确认已知缺口（只影响提示，不改日志）；`backfill` 把历史回执与提问事实补进日志（默认只报告，`--apply` 才写；补齐后待答才可能切到日志源）；`questions` 只读对账：现在能不能把待答切到日志，并显示常驻快照来源、条数与前 2 条警告 |存储根用 `PI_MULTI_AGENT_ORCHESTRATION_DIR` 覆盖；进度日志按天分根、保留 `PI_MULTI_AGENT_RETENTION_DAYS`（默认 7）天 |
 | `/codex open` | 查看回执和产物目录 |
-| `/codex steer <run-id\|latest> <text>` | 给进行中的派发追加指示 |
+| `/codex steer <run-id\|latest> <text>` | 实时追加指示；已收工时写入消息队列，下次 resume 注入 |
+| `/codex messages [run-id] [--unanswered]` | 查看 agent 与 Pi 的消息时间线 |
 | `/codex answer <id> <答复>` | 回答 agent 的追问（`awaiting` 状态）；需 `PI_CODEX_QUESTIONS=1` |
 | `/codex merge` | 把 worktree 补丁合回工作区（过三门：状态/验证/漂移） |
 | `/codex budget [n\|reset]` | 本会话派发上限 |

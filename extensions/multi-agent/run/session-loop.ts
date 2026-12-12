@@ -30,7 +30,7 @@ type SessionAttempt = (input: {
 
 export async function runSessionTurns(options: {
 	queue: SteeringQueue;
-	run: Pick<PrepOk, "name" | "runId" | "runDir" | "resumeThread" | "forkFrom">;
+	run: Pick<PrepOk, "name" | "runId" | "runDir" | "taskId" | "resumeThread" | "forkFrom">;
 	attempt: SessionAttempt;
 	signal?: AbortSignal;
 	liveSessions?: LiveSessions;
@@ -54,13 +54,18 @@ export async function runSessionTurns(options: {
 		return heldThreadLease !== undefined;
 	};
 	const liveEntries: SteeringReceiptEntry[] = [];
-	const liveSession = liveSessions?.open(run.runId, queue, (reason) => {
-		liveEntries.push(
-			reason === undefined
-				? { turn: turns, status: "applied" }
-				: { turn: turns, status: "dropped", reason: signal?.aborted ? "session cancelled before delivery" : reason },
-		);
-	});
+	const liveSession = liveSessions?.open(
+		run.runId,
+		queue,
+		(reason) => {
+			liveEntries.push(
+				reason === undefined
+					? { turn: turns, status: "applied" }
+					: { turn: turns, status: "dropped", reason: signal?.aborted ? "session cancelled before delivery" : reason },
+			);
+		},
+		{ runDir: run.runDir, taskId: run.taskId },
+	);
 	try {
 		while (!signal?.aborted) {
 			const batch = turns ? queue.drainUndelivered() : [];
@@ -71,6 +76,7 @@ export async function runSessionTurns(options: {
 			const confirmDelivery = batch.length
 				? () => {
 						queue.markDelivered(batch, turns);
+						liveSession?.confirmDelivery(batch);
 						liveSessions?.notify();
 					}
 				: undefined;
@@ -146,7 +152,9 @@ export async function runSessionTurns(options: {
 			result.status = "aborted";
 			result.cancelReason ??= cancellationReason(result.status, signal);
 		}
-		queue.markDelivered(queue.drainUndelivered(), turns, true, dropReason);
+		const undelivered = queue.drainUndelivered();
+		queue.markDelivered(undelivered, turns, true, dropReason);
+		liveSession?.confirmDelivery(undelivered);
 		const currentSteering = [...queue.receiptEntries(), ...liveEntries].sort((left, right) => left.turn - right.turn);
 		// Answers resume the same run ID, so their delivery ordinals follow any previously settled turns.
 		const offset = steeringHistory?.turns ?? 0;
