@@ -131,8 +131,15 @@ const inherited = {
 把 `dirname(process.execPath)` 放在最前是**反直觉但必要**：Pi 自己可能是被绝对路径拉起的，
 它的 PATH 里未必有 node；用"Pi 正在用的那个 node 的目录"兜底，才能保证 `node scripts/*.mjs` 一定可解。
 
+**必须同时改 daemon 复用键**（评审实测出来的第二个坑）：复用键现在是
+`profile::configDir::credentialFingerprint`（`sdk-qoder.ts:349`）——**不含 PATH/HOME**。
+所以只改 `daemonEnv` 只对新起的 daemon 生效；已经跑着的 daemon 仍用旧 env（换 node 版本、
+换 HOME 都感知不到）。改法：键里加一段 **env 指纹**（`sha1(PATH|HOME)[:8]`），
+env 变了就是另一个 daemon；旧 daemon 由现有 idle 回收收走。
+
 **验收**：探针 `node -v` 必须 `exit 0` 且输出与 `process.version` 一致；`pnpm -v`、`tsc -v` 同理
-（用例：起一个假 daemon，断言 `env.PATH` 含 `dirname(process.execPath)`）。
+（用例：①断言 `env.PATH` 含 `dirname(process.execPath)`；②同一 profile 改 PATH 后再起
+必须**不复用**旧 daemon——断言 key 不同）。
 
 **这条缺口只在 qoder 的 SDK 路径上**（已核对，不要顺手去"修" codex）：
 
@@ -190,6 +197,23 @@ sequenceDiagram
 **`allow-all` 档**（用户明确要"不要卡住"）：`decideApproval` 恒 `allow`，`category:"allow-all"`，
 **但每条仍进 `approvalDecisions`**。README 必须写：这等于把机器执行权交给 agent。
 
+### P4-0 · 先修一个**设计缺陷**：per-attempt 的 idle 判据永远触发不到
+
+评审按算术指出：`attempt-watch` 是**每次 attempt 重建**、`lastActivityAt` 是 attempt 内变量，
+而 `idle(1800s) > ceiling(780s)` ⇒ 每个 attempt 必定先到 ceiling 走续跑，`idle-stalled` 不可达。
+（我原方案 S3 写"30 分钟无事件 → idle-stalled"，与实现矛盾。）
+
+**改法（三个闸，职责分开）**：
+
+| 闸 | 观察对象 | 阈值 | 触发后 |
+|---|---|---|---|
+| ① 单次上限 `ceiling` | 单 attempt 墙钟 | 780s（上游） | 换气：续跑同一 thread |
+| ② 跨 attempt 无活动 `idle` | **整条 run** 的最近事件时间（持久化在 meta/内存，跨 attempt 不重置） | 1800s | 收尾 `endReason="idle-stalled"` |
+| ③ 无进展续跑 `no-progress` | 这次续跑**有没有产生新的工具调用/输出** | 1 次 | 立刻停，`endReason="no-progress"`，不烧完 6 次 |
+
+闸②③ 必须在 `continuation.ts` 这一层判（它才看得见"跨 attempt"），不能在 `attempt-watch` 里判。
+`attempt-watch` 只保留闸①。
+
 ### P4 · 13 分钟上游上限 → 换气续跑
 
 **约束**：不能靠调大解决（调大拿到 exitCode 143 + 半份报告）。
@@ -201,9 +225,12 @@ stateDiagram-v2
   Running --> Running: 事件刷新 lastActivityAt
   Running --> Ceiling: 到上游上限（780s）
   Running --> Stalled: 无事件超过 idle 阈值（默认 1800s）
-  Ceiling --> Continue: threadId 可得 且 continuations < 上限
-  Ceiling --> Fail: 拿不到 threadId
+  Ceiling --> Continue: threadId 可得 且 continuations < 上限<br/>且跨 attempt 未超 idle
+  Ceiling --> Fail: 拿不到 threadId（endReason=upstream-ceiling）
+  Ceiling --> Fail: 续跑次数达上限（endReason=continuation-exhausted）
   Continue --> Running: 新 attempt 复用同一 thread<br/>prompt="继续，别重读"
+  Continue --> Fail: 这次续跑无新工具调用（endReason=no-progress）
+  Running --> Stalled: 跨 attempt 累计无活动超过 idle
   Stalled --> Fail: 记 endReason=idle-stalled
   Running --> Done: turn.finished
   Done --> [*]
@@ -211,7 +238,7 @@ stateDiagram-v2
 ```
 
 **契约**：
-- `endReason: "completed" | "upstream-ceiling" | "idle-stalled" | "cancelled" | "failed"`
+- `endReason: "completed" | "upstream-ceiling" | "continuation-exhausted" | "no-progress" | "idle-stalled" | "cancelled" | "failed"`
 - `continuations: number`（与 `automaticRetries` **分开**：一个是"换气"，一个是"失败重试"）
 - `progress.log` 每次 continuation 一行：`continuation 2/6: 上游上限 780s，续跑 thread=<id>`
 
@@ -237,8 +264,13 @@ sequenceDiagram
 
 ### P6 · 测试隔离 → 真并行
 
-`scripts/test.mjs` 输出目录改为 `const output = process.env.PI_TEST_OUT ?? "/tmp/pi-multi-agent-test"`；
-`verify-by-name.mjs` 同样透传。之后多 worktree 并行时，闸门互不覆盖。
+两处都要改（评审指出我只写了 test.mjs）：
+
+- `scripts/test.mjs`：`const output = process.env.PI_TEST_OUT ?? "/tmp/pi-multi-agent-test"`
+- `scripts/verify-by-name.mjs:19`：现在**硬编码** `rm -rf /tmp/pi-multi-agent-test && tsc ...`，
+  必须改成用同一个 `PI_TEST_OUT`（否则两个写者仍互毁）
+
+之后多 worktree 并行时，闸门互不覆盖。
 
 ### P7 · 观测
 
@@ -251,14 +283,36 @@ sequenceDiagram
 | # | 场景 | 期望结果 | 关键断言 |
 |---|---|---|---|
 | S1 | 写任务 + 自验 | agent 跑 `quick-check` 绿后交付，我复跑仍绿 | 回执 `approvalDecisions` 有 allow 记录；`endReason:"completed"` |
-| S2 | 长任务（40 分钟） | 每 13 分钟换气一次，总计 3 次 continuation，最终完成 | `continuations=2`、threadId 同一个、prompt 第二次含"继续" |
-| S3 | 真卡死（网络黑洞） | 30 分钟无事件 → `idle-stalled`，不无限等 | `endReason="idle-stalled"`、`idleMs≈1800_000` |
+| S2 | 长任务（40 分钟） | 40/13≈3 口气 = **初跑 + 2 次续跑** | `continuations=2`、threadId 同一个、第二次 prompt 含"继续" |
+| S3 | 真卡死（网络黑洞） | 跨 attempt 累计 30 分钟无事件 → `idle-stalled`（**不是**单 attempt 判据，见 P4-0） | `endReason="idle-stalled"`；且续跑期间若某次无新工具调用 → 更早以 `no-progress` 收尾 |
 | S4 | 拿不到 threadId | 不假装续跑，明确失败 | `endReason="upstream-ceiling"`、error 含"无法续跑" |
 | S5 | 两个写任务并行 | 各自独立 `PI_TEST_OUT`，闸门互不干扰 | 两个 run 的闸门输出都完整、无互相覆盖 |
-| S6 | 无 node 的机器 | PATH 兜底仍能找到 node；找不到则明确报错 | error 含 `command not found` 与建议 |
+| S6 | node 版本/平台差异 | `dirname(process.execPath)` 保证**至少 Pi 自己在用的那个 node** 可解；Windows 用 `path.delimiter`（`;`）与 `USERPROFILE` 而不是硬编码 `:` 与 `HOME` | 用例断言拼接用 `delimiter`、HOME 回退到 `USERPROFILE` |
 | S7 | 审批降级（exec 传输） | 记 `deny(no-backchannel)`，不伪造 | 回执 `category="deny-no-backchannel"` |
 
 ---
+
+## 5.1 评审补出的 6 个分支（原方案没写）
+
+| # | 分支 | 为什么会塌 | 处置 |
+|---|---|---|---|
+| E1 | daemon 长存活 × env 只在首启生效 | 复用键 `profile::configDir::凭据指纹`（`sdk-qoder.ts:349`）不含 PATH/HOME；换 node 版本或 HOME 后仍连旧 daemon | 复用键加 env 指纹（见 P1） |
+| E2 | 同一账户两个 Pi 并发 | 同 key ⇒ **共享一个 daemon**：一方 shutdown 会杀另一方活会话（`sdk-qoder.ts:375`）；且第二个 Pi 因 `owner.lock` 降级只读（`port.ts`），`approvalDecisions`/meta 写不进去，留痕不变量破 | 只读实例必须显式报"本次留痕只在本机内存、不落盘"；daemon shutdown 改为"只关自己借的槽" |
+| E3 | agent 能读到什么 | 凭据本来就在 env（`orchestrator.ts:375`），加 HOME 后还能读 `~/.ssh` | 口径改成"只给它自己需要的"，不再声称"不带 token"；需要更严时用 `homeMount=strict` |
+| E4 | 跨平台 | 硬编码 `:` 拼 PATH、只用 `HOME`；Windows 是 `;` 与 `USERPROFILE`；pnpm 是 corepack shim（Windows 是 `pnpm.cmd`） | 用 `node:path` 的 `delimiter`；HOME 回退 `USERPROFILE`；验收命令按平台选 |
+| E5 | 续跑 6 次仍未完成 | 状态机缺"达上限→Fail"的边，`endReason` 取值未定义 | 补 `continuation-exhausted`（已进 §4 状态机） |
+| E6 | 只读任务绕过 add-dir 读家目录 | `read` 档只是"不加只读根"，但 shell 有 HOME ⇒ `cat ~/...` 是否被拦取决于 SDK 权限模式，没有证据 | **未验证项**：需要两条探针（read 档下 `cat ~/.bashrc`、`cp ~/x .` 再读）；结论出来前不要在文档里写"只读任务读不到家目录" |
+
+## 5.2 评审指出的"靠假设"句（已按事实改写）
+
+| 原句 | 事实 |
+|---|---|
+| "verify-by-name 同样透传" | `verify-by-name.mjs:19` 硬编码 `/tmp/pi-multi-agent-test` 且 `rm -rf`，必须同改 |
+| "只传 PATH/HOME/LANG…避免把 token 带进去" | token 经 `envExtra` 本就在 daemon env（`orchestrator.ts:375`）；改成"只给它自己需要的" |
+| "30 分钟无事件 → idle-stalled" | per-attempt watch 下不可达（idle 1800 > ceiling 780）→ 改为跨 attempt 判据（P4-0） |
+| "S2 3 次换气 / continuations=2" | 自相矛盾 → 澄清为"初跑 + 2 次续跑" |
+| "threadId 可得 → 续跑一定成功" | resume 也可能连不上（daemon 重启/黑洞）→ 续跑失败要单独一条边 |
+| "无 node 的机器" | Pi 本身必在 node 上，该场景造不出来 → 改为"node 版本/平台差异" |
 
 ## 6 流程图（一次派发的判定链）
 
@@ -306,7 +360,7 @@ flowchart TD
 | 风险 | 处置 |
 |---|---|
 | `yolo` + `allow-all` = 机器执行权完全交给外部 agent | 默认关；README 写明；即使 allow-all 也逐条留痕；保留 `PI_AGENT_FORBID_FULL=1` |
-| PATH 兜底把用户目录带进 agent 环境 | 只传 `PATH/HOME/LANG` 三个，不整包 `process.env`（避免把 token 带进去） |
+| 把 PATH/HOME 传进 agent 后，它能读到什么 | **事实**：profile 的凭据本来就经 `envExtra` 进 daemon env（`orchestrator.ts:375` ← `prof.profile.env`），agent `echo $QODERCN_PERSONAL_ACCESS_TOKEN` 就能拿到——那是它的登录态，删了它就不工作。加 `HOME` 后它也能读 `~/.ssh`、`~/.codex/auth.json`。所以口径是：**只传它自己需要的（PATH/HOME/LANG + 它自己的凭据），不整包 `process.env`**——避免把 Pi 自己的其它密钥带进去；不要写成"避免把 token 带进去"，那是假的 |
 | 续跑让"失败"看起来像"成功" | 回执必须写 `continuations`；连续 N 次仍未完成 → 判失败并说明 |
 | 并行后资源争抢（CPU/daemon） | `PI_TEST_OUT` + 现有 scheduler 并发上限，不另开池 |
 
