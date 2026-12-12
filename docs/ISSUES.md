@@ -2199,3 +2199,19 @@ app-server 握手就会带一个非法枚举值——轻则被忽略退化成设
 
 **验证**：重跑同一 `problem`/`options`/`evidence`（小写编号），三方 `status` 应为 `parsed`；
 故意写大写编号时错误信息应明确指向大小写。
+
+## I-071 · 评审剩余两条需先迁移断言的清理（2026-12-13，计划）
+
+`review-drop-exec` 指出两处死重量，**本轮未做**，因为删除前必须先迁移有效断言：
+
+1. `core/argv.ts` + `core/argv-guard.ts` + `core/capabilities.ts` + `run/orchestrator/argv-args.ts`
+   （约 250 行）：`buildArgv` 的结果仍写进 `SpawnArgs.argv` / `promptViaStdin`，但 app-server 与
+   sdk-qoder 都不读它（`sdk-attempt.ts:366` 会用真实 options 覆盖 meta argv）。
+   删除前置：把 `argv-plan.test.ts` 里仍然有效的 roots/model/fork 断言迁到真实
+   app-server/Qoder options 用例，否则会连真实协议映射的覆盖一起删掉。
+2. `RunResult.transportFallback` / `Receipt.transportFallback` / `loginSkipped`：
+   都已无生产写入者，只剩断言 undefined 的测试；但 `loginSkipped` 还牵着 3 处 UI 分支
+   （`ui/setup.ts:120`、`ui/receipt-view.ts:51`、`ui/agent-status.ts:98-117`），
+   把"现在必然失败"的未登录误述成"能力受限"。删除时要同步改成"不可派发 + 修复入口"。
+
+判据：删完后 `tsc` 干净、`verify-by-name` 不新增失败、且 README 里不再出现这两个字段。
