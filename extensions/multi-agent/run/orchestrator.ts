@@ -3,6 +3,7 @@ import { REPORT_INDEX_INSTRUCTIONS, reportRepairBridgeEvents } from "../core/rep
 import { resolveControlLevel } from "../core/control.js";
 import { validateSpawnArgv } from "../core/argv-guard.js";
 import { mirrorIntent } from "../orchestration/mirror.js";
+import { argvArgsFor } from "./orchestrator/argv-args.js";
 import { prepareOutputSchema, type DelegationPreflightOptions } from "../core/brief-lint.js";
 import type { TransportName } from "../bridge/transport.js";
 import { randomUUID } from "node:crypto";
@@ -324,26 +325,30 @@ export function createOrchestrator(
 				}
 				const _spawnStarted = Date.now();
 				// 边界取证第三点：report 阶段——记录 report.json 是否真的到了（对账依据）
-				const built = buildArgv(agent, {
-					mountedMcpConfig: mountedMcp?.path,
-					roots: spec.roots,
-					cwd: runCwd,
-					sandboxKey: repairing ? "read" : sandboxMode === "read-only" ? "read" : wt ? "workspace" : p.sandboxKey,
-					sandboxMode: repairing ? SANDBOX.read : sandboxMode,
-					resumeThread,
-					forkFrom: repairing ? undefined : forkFrom, // repair 需要原会话重写报告
-					/* Codex forks plan-only continuations to keep planning out of the source thread’s history. */ planOnly: repairing
-						? false
-						: p.planOnly,
-					model,
-					effort,
-					contextWindow,
-					runDir: attemptDir,
-					prompt: attemptPrompt,
-					worktree: repairing ? false : !!wt,
-					configDir: agent === "qoder" ? configDir : undefined,
-					outputSchema,
-				});
+				const built = buildArgv(
+					agent,
+					argvArgsFor({
+						agent,
+						repairing,
+						mcpConfigPath: mountedMcp?.path,
+						roots: spec.roots,
+						runCwd,
+						sandboxMode,
+						hasWorktree: !!wt,
+						preparedSandboxKey: p.sandboxKey,
+						resumeThread,
+						forkFrom,
+						planOnly: p.planOnly,
+						model,
+						effort,
+						contextWindow,
+						attemptDir,
+						attemptPrompt,
+						configDir,
+						outputSchema,
+						readSandbox: SANDBOX.read,
+					}),
+				);
 				/* A fresh baseline attributes workspace changes specifically to the report rewrite. */ const repairBaseline = repairing
 					? captureWorkspace(runCwd)
 					: undefined;
