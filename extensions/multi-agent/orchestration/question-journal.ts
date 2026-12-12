@@ -238,6 +238,26 @@ export function foldQuestions(entries: readonly { readonly kind?: unknown; reado
 	return { status: "ok", questions: [...byId.values()].sort((a, b) => a.askedAt - b.askedAt) };
 }
 
+/** 提问/答复的写入事实（port 的写入口参数；放在契约模块里，避免 port 越行数上限）。 */
+export interface QuestionFacts {
+	readonly runId: string;
+	readonly questionId: string;
+	readonly kind: "asked" | "answered" | "cancelled";
+	readonly prompt?: string;
+	readonly options?: string[];
+	readonly answer?: string | null;
+	readonly reason?: string;
+	readonly expiresAt?: number;
+	readonly revision?: number;
+	readonly threadId?: string;
+	readonly resumeSpec?: { task?: string; cwd?: string; worktree?: string | boolean };
+	readonly agent?: string;
+	readonly context?: string;
+	readonly nextStep?: string;
+	readonly owner?: string;
+	readonly decisionKind?: string;
+}
+
 /**
  * 造下一条提问事实：按该 run 已有链的尾续号。
  * 放在契约模块里是为了让 port 只做"写"，而"号怎么盖、字段怎么填"只有一份实现。

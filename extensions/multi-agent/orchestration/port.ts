@@ -21,7 +21,14 @@ import { Harness, createRegistry, defineExtension } from "@earendil-works/pi-dur
 import { openNodeJsonlStorage } from "@earendil-works/pi-durable/storage/jsonl/node";
 import { DispatchTask, type DispatchInput, type DispatchResult } from "./dispatch-task.js";
 import { readReceiptStatus } from "./reconcile-scan.js";
-import { QuestionEntry, foldQuestions, nextQuestionPayload, type QuestionPayload, type QuestionFold } from "./question-journal.js";
+import {
+	QuestionEntry,
+	foldQuestions,
+	nextQuestionPayload,
+	type QuestionFacts,
+	type QuestionPayload,
+	type QuestionFold,
+} from "./question-journal.js";
 import { DispatchEntry, foldJournal, type DispatchPayload, type FoldResult, type JournalEntry } from "./journal.js";
 import { createSeqStamper } from "./seq.js";
 
@@ -51,16 +58,6 @@ export interface IntentFacts {
 	readonly briefRef?: string;
 	readonly pid?: number;
 	readonly attemptId?: string;
-}
-
-export interface QuestionFacts {
-	readonly runId: string;
-	readonly questionId: string;
-	readonly kind: "asked" | "answered" | "cancelled";
-	readonly prompt?: string;
-	readonly options?: string[];
-	/** answered 必填：null = 空答复/取消，与"没答"必须区分。 */
-	readonly answer?: string | null;
 }
 
 export interface SettledFacts {
