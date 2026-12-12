@@ -25,40 +25,12 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_start", async (_event, ctx) => {
 		if (state.orchestrationEnabled && !state.orchestration && !state.orchestrationUnavailable) {
 			try {
-				// 惰性 import：port.js 静态依赖 pi-durable。用户没装依赖时若静态 import，
-				// 整个扩展会在加载期崩掉（delegate/qoder 全不可用）——评审点名的降级要求。
-				const { initOrchestration } = await import("./multi-agent/orchestration/init.js");
-				const { createOrchestrationPort } = await import("./multi-agent/orchestration/port.js");
-				const { orchestrationRoot, orchestrationStorageRoot } = await import("./multi-agent/orchestration/paths.js");
-				const { pruneOrchestrationRoots, retentionDays } = await import("./multi-agent/orchestration/retention.js");
-				// 保留期（P2：7 天）在开会话时清一次。删的是"按天分的过期根"，失败只影响空间不影响可用性。
-				const pruned = pruneOrchestrationRoots(orchestrationRoot(ctx.cwd), { days: retentionDays() });
-				if (pruned.removed.length) {
-					ctx.ui.setStatus(
-						"orchestration-retention",
-						`已清理 ${pruned.removed.length} 天的编排日志（${(pruned.bytes / 1024 / 1024).toFixed(1)}MB）`,
-					);
-					setTimeout(() => ctx.ui.setStatus("orchestration-retention", undefined), 5_000).unref?.();
-				}
-				// 按天换根：上游 main.jsonl 不压缩，保留期只能靠换目录（不是原地压缩）
-				const result = await initOrchestration({
-					storageRoot: orchestrationStorageRoot(ctx.cwd),
-					runsDir: state.runsDir,
-					createPort: createOrchestrationPort,
-				});
-				if (result.port) state.orchestration = result.port;
-				state.orchestrationUnavailable = result.unavailable;
-				state.orchestrationReadOnly = result.readOnly;
-				state.orchestrationRecovery = result.recovery;
-				// 只读 / 不可用 / 需要人工的恢复决策都必须**一次可见**（F4/F5：静默失败是最贵的失败）
-				const notice = result.unavailable
-					? `编排真相层不可用：${result.unavailable}`
-					: result.readOnly
-						? `编排真相层只读：${result.readOnly}`
-						: undefined;
-				if (notice) ctx.ui.notify(notice, result.unavailable ? "error" : "warning");
-				const pending = result.recovery?.filter((decision) => decision.action === "settle-interrupted").length ?? 0;
-				if (pending > 0) ctx.ui.notify(`编排恢复：${pending} 个中断的 run 需要结算（/codex orchestration 查看）`, "warning");
+				// 惰性 import：port.js 静态依赖 pi-durable。没装依赖时若静态 import，
+				// 整个扩展会在加载期崩掉（delegate/qoder 全不可用）。
+				const { enableOrchestration } = await import("./multi-agent/orchestration/enable.js");
+				const result = await enableOrchestration(state, ctx.cwd);
+				if (!result.ok) ctx.ui.notify(result.message, "error");
+				else if (state.orchestrationReadOnly) ctx.ui.notify(result.message, "warning");
 			} catch (error) {
 				// 动态 import 失败（依赖没装）也走这里：不要静默，否则用户只会看到"没反应"
 				state.orchestrationUnavailable = error instanceof Error ? error.message : String(error);

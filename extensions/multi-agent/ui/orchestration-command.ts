@@ -11,9 +11,20 @@ import type { CommandRegistrar } from "./command-router.js";
 export function registerOrchestrationCommand(codex: CommandRegistrar, state: ExtensionState) {
 	codex.addCommand("orchestration", {
 		description: "查看编排真相层状态（只读；需 PI_MULTI_AGENT_ORCHESTRATION=1）",
-		handler: async (_args, ctx) => {
+		handler: async (args, ctx) => {
+			const action = (args ?? "").trim().toLowerCase();
+			// 运行期开关：环境变量改不了已启动的进程，所以开/关必须能就地做
+			if (action === "on" || action === "off") {
+				const { enableOrchestration, disableOrchestration } = await import("../orchestration/enable.js");
+				const result = action === "on" ? await enableOrchestration(state, ctx.cwd) : await disableOrchestration(state);
+				ctx.ui.notify(result.message, result.ok ? "info" : "error");
+				return;
+			}
 			if (!state.orchestrationEnabled) {
-				ctx.ui.notify("编排真相层未启用：设置 PI_MULTI_AGENT_ORCHESTRATION=1 后 /reload。", "info");
+				ctx.ui.notify(
+					"编排真相层未启用。用 `/codex orchestration on` 就地开启（或启动 Pi 前设 PI_MULTI_AGENT_ORCHESTRATION=1）。",
+					"info",
+				);
 				return;
 			}
 			if (state.orchestrationUnavailable) {

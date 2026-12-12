@@ -1,0 +1,68 @@
+/**
+ * 运行期开关（`/codex orchestration on|off`）。
+ *
+ * 为什么需要它：开关读的是进程环境变量，`/reload` 只会重建扩展、**改不了已经启动的进程环境**。
+ * 没有这条命令，用户想试一次就得先退出 Pi、带 `PI_MULTI_AGENT_ORCHESTRATION=1` 重启。
+ *
+ * 边界：只做"打开/关闭端口"这一件事。惰性 import 仍在运行时进行——依赖没装时这里抛错由调用方
+ * 转成一条可读提示，不会让扩展加载失败。
+ */
+import type { ExtensionState } from "../core/types.js";
+import { initOrchestration } from "./init.js";
+import { orchestrationRoot, orchestrationStorageRoot } from "./paths.js";
+import { pruneOrchestrationRoots, retentionDays } from "./retention.js";
+
+export interface EnableResult {
+	readonly ok: boolean;
+	readonly message: string;
+}
+
+export interface EnableDeps {
+	/** 注入点：测试用它替掉真实的 port 初始化（避免依赖 pi-durable）。 */
+	readonly init?: (options: { storageRoot: string; runsDir?: string }) => ReturnType<typeof initOrchestration>;
+}
+
+export async function enableOrchestration(state: ExtensionState, cwd: string, deps: EnableDeps = {}): Promise<EnableResult> {
+	if (state.orchestration) {
+		state.orchestrationEnabled = true;
+		return { ok: true, message: "编排真相层已在运行。" };
+	}
+	// 真实路径要惰性拿到 createOrchestrationPort（它静态依赖 pi-durable）
+	const { createOrchestrationPort } = await import("./port.js");
+	const init: EnableDeps["init"] = deps.init ?? ((options) => initOrchestration({ ...options, createPort: createOrchestrationPort }));
+	const pruned = pruneOrchestrationRoots(orchestrationRoot(cwd), { days: retentionDays() });
+	const result = await init({ storageRoot: orchestrationStorageRoot(cwd), runsDir: state.runsDir });
+	if (result.unavailable) {
+		// 失败不留半开状态：orchestrationEnabled 保持原值，端口不挂（否则后续双写静默失败）
+		state.orchestrationUnavailable = result.unavailable;
+		return { ok: false, message: `打开失败：${result.unavailable}` };
+	}
+	state.orchestrationEnabled = true;
+	state.orchestration = result.port;
+	state.orchestrationUnavailable = undefined;
+	state.orchestrationReadOnly = result.readOnly;
+	state.orchestrationRecovery = result.recovery;
+	const interrupted = result.recovery?.filter((decision) => decision.action === "settle-interrupted").length ?? 0;
+	const parts = [
+		result.readOnly ? `只读（${result.readOnly}）` : "可写",
+		`存储：${orchestrationStorageRoot(cwd)}`,
+		interrupted > 0 ? `待结算 ${interrupted} 个中断的 run` : undefined,
+		pruned.removed.length > 0 ? `已清理 ${pruned.removed.length} 天旧日志` : undefined,
+	];
+	return { ok: true, message: `编排真相层已启用（${parts.filter(Boolean).join("；")}）` };
+}
+
+export async function disableOrchestration(state: ExtensionState): Promise<EnableResult> {
+	const port = state.orchestration;
+	state.orchestrationEnabled = false;
+	state.orchestration = undefined;
+	state.orchestrationReadOnly = undefined;
+	state.orchestrationRecovery = undefined;
+	if (!port) return { ok: true, message: "编排真相层已关闭（本就未运行）。" };
+	try {
+		await port.close();
+		return { ok: true, message: "编排真相层已关闭。" };
+	} catch (error) {
+		return { ok: false, message: `关闭失败：${error instanceof Error ? error.message : String(error)}` };
+	}
+}
