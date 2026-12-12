@@ -16,8 +16,15 @@ export const DERIVED_FILES = ["meta.json", "result.json", "heartbeat", "checkpoi
 
 export interface FileAudit {
 	readonly file: string;
-	/** 仍在读它的生产文件（相对 extensions/）。删除前必须清零。 */
+	/** 明确在读它的生产文件（相对 extensions/）。删除前必须清零。 */
 	readonly readers: readonly string[];
+	/**
+	 * 提到这个名字、但**没认出读调用**的文件：可能是包装器/常量抽走/动态 require。
+	 * fail-closed：它也要清零，否则一次"看起来没人读"的删除会把功能删掉。
+	 */
+	readonly possibleReaders: readonly string[];
+	/** 读不出来的源码：无法判断 → 一律算不可删（同样 fail-closed）。 */
+	readonly unauditable: readonly string[];
 }
 
 function walk(dir: string, out: string[] = []): string[] {
@@ -41,26 +48,34 @@ export function auditDerivedFiles(extensionsDir: string): FileAudit[] {
 		return [];
 	}
 	return DERIVED_FILES.map((file) => {
-		const readers = files.filter((path) => {
+		const readers: string[] = [];
+		const possibleReaders: string[] = [];
+		const unauditable: string[] = [];
+		for (const path of files) {
 			// 审计模块自己会提到这些文件名：不算消费者，否则永远"不可删"
-			if (path.endsWith("b3-audit.ts")) return false;
+			if (path.endsWith("b3-audit.ts")) continue;
+			const rel = path.slice(extensionsDir.length + 1);
+			let text: string;
 			try {
-				// 只算"读"：写它不算依赖（删文件只需停写，读才会坏）
-				const text = readFileSync(path, "utf8");
-				return text.includes(file) && /readFileSync|readJson|readFile\b|existsSync|statSync/.test(text);
+				text = readFileSync(path, "utf8");
 			} catch {
-				return false;
+				// 读不出来就**不能**当作"没在读"（原来这里 return false，属于 fail-open）
+				unauditable.push(rel);
+				continue;
 			}
-		});
-		return { file, readers: readers.map((path) => path.slice(extensionsDir.length + 1)) };
+			if (!text.includes(file)) continue;
+			// 明确读 vs 只是提到：后者算"可能读"，同样要人看一眼
+			if (/readFileSync|readJson|readFile\b|existsSync|statSync|readFile\s*\(/.test(text)) readers.push(rel);
+			else possibleReaders.push(rel);
+		}
+		return { file, readers, possibleReaders, unauditable };
 	});
 }
 
 export function deletionReady(audit: readonly FileAudit[]): { ready: string[]; blocked: FileAudit[] } {
-	return {
-		ready: audit.filter((item) => item.readers.length === 0).map((item) => item.file),
-		blocked: audit.filter((item) => item.readers.length > 0),
-	};
+	// fail-closed：只要"明确读"、"可能读"、"读不出来"任一非空，就不许删
+	const isBlocked = (item: FileAudit) => item.readers.length > 0 || item.possibleReaders.length > 0 || item.unauditable.length > 0;
+	return { ready: audit.filter((item) => !isBlocked(item)).map((item) => item.file), blocked: audit.filter(isBlocked) };
 }
 
 /** 目录里实际存在的派生文件（删之前先看有没有东西可删）。 */
