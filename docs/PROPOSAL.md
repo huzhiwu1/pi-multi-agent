@@ -710,10 +710,20 @@ export const Dispatch = defineTask<DispatchInput, State, DispatchResult>({
 });
 ```
 
+**port 名字 ↔ 上游真实 API 的映射（评审实测：`open(paused)/inspectLive()/recover()` 上游并不存在）**
+
+| 我们的 port | 上游真实入口 | 语义 |
+|---|---|---|
+| `open({paused:true})` | `Harness.open(storage, {models, registry}, ctx)` | 打开即 `scheduling="paused"`；内部 `openTasks()` 会把幸存 `running` 改成 `pending` |
+| `inspectLive()` | `await harness.inspect(ctx)` | 返回 `{scheduling, tasks, submissions}`（`scheduling` 三态：paused/running/closing） |
+| `recover()` | **我们自己写的**（读 `inspect()` 结果 + 足迹判定） | 上游只提供状态，不提供恢复策略 |
+| `resume()` | `harness.resume()` | 启用调度；之前调用才会"抢跑" |
+| `getRun/scanRuns/waitForRun/scanEvents/watchRuns` | **我们自己的**（基于 `scanEntries`/`watchTaskGraph` 组合） | 上游零命中这些名字，别当成现成 API |
+
 **三条与评审对齐的实现约束**：
 
-1. **恢复顺序必须是 `open(paused) → inspectLive() → recover() → resume()`**。
-   重开时 scheduler 会把"幸存 running"改成 `pending` 并按相位重进 handler（`scheduler.ts:288-315`），
+1. **恢复顺序必须是 `open({paused:true}) → inspectLive() → recover() → resume()`**（名字是我们的，映射见上表）。
+   重开时 `Harness.open` 内部的 `openTasks()` 会把"幸存 running"改成 `pending` 并按相位重进 handler，
    如果先 `resume()` 再 `recover()`，**自动重跑会抢在足迹判定之前** → 重复执行。
 2. **`createTask(task, input, options)` 的参数顺序**是 `(definition, input, options)`，options 里给 `ownership`。
 3. **`inspect()` 返回 `{scheduling, tasks, submissions}`**，task 记录在每项的 `.record` 字段，不是直接数组。
