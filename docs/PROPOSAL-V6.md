@@ -286,9 +286,12 @@ stateDiagram-v2
 
 ## 4 裁决（含被证据改变的判断）
 
-### 4.1 真相层用什么：**直接依赖 pi-durable + 一层薄端口**
+### 4.1 真相层：**C 混合**（语义用原语、外部进程适配与产物布局自己写、**storage 不自写**）
 
-先说一个**被证据改变**的判断：我原以为"引 pi-durable 会拖进模型 SDK，太重"，查了依赖之后不成立——
+> 这一节改过一次：我最初裁 A（直接依赖不加区分），两个参与方独立收敛到 **C 混合**。
+> 我采纳 C 的**实质**，但把其中一条（"storage 自己写"）裁掉了——理由见下。
+
+先说明一个被证据推翻的担心：引 pi-durable **不增加传递依赖**。
 
 ```
 coding-agent/package.json deps: chord, pi-agent-core, pi-ai, pi-codemode, pi-mcp, pi-tui,
@@ -296,21 +299,32 @@ coding-agent/package.json deps: chord, pi-agent-core, pi-ai, pi-codemode, pi-mcp
 durable/package.json deps:     chord ^1.1, pi-ai ^1.1, photon 0.3.3, diff 8.0.4, typebox 1.3.27
 ```
 
-**两者依赖集几乎完全相同**，装 Pi 的人本来就有这些；引入 pi-durable 等于零新增传递依赖。
+装 Pi 的人本来就有这套依赖，所以"太重"不成立。
 
-| 选项 | 裁决 | 理由 |
+**分工（这是最终口径）**
+
+| 面 | 归谁 | 具体 |
 |---|---|---|
-| **A 直接依赖** | ✅ **采纳** | 它就是 Pi 的"日志即真相"原语；八条不变量正是我们要的语义；自研等于把它的 marker/torn-line/fsync 协议重写一遍（那些是它踩过坑的部分）；Pi 自己的 subagent 也建在它上面 |
-| B 自研同构最小层 | ❌ 否决 | 重复实现 commit/marker/坏尾恢复；没有第二个使用方交叉验证，出错只能自己发现 |
-| C 混合（语义照用、storage 自写） | ❌ 否决 | "storage 自己写"已经是 B 的核心部分，混合只会得到两套语义 |
+| 记录面：`entry`（不可变事实）、`task`（相位状态机）、`submission/inbox`（投递）、`document`（可变状态）、`terminal task`（＝回执） | **用原语**（import） | 不照 spec 重写——重写会漂移（见下面的分歧 ②） |
+| 外部进程适配：`spawn / watch / deliver / cancel / snapshot`（codex / qoder 子进程） | **我们写** | 原语只认模型轮次，不认外部 CLI；这层必须我们拥有 |
+| 产物布局：`run 目录` 里放报告正文、补丁、验证输出、原始流 sidecar | **我们写** | 不可重建的东西不进事务，只记「路径 + sha256 + 偏移」 |
+| **storage 后端**（marker 发布、坏尾恢复、sidecar 回收） | **用原语的 JSONL backend** | 自写等于把 `spec.md:4914-4960` 的协议重写一遍，那是它踩过坑的部分 |
 
-**风险控制（三条，缺一不可）**：
+**为什么不采纳"storage 自己写"**：保留 run 目录布局不需要自写后端——给后端指定落盘目录、产物文件并存即可。
+自写的唯一收益是"目录形状看起来一样"，代价是重新实现 marker/torn-line/fsync 语义，**并且没有第二使用方交叉验证**。
 
-1. **端口隔离**：所有 pi-durable 调用收进 `orchestration/port.ts` 一个接口（`commit/scan/createTask/submit/watch`）；
-   它若 breaking，换实现只改这一个文件——相当于随时可以退回 B，而不动业务代码。
-2. **版本钉死 + 跟版探测**：锁版本（它标 Experimental），CI 加一条"升级探测"任务，红了不改业务代码、只改端口。
-3. **只用记录面**：它的 `generation / compaction / tool rounds` 我们**不用**（我们的"生成"是外部子进程），
-   只取 `entries / tasks / submissions / documents / JSONL storage`。
+**风险控制（三条）**
+
+1. **端口隔离**：所有原语调用收进 `orchestration/port.ts`（`commit / scan / createTask / submit / watch`）。
+   它 breaking 时只改这一个文件——翻转代价可控。
+2. **版本钉死 + 跟版探测**：锁版本（它标 Experimental，npm 1.10 与本地 1.1 已有差异），CI 加"升级探测"。
+3. **只用记录面**：`generation / compaction / tool rounds` 不用（我们的"生成"是外部子进程）。
+
+**翻转条件（满足任意一条就退回自写 storage）**
+
+- 原语的 JSONL backend **无法指定落盘目录**，或无法与 run 目录里的产物文件共存；
+- 跟版探测显示 API breaking，且 `port.ts` 吸收不了（必须改业务代码）；
+- 压测显示 commit p99 持续超过批量窗口，且窗口调参吸收不掉。
 
 ### 4.2 提交粒度：**里程碑立刻 commit + 进度窗口批量 + 原始流走 sidecar**
 
@@ -356,7 +370,18 @@ N 个 agent 近似线性增长。这些数字是**待压测校准的预算，不
 | run | 议题 | 结果 | 存活方 | 失败方与原因 |
 |---|---|---|---|---|
 | `2ae296cc` | 提交粒度 | **B（窗口批量）** | qoder-fe（Kimi） | qoder-agent：未输出带 `claim` 的立场 JSON（I-055 同一形态） |
-| `74f514ba` | 真相层依赖形态 | 待回执 | — | — |
+| `74f514ba` | 真相层依赖形态 | **C 混合**（一致同意，但两方对 C 的理解不同） | qoder-be / qoder-agent | 无 |
+
+**`74f514ba` 的分歧与裁定**（两个参与方都投 C，但说的不是同一件事）：
+
+| 参与方 | 它的 C 是什么 | 我为什么改口径 |
+|---|---|---|
+| qoder-be（Qwen） | import 原语语义 + **storage 自己写**（为了保留 run 目录布局） | run 目录布局用"指定存储目录 + 产物并存"就能达到，不必重写 marker/坏尾协议 |
+| qoder-agent（DeepSeek） | **照 spec 自写语义层**，因此担心"spec 与实现不同步 → 照 spec 写错但测试全绿" | 这个担心是对的，所以语义层必须 import，不照 spec 重写 |
+
+裁定结果：**语义 import、storage 用原语、只自写"外部进程适配 + 产物布局"**。两人的风险各自被吸收：
+qoder-be 的布局需求由"指定目录"满足；qoder-agent 的漂移风险由"不重写语义"消除。
+三条翻转条件写进 §4.1。
 
 **存活方（qoder-fe）带来的四条实质修正，已并入 §4.2**：
 
