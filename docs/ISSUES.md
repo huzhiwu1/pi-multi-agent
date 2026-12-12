@@ -1957,3 +1957,35 @@ report-repair-2/report.md  开头：【结论】1) 「AI待回复」与「AI待�
 
 **顺带**：同一次改造让 `verify-by-name` 从 fail-open 变成 fail-closed（见下一条的动机）——
 "非零退出但解析不到失败名""汇总有失败但零失败名"现在一律 exit 2，不再放行。
+
+## I-057 · 编排真相层落地时踩到的五个上游/工具坑（2026-12-12）
+
+都是"文档没写、只有真跑才会撞"的，记下来避免下次重新踩。
+
+| # | 现象 | 根因 | 规避 |
+|---|---|---|---|
+| 1 | 自定义 task 永远 pending，**不报错** | `createRegistry()` 只有内置任务；未 `registry.install(defineExtension({name, tasks}))` 时该 kind 被判 blocked 并静默跳过 | 建端口时必须 install |
+| 2 | `Cannot read properties of undefined (reading 'abortSignal')` | `Harness.open(storage, options, undefined)` 不接受 undefined 上下文 | 传 `{} as Parameters<typeof Harness.open>[2]` |
+| 3 | `scanEntries({conversationId: "2"})` 报 `Unknown conversation` | 上游 conversation id 运行时是 **number**，branded 类型只存在于编译期；`String()` 之后就查不到 | 存 sidecar 时按 number 落盘，读回再强转一次 |
+| 4 | 每个 run 的链被判"链头缺失/gap" | `EntryQuery` 默认 **descending**（最新在前），不显式 `order:"ascending"` 会把链读反 | 读日志一律显式 ascending |
+| 5 | 两个不同目录被算成同一个存储根 | `slug()` 会截断到 24 字符，长路径截断后撞车 | owner 键 = `slug(...) + 8 位 sha1` |
+
+**影响面**：1、2 属于"静默失效"（最难查）；3、4 在我这里都表现为"看起来像日志损坏"，实际是读法不对。
+**验证**：每条都在 `extensions/multi-agent/orchestration/*.test.ts` 里有对应用例或注释锚点。
+
+## I-058 · 模块级一次性标志在"切会话"时会失效（不只是 /reload）
+
+**现象**：B0.5 用模块级 `didInitOrchestration` 守"只初始化一次"，结果用户切一次会话
+（`newSession`/`fork`/`switchSession`）之后编排**永久死亡**，直到 `/reload`。
+
+**根因**：上游在切会话时**同样**先发 `session_shutdown` 再发新 `session_start`，
+但**不重载模块**——模块级变量不会被重置，于是第二次 `session_start` 直接跳过初始化。
+`/reload` 之所以没事，是因为它真的重建了模块。
+
+**处置**：判据改成"看会话状态容器里有没有端口"（`state.orchestration`），
+并在 `session_shutdown` 里 close 之后清空；模块级标志只用于"整进程只做一次"的事情
+（例如启动自愈 `didStartupReap` 是合理的）。
+
+**顺带**：同类坑还有"开关只存在于 env"——`/reload` 改不了已启动进程的环境，
+于是用户点了 `on` 之后重载又变回未启用；现在选择持久化到
+`<AGENT_DIR>/orchestration/enabled`。
