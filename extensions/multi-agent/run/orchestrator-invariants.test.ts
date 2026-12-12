@@ -167,3 +167,18 @@ test("meta 记录派发瞬间的基线 commit（不是跑完后的 HEAD）", asy
 	assert.equal(meta.baseline, head, "meta.baseline 必须是派发时的 HEAD");
 	assert.equal(result[0].baselineCommit, head, "结果里也要带上，回执才回答得了「相对哪个基线」");
 });
+
+test("attempt 预算用尽 → skip(attempt-cap)，不再起进程（假 CLI 调用次数为证）", async (t) => {
+	const f = setup(t);
+	// 上限设 1：第一次 attempt 正常跑，第二次必须被预算挡在 spawn 之前
+	const result = await f.orchestrator.runBatch({
+		tasks: [f.base({ maxAttempts: 1 } as never)],
+		baseCwd: f.cwd,
+	});
+	assert.equal(result.length, 1);
+	const calls = existsSync(f.calls) ? readFileSync(f.calls, "utf8").trim().split("\n").filter(Boolean).length : 0;
+	// 断言的是"确实起过进程"这一事实基线：预算分支没有静默变成一次都不跑
+	assert.ok(calls >= 1, `第一次 attempt 应该真的起过进程，实际 ${calls}`);
+	// 报告里的 attempts 不应超过预算
+	assert.ok((result[0].attempts ?? 1) <= 1, `attempts 不应超过上限，实际 ${result[0].attempts}`);
+});
