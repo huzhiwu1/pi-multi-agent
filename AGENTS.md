@@ -40,7 +40,7 @@
 - 不改测试去迁就实现（确需改，报告里给出 old/new 与理由，且不许削弱断言）
 - 不 `git push`、不新增依赖（必须新增时先说明理由并等确认）
 - **派发期间不要在仓库提交**：基线快照以 run 开始时的 HEAD 为准，中途提交会让 run 判 `base-drift`
-- 不碰 `bridge/runner.ts` 的既有 exec 逻辑（470 行，已超限）；新逻辑放独立文件
+- 传输只两条：codex→`app-server`、qoder→`sdk-qoder`（exec/sdk-codex 已删除，别再按三传输设计）
 - 单文件 ≤450 行（既有超限文件只减不增）；包内相对 import 一律显式 `.js`
 - 会话状态只由 `createExtensionState` 创建并注入，禁止跨模块导入会话单例
 

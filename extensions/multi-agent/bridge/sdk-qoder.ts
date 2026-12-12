@@ -1,3 +1,4 @@
+import { withUpstreamDetail } from "./qoder-errors.js";
 import { importSdk } from "../core/sdk-install.js";
 import type { MountedMcpServers } from "../core/mount.js";
 import { reportServerMount } from "./report-mcp.js";
@@ -42,6 +43,8 @@ interface QoderMessage {
 	is_error?: boolean;
 	total_credits?: number;
 	terminal_reason?: string;
+	/** 上游失败详情：qoder 在 result 里给 `errors: string[]`，以前被整段丢弃。 */
+	errors?: unknown;
 }
 
 /**
@@ -505,7 +508,9 @@ export async function* mapQoderMessages(query: AsyncIterable<QoderMessage>, clos
 					yield {
 						kind: "turn.finished",
 						status: message.is_error ? (message.terminal_reason === "blocked" ? "blocked" : "failed") : "done",
-						reason: message.terminal_reason,
+						// 只给 terminal_reason（如 auth_required）时用户无从下手；把上游 errors 摘要附上。
+						// 与 codex 侧对齐：那边是从 turn.error.message 拿具体原因（评审指出的行为不对称）。
+						reason: withUpstreamDetail(message.terminal_reason, message.errors),
 					};
 					break;
 				default:
