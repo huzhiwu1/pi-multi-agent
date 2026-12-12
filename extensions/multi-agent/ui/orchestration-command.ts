@@ -37,9 +37,11 @@ export function registerOrchestrationCommand(codex: CommandRegistrar, state: Ext
 				const settled = live.runs.length - active.length;
 				const recovery = state.orchestrationRecovery ?? [];
 				// 对账门接在生产里（评审：只在单测里调用等于死代码）
-				const { scanReceipts } = await import("../orchestration/reconcile-scan.js");
+				const { scanReceipts, scanUntracked } = await import("../orchestration/reconcile-scan.js");
 				const journal = await port.journalRuns();
 				const scan = scanReceipts(state.runsDir, journal);
+				// 丢写的唯一可查证据：磁盘有回执、日志里没有
+				const untracked = scanUntracked(state.runsDir, journal);
 				const interrupted = recovery.filter((decision) => decision.action === "settle-interrupted").length;
 				const lines = [
 					`调度：${live.scheduling}`,
@@ -55,6 +57,9 @@ export function registerOrchestrationCommand(codex: CommandRegistrar, state: Ext
 						? `⚠ 对账不一致 ${scan.mismatches.length} 条（已比对 ${scan.checked}，跳过 ${scan.skipped}）`
 						: undefined,
 					...scan.mismatches.slice(0, 5).map((item) => `  ✖ ${item.runId}：${item.reason}`),
+					untracked.untracked.length > 0
+						? `⚠ 有回执但不在日志里 ${untracked.untracked.length} 条（双写可能丢，已扫 ${untracked.scanned}）`
+						: undefined,
 				].filter((line): line is string => line !== undefined);
 				ctx.ui.notify(lines.join("\n"), readOnly || interrupted > 0 ? "warning" : "info");
 			} catch (error) {

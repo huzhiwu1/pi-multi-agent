@@ -5,12 +5,12 @@
  * 3. 日志损坏 → 只给一条全局不一致，不做逐条比对（逐条比对信任不了坏日志）。
  */
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { foldJournal } from "./journal.js";
-import { scanReceipts } from "./reconcile-scan.js";
+import { scanReceipts, scanUntracked } from "./reconcile-scan.js";
 
 const settledFold = (runId: string, status: string) =>
 	foldJournal([{ kind: "orchestration.dispatch", data: { runId, kind: "settled", seq: 1, prevSeq: null, at: 1, status } }]);
@@ -55,4 +55,44 @@ test("日志损坏 → 一条全局不一致，不做逐条比对", () => {
 	const scan = scanReceipts(tmpdir(), foldJournal([{ kind: "orchestration.dispatch", data: { runId: "", kind: "intent" } }]));
 	assert.equal(scan.checked, 0);
 	assert.equal(scan.mismatches[0].runId, "*");
+});
+
+test("丢写检测：磁盘有回执但日志没有 → 必须报出来（否则丢写与没派过无从区分）", () => {
+	const runsDir = mkdtempSync(join(tmpdir(), "untracked-"));
+	try {
+		runDirWithReceipt(runsDir, "run-lost", "done"); // 双写丢了的那条
+		runDirWithReceipt(runsDir, "run-known", "done"); // 正常入日志的那条
+		const fold = settledFold("run-known", "done");
+		const scan = scanUntracked(runsDir, fold);
+		assert.equal(scan.scanned, 2, "两条都在时间窗内");
+		assert.deepEqual(scan.untracked.length, 1);
+		assert.match(scan.untracked[0], /run-lost/);
+	} finally {
+		rmSync(runsDir, { recursive: true, force: true });
+	}
+});
+
+test("历史 run（迁移前）不参与丢写判定，否则门会被 191+ 老记录淹没", () => {
+	const runsDir = mkdtempSync(join(tmpdir(), "untracked-"));
+	try {
+		runDirWithReceipt(runsDir, "run-old", "done");
+		const old = join(runsDir, readdirSync(runsDir)[0]);
+		const past = new Date(Date.now() - 30 * 86_400_000);
+		utimesSync(old, past, past);
+		const scan = scanUntracked(runsDir, { status: "ok", runs: [] });
+		assert.equal(scan.scanned, 0, "时间窗外的目录不算");
+		assert.deepEqual(scan.untracked, []);
+	} finally {
+		rmSync(runsDir, { recursive: true, force: true });
+	}
+});
+
+test("没有回执的目录（skip 路径）不算丢写", () => {
+	const runsDir = mkdtempSync(join(tmpdir(), "untracked-"));
+	try {
+		mkdirSync(join(runsDir, "20260101-skipped"), { recursive: true });
+		assert.deepEqual(scanUntracked(runsDir, { status: "ok", runs: [] }).untracked, []);
+	} finally {
+		rmSync(runsDir, { recursive: true, force: true });
+	}
 });
