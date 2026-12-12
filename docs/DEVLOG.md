@@ -33,6 +33,22 @@
 - **偏离与裁决**：无行为偏离；`registerMountCommand` 去掉了没人再用的 `agentDir` 参数（清理不需要真源目录）。
 - **下一步**：正常环境跑四道闸；`docs/TROUBLESHOOTING.md:424-429` 仍描述旧挂载链路（批次收尾统一改）。
 
+## 2026-12-12 · W2：卡死判据从"总时长"改成"无事件时长"（外加澄清 13 分钟的真来源）
+
+- **先纠正一个事实**：`QODER_MAX_SEC=780` 不是我拍的上限，而是 **qoder 上游约 800s 会 SIGTERM**
+  （exitCode 143、报告只剩前半份）。所以"把上限调大"拿不到更长的任务，只会拿到 143。
+  正确做法是到点**续跑同一 thread**（每 13 分钟换一口气，接着上次进度干）——这条写进
+  `docs/PLAN-AGENT-THROUGHPUT.md` 的 W2，`core/config.ts` 的注释也改成这个口径。
+- **本次落地的是判据那一半**：新增 `run/orchestrator/attempt-watch.ts`，两个条件分开——
+  **上游上限**（到点必须换气）与**真空闲**（`PI_AGENT_IDLE_TIMEOUT_SEC`，默认 30 分钟无任何事件才判卡死）。
+  两者 reason 可区分（`stalled: no events for Ns` vs `hit upstream ceiling Ns`）。
+  事件循环里每个事件刷新 `lastActivityAt`，所以"还在干活的大任务"不会再被总时长冤杀。
+- **顺手抽文件**：`sdk-attempt.ts` 又顶到 455 行，把判据抽成 `attempt-watch.ts`（不删注释过关）。
+- **验证**：`quick-check` 绿、`verify-by-name` 新增失败 0、`smoke` = 10 tools + 26 commands；
+  四条新用例（一直出事件不收工 / 真空闲才收工 / 上游上限可区分 / 两判据都关时永不 settle）。
+- **未做（下一件）**：到上游上限后**自动续跑**（`AGENT_MAX_CONTINUATIONS` 已加配置但未接线）——
+  这是"13 分钟换气"的另一半，接在 recovery 层。
+
 ## 2026-12-12 · B4 第二件：审批接进三条传输 + 修掉三处放行漏洞
 
 - **接线**（`bridge/sdk-qoder.ts` / `app-server.ts` / `sdk-attempt.ts`）：qoder 保留 `acceptEdits`

@@ -3,7 +3,8 @@ import { basename, join } from "node:path";
 import type { DelegationPreflightOptions } from "../../core/brief-lint.js";
 import { formatAgentTarget, resolveBin } from "../../core/agents-config.js";
 import type { PreparedQoderMcp } from "../../core/mount.js";
-import { STRUCTURED } from "../../core/config.js";
+import { AGENT_IDLE_TIMEOUT_SEC, STRUCTURED } from "../../core/config.js";
+import { createAttemptWatch, type AttemptWatch } from "./attempt-watch.js";
 import { qoderAttemptOptions } from "../../bridge/sdk-qoder.js";
 import type { Board, RunResult, SpawnArgs, TaskSpec } from "../../core/types.js";
 import { cancellationReason } from "../../bridge/termination.js";
@@ -174,7 +175,6 @@ export async function runSdkAttempt(
 	} as never);
 	const stop = new AbortController();
 	const abort = () => stop.abort(signal?.reason);
-	let timer: ReturnType<typeof setTimeout> | undefined;
 	let cancellation: Promise<void> | undefined;
 	let cancel: (() => Promise<void>) | undefined;
 	let close: (() => void) | undefined;
@@ -245,6 +245,8 @@ export async function runSdkAttempt(
 		lastPushAt = now;
 		options.board?.boardAction(boardId, text, toolCount);
 	};
+	// 卡死判据的时钟：每个事件刷新（consume 里改、deadline 里读，所以必须在两者共同的父作用域）
+	let lastActivityAt = Date.now();
 	const consume = async () => {
 		const sdkSpec: SdkRunSpec = {
 			prompt: options.prompt,
@@ -354,6 +356,8 @@ export async function runSdkAttempt(
 				confirmPrompt?.();
 				confirmPrompt = undefined;
 			}
+			// 每个事件都算"还在干活"：卡死判据看的是它，不是总时长（见 PLAN-AGENT-THROUGHPUT W2）
+			lastActivityAt = Date.now();
 			switch (event.kind) {
 				case "session.started":
 					// 一旦拿到 session，上游就可能已经开始干活：此后再回退 exec = 重复执行副作用
@@ -404,6 +408,8 @@ export async function runSdkAttempt(
 		throw new Error(`${transportLabel} event stream ended before turn.finished`);
 	};
 
+	// 在 try 之前声明：finally 要能清理定时器（声明在 try 里就出了作用域）
+	let watch: AttemptWatch | undefined;
 	// A protocol attempt gets its own row so exec fallback cannot inherit its capability label.
 	try {
 		options.board?.boardAdd(
@@ -421,16 +427,19 @@ export async function runSdkAttempt(
 		stop.signal.throwIfAborted();
 		signal?.addEventListener("abort", abort, { once: true });
 		// Drain on user cancellation. Keep the deadline as the escape hatch for a stuck SDK.
-		const deadline = new Promise<never>((_resolve, reject) => {
-			if (options.timeoutMs <= 0) return;
-			timer = setTimeout(() => {
+		watch = createAttemptWatch({
+			ceilingMs: options.timeoutMs,
+			idleMs: AGENT_IDLE_TIMEOUT_SEC * 1000,
+			activity: () => lastActivityAt,
+			startedAt: Date.now(),
+			label: transportLabel,
+			onExpire: (message) => {
 				timedOut = !stop.signal.aborted;
-				stop.abort(new Error(`${transportLabel} attempt timed out`));
-				reject(stop.signal.reason);
-			}, options.timeoutMs);
+				stop.abort(new Error(message));
+			},
 		});
 		await Promise.race([
-			deadline,
+			watch.promise,
 			consume().finally(async () => {
 				await cancellation;
 				beatEnded(runDir); // 收工相位（成功/失败/取消都要落，否则 /codex log 看着像还在跑）
@@ -452,7 +461,7 @@ export async function runSdkAttempt(
 		result.error = failure instanceof Error ? failure.message : String(failure);
 		if (!stop.signal.aborted) result.bridgeError = `${transport}: ${result.error}`;
 	} finally {
-		clearTimeout(timer);
+		watch?.dispose();
 		signal?.removeEventListener("abort", abort);
 		stop.signal.removeEventListener("abort", cancelSession);
 		detachSteering?.();

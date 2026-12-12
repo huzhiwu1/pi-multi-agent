@@ -101,8 +101,32 @@ export let MAX_DELEGATIONS = readPersistedBudget() ?? DEFAULT_MAX_DELEGATIONS;
  */
 export const getMaxDelegations = (): number => MAX_DELEGATIONS;
 export const DEFAULT_TIMEOUT_SEC = num(process.env.PI_CODEX_TIMEOUT_SEC, 900);
-/** qoder 侧实测约 800s 被上游 SIGTERM（exitCode 143，报告只剩前半份），留 20s 余量；要更久就 detach */
+/**
+ * qoder 侧**上游**实测约 800s 被 SIGTERM（exitCode 143，报告只剩前半份），留 20s 余量。
+ *
+ * 注意语义：这不是"我们认为任务该跑多久"，而是"上游每一次会话活不过 13 分钟"。
+ * 所以正确的做法不是把上限调大（调大只会拿到 exitCode 143），而是到点后**续跑同一 thread**
+ * （见 docs/PLAN-AGENT-THROUGHPUT.md W2）：每 13 分钟换一口气，但接着上次的进度干。
+ */
 export const QODER_MAX_SEC = num(process.env.PI_QODER_MAX_SEC, 780);
+
+/** 允许的"续跑次数"上限：到上游上限就续一口气，但不能无限续（默认 6 = 约 78 分钟）。 */
+export const AGENT_MAX_CONTINUATIONS = (() => {
+	const raw = Number(process.env.PI_AGENT_MAX_CONTINUATIONS ?? 6);
+	return Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : 6;
+})();
+
+/**
+ * 真·卡死判据：多久**没有任何事件**才算卡住（默认 30 分钟）。
+ *
+ * 为什么用"无事件时长"而不是总时长：总时长会被"任务本来就大"误伤——mount 那种任务
+ * 跑 41 分钟一直在出事件，按总时长判就是冤杀（实测两次 780s 超时，每次都要重新读上下文）。
+ * 0 = 关闭该判定（只剩上游上限）。
+ */
+export const AGENT_IDLE_TIMEOUT_SEC = (() => {
+	const raw = Number(process.env.PI_AGENT_IDLE_TIMEOUT_SEC ?? 1800);
+	return Number.isFinite(raw) && raw >= 0 ? raw : 1800;
+})();
 export const BRIEF_CHARS = num(process.env.PI_CODEX_BRIEF_CHARS, 8000);
 /** 单次回传给 Pi 的报告预算。目标是 Pi 侧看到的报告不被腰斩：实测中文结构化报告 4.7k 字符，
  * 加上头部/命令/多任务分摊，默认 8000 才能完整送达；仍可用 PI_CODEX_OUTPUT_CHARS 调大。 */
