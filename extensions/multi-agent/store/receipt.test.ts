@@ -161,3 +161,35 @@ test("G15 反向：没解析出来时不写这几个字段（不许编造）", (
 	assert.equal(receipt.modelResolved, undefined);
 	assert.equal(receipt.agentVersion, undefined);
 });
+
+test("G15 反向（评审 F1）：请求 model 与解析 model 不同时，两个字段必须各说各的", () => {
+	const result = {
+		id: "r3",
+		name: "demo",
+		agent: "qoder",
+		status: "completed",
+		modelResolved: "deepseek-v4-pro",
+		changedFiles: [],
+		commands: [],
+	} as unknown as Parameters<typeof buildReceipt>[1];
+	const receipt = buildReceipt("r3", result, { task: "t", structured: false, model: "luna" } as never);
+	assert.ok(receipt);
+	assert.equal(receipt.model, "luna", "请求值保持原样");
+	assert.equal(receipt.modelResolved, "deepseek-v4-pro", "实际值是别名展开后的模型名");
+});
+
+test("G15 反向（评审 F2）：app-server 回退时不许把请求模型写成实际模型", () => {
+	const result = {
+		id: "r4",
+		name: "demo",
+		agent: "codex",
+		status: "completed",
+		modelFallback: "model not in catalog",
+		changedFiles: [],
+		commands: [],
+	} as unknown as Parameters<typeof buildReceipt>[1];
+	const receipt = buildReceipt("r4", result, { task: "t", structured: false, model: "gpt-6.2-sol" } as never);
+	assert.ok(receipt);
+	assert.equal(receipt.modelResolved, undefined, "回退后真实模型未知，不许拿请求值冒充");
+	assert.equal(receipt.modelFallback, "model not in catalog", "回退原因要保留");
+});

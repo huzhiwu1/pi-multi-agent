@@ -494,9 +494,17 @@ export function createOrchestrator(
 		if (p.baseline) res.baselineCommit ??= p.baseline;
 		// 结果对象也带上账户名：额度冷却要按"真正用过的账户"记，回执之外的消费方也读得到。
 		res.profile ??= prof.name;
-		// G15：回执要能回答"实际哪个模型、哪一版 CLI 跑的"（请求值不等于实际值）
-		res.modelResolved ??= prof.profile.model ?? spec.model;
-		res.effortResolved ??= prof.profile.effort ?? spec.effort;
+		// G15：回执要能回答"实际哪个模型、哪一版 CLI 跑的"。
+		// 取值必须用**真正传给运行器**的 model/effort（resolveModelSpec 的 task > profile > agents.json > env，
+		// 且已展开别名），不能自己按 profile ?? task 猜——优先级写反会记成另一个模型（评审 G15-F1）。
+		res.modelResolved ??= model;
+		res.effortResolved ??= effort;
+		// app-server 回退到服务端默认模型时**不许猜**：那时代码里没有真实模型名，
+		// 保留 modelFallback 说明原因，把"实际模型"留空（评审 G15-F2）。
+		if (res.modelFallback) {
+			res.modelResolved = undefined;
+			res.effortResolved = undefined;
+		}
 		if (res.agentVersion === undefined) {
 			// 只读缓存，不为了一个字段多起一个进程（版本在能力探测时就记下了）
 			const bin = spec.binPath ?? prof.profile.bin;

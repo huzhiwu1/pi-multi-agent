@@ -61,8 +61,9 @@ export function cliVersion(bin: string, env?: NodeJS.ProcessEnv): string {
 	let stamp = bin;
 	try {
 		// 用纳秒 mtime：同一秒内被替换（升级/测试重写）也要能失效，秒级精度会漏
+		// ctimeNs/ino 也要进键：只按 mtime+size，遇到"同尺寸复制、且刻意保留 mtime"的替换会读到旧版本
 		const stat = statSync(bin, { bigint: true });
-		stamp = `${bin}:${stat.mtimeNs}:${stat.size}`;
+		stamp = `${bin}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.ino}:${stat.size}`;
 	} catch {
 		/* 拿不到 stat（非文件路径/权限）就用路径当键，宁可少复用 */
 	}
@@ -208,7 +209,7 @@ export function cachedCatalog(key: string): ModelCatalog {
 export function cachedCliVersion(bin: string): string | undefined {
 	try {
 		const stat = statSync(bin, { bigint: true });
-		return VERSION_CACHE.get(`${bin}:${stat.mtimeNs}:${stat.size}`) || undefined;
+		return VERSION_CACHE.get(`${bin}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.ino}:${stat.size}`) || undefined;
 	} catch {
 		return undefined;
 	}

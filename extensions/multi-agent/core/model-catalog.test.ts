@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -9,7 +9,7 @@ test.after(() => rmSync(directory, { recursive: true, force: true }));
 // AGENT_DIR 在 config.js 加载时定型，必须在 import 之前设置
 process.env.PI_AGENT_DIR = directory;
 
-const { catalogFor, checkEffort, clearCatalogCache, probeQoderEfforts } = await import("./model-catalog.js");
+const { catalogFor, checkEffort, clearCatalogCache, cliVersion, probeQoderEfforts } = await import("./model-catalog.js");
 
 const versionFile = join(directory, "version.txt");
 writeFileSync(versionFile, "1.0.0");
@@ -141,4 +141,20 @@ test("cliVersion 按 (路径,mtime,size) 缓存：能力探测第二次不再 sp
 	const { readFileSync } = await import("node:fs");
 	const calls = readFileSync(counter, "utf8").trim().split("\n").length;
 	assert.ok(calls <= 1, `第二次探测不该再 spawn（实际 ${calls} 次）`);
+});
+
+test("缓存键含 ctimeNs/ino：同尺寸且保留 mtime 的替换也必须失效", () => {
+	const dir = mkdtempSync(join(tmpdir(), "cli-version-"));
+	try {
+		const bin = join(dir, "fake-cli.sh");
+		writeFileSync(bin, "#!/bin/sh\necho v1\n", { mode: 0o755 });
+		const stamp = statSync(bin);
+		assert.equal(cliVersion(bin), "v1");
+		// 同尺寸内容替换 + 把 mtime 还原：只有 ctime/ino 会变
+		writeFileSync(bin, "#!/bin/sh\necho v2\n", { mode: 0o755 });
+		utimesSync(bin, stamp.atime, stamp.mtime);
+		assert.equal(cliVersion(bin), "v2", "同尺寸+同 mtime 的替换不许读回旧版本");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 });
