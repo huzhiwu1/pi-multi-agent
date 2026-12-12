@@ -102,3 +102,21 @@
 | 默认关时零影响 | 产品规矩 | `app/state.ts`（只读开关）、`extensions/pi-multi-agent.ts`（惰性 import） | `wiring.test.ts` 2 条 + 真机 `/codex orchestration` |
 
 **已知偏离**：B1 只抄终态（intent 在 B2b 补上）；B3/B4 未开始（结构改善，不阻塞可用性）。
+
+## 编排真相层：批次完成度快照（2026-12-12 16:2x）
+
+对照 `docs/PROPOSAL.md` §7 的五批。**只列事实，不列计划**。
+
+| 批次 | 计划内容 | 现状 | 证据 / 缺口 |
+|---|---|---|---|
+| **B0** 接原语 | port + `open(paused)→inspectLive→recover→resume` 顺序 | ✅ 完成 | `orchestration/port.ts`、`port.test.ts`（含真 SIGKILL 用例） |
+| **B0.5/B0.6** 接线与自愈 | 开关、惰性 import、`/codex orchestration`、reload/切会话安全 | ✅ 完成（含评审返工 F1-F7 + 锁接管 + 进程内单例） | `enable.ts`、`paths.ts`、`wiring.test.ts`、I-059 |
+| **B1** 派发双写 + 保留期 | intent/settled 双写、对账门、`PI_RETENTION` | ✅ 完成（实现改为 entry 日志层，非 ExternalDispatch task） | `journal.ts`、`mirror.ts`、`reconcile-scan.ts`、`retention.ts` |
+| **B2** 通信改 Submission | steer/ask/answer 全走 Inbox，`requestId` 去重 | ⛔ **未做**（当前 awaiting/提问仍走旧 `questions.json` 通道） | 缺口：G13 的通信面、`questions` 迁移 |
+| **B2a/B2b** 恢复改日志 | 恢复只认日志 + intent 打点 | ✅ 完成 | `port.recover`（journal ∪ 投影、journal-missing、terminal-on-disk）、端到端用例 |
+| **B3** 派生替换 | 回执/看板/footer/成本改 fold；**删** meta/result/heartbeat/checkpoint/attempts/questions；G13 跨进程协商；G15 实际模型入回执 | 🟡 **部分**：做了拆解（retry-phase / argv-args / repair-guard）与 owner.lock；**没有删任何派生文件**、没有把看板改成 fold、G15 未做 | 删文件是**单向门**，按 §7.2 必须先回填 + 抽查；未做 |
+| **B4** 放开自由度 | 去硬 schema 门槛、审批双向、一 run 多轮、会话只存指针、G16 验证器自验、§6.9 停注入 | ⛔ **未做**（G16 验证器自验已在早前单独落地） | 四个开关 `approvalPolicy`/`multiTurn`/`homeMount`/`mount` 尚未实现 |
+
+**一句话结论**：**"日志即真相"的闭环已成立**（写、读、恢复、对账、保留期、可视观测面），
+但**"删掉派生文件"与"放开自由度"两批没做**——前者是单向门（不可回滚），后者是产品行为变更。
+按 §7 的批次定义，整体完成度约 **B0/B1 全部 + B2 一半 + B3 三成**。
