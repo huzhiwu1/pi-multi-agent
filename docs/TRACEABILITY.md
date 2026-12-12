@@ -110,7 +110,7 @@
 | 保留期 7 天 | P2 | `orchestration/retention.ts`、`paths.ts` | `retention.test.ts` 4 条 |
 | 默认关时零影响 | 产品规矩 | `app/state.ts`（只读开关）、`extensions/pi-multi-agent.ts`（惰性 import） | `wiring.test.ts` 2 条 + 真机 `/codex orchestration` |
 
-**已知偏离**：B1 只抄终态（intent 在 B2b 补上）；B3/B4 未开始（结构改善，不阻塞可用性）。
+**已知偏离**：B1 只抄终态（intent 在 B2b 补上）。B3 剩 `meta.json`（卡在「日志默认开」）、B4 剩 `homeMount`/`multiTurn`/会话指针；另新增一条用户裁决：**审批改声明式**（不做命令分类器），见 `DESIGN-AGENT-FULL-ACCESS.md` §10。
 
 ## 编排真相层：批次完成度快照（2026-12-12 16:2x）
 
@@ -121,10 +121,10 @@
 | **B0** 接原语 | port + `open(paused)→inspectLive→recover→resume` 顺序 | ✅ 完成 | `orchestration/port.ts`、`port.test.ts`（含真 SIGKILL 用例） |
 | **B0.5/B0.6** 接线与自愈 | 开关、惰性 import、`/codex orchestration`、reload/切会话安全 | ✅ 完成（含评审返工 F1-F7 + 锁接管 + 进程内单例） | `enable.ts`、`paths.ts`、`wiring.test.ts`、I-059 |
 | **B1** 派发双写 + 保留期 | intent/settled 双写、对账门、`PI_RETENTION` | ✅ 完成（实现改为 entry 日志层，非 ExternalDispatch task） | `journal.ts`、`mirror.ts`、`reconcile-scan.ts`、`retention.ts` |
-| **B2** 通信改 Submission | steer/ask/answer 全走 Inbox，`requestId` 去重 | ⛔ **未做**（当前 awaiting/提问仍走旧 `questions.json` 通道） | 缺口：G13 的通信面、`questions` 迁移 |
+| **B2** 通信改 Submission | steer / ask / answer 全走 Inbox，`requestId` 去重 | 🟡 **一半**：提问契约（asked/answered/cancelled，含 worktree/decisionKind/discussionDir）+ 双写 + 对账（missing/staleOpen/journalOnly/mismatched/incomplete）+ 回填 + 默认关的日志快照读端全部完成并过评审 | **未做**：写端异步化（`questions.finish/consume` 仍同步写文件）、`requestId` 去重、`dropped` 进回执。这也是 `questions.json` 仍不能删的唯一原因 |
 | **B2a/B2b** 恢复改日志 | 恢复只认日志 + intent 打点 | ✅ 完成 | `port.recover`（journal ∪ 投影、journal-missing、terminal-on-disk）、端到端用例 |
-| **B3** 派生替换 | 回执/看板/footer/成本改 fold；**删** meta/result/heartbeat/checkpoint/attempts/questions；G13 跨进程协商；G15 实际模型入回执 | 🟡 **部分**：**result.json 完全退役**（停写 + 读端只认 meta.json + 存量已备份删除 + **一次性回填模块已移除**：不做旧版本兼容）；**checkpoint.json 已完成**（整模块退役 + 摘要注入移除 + 续跑 resumeThread 保留并有回归锁 + 存量 9 个已备份删除，审计 0/0/0；attempts.json 经评审纠正后重新入册，未误删；随后**退役**（是 bridge-events 事件的副本，读端只认 jsonl）；attempt.json 经查是 fencing 主状态，**不删**并移出派生名单（偏离计划的裁决见 DEVLOG）；历史 attempts.json 不做兼容分支——写端顺序保证它必然伴随 jsonl；heartbeat.json/attempt.json 判明是**运行时状态**不删（删 heartbeat 会让崩溃的 run 永远补不上回执），B3 真派生文件只剩 meta.json）；**checkpoint.json 已完成**（路线 B：`store/checkpoint.ts` 物理删除、摘要注入与两处写入删除、`resumeThread` 续跑传递保留并有回归锁；存量 8 个旧文件由 Pi 备份后单独删）；其余 heartbeat/attempts/meta 未动、看板未改 fold | result.json 证据：真实目录副本回填幂等（`scanned 8 / updated 0 / skipped 8`，因为那 8 个的字段本来就是 meta 子集）、删除前逐键比对无 drift 回退、审计 `稳态读 0 / 迁移读 1`、`quick-check` 绿 + `verify-by-name` 新增失败 0 + `smoke` 10/26（2026-12-12 实测）。checkpoint 证据：审计实测 `读者 0 / 迁移 0 / 可能 0 / 不可审计 0 → ready`（六个派生文件中唯一 ready）；`run/continue-prompt.test.ts`（残留 checkpoint.json 不进提示词 + resume threadId 仍进 argv）与 `bridge/runner-heartbeat.test.ts`（跑完不存在 checkpoint.json）单跑 11/11 绿；`quick-check` 全绿、`smoke` 10/26；`verify-by-name` 仅剩两条与本改动无关的本机环境差异用例（ui/setup 的 PAT 弹框，import 链不相交），连跑两次集合相同（2026-12-12 实测） |
-| **B4** 放开自由度（进行中） | 去硬 schema 门槛、审批双向、一 run 多轮、会话只存指针、G16 验证器自验、§6.9 停注入 | 🟡 **部分**：`approvalPolicy` 策略层 + 三传输接线已落（默认 off；allowlist/ask-human 共用 classify；exec 记 deny(no-backchannel)）；`multiTurn`/`homeMount`/`mount` 未做 | 证据：`core/approval-policy.test.ts`（含换行注入、`git --output`、裸 `npm install` 三条反例）+ `bridge/approval-wiring.test.ts`；quick-check 绿 / verify-by-name 新增失败 0 / smoke 10-26（2026-12-12 实测） |
+| **B3** 派生替换 | 回执/看板/footer/成本改 fold；删 meta/result/heartbeat/checkpoint/attempts/questions | 🟡 **派发类已收口**：`result.json` 完全退役（停写 + 读端并入 meta + 存量删 + 回填模块移除）、`checkpoint.json` 整模块退役、`attempts.json` 退役（是 bridge-events 的副本）、`attempt.json` 与 `heartbeat.json` 判明是**运行时状态不删**（删 heartbeat 会让崩掉的 run 永远补不上回执） | **剩**：`meta.json`（16 个读端，卡在「日志默认开」这个产品决策）、`questions.json`（卡在 B2 写端）、看板/成本改 fold、G13/G14/G15 |
+| **B4** 放开自由度 | 去硬 schema 门槛、审批双向、一 run 多轮、会话只存指针、G16、§6.9 停注入 | 🟡 **两件已落地**：①`approvalPolicy`（off/allowlist/ask-human/**allow-all**）+ 三传输接线 + 回执留痕；②`mount` 停注入（改 `--add-dir` 只读根 + `--with-mcp` opt-in + 幂等清理与备份） | **剩**：`homeMount`、`multiTurn`、会话只存指针（单向门）、去硬 schema 门槛。另：审批模型按用户裁决改为**声明式**（不做分类器、只接「咨询 Pi」），见 `docs/DESIGN-AGENT-FULL-ACCESS.md` §10 |
 
 **更新（B2 收尾阶段）**：提问通道已有 ①日志契约（asked/answered/cancelled 全字段，含 worktree/decisionKind/discussionDir）
 ②真实链路双写（finish/consume）③对账（missing/staleOpen/journalOnly/mismatched/errors）
