@@ -1,5 +1,5 @@
 import * as os from "node:os";
-import { existsSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -37,10 +37,19 @@ try {
 	// 4 是折中：整套仍在 40s 量级，抖动明显下降。需要更快可以 PI_TEST_CONCURRENCY 调大。
 	const cpus = os.cpus().length;
 	const concurrency = Number(process.env.PI_TEST_CONCURRENCY ?? Math.min(4, Math.max(2, Math.floor(cpus / 2))));
+	// 测试必须自带"已登录的 codex"，不能依赖跑测试那台机器：
+	// 删掉 exec 传输后，codex 派发只剩 app-server，而未登录会被硬失败（transport.ts:156 只查 auth.json 非空）。
+	// 于是同一份代码在"登录过的本机"全绿、在 CI（无 ~/.codex）整片红——2026-12-13 的 27 条红就是这么来的。
+	// 这里给一个临时 CODEX_HOME + 占位 auth.json：不碰任何真实凭据，也让两处（本地/CI）走同一条路。
+	const codexHome = join(agentDir, "codex-home");
+	mkdirSync(codexHome, { recursive: true });
+	writeFileSync(join(codexHome, "auth.json"), JSON.stringify({ OPENAI_API_KEY: "test-placeholder" }));
+
 	const result = spawnSync(process.execPath, ["--test", `--test-concurrency=${concurrency}`, ...files], {
 		stdio: "inherit",
 		env: {
 			...process.env,
+			CODEX_HOME: codexHome,
 			PI_AGENT_DIR: agentDir,
 			PI_CODEX_RUNS_DIR: join(agentDir, "runs"),
 			PI_CODEX_WORKTREE_DIR: join(agentDir, "worktrees"),
