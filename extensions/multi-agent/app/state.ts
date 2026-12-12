@@ -68,6 +68,9 @@ export function createExtensionState(leaseService?: SharedLeases, options: { run
 					onAnswered: (question: { runId: string; questionId: string }, answer: string) => {
 						void mirrorQuestion(state, { runId: question.runId, questionId: question.questionId, kind: "answered", answer });
 					},
+					onCancelled: (question: { runId: string; questionId: string }, reason?: string) => {
+						void mirrorQuestion(state, { runId: question.runId, questionId: question.questionId, kind: "cancelled", reason });
+					},
 				})
 			: undefined,
 		costs: createCostLedger(),

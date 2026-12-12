@@ -104,10 +104,20 @@ export async function settleLazyOpen(timeoutMs = 3_000): Promise<void> {
 export interface MirrorQuestionFacts {
 	readonly runId: string;
 	readonly questionId: string;
-	readonly kind: "asked" | "answered";
+	readonly kind: "asked" | "answered" | "cancelled";
 	readonly prompt?: string;
 	readonly options?: string[];
 	readonly answer?: string | null;
+	readonly reason?: string;
+	readonly expiresAt?: number;
+	readonly revision?: number;
+	readonly threadId?: string;
+	readonly resumeSpec?: { task?: string; cwd?: string; worktree?: string };
+	readonly agent?: string;
+	readonly context?: string;
+	readonly nextStep?: string;
+	readonly owner?: string;
+	readonly decisionKind?: string;
 }
 
 /** 提问/答复的双写（B2 第一阶段：文件仍是读端，日志只追加事实）。 */

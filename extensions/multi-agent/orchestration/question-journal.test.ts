@@ -124,3 +124,52 @@ test("真实链路：createQuestions.finish 提问 → 钩子 → 日志能读�
 		rmSync(storageRoot, { recursive: true, force: true });
 	}
 });
+
+test("取消是事实：已取消的问题不算待答（否则迁移后会一直催）", () => {
+	const fold = foldQuestions([
+		asked("r1", "q1", 1, null),
+		{ kind, data: { runId: "r1", questionId: "q1", kind: "cancelled", seq: 2, prevSeq: 1, at: 3, reason: "replaced" } },
+	]);
+	const questions = fold.status === "ok" ? fold.questions : [];
+	assert.equal(questions[0].state, "cancelled");
+	assert.deepEqual(unanswered(questions), [], "取消的不该继续催");
+});
+
+test("取消是终态：之后再来的 answered 不许把它改回 answered", () => {
+	const fold = foldQuestions([
+		asked("r1", "q1", 1, null),
+		{ kind, data: { runId: "r1", questionId: "q1", kind: "cancelled", seq: 2, prevSeq: 1, at: 3 } },
+		answered("r1", "q1", 3, 2, "迟到的答案"),
+	]);
+	const questions = fold.status === "ok" ? fold.questions : [];
+	assert.equal(questions[0].state, "cancelled");
+	assert.deepEqual(unanswered(questions), []);
+});
+
+test("asked 带全字段时 fold 保留（过期/修订号/续跑规格，迁移后要用）", () => {
+	const fold = foldQuestions([
+		{
+			kind,
+			data: {
+				runId: "r1",
+				questionId: "q1",
+				kind: "asked",
+				seq: 1,
+				prevSeq: null,
+				at: 1,
+				prompt: "选一个",
+				expiresAt: 99_999,
+				revision: 3,
+				threadId: "t-1",
+				resumeSpec: { task: "继续", cwd: "/repo" },
+				owner: "user",
+			},
+		},
+	]);
+	const question = fold.status === "ok" ? fold.questions[0] : undefined;
+	assert.equal(question?.expiresAt, 99_999);
+	assert.equal(question?.revision, 3);
+	assert.equal(question?.threadId, "t-1");
+	assert.equal(question?.resumeSpec?.cwd, "/repo");
+	assert.equal(question?.owner, "user");
+});

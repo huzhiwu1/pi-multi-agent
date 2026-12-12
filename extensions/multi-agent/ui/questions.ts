@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { AgentName, ExtensionState, RunResult, SpawnArgs, TaskSpec } from "../core/types.js";
-import type { QuestionJournalHooks } from "../orchestration/question-journal.js";
+import { toAskedFacts, type QuestionJournalHooks } from "../orchestration/question-journal.js";
 import { KEEP_DAYS, RUNS_DIR } from "../core/config.js";
 import { lintDelegateTasks } from "../core/brief-lint.js";
 import { classifyQuestionOwner } from "../core/question-owner.js";
@@ -206,7 +206,12 @@ export function createQuestions(root = process.env.PI_CODEX_RUNS_DIR ?? RUNS_DIR
 				const file = load(result.id);
 				const last = file.questions.at(-1);
 				if (last?.state === "open" && last.question === report.blocker && last.threadId === result.threadId) return last;
-				for (const previous of file.questions) if (previous.state === "open") previous.state = "cancelled";
+				const cancelled: string[] = [];
+				for (const previous of file.questions)
+					if (previous.state === "open") {
+						previous.state = "cancelled";
+						cancelled.push(previous.questionId);
+					}
 				const revision = (last?.revision ?? 0) + 1;
 				const questionId = `q-${createHash("sha256").update(`${result.id}:${revision}:${report.blocker}`).digest("hex").slice(0, 20)}`;
 				const question: Question = {
@@ -230,12 +235,9 @@ export function createQuestions(root = process.env.PI_CODEX_RUNS_DIR ?? RUNS_DIR
 				// 双写：**真实 agent 提问**也要进日志（原来只挂了讨论裁决与 markAnswered，
 				// 于是主链路的提问根本没写进日志——评审 S1）
 				try {
-					hooks.onAsked?.({
-						runId: question.runId,
-						questionId: question.questionId,
-						question: question.question,
-						options: question.options,
-					});
+					for (const questionId of cancelled)
+						hooks.onCancelled?.({ runId: question.runId, questionId }, "replaced-by-newer-question");
+					hooks.onAsked?.(toAskedFacts(question));
 				} catch {
 					/* 日志是第二份事实，失败不许影响提问持久化 */
 				}

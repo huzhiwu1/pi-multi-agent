@@ -22,6 +22,25 @@ export type QuestionPayload =
 			readonly at: number;
 			readonly prompt?: string;
 			readonly options?: string[];
+			/** 以下都是 questions.json 读端真正用到的字段，缺一个迁移后行为就会变（评审 Q4）。 */
+			readonly expiresAt?: number;
+			readonly revision?: number;
+			readonly threadId?: string;
+			readonly resumeSpec?: { task?: string; cwd?: string; worktree?: string | boolean };
+			readonly agent?: string;
+			readonly context?: string;
+			readonly nextStep?: string;
+			readonly owner?: string;
+			readonly decisionKind?: string;
+	  }
+	| {
+			readonly runId: string;
+			readonly questionId: string;
+			readonly kind: "cancelled";
+			readonly seq: number;
+			readonly prevSeq: number | null;
+			readonly at: number;
+			readonly reason?: string;
 	  }
 	| {
 			readonly runId: string;
@@ -36,10 +55,60 @@ export type QuestionPayload =
 
 export const QuestionEntry = defineEntry<QuestionPayload>("orchestration.question");
 
+/**
+ * 提问对象 → 双写事实的字段映射（只有一个地方定义，避免两边漂移）。
+ * 用结构化参数而不是 `Question` 类型：契约模块不反向依赖 UI 层。
+ */
+export function toAskedFacts(question: {
+	runId: string;
+	questionId: string;
+	question: string;
+	options?: string[];
+	expiresAt?: number;
+	revision?: number;
+	threadId?: string;
+	resumeSpec?: { task?: string; cwd?: string; worktree?: string | boolean };
+	agent?: string;
+	context?: string;
+	nextStep?: string;
+	owner?: string;
+}) {
+	return {
+		runId: question.runId,
+		questionId: question.questionId,
+		question: question.question,
+		options: question.options,
+		expiresAt: question.expiresAt,
+		revision: question.revision,
+		threadId: question.threadId,
+		resumeSpec: question.resumeSpec,
+		agent: question.agent,
+		context: question.context,
+		nextStep: question.nextStep,
+		owner: question.owner,
+	};
+}
+
 /** 双写钩子：`questions.ts` 在**文件写成功之后**调用，失败不许影响提问通道。 */
 export interface QuestionJournalHooks {
-	readonly onAsked?: (question: { runId: string; questionId: string; question: string; options?: string[] }) => void;
+	readonly onAsked?: (question: {
+		runId: string;
+		questionId: string;
+		question: string;
+		options?: string[];
+		expiresAt?: number;
+		revision?: number;
+		threadId?: string;
+		resumeSpec?: { task?: string; cwd?: string; worktree?: string | boolean };
+		agent?: string;
+		context?: string;
+		nextStep?: string;
+		owner?: string;
+		decisionKind?: string;
+	}) => void;
 	readonly onAnswered?: (question: { runId: string; questionId: string }, answer: string) => void;
+	/** 取消也是一条事实：不记就等于让迁移后的读端把旧问题当"还在等"。 */
+	readonly onCancelled?: (question: { runId: string; questionId: string }, reason?: string) => void;
 }
 
 export interface QuestionState {
@@ -48,9 +117,22 @@ export interface QuestionState {
 	readonly askedAt: number;
 	readonly prompt?: string;
 	readonly options?: string[];
+	/** open / answered / cancelled —— 取消的问题必须能被识别，否则迁移后会"复活"继续催。 */
+	readonly state: "open" | "answered" | "cancelled";
+	readonly expiresAt?: number;
+	readonly revision?: number;
+	readonly threadId?: string;
+	readonly resumeSpec?: { task?: string; cwd?: string; worktree?: string | boolean };
+	readonly agent?: string;
+	readonly context?: string;
+	readonly nextStep?: string;
+	readonly owner?: string;
+	readonly decisionKind?: string;
 	readonly answeredAt?: number;
 	/** 未答时缺省；答了空串也保留（区分"没答"与"答了空"）。 */
 	readonly answer?: string | null;
+	readonly cancelledAt?: number;
+	readonly cancelReason?: string;
 }
 
 export type QuestionFold =
@@ -67,6 +149,7 @@ function isValid(value: unknown): value is QuestionPayload {
 	if (typeof data.seq !== "number" || !Number.isInteger(data.seq) || data.seq < 1) return false;
 	if (data.prevSeq !== null && (typeof data.prevSeq !== "number" || !Number.isInteger(data.prevSeq))) return false;
 	if (data.kind === "asked") return true;
+	if (data.kind === "cancelled") return true;
 	return data.kind === "answered" && (data.answer === null || typeof data.answer === "string");
 }
 
@@ -100,18 +183,54 @@ export function foldQuestions(entries: readonly { readonly kind?: unknown; reado
 				askedAt: previous?.askedAt ?? payload.at,
 				prompt: previous?.prompt ?? payload.prompt,
 				options: previous?.options ?? payload.options,
+				state: previous?.state ?? "open",
+				expiresAt: previous?.expiresAt ?? payload.expiresAt,
+				revision: previous?.revision ?? payload.revision,
+				threadId: previous?.threadId ?? payload.threadId,
+				resumeSpec: previous?.resumeSpec ?? payload.resumeSpec,
+				agent: previous?.agent ?? payload.agent,
+				context: previous?.context ?? payload.context,
+				nextStep: previous?.nextStep ?? payload.nextStep,
+				owner: previous?.owner ?? payload.owner,
+				decisionKind: previous?.decisionKind ?? payload.decisionKind,
 				answeredAt: previous?.answeredAt,
 				answer: previous?.answer,
+				cancelledAt: previous?.cancelledAt,
+				cancelReason: previous?.cancelReason,
 			});
 			continue;
 		}
-		// 答复同样"第一次为准"：后到的答复只让已有答案保持原样（与终态不可改写同一口径）
+		// 已取消的问题不再接受答复（取消是终态），答复也只认第一次
+		if (payload.kind === "cancelled") {
+			byId.set(payload.questionId, {
+				...((previous ?? {
+					questionId: payload.questionId,
+					runId: payload.runId,
+					askedAt: payload.at,
+					state: "open",
+				}) as QuestionState),
+				state: previous?.state === "answered" ? "answered" : "cancelled",
+				cancelledAt: previous?.cancelledAt ?? payload.at,
+				cancelReason: previous?.cancelReason ?? payload.reason,
+			});
+			continue;
+		}
 		byId.set(payload.questionId, {
 			questionId: payload.questionId,
 			runId: previous?.runId ?? payload.runId,
 			askedAt: previous?.askedAt ?? payload.at,
 			prompt: previous?.prompt,
 			options: previous?.options,
+			state: previous?.state === "cancelled" ? "cancelled" : "answered",
+			expiresAt: previous?.expiresAt,
+			revision: previous?.revision,
+			threadId: previous?.threadId,
+			resumeSpec: previous?.resumeSpec,
+			agent: previous?.agent,
+			context: previous?.context,
+			nextStep: previous?.nextStep,
+			owner: previous?.owner,
+			decisionKind: previous?.decisionKind,
 			answeredAt: previous?.answeredAt ?? payload.at,
 			answer: previous?.answer !== undefined ? previous.answer : payload.answer,
 		});
@@ -124,20 +243,37 @@ export function foldQuestions(entries: readonly { readonly kind?: unknown; reado
  * 放在契约模块里是为了让 port 只做"写"，而"号怎么盖、字段怎么填"只有一份实现。
  */
 export function nextQuestionPayload(
-	input: { runId: string; questionId: string; kind: "asked" | "answered"; prompt?: string; options?: string[]; answer?: string | null },
+	input: {
+		runId: string;
+		questionId: string;
+		kind: "asked" | "answered" | "cancelled";
+		prompt?: string;
+		options?: string[];
+		answer?: string | null;
+		reason?: string;
+		expiresAt?: number;
+		revision?: number;
+		threadId?: string;
+		resumeSpec?: { task?: string; cwd?: string; worktree?: string | boolean };
+		agent?: string;
+		context?: string;
+		nextStep?: string;
+		owner?: string;
+		decisionKind?: string;
+	},
 	last: { seq: number; prevSeq: number | null } | undefined,
 	now = Date.now(),
 ): QuestionPayload {
 	const envelope = last ? { seq: last.seq + 1, prevSeq: last.seq } : { seq: 1, prevSeq: null };
 	const base = { runId: input.runId, questionId: input.questionId, seq: envelope.seq, prevSeq: envelope.prevSeq, at: now };
-	return (
-		input.kind === "asked"
-			? { ...base, kind: "asked", prompt: input.prompt, options: input.options }
-			: { ...base, kind: "answered", answer: input.answer ?? null }
-	) as QuestionPayload;
+	if (input.kind === "answered") return { ...base, kind: "answered", answer: input.answer ?? null };
+	if (input.kind === "cancelled") return { ...base, kind: "cancelled", reason: input.reason };
+	const { kind: _kind, answer: _answer, reason: _reason, ...rest } = input;
+	return { ...base, ...rest, kind: "asked" } as QuestionPayload;
 }
 
 /** 还没答的问题（footer 计数、`alt+a` 列表都只要这个）。 */
 export function unanswered(questions: readonly QuestionState[]): QuestionState[] {
-	return questions.filter((question) => question.answer === undefined);
+	// 取消的问题不算待答（否则迁移后会一直催一个用户已经放弃的问题）
+	return questions.filter((question) => question.state === "open");
 }

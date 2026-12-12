@@ -56,7 +56,7 @@ export interface IntentFacts {
 export interface QuestionFacts {
 	readonly runId: string;
 	readonly questionId: string;
-	readonly kind: "asked" | "answered";
+	readonly kind: "asked" | "answered" | "cancelled";
 	readonly prompt?: string;
 	readonly options?: string[];
 	/** answered 必填：null = 空答复/取消，与"没答"必须区分。 */
