@@ -526,6 +526,15 @@ export interface Board {
 	boardDone(id: string, status: string, ms: number): void;
 }
 export interface ExtensionState extends BoardState {
+	/**
+	 * 编排真相层端口（B0.5）。**由装配根惰性注入**：开关关时永远是 undefined，
+	 * 入口也不会 import port.js（它静态依赖 pi-durable，装不上会让整个扩展加载失败）。
+	 */
+	orchestration?: import("../orchestration/port.js").OrchestrationPort;
+	/** 开关是否打开（`PI_MULTI_AGENT_ORCHESTRATION=1`）。只读展示用。 */
+	orchestrationEnabled?: boolean;
+	/** 打开失败的原因（依赖缺失 / 存储不可用）。命令据此提示，而不是静默。 */
+	orchestrationUnavailable?: string;
 	appServerPool?: import("../bridge/app-server-pool.js").AppServerPool;
 	liveSessions?: import("../bridge/live-sessions.js").LiveSessions;
 	metrics?: CostMetrics;

@@ -73,7 +73,7 @@ const names = [...ext.commands.keys()].sort();
 // 否则默认配置与开开关的环境会互相对不上（只读核对任务实测发现）。
 const expected = [
 	"agent", "agent-bin", "agent-cleanup", "agent-mem", "agent-model", "agent-mount", "agent-parallel", "agent-profile", "agent-quota", "agent-setup", "agent-transport",
-	"codex", "codex-answer", "codex-budget", "codex-discuss", "codex-jobs", "codex-log", "codex-merge", "codex-messages", "codex-open", "codex-resume", "codex-runs", "codex-steer", "codex-tasks",
+	"codex", "codex-answer", "codex-budget", "codex-discuss", "codex-jobs", "codex-log", "codex-merge", "codex-messages", "codex-open", "codex-orchestration", "codex-resume", "codex-runs", "codex-steer", "codex-tasks",
 	"qoder",
 ];
 if (process.env.PI_CODEX_COST === "1") expected.push("codex-cost");

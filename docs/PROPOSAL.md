@@ -1940,15 +1940,16 @@ Pi ──► agent                Pi ──► broker ──► agent          P
 |---|---|---|---|
 | 谁持有 agent 进程/连接 | 每个 Pi | **每个 Pi**（broker 不碰字节） | broker |
 | 谁决定开几个会话 | 每个 Pi 自己 | **broker**（配额 + 账户路由） | broker |
-| 谁管 `resume` / `new` | 每个 Pi 自己猜 | **broker**（会话注册表：会话属于谁、上次到哪） | broker |
+| 谁管 `resume` / `new` | 每个 Pi 自己猜 | **broker**（会话注册表：谁拥有哪个 thread、连接键是什么） | broker |
 | 关掉一个 Pi 影响别人吗 | 会（G13） | **不会**（owner 在 broker 里登记） | 不会 |
 | detach 执行连续性 | 没有 | **不解决**（不持有进程） | 解决 |
 | 新增组件 | 无 | **一个常驻进程 + unix socket** | 同 B，且要接管 stdio |
-| 重复上游职责 | — | 不重复（只做控制面） | **重复**：codex app-server 与 qoder SDK 本身已经是 daemon |
+| 重复上游职责 | — | 部分重叠：thread 归属与上游 thread 列表有交集，增量是「跨账户/跨 agent 的全局视图」 | **重复**：把上游的会话持有与锁再实现一遍 |
 
 ### 12.3 我的判断：**方向合理，但应选 B（控制面），不要选 C**
 
-**为什么不该选 C**：`codex app-server` 和 `qoder SDK daemon` **本身已经是带会话管理与 writer 锁的 daemon**。
+**为什么不该选 C**：`codex app-server` 本身就是带 thread 存储与 **ad-store 单 writer 锁**的 daemon（`bridge/app-server.ts:359-367`）；
+`qoder SDK daemon` 是上游给的 daemon 形态会话持有者（**注意：我们没有任何证据表明它有 writer 锁**，这条早先写过头了）。
 再包一层持有 stdio，等于把它们的职责（线程存储、锁、会话恢复）复制一遍，还要额外承担
 "我崩了所有 agent 一起死"（I-005 那类 3.7GB 泄漏也会变成我们的锅）。C 的唯一独有收益是 detach 执行连续，
 而 P3 已经决定不做 supervisor。

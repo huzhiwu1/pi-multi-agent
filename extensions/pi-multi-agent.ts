@@ -9,6 +9,8 @@ import { reapOrphansOnStartup } from "./multi-agent/core/reap-daemons.js";
 
 /** 只在第一次 session_start 自愈一次：同一进程里反复扫没有意义，登记文件也不会变。 */
 let didStartupReap = false;
+/** 编排端口同样只开一次：/reload 会重置模块级变量，但旧会话的 shutdown 会先 close 掉旧端口。 */
+let didInitOrchestration = false;
 
 /** Pi entry: one state container, registration in dependency order. */
 export default function (pi: ExtensionAPI) {
@@ -23,6 +25,24 @@ export default function (pi: ExtensionAPI) {
 	 * 只回收登记对得上、owner 确认已死的（判据见 core/reap-daemons.ts）；认不出主人的不动。
 	 */
 	pi.on("session_start", async (_event, ctx) => {
+		if (state.orchestrationEnabled && !didInitOrchestration) {
+			didInitOrchestration = true;
+			try {
+				// 惰性 import：port.js 静态依赖 pi-durable。用户没装依赖时若静态 import，
+				// 整个扩展会在加载期崩掉（delegate/qoder 全不可用）——评审点名的降级要求。
+				const { createOrchestrationPort } = await import("./multi-agent/orchestration/port.js");
+				const { orchestrationRoot } = await import("./multi-agent/orchestration/paths.js");
+				const port = createOrchestrationPort();
+				await port.open({ storageRoot: orchestrationRoot(ctx.cwd), paused: true });
+				// 顺序固定：inspect → recover → resume（先 resume 会让调度器抢在足迹判定前重进 handler）
+				await port.inspectLive();
+				await port.recover();
+				port.resume();
+				state.orchestration = port;
+			} catch (error) {
+				state.orchestrationUnavailable = error instanceof Error ? error.message : String(error);
+			}
+		}
 		if (didStartupReap) return;
 		didStartupReap = true;
 		setImmediate(() => {
@@ -41,6 +61,12 @@ export default function (pi: ExtensionAPI) {
 	// 正常退出/会话切换时收掉 qoder SDK 的 daemon：以前只在代码路径里关，
 	// Pi 被 Ctrl-C / 终端关闭 / 整机内存压力带走时不会执行，daemon 就变成孤儿一直吃内存（实测攒到 15 个 ≈3.7GB）。
 	pi.on("session_shutdown", async () => {
+		// 先收编排端口：它为同一存储根持有 harness，重载前不关就会与下一实例双开。
+		try {
+			await state.orchestration?.close();
+		} catch {
+			/* 关闭失败不阻塞退出：下一次 open 会因为 "already open" 之外的原因暴露（只读/损坏） */
+		}
 		// **给退出设上限**：SDK 的 stop 是 SIGTERM 后等进程退出（实测可能等到数秒），
 		// 而 Pi 要等所有 shutdown 处理器返回才收尾 TUI——等太久的表现就是"退出时终端很卡/像死机"。
 		// 超时后不再等：daemon 会被登记表在下次启动时回收，用户体感优先。

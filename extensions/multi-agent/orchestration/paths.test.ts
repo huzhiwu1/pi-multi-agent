@@ -1,0 +1,40 @@
+/**
+ * 存储根与小开关的用例。两条硬要求：
+ * 1. 显式 env 覆盖时**绝不**拼 owner 子目录（测试与验收要能精确指到临时目录）；
+ * 2. 默认路径必须在 AGENT_DIR 的独立子目录下、且按 host+repo 分根（不要与 runs/ 混在一起）。
+ */
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { orchestrationEnabled, orchestrationOwnerKey, orchestrationRoot } from "./paths.js";
+
+test("显式 env 覆盖：原样使用，不拼 owner 子目录", () => {
+	assert.equal(orchestrationRoot("/repo", { PI_MULTI_AGENT_ORCHESTRATION_DIR: "/tmp/orch" }), "/tmp/orch");
+});
+
+test("默认路径：AGENT_DIR/orchestration/<owner>，与 codex-runs 平级而不是其子目录", () => {
+	const root = orchestrationRoot("/repo", { PI_AGENT_DIR: "/agent" });
+	assert.ok(root.startsWith("/agent/orchestration/"), root);
+	assert.ok(!root.includes("codex-runs"), "日志即真相不能落在会被 prune 的 runs/ 下");
+});
+
+test("owner 分根：不同目录得到不同根，同一目录稳定（重启后仍能找到自己的日志）", () => {
+	// 用真实临时目录：repositoryKey 对不存在的路径会抛（非 git 目录走 cwd 兜底）
+	const a = mkdtempSync(join(tmpdir(), "repo-a-"));
+	const b = mkdtempSync(join(tmpdir(), "repo-b-"));
+	try {
+		assert.notEqual(orchestrationOwnerKey(a), orchestrationOwnerKey(b));
+		assert.equal(orchestrationOwnerKey(a), orchestrationOwnerKey(a), "同一目录必须稳定，否则 kill -9 后恢复找不到日志");
+	} finally {
+		rmSync(a, { recursive: true, force: true });
+		rmSync(b, { recursive: true, force: true });
+	}
+});
+
+test("开关只在显式 1 时为真（新行为默认关）", () => {
+	assert.equal(orchestrationEnabled({}), false);
+	assert.equal(orchestrationEnabled({ PI_MULTI_AGENT_ORCHESTRATION: "0" }), false);
+	assert.equal(orchestrationEnabled({ PI_MULTI_AGENT_ORCHESTRATION: "1" }), true);
+});

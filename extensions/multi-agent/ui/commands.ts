@@ -13,6 +13,7 @@ import { readDagManifest, renderTaskBoard, summarizeTaskBoard } from "./tasks-vi
 import { renderTimeline, unansweredCount } from "./messages-view.js";
 import { renderLogTimeline } from "./log-view.js";
 import { registerDiscussCommand } from "./discuss-view.js";
+import { registerOrchestrationCommand } from "./orchestration-command.js";
 
 /** 按前缀找 run 目录（与 /codex merge 的匹配口径一致：包含即命中，取最新一个）。 */
 function findRunDirByPrefix(ref: string): string | undefined {
@@ -100,6 +101,7 @@ export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
 		pruneRuns(pruneWorktrees);
 	};
 
+	registerOrchestrationCommand(codex, state);
 	registerJobsCommand(codex, state);
 	registerDiscussCommand(codex, state);
 	registerRunsCommand(codex);

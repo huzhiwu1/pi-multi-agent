@@ -1,0 +1,49 @@
+/**
+ * 编排存储根：为什么不能与 codex-runs 同目录。
+ *
+ * `runs/` 受 pruneRuns 的 KEEP_RUNS / KEEP_DAYS / MAX_TOTAL_BYTES 清理（core/config.ts）。
+ * 一旦把「日志即真相」的 entries 放进去，剪枝会把唯一真相当过期垃圾删掉——那是不可恢复的数据损失。
+ *
+ * 目录形状：`<AGENT_DIR>/orchestration/<ownerSlug>/`
+ * ownerSlug = slug(hostname + "|" + repositoryKey(cwd))。用 hostname+仓库而不是 pid：
+ * pid 每次重启都变，会让 kill -9 之后的恢复找不到自己的日志；仓库作用域又能让不同仓库、
+ * 不同主机的两个 Pi 会话各用一根，避免 §5.15 说的"共享一根互相踩"。
+ */
+import { createHash } from "node:crypto";
+import { homedir } from "node:os";
+import { hostname } from "node:os";
+import { join } from "node:path";
+import { slug } from "../core/shell.js";
+import { repositoryKey } from "../core/sys.js";
+
+export const ORCHESTRATION_DIR_ENV = "PI_MULTI_AGENT_ORCHESTRATION_DIR";
+export const ORCHESTRATION_SWITCH_ENV = "PI_MULTI_AGENT_ORCHESTRATION";
+
+export function orchestrationOwnerKey(cwd: string): string {
+	// cwd 不一定是 git 仓库（数据/报表任务、/tmp 下的临时目录），repositoryKey 会抛；
+	// 这种情况下退回 cwd 本身——分根的目的是"不同仓库/目录不撞同一份日志"，非 git 目录同样成立。
+	let scope: string;
+	try {
+		scope = repositoryKey(cwd);
+	} catch {
+		scope = cwd;
+	}
+	// 不能只用 slug：它会把长路径截到 24 字符，两个不同仓库可能截成同一个根
+	// （实测两个 /tmp/repo-a-* 都变成 win-xxxx-tmp-repo），于是两会话共用一份日志。
+	// 前缀供人读，8 位 sha1 供唯一。
+	const digest = createHash("sha1").update(`${hostname()}|${scope}`).digest("hex").slice(0, 8);
+	return `${slug(`${hostname()}-${scope}`)}-${digest}`;
+}
+
+/** 显式 env 优先（测试必须用它，绝不能写真实 ~/.pi）；否则落到 AGENT_DIR 的独立子目录。 */
+export function orchestrationRoot(cwd: string, env: NodeJS.ProcessEnv = process.env): string {
+	const override = env[ORCHESTRATION_DIR_ENV]?.trim();
+	const agentDir = env.PI_AGENT_DIR?.trim() || join(homedir(), ".pi/agent");
+	const base = override && override.length > 0 ? override : join(agentDir, "orchestration");
+	return override && override.length > 0 ? base : join(base, orchestrationOwnerKey(cwd));
+}
+
+/** 开关只在显式 "1" 时为真：新行为默认关（AGENTS.md 产品规）。 */
+export function orchestrationEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	return env[ORCHESTRATION_SWITCH_ENV] === "1";
+}

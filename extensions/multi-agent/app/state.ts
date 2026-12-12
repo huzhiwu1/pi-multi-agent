@@ -7,6 +7,7 @@ import { createAppServerPool } from "../bridge/app-server-pool.js";
 import { createLiveSessions } from "../bridge/live-sessions.js";
 import { createQuestions } from "../ui/questions.js";
 import type { Board, ExtensionState } from "../core/types.js";
+import { orchestrationEnabled } from "../orchestration/paths.js";
 import { createBoard, subscribeBoard } from "../ui/board.js";
 import type { RunnerHooks } from "../bridge/runner-hooks.js";
 import { createLifecycleBus } from "../core/lifecycle-bus.js";
@@ -37,7 +38,10 @@ export function createExtensionState(leaseService?: SharedLeases, options: { run
 	// 优先级：构造参数 > 环境变量（显式 0/1）> agents.json > 默认开。
 	const envQuestions = process.env.PI_CODEX_QUESTIONS;
 	const questionsOn = options.questions ?? (envQuestions === undefined ? (loadAgentsConfig().questions ?? true) : envQuestions === "1");
+	// 编排真相层默认关：关掉时不 import port.js（它静态依赖 pi-durable）、不 open、不写文件。
+	const orchestrationOn = orchestrationEnabled();
 	const state: ExtensionState & { runnerHooks: RunnerHooks } = {
+		orchestrationEnabled: orchestrationOn,
 		lifecycle: createLifecycleBus(),
 		runnerHooks: createRunnerSettlement(),
 		runsDir,
