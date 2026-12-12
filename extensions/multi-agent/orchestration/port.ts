@@ -59,6 +59,8 @@ export interface SettledFacts {
 	readonly receiptRef?: string;
 	/** 删派生文件后重建视图要用的"实际用了什么"（与 receipt 同名同义）。 */
 	readonly agent?: string;
+	readonly name?: string;
+	readonly task?: string;
 	readonly model?: string;
 	readonly modelResolved?: string;
 	readonly effortResolved?: string;

@@ -43,6 +43,9 @@ export type DispatchPayload =
 			readonly receiptRef?: string;
 			/** 以下字段是为"删掉派生文件后仍能重建视图"而记（评审 F2：JournalRun 装不下就等于数值会变）。 */
 			readonly agent?: string;
+			/** 展示名与任务首行：/codex runs、看板、job 汇总都要它们（删 meta 后只能靠日志）。 */
+			readonly name?: string;
+			readonly task?: string;
 			readonly model?: string;
 			readonly modelResolved?: string;
 			readonly effortResolved?: string;
@@ -61,6 +64,8 @@ export interface JournalRun {
 	readonly reason?: string;
 	readonly receiptRef?: string;
 	readonly agentResolved?: string;
+	readonly name?: string;
+	readonly task?: string;
 	readonly modelResolved?: string;
 	readonly effortResolved?: string;
 	readonly agentVersion?: string;
@@ -169,6 +174,8 @@ function applyPayload(runId: string, previous: JournalRun | undefined, payload: 
 		receiptRef: settledAlready ? previous?.receiptRef : payload.receiptRef,
 		// 终态之后不再改写这些"实际用了什么"的事实（与 status 同一口径）
 		agentResolved: settledAlready ? previous?.agentResolved : payload.agent,
+		name: settledAlready ? previous?.name : payload.name,
+		task: settledAlready ? previous?.task : payload.task,
 		modelResolved: settledAlready ? previous?.modelResolved : payload.modelResolved,
 		effortResolved: settledAlready ? previous?.effortResolved : payload.effortResolved,
 		agentVersion: settledAlready ? previous?.agentVersion : payload.agentVersion,

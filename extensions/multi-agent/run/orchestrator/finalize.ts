@@ -53,6 +53,14 @@ export async function finalizeSpawnPhase(
 			status: receipt.status,
 			reason: receipt.reason,
 			receiptRef: "receipt.json",
+			// 展示字段一起记：删掉 meta.json 之后 /codex runs 与看板只能从日志拿这些
+			name: prepared.name,
+			task: spec.task?.split("\n")[0]?.slice(0, 120),
+			agent: spec.agent,
+			modelResolved: result.modelResolved,
+			effortResolved: result.effortResolved,
+			agentVersion: result.agentVersion,
+			durationMs: result.durationMs,
 		}).catch(() => undefined);
 	}
 	// 生命周期事件：**生产唯一发射点**。评审 P1 指出 emit 只出现在测试里，

@@ -23,6 +23,14 @@ export interface MirrorSettledFacts {
 	readonly status: string;
 	readonly reason?: string;
 	readonly receiptRef?: string;
+	/** 展示与成本字段：删掉 meta.json 后，/codex runs 与看板只能从日志读这些。 */
+	readonly name?: string;
+	readonly task?: string;
+	readonly agent?: string;
+	readonly modelResolved?: string;
+	readonly effortResolved?: string;
+	readonly agentVersion?: string;
+	readonly durationMs?: number;
 }
 
 export interface MirrorFailureRecord {
