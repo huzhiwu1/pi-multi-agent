@@ -88,9 +88,10 @@ export function rebuildCostMetrics(root = RUNS_DIR, limit = 10) {
 	}
 	for (const id of dirs) {
 		const dir = join(root, id);
-		// Batch manifests/other folders are not worker dispatches. attempt.json (the fencing
-		// marker) is the real on-disk name; attempts.json only exists when bridge events ran.
-		if (!["meta.json", "attempt.json", "bridge-events.jsonl"].some((f) => existsSync(join(dir, f)))) continue;
+		// Batch manifests/other folders are not worker dispatches. attempt.json (fencing marker)
+		// and attempts.json (bridge-events ledger) are two different real files: keep both here,
+		// otherwise a machine with bridge events on would have every run skipped as "not a worker".
+		if (!["meta.json", "attempt.json", "attempts.json", "bridge-events.jsonl"].some((f) => existsSync(join(dir, f)))) continue;
 		const meta = read(join(dir, "meta.json"));
 		if (!meta || !statuses.includes(meta.status) || (meta.id !== undefined && meta.id !== id)) {
 			diagnostics.skippedRuns++;

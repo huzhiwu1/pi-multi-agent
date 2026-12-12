@@ -3,6 +3,20 @@
 > 每条：意图 → 改了什么 → 验证 → 偏离/裁决 → 下一步。
 > 判定标准只有一个：**说的和代码一致**。
 
+## 2026-12-12 · 评审修复：attempts.json 不是笔误（我把一个真实产物从审计里删掉了）
+
+- **发现者**：只读评审（`b3-review-checkpoint`）。它核对审计名单与真实产物时指出 `attempts.json` 仍被
+  `bridge-events.ts:141` 写、`metrics.ts:137` 读，而我在上一步给的指令把它当成 `attempt.json` 的错拼删掉了。
+- **为什么我会错**：我拿"本机 96 个 `attempt.json` / 0 个 `attempts.json`"当证据判"笔误"，
+  但本机 `PI_CODEX_BRIDGE_EVENTS` 默认关，那个文件本来就不会生成。**"本机为 0"不是"不存在"。**
+- **改法**：`DERIVED_FILES` 同时保留两个名字并注明理由；`metrics.ts:92` 的目录判别数组也保留两者
+  （否则开了 bridge events 的机器上 `skippedRuns` 会虚高）；新增用例钉住"两个名字都在名单里，
+  且写 `attempts.json` 的源码不算到 `attempt.json` 头上"。
+- **重算后的审计**：`meta.json` 16/5 · `result.json` 0/1（迁移件）· `heartbeat.json` 4/0 ·
+  `checkpoint.json` **0/0/0 → ready** · `attempt.json` 2/0 · `attempts.json` 1/1 · `questions.json` 3/3。
+- **验证**：`quick-check` 绿、`verify-by-name` 新增失败 0。
+- **下一步**：`attempt.json` + `attempts.json` 一起迁（它们语义不同但都属"尝试记录"），再 `heartbeat.json` → `meta.json`。
+
 ## 2026-12-12 · B3 第二步：checkpoint.json 与「不要重做」摘要退役（路线 B）
 
 - **意图**：删掉第二个派生文件。用户已拍板路线 B：接受「续跑时 agent 可能重做已完成的工具工作」，换取删掉 checkpoint.json 的读写与摘要注入；**续跑能力（resumeThread 传递）必须原样保留**。

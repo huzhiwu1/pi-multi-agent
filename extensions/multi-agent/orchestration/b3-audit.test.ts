@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { auditDerivedFiles, deletionReady, existingDerived } from "./b3-audit.js";
+import { auditDerivedFiles, deletionReady, existingDerived, DERIVED_FILES } from "./b3-audit.js";
 
 test("引用即拦（fail-closed）：只写不读也必须先改掉写入方，才能删文件", () => {
 	const root = mkdtempSync(join(tmpdir(), "b3-audit-"));
@@ -134,6 +134,27 @@ test("迁移模块单列但门禁仍严格：稳态读者 0 不等于可删", ()
 		assert.deepEqual(result?.readers, [], "迁移模块不算稳态读者，否则门禁永远达不成");
 		assert.equal(result?.migrationReaders.length, 1, "但要单列出来：它确实是唯一还在读的代码");
 		assert.ok(!deletionReady(audit).ready.includes("result.json"), "单列不等于豁免：门禁仍按读端拦");
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("两个真实产物名都要在名单里：attempt.json 与 attempts.json 不是笔误", () => {
+	// 实测踩过：把 attempts.json 当成 attempt.json 的错拼删掉，于是 bridge-events 写的
+	// 那个派生文件逃出审计，而 metrics.ts:137 还在读它。
+	assert.ok(DERIVED_FILES.includes("attempt.json"), "fencing 标记必须被审计");
+	assert.ok(DERIVED_FILES.includes("attempts.json"), "bridge-events 的尝试快照也必须被审计");
+	const root = mkdtempSync(join(tmpdir(), "b3-audit-"));
+	try {
+		mkdirSync(join(root, "bridge"), { recursive: true });
+		writeFileSync(join(root, "bridge", "events.ts"), 'writeFileSync(join(dir, "attempts.json"), "{}")\n');
+		const audit = auditDerivedFiles(root);
+		assert.equal(audit.find((item) => item.file === "attempts.json")?.possibleReaders.length, 1, "写方也要看见");
+		assert.deepEqual(
+			audit.find((item) => item.file === "attempt.json")?.possibleReaders,
+			[],
+			"attempts.json 不能算到 attempt.json 头上",
+		);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}

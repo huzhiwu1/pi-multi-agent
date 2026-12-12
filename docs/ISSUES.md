@@ -2108,3 +2108,23 @@ hydrate/reconcile 抓不到这一类：它只比对 `open/answered/cancelled`，
 
 **教训**：**告警里让用户做的动作，必须是命令真能做到的动作。** 文案与实现分属两处时，要有一条用例把它们绑住
 （这里用"缺一条事实 → backfill → 同一判据切到日志源"的契约用例，而不是去测 UI 文案）。
+
+## I-066 · 审计名单把 `attempts.json` 当成 `attempt.json` 的错拼删掉，一个派生文件逃出审计（2026-12-12）
+
+**现象**：我用"真实文件名是 `attempt.json`（96 个）、`attempts.json` 为 0"的证据，让实现 agent 把
+`metrics.ts:92` 的 `attempts.json` 和审计名单里的同名项都改掉。只读评审复查发现：**两者不是同一个文件**——
+`attempt.json` 是 fencing 标记，`attempts.json` 是 `bridge-events.ts:141` 写、`metrics.ts:137` 读的尝试快照；
+本机为 0 只是因为 `PI_CODEX_BRIDGE_EVENTS` 默认关。
+
+**代价**：审计名单少一项 = 那个派生文件从"待删清单"里消失，`checkpoint.json` 的 `ready` 结论旁边躺着
+一个没被审计的文件；同时 `metrics.ts:92` 的目录判别在不同环境会退化（开了 bridge events 的机器上，
+每个 run 目录都可能被判成"不是 worker 派发"→ skippedRuns 虚高）。
+
+**处置**：
+- `DERIVED_FILES` 同时保留 `attempt.json` 与 `attempts.json`，并写清"不是笔误"的理由；
+- `metrics.ts:92` 的判别数组同时保留两者；
+- 用例钉住：两个名字都在名单里、且写 `attempts.json` 的源码不会算到 `attempt.json` 头上。
+
+**教训**：**"本机为 0" 不等于"不存在"。** 判断一个文件名是否是笔误，证据必须是"代码里有没有人按这个名字读写"，
+而不是"我机器上有没有这个文件"。这条和我之前在 `questions`/`checkpoint` 上踩的是同一个根：
+**拿本机快照当全称事实**。

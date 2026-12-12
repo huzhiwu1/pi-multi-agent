@@ -14,7 +14,18 @@ import { join } from "node:path";
 
 // 必须是**精确文件名**而不是子串：子串 "checkpoint" 会把 port.ts 里 durable task 的
 // state.checkpoint（内存/日志字段，与磁盘文件无关）误判成 checkpoint.json 的读者。
-export const DERIVED_FILES = ["meta.json", "result.json", "heartbeat.json", "checkpoint.json", "attempt.json", "questions.json"] as const;
+export const DERIVED_FILES = [
+	"meta.json",
+	"result.json",
+	"heartbeat.json",
+	"checkpoint.json",
+	// 两个都是真实产物，**不是笔误**：attempt.json 是 fencing 标记，attempts.json 是
+	// bridge-events 开启时写的尝试快照（bridge-events.ts:141 写、metrics.ts:137 读）。
+	// 把后者当成前者的错拼删掉，等于让一个派生文件逃出审计（评审实测抓到）。
+	"attempt.json",
+	"attempts.json",
+	"questions.json",
+] as const;
 
 export interface FileAudit {
 	readonly file: string;
