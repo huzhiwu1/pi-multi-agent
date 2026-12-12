@@ -249,8 +249,13 @@ test("strict validation keeps awaiting distinct from failed and lets independent
 		manifest.nodes.map((n: { status: string }) => n.status),
 		["awaiting", "accepted", "blocked"],
 	);
-	const attempts = JSON.parse(readFileSync(join(results[0].runDir, "attempts.json"), "utf8"));
-	assert.equal(attempts.attempts[0].payload.status, "awaiting");
+	// attempts.json 已退役：终态事实只在 bridge-events.jsonl 里
+	const ended = readFileSync(join(results[0].runDir, "bridge-events.jsonl"), "utf8")
+		.split("\n")
+		.filter(Boolean)
+		.map((line) => JSON.parse(line) as { type: string; payload?: { status?: string } })
+		.filter((event) => event.type === "attempt-ended");
+	assert.equal(ended[0]?.payload?.status, "awaiting", "awaiting 必须作为终态事件落盘");
 });
 
 test("flag disabled preserves blocked posterior report, creates no file and does not register codex-answer", async (t) => {

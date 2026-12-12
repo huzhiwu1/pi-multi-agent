@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentName, RunResult, ModelChoice } from "../core/types.js";
 import { cancellationReason } from "./termination.js";
@@ -37,7 +37,6 @@ export interface BridgeEvent {
 export function createBridgeEvents(costs: CostLedger, onFailure: () => void = () => {}) {
 	let healthy = true;
 	const listeners = new Set<(event: BridgeEvent) => unknown>();
-	const receipts = new Map<string, BridgeEvent[]>();
 	const fail = () => {
 		healthy = false;
 		onFailure();
@@ -136,17 +135,9 @@ export function createBridgeEvents(costs: CostLedger, onFailure: () => void = ()
 					cost: { tokens: { ...result.usage }, credits: result.credits ?? 0, attempts: 1 },
 				});
 				if (!event) return false;
-				const attempts = [...(receipts.get(args.runId) ?? []), event];
-				try {
-					const path = join(args.runDir, "attempts.json");
-					writeFileSync(`${path}.tmp`, JSON.stringify({ schemaVersion: 1, runId: args.runId, attempts }, null, 2));
-					// Readers need a complete attempt snapshot even if they open it during settlement.
-					renameSync(`${path}.tmp`, path);
-				} catch {
-					fail();
-					return false;
-				}
-				receipts.set(args.runId, attempts);
+				// 不再落 attempts.json：它是本文件刚 append 的那条事实的**副本**（同一条 attempt-ended），
+				// 删除后 metrics 只读 bridge-events.jsonl，不再有"两份证据需要去重"的问题。
+				// 顺带去掉一个按 runId 增长的模块级 Map（无上限缓存）。
 				// Subscribers can read the receipt and cost as soon as they observe the terminal event.
 				costs.settle(attemptId, args.runId, result);
 				notify(event);

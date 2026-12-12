@@ -3,6 +3,28 @@
 > 每条：意图 → 改了什么 → 验证 → 偏离/裁决 → 下一步。
 > 判定标准只有一个：**说的和代码一致**。
 
+## 2026-12-12 · B3 第三步：attempts.json 退役；**attempt.json 不删（偏离原计划）**
+
+- **意图**：按审计推进"尝试记录"这两个文件。真读了一遍语义后结论分成两半，**方向相反**：
+- **attempts.json：删**。它是 `bridge-events.ts` 刚 append 的那条 `attempt-ended` 的**副本**
+  （同一条事实写两处，metrics 还要做"防止数两次"的去重）。删法：写端只保留 jsonl append、
+  删掉按 runId 增长的模块级 `receipts` Map；读端只读 `bridge-events.jsonl`。
+  本机磁盘 0 个实例（`PI_CODEX_BRIDGE_EVENTS` 默认关），无需清存量。
+- **attempt.json：不删，从审计名单移出**。偏离原 B3 计划（计划里写的是"删 attempts"）。理由在
+  `core/run-identity.ts:74`：它存在的**唯一原因**就是 meta.json 有多个"整对象覆写"的写者，
+  attempt 字段实测会丢、fencing 会静默失效。它还是**同步读**（`discover()` 在派发路径上），
+  日志是异步的，替代不了。删它 = 让"同一 run 目录被两个进程同时写"重新变成可能。
+  处置：`DERIVED_FILES` 去掉它，并在模块头写清"故意不在名单里"的两个文件（attempt.json / receipt.json）。
+- **审计口径说明**：`receipt.json` 同理不属派生（SPEC-001 的对外唯一终态）。
+- **验证**：`quick-check` 绿；`verify-by-name` 新增失败 **0**（期间红过 3 次，都是真问题：
+  bridge-events/metrics 的断言还在读 attempts.json、`existsSync` 漏 import、TS 把
+  `DERIVED_FILES.includes("attempt.json")` 收窄成成员联合——最后一处用"断言不在名单里"的写法绕开联合）；
+  `smoke.sh` = 10 tools + 26 commands；审计：`checkpoint.json` 唯一 ready，`attempts.json` 已从名单移除。
+- **产品口径**：无新开关；影响面是"不再产出 attempts.json 副本"与"metrics 只认 jsonl 一份证据"；
+  老目录里残留的 attempts.json 无人读、不影响任何功能；换机器无假设（bridge-events 开或关都成立）。
+- **为什么值得记一笔**：这是 B3 里第一次**计划与代码事实冲突**——审计清单上写着"要删"，读代码后
+  发现删了会破坏一个安全机制。规则照旧：**先证明它冗余，再删**；证明不了就不删，并把"为什么不是遗漏"写在名单旁边。
+
 ## 2026-12-12 · 评审修复：attempts.json 不是笔误（我把一个真实产物从审计里删掉了）
 
 - **发现者**：只读评审（`b3-review-checkpoint`）。它核对审计名单与真实产物时指出 `attempts.json` 仍被

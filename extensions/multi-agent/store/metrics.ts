@@ -134,12 +134,8 @@ export function rebuildCostMetrics(root = RUNS_DIR, limit = 10) {
 				diagnostics.corruptFiles++;
 			}
 		}
-		// Feed both evidence sources into the same attempt map to avoid counting a settlement twice.
-		const ledger = read(join(dir, "attempts.json"));
-		if (ledger) {
-			if (ledger.schemaVersion === 1 && ledger.runId === id && Array.isArray(ledger.attempts)) ledger.attempts.forEach(acceptEvent);
-			else diagnostics.corruptFiles++;
-		}
+		// 只认 bridge-events.jsonl 这一份：attempts.json 是同一批事件的副本（已停写），
+		// 两处都读会让"同一次结算被数两次"成为常态问题而不是异常。
 		const runTokens = emptyTokens();
 		let durationMs = 0;
 		const accumulate = (cost: RecordData, duration: unknown) => {

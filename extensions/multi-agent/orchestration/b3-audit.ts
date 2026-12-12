@@ -14,18 +14,18 @@ import { join } from "node:path";
 
 // 必须是**精确文件名**而不是子串：子串 "checkpoint" 会把 port.ts 里 durable task 的
 // state.checkpoint（内存/日志字段，与磁盘文件无关）误判成 checkpoint.json 的读者。
-export const DERIVED_FILES = [
-	"meta.json",
-	"result.json",
-	"heartbeat.json",
-	"checkpoint.json",
-	// 两个都是真实产物，**不是笔误**：attempt.json 是 fencing 标记，attempts.json 是
-	// bridge-events 开启时写的尝试快照（bridge-events.ts:141 写、metrics.ts:137 读）。
-	// 把后者当成前者的错拼删掉，等于让一个派生文件逃出审计（评审实测抓到）。
-	"attempt.json",
-	"attempts.json",
-	"questions.json",
-] as const;
+/**
+ * 已退役的派生文件（留档，不参与审计——它们已经没人写也没人读）：
+ * - `result.json`（2026-12-12）：内容并入 meta.json，停写并删存量；
+ * - `checkpoint.json`（2026-12-12）：摘要功能按产品裁决取消，整模块退役；
+ * - `attempts.json`（2026-12-12）：是 bridge-events 那条事实的副本，只读 jsonl 即可。
+ *
+ * **故意不在名单里的两个文件**（不是遗漏）：
+ * - `attempt.json` 是 fencing 身份文件，同步读（派发路径上）、单写者，且它就是为"meta.json 被整体
+ *   覆写会丢字段"而生的；删掉它等于让 fencing 失明（见 core/run-identity.ts:74 的事故记录）。
+ * - `receipt.json` 是对外唯一终态（SPEC-001），不属派生。
+ */
+export const DERIVED_FILES = ["meta.json", "result.json", "heartbeat.json", "checkpoint.json", "questions.json"] as const;
 
 export interface FileAudit {
 	readonly file: string;

@@ -1,7 +1,7 @@
 import { createRunnerSettlement } from "../run/runner-settlement.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createBridgeEvents } from "./bridge-events.js";
@@ -52,9 +52,9 @@ test("attempt IDs, start/end, usage, atomic receipt and duplicate finish settlem
 		stored.filter((e) => e.attemptId === first.attemptId).map((e) => e.seq),
 		[1, 2, 3, 4],
 	);
-	const receipt = JSON.parse(readFileSync(join(dir, "attempts.json"), "utf8"));
-	assert.equal(receipt.schemaVersion, 1);
-	assert.equal(receipt.attempts.length, 2);
+	// attempts.json 已退役：同一条 attempt-ended 事实只在 bridge-events.jsonl 里出现一次
+	assert.ok(!existsSync(join(dir, "attempts.json")), "不该再落副本文件");
+	assert.equal(stored.filter((e) => e.type === "attempt-ended").length, 2, "两次 attempt 的终态都在 jsonl 里");
 	assert.equal(costs.total("run").tokens.input, 60);
 	assert.equal(costs.total("run").credits, 2);
 	unsubscribe();
@@ -161,7 +161,12 @@ test("transport retry retains first attempt cost in final result and durable rec
 	assert.equal(result.attempts, 2);
 	assert.equal(result.cost?.attempts, 2);
 	assert.equal(result.cost?.tokens.input, 20);
-	assert.equal(JSON.parse(readFileSync(join(result.runDir, "attempts.json"), "utf8")).attempts.length, 2);
+	const events = readFileSync(join(result.runDir, "bridge-events.jsonl"), "utf8")
+		.split("\n")
+		.filter(Boolean)
+		.map((line) => JSON.parse(line) as { type: string });
+	assert.equal(events.filter((e) => e.type === "attempt-ended").length, 2, "重试的两次终态都落在 jsonl");
+	assert.ok(!existsSync(join(result.runDir, "attempts.json")));
 });
 
 test("feature switches default off and state factories never share accounting", () => {

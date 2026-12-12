@@ -139,21 +139,26 @@ test("迁移模块单列但门禁仍严格：稳态读者 0 不等于可删", ()
 	}
 });
 
-test("两个真实产物名都要在名单里：attempt.json 与 attempts.json 不是笔误", () => {
-	// 实测踩过：把 attempts.json 当成 attempt.json 的错拼删掉，于是 bridge-events 写的
-	// 那个派生文件逃出审计，而 metrics.ts:137 还在读它。
-	assert.ok(DERIVED_FILES.includes("attempt.json"), "fencing 标记必须被审计");
-	assert.ok(DERIVED_FILES.includes("attempts.json"), "bridge-events 的尝试快照也必须被审计");
+test("fencing 身份文件不进派生名单：attempt.json 删了就等于 fencing 失明", () => {
+	// 它是同步读（派发路径）、单写者，存在的理由就是"meta.json 被整体覆写会丢字段"。
+	// 曾经把 attempt.json 与 attempts.json 当成同一文件的两种拼法，方向正好相反：
+	// attempts.json 是副本（已退役），attempt.json 是**主状态**（永不删）。
+	// 断言"不在名单里"需要绕开字面量联合：TS 会把 includes 的参数收窄成成员，这里就是要证明它不是成员
+	const retired: readonly string[] = DERIVED_FILES;
+	assert.ok(!retired.includes("attempt.json"), "fencing 身份不是派生文件");
+	assert.ok(!retired.includes("attempts.json"), "attempts.json 已退役（是 bridge-events 那条事实的副本）");
+	assert.ok(DERIVED_FILES.includes("meta.json"), "真正的派生文件仍在名单里");
+});
+
+test("已退役的 attempts.json 不再被审计（没人写也没人读后不该继续占位）", () => {
 	const root = mkdtempSync(join(tmpdir(), "b3-audit-"));
 	try {
 		mkdirSync(join(root, "bridge"), { recursive: true });
 		writeFileSync(join(root, "bridge", "events.ts"), 'writeFileSync(join(dir, "attempts.json"), "{}")\n');
-		const audit = auditDerivedFiles(root);
-		assert.equal(audit.find((item) => item.file === "attempts.json")?.possibleReaders.length, 1, "写方也要看见");
-		assert.deepEqual(
-			audit.find((item) => item.file === "attempt.json")?.possibleReaders,
-			[],
-			"attempts.json 不能算到 attempt.json 头上",
+		assert.equal(
+			auditDerivedFiles(root).some((item) => item.file === "attempts.json"),
+			false,
+			"退役后名单里不该再有它，否则它会永久占着一个“待删”位",
 		);
 	} finally {
 		rmSync(root, { recursive: true, force: true });

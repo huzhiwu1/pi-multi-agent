@@ -123,7 +123,7 @@ test("rebuild unions disk attempts and JSONL by ID, includes overwritten retry c
 		dir = run(root, "retry", { agent: "qoder", attempts: 2, usage: { input: 9999, cached: 0, output: 9999 } });
 	const first = event("retry", "first", 20, 10_000),
 		second = event("retry", "second", 30, 20_000);
-	json(dir, "attempts.json", { schemaVersion: 1, runId: "retry", attempts: [second, second] });
+	// 同一批事实只从 jsonl 读（attempts.json 已退役）：重复行仍然要按 attemptId 去重
 	writeFileSync(join(dir, "bridge-events.jsonl"), [first, first, second].map((e) => JSON.stringify(e)).join("\n") + "\n");
 	merge(dir);
 	const a = createCostMetrics(root).snapshot(),
@@ -192,7 +192,7 @@ test("partial attempt history and absent qoder credits remain incomplete even wi
 		dir = run(root, "partial", { agent: "qoder", attempts: 2 });
 	const last = event("partial", "last", 20, 1000);
 	delete (last.payload.cost as { credits?: number }).credits;
-	json(dir, "attempts.json", { schemaVersion: 1, runId: "partial", attempts: [last] });
+	writeFileSync(join(dir, "bridge-events.jsonl"), `${JSON.stringify(last)}\n`);
 	const m = rebuildCostMetrics(root);
 	assert.equal(m.attempts, 2);
 	assert.equal(m.tokens.input, 20);
