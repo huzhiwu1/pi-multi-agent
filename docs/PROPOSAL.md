@@ -399,6 +399,70 @@ flowchart TB
 
 **判据**：新增"复杂动作"只许写"原语怎么排"，不许新增原语；新增原语必须回答"哪个组合现在做不到"。
 
+### 5.4.1 加一个 agent / 加一种送货方式：具体怎么加（答 J2 / 毛病 3）
+
+现状**不是"难在没设计"，而是"设计散在 18 个文件里"**——加一个 agent 实测要改：
+
+| 现在必须改的地方 | 文件:行 |
+|---|---|
+| agent 名联合 | `core/types.ts` |
+| 默认 profile / bin 候选名 / env 变量 / 模型来源文案（8 处） | `core/agents-config.ts:161,181,255,260,270,351,357,375` |
+| argv 构造 | `core/argv.ts:12` |
+| skills 目录布局 / MCP 挂载 | `core/mount.ts:123,330` |
+| 清单根目录 / 枚举方式 | `core/native-inventory.ts:67,71` |
+| 能力探测子命令 | `core/capabilities.ts:158-159` |
+| 控制级别判据 | `core/control.ts:14` |
+| cwd 外文件告警 | `core/brief-lint.ts:268` |
+| **二值归一** `x === "qoder" ? "qoder" : "codex"`（9 处） | `core/resume-run.ts:81`、`run/orchestrator.ts:239`、`ui/agent-status.ts:195,250`、`ui/agent-commands.ts:54,288`、`ui/tools.ts:431`、`ui/commands.ts:68`、`run/brief.ts:157` |
+| 传输解析分支 | `bridge/transport.ts:161-167` |
+| stream parser 选择 / bin 缺失文案 / `CODEX_HOME` | `bridge/runner.ts:171,179,210,216-217` |
+| 退出码语义（completed vs stalled） | `bridge/termination.ts:135`（`exit.agent !== "codex"`） |
+| **编排层（最多，11 处）** | `run/orchestrator.ts:182,211,215,222,223,239,377,396,397,421,460` |
+| policies / brief / validation / report / settlement | `run/orchestrator/policies.ts:40`、`run/brief.ts:93,125,157`、`run/validation.ts:279`、`run/report.ts:96`、`run/runner-settlement.ts:189` |
+| 成本统计 | `store/metrics.ts:149` |
+| UI（8 个文件） | `ui/{agent-status,agent-commands,setup,commands,mount-command,capability-facts,model-flow,account-config}.ts` |
+
+**目标：加一个 agent = 新建 1 个文件 + 注册 1 行。**
+
+```
+agents/
+  registry.ts     ← 注册表：name → Dialect。只此一处 assertKnownAgent(name)
+  codex.ts        ← codex 的全部方言（argv / env / parser / 退出码 / 模型来源 / 能力位）
+  qoder.ts        ← qoder 的全部方言
+  claude.ts       ← 新增时只写这一个文件
+```
+
+```ts
+interface AgentDialect {
+  name: AgentName;
+  bin: { candidates: string[]; envOverride?: string };
+  argv: (spec: LaunchSpec) => string[];          // 方言收在这里（含 sandbox / approval / add-dir）
+  env?: (spec: LaunchSpec) => Record<string, string>;
+  parse: (line: string, ctx: ParseCtx) => AgentEvent[];
+  configDir: { envName: string; mountRequired: boolean };
+  models: { source: "cli-catalog" | "config" | "none"; catalogRoot?: string };
+  exit: { ok: number[]; authHint: number[] };    // 谁算完成、谁算 stalled
+  capabilities: { structured; maxTools; contextWindow; readOutsideCwd; steer; resume; browser; deploy; network };
+}
+```
+
+**加 claude 时实际要写的**：`agents/claude.ts`（约 60–120 行）+ `registry.ts` 一行。生产路径**不再改**上述 18 个文件。
+**必须一起做的两件小事**（诚实计入成本）：`/agent setup` 菜单加一行、README 能力表加一行——都是数据行，不是逻辑。
+
+**加一种"送货方式"**同理：
+
+```
+transports/
+  registry.ts     ← name → Adapter；TransportName 由 key 派生（消掉 6+ 份手写联合）
+  exec.ts  app-server.ts  sdk-codex.ts  sdk-qoder.ts
+```
+`capabilities`（`canSteer/canResume/canDetach/enforcesTextOnly/limits`）+ `classifyFailure` 是唯一判据；
+编排层只认 `adapter.execute()` 与 `AgentEvent`，**不再出现 `if (transport === ...)`**。
+
+**哪些仍然改不动（别过度承诺）**：真实差异（**审批面有无**、沙箱语义、原生 resume 的字段名）是外部事实，
+只能进"能力位 + adapter 实现"；能力位为 false 时组合动作要**跳过并说明**，而不是假装能做。
+判据：加 claude 后跑一遍六组合用例（`routing.enforce` / `preferRescue` / `rotate` / `planFirst` / `writers>1` / `leaseSlots<parallel`），全绿才算接完。
+
 ### 5.5 决策住在哪：`planDispatch` / `decideConcurrency` 仍然要活着
 
 "日志即真相"只解决**记录**，不解决**判断**。两个纯函数位置不变，只是输出物变了：
@@ -533,6 +597,367 @@ graph TD
 | ⑥ | 机器执行授权 | 能力位 + 授权事件（不靠散文） |
 | ⑦ | 不可重放单元 + 足迹 | effect sandwich + `snapshot` 原语 |
 | ⑧ | 单向派生 | `fold()` 与 document watch；视图不写状态 |
+
+---
+
+### 5.13 场景推演（代码 + 时序 + 结论）
+
+> 每个场景三件套：**时序图**（谁在什么时刻写日志）、**关键代码**（不是最终实现，是接口怎么用）、
+> **结论**（结构上已解决 / 需补契约 / 仍是环境事实）。
+> 代码用的都是原语的真实签名（`PhaseHandler` = `(task, runtime, ctx) => Promise<void>`，`runtime.commit` 返回下一相位）。
+
+#### 5.13.0 通用骨架：一次派发就是一个 task
+
+```mermaid
+sequenceDiagram
+  participant Pi as Pi 主 agent
+  participant At as dispatch task
+  participant St as 日志(commit)
+  participant Ad as adapter
+  participant Ag as 外部 agent
+  Pi->>At: 派发（输入 entry）
+  At->>St: ① prepared：意图 + argv 落盘
+  At->>St: ② 相位 launched（恢复点在这里）
+  At->>Ad: spawn
+  Ad->>Ag: 起进程
+  Ag-->>Ad: 事件流
+  Ad-->>At: 归一化事件
+  At->>St: 进度：窗口批量（200ms/32 条）
+  Ag-->>Ad: 终态 + 足迹
+  Ad-->>At: 终态事实
+  At->>St: ③ terminal task（＝回执，一次写完）
+  Note over At,St: 崩在 ② 之后 ⇒ 恢复时知“可能已执行过”<br/>崩在 ② 之前 ⇒ 可安全重派
+```
+
+```ts
+// orchestration/dispatch.ts —— 一次派发 = 一个自定义 task；外部 agent 是「外部副作用」
+import { defineTask, type TaskRuntime, type RunningTask } from "@earendil-works/pi-durable";
+
+type Phase = "prepared" | "launched" | "awaiting" | "settled";
+type State = { phase: Phase; attemptId: string; pid?: number; questionId?: string };
+
+export const Dispatch = defineTask<DispatchInput, State, DispatchResult>({
+	name: "dispatch",
+	version: 1,
+	initial: (input) => ({ phase: "prepared", attemptId: newAttemptId() }),
+
+	phases: {
+		// ① 先落「我打算干什么」——这一步之后崩溃，恢复时知道意图已存在
+		prepared: async (task: RunningTask<DispatchInput, State, DispatchResult>, rt: TaskRuntime<DispatchInput, State, DispatchResult>, ctx) => {
+			const argv = dialect(task.input.agent).argv(task.input);
+			await rt.commit(async (tx) => {
+				await tx.entry(BriefEntry, { runId: task.input.runId, briefRef: task.input.briefRef, argv });
+				return { phase: "launched", attemptId: task.state.attemptId }; // ← 相位推进，原子
+			}, ctx);
+		},
+
+		// ② 真正起进程：外部副作用不在事务里（invariant 4）
+		launched: async (task, rt, ctx) => {
+			const handle = await spawnExternal(task.input);            // 外部副作用
+			await rt.commit((tx) => tx.entry(LaunchedEntry, { pid: handle.pid }), ctx);
+
+			for await (const ev of watch(handle)) {                    // 归一化事件流
+				if (ev.kind === "question") {
+					await rt.commit(async (tx) => {
+						const q = await placeQuestion(tx, ev);             // 进 Inbox，等 submit
+						return { phase: "awaiting", attemptId: task.state.attemptId, questionId: q.id };
+					}, ctx);
+					return;
+				}
+				buffer.push(toEntry(ev));                              // 进度：窗口批量
+				if (buffer.ready()) await rt.commit((tx) => writeBatch(tx, buffer.drain()), ctx);
+			}
+
+			const outcome = await foldOutcome(task.input.runId);
+			await rt.commit((tx) => settleTerminal(tx, outcome), ctx); // ← 终态＝回执，一次写完
+		},
+
+		// ③ 等回答：awaiting 是**非终态**；重启后仍是 awaiting，不会被判失败
+		awaiting: async (task, rt, ctx) => {
+			const answer = await waitForSubmission(task.state.questionId, ctx);
+			await rt.commit(async (tx) => {
+				await tx.entry(AnswerEntry, { questionId: task.state.questionId, answer });
+				return { phase: "launched", attemptId: task.state.attemptId };
+			}, ctx);
+		},
+
+		settled: async () => {},
+	},
+
+	// 取消：写一条 abort 事实，杀进程，终态由 settleTerminal 统一落
+	abort: async (task, rt, ctx) => {
+		await killIfRunning(task.input.runId);
+		await rt.commit((tx) => settleTerminal(tx, { status: "aborted" }), ctx);
+	},
+});
+```
+
+#### 5.13.1 场景：两个写任务并行 + worktree + 冲突
+
+```mermaid
+sequenceDiagram
+  participant Pi as Pi 主 agent
+  participant Pl as planDispatch(纯函数)
+  participant At as tasks × 2
+  participant G as git
+  participant St as 日志
+  Pi->>Pl: 两个写任务
+  Pl-->>Pi: specs + concurrency{isolation:worktree-per-run, limit:2}
+  Pi->>At: 创建 2 个 task（输入含 isolation）
+  At->>G: 各自 worktree add
+  At->>At: 各自跑自己的 agent
+  At->>St: 各自 terminal（含 changes.patch 指针）
+  Pi->>St: 读两个终态 + 足迹
+  Pi->>G: merge（queue-lock 串行）
+  G-->>Pi: 冲突 / 成功（都写进 entry）
+```
+
+```ts
+// 决策在日志之外（纯函数），结果作为 task 输入被 commit
+const plan = planDispatch(params, deps);          // 不写日志、不碰 ctx
+const conc = decideConcurrency({
+	writers: plan.specs.filter((s) => s.sandbox !== "read").length,
+	gitRepo: isGitRepo(baseCwd),
+	sharedLeases: cfg.sharedLeases === true,
+	localCeiling: cfg.parallel,
+	leaseSlots: 2,
+});
+// conc = { limit: 2, isolation: "worktree-per-run", lockKey: undefined, queueCap: 8 }
+
+await session.commit(async (tx) => {
+	const ids = [];
+	for (const spec of plan.specs) {
+		ids.push(await tx.createTask(Dispatch, {
+			ownership: { kind: "conversation" },
+			input: { ...spec, worktree: conc.isolation === "worktree-per-run" }, // 隔离策略随输入落盘
+		}));
+	}
+	return ids;
+}, ctx);
+```
+
+**结论**：并行写不再是"`writers>1` 才开 worktree"的隐式判据，而是 `isolation` 字段的显式结果；
+两个任务各自一棵 worktree，合并走 `merge` 原语 + `queue-lock`（保留现状）。
+
+#### 5.13.2 场景：detach 作业，owner Pi 退出
+
+```mermaid
+sequenceDiagram
+  participant O as 旧 Pi（owner）
+  participant St as 日志
+  participant A as 外部 agent
+  participant N as 新 Pi
+  O->>St: task 相位 launched + pid
+  O-)A: detach 起进程（不阻塞 owner）
+  O--xO: owner 进程退出（关终端）
+  Note over A: agent 继续跑（进程组独立）
+  N->>St: 打开存储，扫非终态 task
+  alt 相位 launched 且足迹存在
+    N->>St: settle(failed, interrupted-after-launch) + 保留产物
+  else 相位 launched 且无足迹
+    N->>St: settle(failed, interrupted) 或重派
+  end
+```
+
+```ts
+// 关键：所有者的死亡不等于任务的死亡。任务状态在日志里，不在 owner 进程内。
+// 新 Pi 启动时：
+const open = await Harness.open(storage, deps, ctx);
+for (const t of await open.inspect()) {
+	if (t.kind !== "dispatch" || t.state.status === "terminal") continue;
+	// 相位 launched ⇒ 可能已执行过：不重跑，先看足迹
+	if (t.state.checkpoint.phase === "launched") {
+		const fp = await snapshot(workspaceOf(t));          // git status / 产物 sha256
+		await open.commit((tx) => settleTerminal(tx, fp ? { status: "failed", error: { code: "interrupted-after-launch" } } : { status: "failed", error: { code: "interrupted" } }), ctx);
+	}
+	// 相位 prepared ⇒ 副作用未发生，可安全重派
+}
+```
+
+**结论**：现状 I-024/I-028（owner 退出后零产出，三次复现）在结构上不可能再发生——
+任务的相位与终态都在存储里，与 owner 进程无关。**残留的风险**：`spawnExternal` 的进程本身可能变成孤儿，
+所以 `snapshot` 必须能发现"进程还在但不归我管"（用 pid + 启动指纹，保留现有 `run-identity`）。
+
+#### 5.13.3 场景：`kill -9` 落在 `launched`（已起进程、未写终态）
+
+```mermaid
+flowchart TD
+  K["kill -9 或断电"] --> R["新进程打开存储"]
+  R --> F["fold(runId)：从 entries 现算相位"]
+  F --> P{"最后相位？"}
+  P -->|prepared / fenced| S1["安全重派（副作用未发生）"]
+  P -->|launched + 足迹存在| S2["settle(failed, interrupted-after-launch)<br/>保留产物"]
+  P -->|launched + 无足迹| S3["重派 + 记“可能空跑”告警"]
+  P -->|awaiting + 未答问题| S4["保持 awaiting（不判失败）"]
+  P -->|terminal| S5["什么都不做"]
+  S1 --> W["写终态回执（唯一出口）"]
+  S2 --> W
+  S3 --> W
+```
+
+```ts
+// 恢复路径只有一条：fold 到最后一个相位，再按相位表决定动作（§5.6 的表）
+const state = await fold(runId);                 // 纯函数，从 entries 现算
+switch (state.phase) {
+	case "prepared":
+	case "fenced":
+		return resumeTask(runId);                // 安全重派
+	case "launched": {
+		const fp = await snapshot(state.workspace);
+		return settleTerminal(runId, fp
+			? { status: "failed", error: { code: "interrupted-after-launch" }, artifacts: fp.artifacts }
+			: { status: "failed", error: { code: "interrupted" } });
+	}
+	case "awaiting":
+		return stayAwaiting(runId, state.questionId);  // 不判失败
+	default:
+		return;                                  // terminal：什么都不做
+	}
+}
+```
+
+**结论**：崩溃后的行为由**相位**决定，不由"猜"决定。窗口内（≤200ms）的进度细节会丢，
+但终态、相位、投递结果不丢——这三样才是"能不能正确恢复"的依据。
+
+#### 5.13.4 场景：agent 提问 → Pi 重启 → 人回答
+
+```mermaid
+sequenceDiagram
+  participant Ag as 外部 agent
+  participant At as task
+  participant St as 日志/Inbox
+  participant H as 人（或 Pi）
+  Ag->>At: 提问事件
+  At->>St: 提问 entry + submission(placed)
+  At->>St: 相位 → awaiting（非终态）
+  Note over At,St: Pi 在这里重启
+  H->>St: 回答（requestId 去重）
+  St-->>At: 恢复后仍是 awaiting，等到回答
+  At->>Ag: 注入回答（下一轮输入）
+  At->>St: 相位 → launched
+  Ag-->>At: 终态
+  At->>St: terminal（回执）
+```
+
+```ts
+// 提问：进 Inbox，task 转 awaiting（非终态）
+await rt.commit(async (tx) => {
+	const q = await tx.placeSubmission({ mode: "followUp", content: ev.question, requestId: `q:${task.state.attemptId}` });
+	return { phase: "awaiting", attemptId: task.state.attemptId, questionId: q.id };
+}, ctx);
+
+// 回答：requestId 去重，重复投递不会产生第二个回答
+const handle = (await rt.conversation(rt.conversationId, ctx))!;
+const settled = await (await handle.submit({ type: "input", content: answer, requestId: `a:${questionId}` }, ctx)).wait(ctx);
+if (settled.status !== "done") throw new Error(`answer not accepted: ${settled.status}`);
+```
+
+**结论**：现状"awaiting 不写回执 + 对账不认 awaiting + 30 天被 prune"三件事叠加导致的"问题静默作废"
+在结构上被拆掉：待答事实在 Inbox，task 停在 `waiting`，对账判据是"有未答 submission 就算在飞"。
+
+#### 5.13.5 场景：steer 投出去，对方没消费
+
+```mermaid
+stateDiagram-v2
+  [*] --> placed: deliver(requestId)
+  placed --> queued: 对方在跑（带 expiresAt）
+  placed --> sent: 空闲，立即投
+  queued --> sent: 下一轮开始
+  sent --> acked: 观测到消费
+  sent --> retried: nextAttemptAt 到期（从日志算，不靠内存 timer）
+  retried --> acked
+  retried --> dropped: 超过上限
+  queued --> dropped: expiresAt 过期
+  acked --> [*]
+  dropped --> [*]
+  Note right of retried: 崩溃期间也不静默：<br/>重开后扫“sent 且已过期”生成 retried
+```
+
+```ts
+// 投递四态全留痕；超限就 dropped，并且**进回执**——不再静默丢弃
+const delivery = await deliver({ runId, content: patch, requestId: `steer:${runId}:${seq}` });
+await session.commit((tx) => tx.entry(DeliveryEntry, { deliveryId: delivery.id, state: "sent" }), ctx);
+
+const ok = await waitForConsumption(delivery.id, { timeoutMs: 30_000 });   // 观测到事件或回答
+await session.commit((tx) => tx.entry(DeliveryEntry, {
+	deliveryId: delivery.id, state: ok ? "acked" : "dropped", reason: ok ? undefined : "no-consumption-within-timeout",
+}), ctx);
+```
+
+**结论**：现状"静默丢弃无法事后证明"变成"四态可查、`dropped` 进回执"。
+**需补契约**：exec / qoder 目前**没有 steering 通道**，所以对它们只能"排队到下一轮"（`queued`），
+不能假装 `sent`——这条要在能力位里写死（`capabilities.steer=false` 时 `deliver` 只能 `queued`）。
+
+#### 5.13.6 场景：首装、未登录、模型被服务端拒
+
+```mermaid
+sequenceDiagram
+  participant Pi as Pi 主 agent
+  participant Ad as adapter.probe
+  participant St as 日志
+  participant U as 用户
+  Pi->>Ad: 探测（登录 / 模型目录 / SDK 可用）
+  alt 探测失败
+    Ad-->>Pi: {ok:false, reason}
+    Pi->>St: settle(failed, refusalStage=preflight)  ← 拒绝也是终态
+    St-->>U: 回执：原因 + 下一步（登录命令）
+  else 探测通过
+    Ad-->>Pi: {ok:true, capabilities}
+    Pi->>St: 继续派发
+  end
+```
+
+```ts
+// 派发前先探测（能力位由 probe 填），探测失败也是终态，带 refusalStage
+const probe = await adapter.probe(ctx);            // 未登录/无 PAT/模型目录拒绝 → false
+if (!probe.ok) {
+	await dispatchTask(input);
+	await session.commit((tx) => settleTerminal(tx, {
+		status: "failed",
+		error: { code: "refusal", stage: "preflight", detail: probe.reason },  // ← 拒绝也是终态
+	}), ctx);
+	return;
+}
+```
+
+**结论**：拒绝类派发第一次有了回执（现状 5 类拒绝里只有"空 brief"落盘）。
+**仍是环境事实**：模型被服务端拒（I-011/I-014）我们改不了，只能"把它变成一条带 `refusalStage` 的终态"，
+而不是"卡在 running 里让人猜"。
+
+#### 5.13.7 通信组 9 个场景的推演结论（`sim-comms`）
+
+| # | 场景 | 新架构下的结果 | 遗留问题 |
+|---|---|---|---|
+| 1 | 提问 → 回答 → 继续 | 提问/回答都是 entry，相位 `launched→awaiting→launched` | 回答已 commit、投递前崩溃：**恢复表没有"该重发"的规则** |
+| 2 | 提问后重启 → 仍 awaiting | 不判 failed（对账判据：有未答 submission 即在飞） | **awaiting + 进程已死**没有重连路径（exec 的 resume 回不到同一等待循环）；`unanswered` 无超时 |
+| 3 | steer 超限 / 不消费 | `dropped` 进回执 | **重试定时器若在内存里，崩溃期间就是静默窗口**；`queued` 无 TTL；8 条/4 轮上限在新架构没有位置 |
+| 4 | 降级到 exec 后 steer | 能力位为 false 时只能 `queued` | **运行中能力位变化不落 entry** → 用户看到 sent，实际只能排下轮 |
+| 5 | discuss 两方 → 裁决 | 立场/失败方可追溯（`2ae296cc` 有真实先例） | **"存活方不足"的分支与裁决 entry 类型未定义** |
+| 6 | 跨端中继（FE 问、BE 答） | 两跳各自有 deliver 状态机 | **中继不是原语也不是组合**，全靠主 agent 现场编排；第二跳没有归因链 |
+| 7 | handoff | 指针进 brief 可证 | **方案里没有 handoff 小节**（只有术语表与业界基线各一处） |
+| 8 | cancel 三时机 | `abortRequested` → 终态，intent 落盘 | 相位图缺 `placed→dropped` 边；cancel 边不全 |
+| 9 | 完成唤醒 Pi | `followUp` 送达即 Pi 已读 | **"终态已 commit 但唤醒未发出"的补发逻辑未写** |
+
+**架构层无法消除的一条**：`acked` 只能定义为"内容已进入对方下一次输入"，
+**不能**证明"对方读懂并采纳"。exec/qoder 尤其如此（只能证明文本进了下一轮 argv）。
+所以回执里要写 `deliveredAtTurn`，把"送到第几轮"写清楚，而不是暗示"它照做了"。
+
+#### 5.13.8 推演暴露的缺口与补法（`sim-comms` 部分，已并入方案）
+
+| # | 缺口 | 补法（契约） | 落在 |
+|---|---|---|---|
+| G1 | 重试定时器靠内存 → 崩溃期间静默 | delivery entry 带 `nextAttemptAt`；重开后扫"未终结且已过期"的记录生成 `retried`。**定时器是日志的函数，不是内存对象** | §5.8 |
+| G2 | `queued` 无 TTL | 带 `expiresAt`（默认 4 轮或 10 分钟）；过期 → `dropped(reason:"queued-expired")` 并进回执 | §5.8 |
+| G3 | `unanswered` 无超时/接手 | 带 `remindAt`；过期写 `question.expired` entry，回执标"待答已过期"，**仍不判 failed**（与 awaiting 非终态一致） | §5.8 |
+| G4 | awaiting + 进程已死 | 恢复表加一行：保持 awaiting；回答后若 `capabilities.resume=false`，**新建 attempt**（新 id）并把回答作为首轮输入，回执记 `resumedAs:"new-attempt"` | §5.6 |
+| G5 | steer 8 条/4 轮上限没位置 | 作为 `deliver` 的拒绝路径：`refusalStage:"steer-limit"`，写 entry + 回执 | §5.8 / §6.4 |
+| G6 | 运行中能力位变化不留痕 | 新增 `capability.changed{before,after,reason}` entry；回执带 `effectiveCapabilities` | §5.11 |
+| G7 | "存活方不足"分支未定义 | 三档：`≥2 存活`→第二轮；`1 存活`→直接进裁决并标 `degraded`；`0`→自愈重派一次，仍失败则终态 `failed(no-participant)` | §5.4 |
+| G8 | 裁决 entry 未定义 | `decision.recorded{decision,rationale[],disagreements[],flipConditions[]}`；未落盘 = 讨论未结束（task 仍 `waiting`） | §5.4 |
+| G9 | 跨端中继不是组合 | 升为组合动作 `relay`（不新增原语）：`ask(FE) → task(BE) → deliver(FE)`，两跳用 `relayId` 串起来 | §5.4 |
+| G10 | handoff 无设计小节 | 升为 entry：`handoff.created{claim,evidence[],doNot[],confidence}`；文件只是产物 | §5.4 |
+| G11 | 唤醒补发未写 | 终态 commit 后单独记 `notify.pending`；重开时补发，发出后记 `notify.sent` | §5.11 |
+| G12 | **两套投递词汇**（Inbox 四态 vs §5.8 六态） | 定死一份：`placed/queued/sent/acked/retried/dropped` 为唯一词汇；Inbox 的 `done` 映射为 `acked`，`unanswered` 映射为"未终结 + 待回答" | §5.8 |
 
 ---
 
