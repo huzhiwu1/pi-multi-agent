@@ -132,3 +132,32 @@ test("skipped receipt is never written when writing meta.json throws", (context)
 		syncBuiltinESMExports();
 	}
 });
+
+test("G15：回执区分请求值与实际值，并记录 CLI 版本", () => {
+	const result = {
+		id: "r1",
+		name: "demo",
+		agent: "codex",
+		status: "completed",
+		modelResolved: "gpt-6.2-sol",
+		effortResolved: "high",
+		agentVersion: "codex-cli 1.2.3",
+		changedFiles: [],
+		commands: [],
+	} as unknown as Parameters<typeof buildReceipt>[1];
+	const receipt = buildReceipt("r1", result, { task: "t", structured: false } as never);
+	assert.ok(receipt);
+	assert.equal(receipt.modelResolved, "gpt-6.2-sol");
+	assert.equal(receipt.effortResolved, "high");
+	assert.equal(receipt.agentVersion, "codex-cli 1.2.3");
+});
+
+test("G15 反向：没解析出来时不写这几个字段（不许编造）", () => {
+	const result = { id: "r2", name: "demo", agent: "codex", status: "completed", changedFiles: [], commands: [] } as unknown as Parameters<
+		typeof buildReceipt
+	>[1];
+	const receipt = buildReceipt("r2", result, { task: "t", structured: false } as never);
+	assert.ok(receipt);
+	assert.equal(receipt.modelResolved, undefined);
+	assert.equal(receipt.agentVersion, undefined);
+});

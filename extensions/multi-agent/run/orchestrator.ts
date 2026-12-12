@@ -2,6 +2,7 @@ import { resolveInjection, unsupportedInjection } from "../prompt/injection.js";
 import { REPORT_INDEX_INSTRUCTIONS, reportRepairBridgeEvents } from "../core/report-repair.js";
 import { resolveControlLevel } from "../core/control.js";
 import { validateSpawnArgv } from "../core/argv-guard.js";
+import { cachedCliVersion } from "../core/model-catalog.js";
 import { mirrorIntent } from "../orchestration/mirror.js";
 import { argvArgsFor } from "./orchestrator/argv-args.js";
 import { attemptDirFor, captureRepairBaseline, enforceRepairWorkspace } from "./orchestrator/repair-guard.js";
@@ -493,6 +494,14 @@ export function createOrchestrator(
 		if (p.baseline) res.baselineCommit ??= p.baseline;
 		// 结果对象也带上账户名：额度冷却要按"真正用过的账户"记，回执之外的消费方也读得到。
 		res.profile ??= prof.name;
+		// G15：回执要能回答"实际哪个模型、哪一版 CLI 跑的"（请求值不等于实际值）
+		res.modelResolved ??= prof.profile.model ?? spec.model;
+		res.effortResolved ??= prof.profile.effort ?? spec.effort;
+		if (res.agentVersion === undefined) {
+			// 只读缓存，不为了一个字段多起一个进程（版本在能力探测时就记下了）
+			const bin = spec.binPath ?? prof.profile.bin;
+			if (bin) res.agentVersion = cachedCliVersion(bin);
+		}
 		writeSettledMeta(p.runDir, res, injected, phase.handoffId, p.baseline);
 		if (modelFallback) res.modelFallback ??= modelFallback;
 		/* The caller needs the receipt on disk when it receives the final result. */ return finalizeSpawnPhase(

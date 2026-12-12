@@ -316,6 +316,11 @@ export interface RunAudit {
 	factsDigest?: string[];
 	/** app-server 因模型目录不可见而退回服务端默认模型时的原因（空 = 用的就是 profile 指定的模型）。 */
 	modelFallback?: string;
+	/** 实际跑这次尝试的模型/强度（profile 解析后的值，不是用户请求值）。 */
+	modelResolved?: string;
+	effortResolved?: string;
+	/** 该 agent CLI 的版本（`--version` 首行）。用于回答"这活是哪一版跑的"。 */
+	agentVersion?: string;
 	/** `fallback` = app-server 没拉到模型目录（网络/代理/版本），此时模型名不一定被服务端接受。 */
 	modelCatalog?: "ok" | "fallback";
 	nativeInventory?: "enumerated" | "unknown";

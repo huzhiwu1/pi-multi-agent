@@ -197,3 +197,19 @@ export function cachedCatalog(key: string): ModelCatalog {
 	const entry = readCache()[key];
 	return { models: entry?.models ?? [], efforts: entry?.efforts ?? [] };
 }
+
+/**
+ * 只读缓存里的版本，**不探测**（G15 用）。
+ *
+ * 为什么不能直接调 `cliVersion()`：它会 spawn 一次 `--version`。派发路径上再多起一个进程，
+ * 既加延迟也会被测试的假 CLI 记成一次额外调用（实测把三条编排用例打红）。
+ * 版本本来只在"能力探测"时才需要——探测过就有，没探测过就不写，回执里宁可缺字段也不编造。
+ */
+export function cachedCliVersion(bin: string): string | undefined {
+	try {
+		const stat = statSync(bin, { bigint: true });
+		return VERSION_CACHE.get(`${bin}:${stat.mtimeNs}:${stat.size}`) || undefined;
+	} catch {
+		return undefined;
+	}
+}

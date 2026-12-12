@@ -194,6 +194,10 @@ export function buildReceipt(
 		sandbox: spec?.sandbox,
 		model: spec?.model,
 		effort: spec?.effort,
+		// 请求值 vs 实际值分开记：用户要的是"实际哪一版/哪个模型跑的"，只有请求值回答不了
+		...(result.modelResolved && { modelResolved: result.modelResolved }),
+		...(result.effortResolved && { effortResolved: result.effortResolved }),
+		...(result.agentVersion && { agentVersion: result.agentVersion }),
 		artifacts,
 		artifactsEmptyReason: emptyReason,
 		noArtifactByDesign: status === "done" && artifacts.length === 0,
