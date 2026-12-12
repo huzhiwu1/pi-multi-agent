@@ -11,7 +11,9 @@
  * 报告返工），本相位接它的结果；与 store 的契约：progress.log（logs.ts）、
  * meta.json（updateMeta）、回执（RunResult.continuations / endReason）各留一行痕。
  */
-import { readAgentMaxContinuations } from "../../core/config.js";
+import { statSync } from "node:fs";
+import { join } from "node:path";
+import { AGENT_IDLE_TIMEOUT_SEC, readAgentMaxContinuations } from "../../core/config.js";
 import type { RunResult } from "../../core/types.js";
 import { appendContinuationDetail } from "../../store/logs.js";
 
@@ -21,6 +23,11 @@ export const CONTINUATION_PROMPT = "继续上一次未完成的同一任务：�
 export interface ContinuationContext {
 	/** 续跑次数上限；省略时读 PI_AGENT_MAX_CONTINUATIONS（默认 6）。 */
 	readonly maxContinuations?: number;
+	/** 跨 attempt 无活动阈值；省略时读 PI_AGENT_IDLE_TIMEOUT_SEC（默认 1800 秒）。 */
+	readonly idleMs?: number;
+	/** 测试可注入时钟与持久化活动时间，生产默认读 events.jsonl 的 mtime。 */
+	readonly now?: () => number;
+	readonly lastActivityAt?: () => number;
 	/** 派发时指定的 resume（spec.resume）：result.threadId 拿不到时的续跑兜底。 */
 	readonly resumeThread?: string;
 	readonly runDir: string;
@@ -36,10 +43,26 @@ export interface ContinuationOutcome {
 	continuations: number;
 }
 
+function eventsLastActivityAt(runDir: string, fallback: () => number): number {
+	// heartbeat 在 attempt 结束时也会刷新，不能代表最后一次上游事件；events.jsonl 只在收到事件时写入。
+	return statSync(join(runDir, "events.jsonl"), { throwIfNoEntry: false })?.mtimeMs ?? fallback();
+}
+
 export async function continueAfterCeiling(initial: RunResult, ctx: ContinuationContext): Promise<ContinuationOutcome> {
 	const maxContinuations = ctx.maxContinuations ?? readAgentMaxContinuations();
+	const idleMs = ctx.idleMs ?? AGENT_IDLE_TIMEOUT_SEC * 1000;
+	const now = ctx.now ?? Date.now;
+	const lastActivityAt = ctx.lastActivityAt ?? (() => eventsLastActivityAt(ctx.runDir, now));
 	let current = initial;
 	let continuations = 0;
+	let toolCount = initial.commands.length;
+	const finish = (endReason: "idle-stalled" | "no-progress", error: string): ContinuationOutcome => {
+		current.status = "failed";
+		current.error = error;
+		current.endReason = endReason;
+		ctx.updateMeta({ status: current.status, error, endReason });
+		return { result: current, continuations };
+	};
 	// 判据三件套（任务口径）：上游上限 + 回执未提交 + 有可续的 thread。已提交报告 = 终态，不再续。
 	while (
 		current.status === "timeout" &&
@@ -47,6 +70,12 @@ export async function continueAfterCeiling(initial: RunResult, ctx: Continuation
 		(current.threadId ?? ctx.resumeThread) !== undefined &&
 		continuations < maxContinuations
 	) {
+		const detailLastActivityAt = lastActivityAt();
+		ctx.updateMeta({ detailLastActivityAt });
+		const idleFor = now() - detailLastActivityAt;
+		if (idleMs > 0 && idleFor > idleMs) {
+			return finish("idle-stalled", `跨 attempt 已连续 ${Math.round(idleFor / 1000)}s 没有任何事件，停止续跑`);
+		}
 		// 循环条件刚判过"两者至少有一个"，这里只是把并集收窄成单个值。
 		const threadId = (current.threadId ?? ctx.resumeThread)!;
 		continuations += 1;
@@ -54,8 +83,15 @@ export async function continueAfterCeiling(initial: RunResult, ctx: Continuation
 		ctx.setPrompt(CONTINUATION_PROMPT);
 		current = await ctx.continueAttempt(threadId);
 		current.continuations = continuations;
-		// 每次续跑都留痕：进程死在循环中间时，meta 也能回答"续到第几次了"。
-		ctx.updateMeta({ continuations, status: current.status });
+		const toolCountBefore = toolCount;
+		// runSdkAttempt 每次都新建 RunResult，commands 只含本 attempt；累计后才能比较续跑前后总量。
+		toolCount += current.commands.length;
+		// 每次续跑都留痕：进程死在循环中间时，meta 也能回答"续到第几次了"与最后事件时间。
+		ctx.updateMeta({ continuations, status: current.status, detailLastActivityAt: lastActivityAt() });
+		// 正常完成即使没有新工具也有效；只有仍卡在上游上限时，零工具增量才说明续跑没有进展。
+		if (current.status === "timeout" && !ctx.submittedReport() && toolCount <= toolCountBefore) {
+			return finish("no-progress", `第 ${continuations} 次续跑没有产生新的工具调用，停止续跑`);
+		}
 	}
 	if (current.status !== "timeout" || ctx.submittedReport()) return { result: current, continuations };
 	if ((current.threadId ?? ctx.resumeThread) === undefined) {

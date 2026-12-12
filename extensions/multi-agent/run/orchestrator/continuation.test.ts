@@ -157,7 +157,8 @@ test("达到 PI_AGENT_MAX_CONTINUATIONS 后停止（env 设成 1），error 写�
 		setPrompt: () => {},
 		continueAttempt: async () => {
 			calls += 1;
-			return timeoutResult(runDir, { threadId: "th-1" });
+			// 本用例验的是次数上限；给这次续跑一个工具增量，避免先命中 no-progress 关卡。
+			return timeoutResult(runDir, { threadId: "th-1", commands: [{ command: "make progress", exitCode: 0 }] });
 		},
 		updateMeta: () => {},
 	});

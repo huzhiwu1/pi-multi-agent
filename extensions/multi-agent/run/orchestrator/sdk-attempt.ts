@@ -3,7 +3,7 @@ import { basename, join } from "node:path";
 import type { DelegationPreflightOptions } from "../../core/brief-lint.js";
 import { formatAgentTarget, resolveBin } from "../../core/agents-config.js";
 import type { PreparedQoderMcp } from "../../core/mount.js";
-import { AGENT_IDLE_TIMEOUT_SEC, STRUCTURED } from "../../core/config.js";
+import { STRUCTURED } from "../../core/config.js";
 import { createAttemptWatch, type AttemptWatch } from "./attempt-watch.js";
 import { qoderAttemptOptions } from "../../bridge/sdk-qoder.js";
 import type { Board, RunResult, SpawnArgs, TaskSpec } from "../../core/types.js";
@@ -245,8 +245,6 @@ export async function runSdkAttempt(
 		lastPushAt = now;
 		options.board?.boardAction(boardId, text, toolCount);
 	};
-	// 卡死判据的时钟：每个事件刷新（consume 里改、deadline 里读，所以必须在两者共同的父作用域）
-	let lastActivityAt = Date.now();
 	const consume = async () => {
 		const sdkSpec: SdkRunSpec = {
 			prompt: options.prompt,
@@ -356,8 +354,6 @@ export async function runSdkAttempt(
 				confirmPrompt?.();
 				confirmPrompt = undefined;
 			}
-			// 每个事件都算"还在干活"：卡死判据看的是它，不是总时长（见 PLAN-AGENT-THROUGHPUT W2）
-			lastActivityAt = Date.now();
 			switch (event.kind) {
 				case "session.started":
 					// 一旦拿到 session，上游就可能已经开始干活：此后再回退 exec = 重复执行副作用
@@ -429,8 +425,6 @@ export async function runSdkAttempt(
 		// Drain on user cancellation. Keep the deadline as the escape hatch for a stuck SDK.
 		watch = createAttemptWatch({
 			ceilingMs: options.timeoutMs,
-			idleMs: AGENT_IDLE_TIMEOUT_SEC * 1000,
-			activity: () => lastActivityAt,
 			startedAt: Date.now(),
 			label: transportLabel,
 			onExpire: (message) => {

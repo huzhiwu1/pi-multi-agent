@@ -381,7 +381,7 @@ export async function* runAppServerTurn(
 			sandbox: sandboxModes[spec.sandbox],
 			// off 档保持 "never"（与今天逐字节一致）；非 off 档告知服务端"需要审批时问我"，
 			// 由 line handler 里的 isApprovalMethod 分支接住并回写 verdict。
-			approvalPolicy: approvalPolicyFromEnv() === "off" ? "never" : "unless-trusted",
+			approvalPolicy: approvalPolicyFromEnv() === "off" ? "never" : "on-request",
 			...(source ? { threadId: source, excludeTurns: true } : {}),
 		};
 		/**

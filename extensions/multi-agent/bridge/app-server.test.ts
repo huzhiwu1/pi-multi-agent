@@ -4,7 +4,7 @@
  * these tests independent of a Codex install, credentials, and model quota.
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -56,7 +56,8 @@ readline.createInterface({ input: process.stdin }).on("line", line => {
 			initialized = true;
 			break;
 		case "thread/start":
-			if (!initialized || params.sandbox !== "read-only" || params.approvalPolicy !== "never") process.exit(2);
+			if (!initialized || params.sandbox !== "read-only" || !["never", "on-request"].includes(params.approvalPolicy)) process.exit(2);
+			require("node:fs").writeFileSync(${JSON.stringify(join(cwd, "thread-start.json"))}, JSON.stringify(params));
 			reply({ thread: { id: "thread" } });
 			break;
 		case "turn/start":
@@ -127,6 +128,30 @@ test("app-server settles the matching turn even when notifications precede the r
 	assert.equal(connection.isClosed, false);
 	connection.close();
 	await assert.rejects(connection.request("thread/start", {}), /closed/);
+});
+
+test("app-server thread/start 只发送 Codex 支持的审批枚举", async (context) => {
+	const previousPolicy = process.env.PI_MULTI_AGENT_APPROVAL;
+	context.after(() => {
+		if (previousPolicy === undefined) delete process.env.PI_MULTI_AGENT_APPROVAL;
+		else process.env.PI_MULTI_AGENT_APPROVAL = previousPolicy;
+	});
+	for (const [policy, expected] of [
+		["off", "never"],
+		["allowlist", "on-request"],
+		["ask-human", "on-request"],
+	] as const) {
+		process.env.PI_MULTI_AGENT_APPROVAL = policy;
+		const launch = fixture(context);
+		const connection = await startAppServer(launch);
+		const events = runAppServerTurn(connection, { prompt: "Reply OK", cwd: launch.cwd, sandbox: "read" });
+		const outcome = await consumeAgentEvents(events, "app-server");
+		connection.close();
+		assert.equal(outcome.status, "done", outcome.bridgeError);
+		const params = JSON.parse(readFileSync(join(launch.cwd, "thread-start.json"), "utf8"));
+		assert.ok(["never", "on-request"].includes(params.approvalPolicy), `非法 approvalPolicy：${params.approvalPolicy}`);
+		assert.equal(params.approvalPolicy, expected);
+	}
 });
 
 test("app-server abort rejects an in-flight request and closes the connection", async (context) => {

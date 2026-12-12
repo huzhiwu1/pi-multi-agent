@@ -144,11 +144,12 @@ test("reapStale 只回收主人已退出的池进程，不碰别的 Pi", async (
 	await delay(200); // SIGKILL 是异步的：等内核回收后再判断存活
 	assert.equal(identityAliveOf(rows[1].pid), true, "别的 Pi 的进程必须还活着");
 	assert.equal(identityAliveOf(rows[0].pid), false, "主人已退出的进程应被回收");
-	const left = JSON.parse(readFileSync(registryPath, "utf8"));
-	assert.deepEqual(
-		left.map((row: { key: string }) => row.key),
-		["k-live"],
-	);
+	const left = JSON.parse(readFileSync(registryPath, "utf8")) as { key: string }[];
+	// 只断言"该清的被清、该留的被留"：registry 路径是共享的 AGENT_DIR，同一套件里别的测试
+	// 也会往里写行（实测并发下 deepEqual 会多出一条别人写的 key）。比整个列表等于在测别人的状态。
+	const keys = left.map((row) => row.key);
+	assert.ok(!keys.includes("k-dead"), "主人已退出的行必须被清掉");
+	assert.ok(keys.includes("k-live"), "别的 Pi 的行必须原样留下");
 });
 
 function identityAliveOf(pid: number): boolean {
