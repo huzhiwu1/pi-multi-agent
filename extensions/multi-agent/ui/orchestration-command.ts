@@ -59,14 +59,26 @@ export function registerOrchestrationCommand(codex: CommandRegistrar, state: Ext
 					ctx.ui.notify(`回填出错：${result.errors.slice(0, 3).join("；")}`, "error");
 					return;
 				}
+				// 提问事实也必须能在这里补：hydrate 的告警写的是“先跑 backfill”，而这条命令原来只补派发回执，
+				// 于是用户按提示跑了、待答仍切不过去（实测：真实数据剩 1 条缺失，日志永远不被采用）。
+				const { backfillQuestions, readFileQuestions, reconcileQuestions } = await import("../orchestration/question-reconcile.js");
+				const fileQuestions = readFileQuestions(state.runsDir).questions;
+				const before = reconcileQuestions(fileQuestions, await port.journalQuestions());
+				const questionBackfill = await backfillQuestions(port, fileQuestions, { apply });
+				const questionNote =
+					apply && questionBackfill.applied > 0
+						? `\n提问事实：已补 ${questionBackfill.applied} 条`
+						: before.missing.length + before.staleOpen.length > 0
+							? `\n提问事实：待补 ${before.missing.length + before.staleOpen.length} 条（缺 ${before.missing.length} / 丢终态 ${before.staleOpen.length}）`
+							: "";
 				const orphanNote =
 					result.orphans.length > 0
 						? `\n⚠ 另有 ${result.orphans.length} 个 run 没有回执（跑一半崩的），回填无从取证——删派生文件前必须先人工确认：${result.orphans.slice(0, 3).join("、")}`
 						: "";
 				ctx.ui.notify(
 					apply
-						? `已回填 ${result.applied} 条（跳过 ${result.skipped} 条）${orphanNote}`
-						: `待回填 ${result.candidates.length} 条（只报告，未写盘）。确认后执行 /codex orchestration backfill --apply${orphanNote}`,
+						? `已回填 ${result.applied} 条（跳过 ${result.skipped} 条）${questionNote}${orphanNote}`
+						: `待回填 ${result.candidates.length} 条（只报告，未写盘）。确认后执行 /codex orchestration backfill --apply${questionNote}${orphanNote}`,
 					result.orphans.length > 0 ? "warning" : "info",
 				);
 				return;

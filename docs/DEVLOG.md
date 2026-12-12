@@ -17,6 +17,32 @@
 - **偏离与裁决**：只迁 `open/listing`；`consume/peek/markAnswered` 仍读文件并双写，不提前改异步。本轮不 commit、不 push、不删 questions.json。
 - **下一步**：①在真实数据上跑一次 `/codex orchestration questions` 确认文件/日志待答一致（本机）；②审计归零前不删 `questions.json`；③B3 按 result → checkpoint → attempts → heartbeat → meta 顺序推进。
 
+## 2026-12-12 · B2 真实数据复验：退文件判据生效，但抓出两个"看不见的缺口"
+
+**做法**：把本机真实的 `~/.pi/agent/codex-runs`（14 条提问）与真实 owner 存储根**复制**到 `/tmp/parity`
+（不碰线上日志），用真实 port 打开副本，跑 `hydrateQuestions` + 快照，对比文件源与日志源的待答列表。
+**不复制不行**：本机 Pi 正持有 `owner.lock`（pid 存活），子进程打开同一根只会得到 `readOnly` 且
+`journalQuestions` 抛 `port not open`——顺带验证了"读日志失败 → 留在文件源并告警"这条路径真的生效。
+
+**第一次复验结果**：文件 14 / 日志 13 → `日志里缺 1 条提问` → 停在文件源，待答列表两条都在（fail-safe ✓）。
+但把 backfill 跑在副本上之后，日志源只剩 1 条待答：**那条待裁决消失了**。
+
+两个根因（都是"状态一致所以判干净"的盲区）：
+
+| # | 现象 | 根因 | 处置 |
+|---|---|---|---|
+| 1 | `/codex orchestration backfill` 补了回执却补不到提问，用户按告警文案操作后仍切不过去 | 命令只调 `backfillFromReceipts`；`backfillQuestions` 只在**启用时**自动跑，没有手动入口，而告警写的是"先跑 backfill" | 命令里一并跑提问回填并报数量（缺 N / 丢终态 M / 已补 K） |
+| 2 | 待裁决从日志源消失 | 老 `asked` 事实没有 `kind`/`discussionDir`，`current()` 于是去查 run meta 而不是讨论目录；对账只比 `open/answered/cancelled`，**字段缺口看不见** | 对账新增 `incomplete`（比读端真会用的字段：expiresAt/revision/threadId/resumeSpec.cwd/worktree/owner/kind/discussionDir），hydrate 把它算进阻断；回填**再追加一条 `asked`**，fold 的 `previous ?? payload` 会补上缺的字段（不动终态） |
+
+**顺带修的顺序问题**：回填写进日志的 `at` 是**写入时刻**，拿它当 `askedAt` 会让补进来的老问题排到最新
+（实测两条待答顺序整个反过来）。契约加 `askedAt?`，回填传文件的 `createdAt`，fold 用 `previous ?? payload.askedAt ?? at`。
+
+**遗留（已登记 I-064）**：**修复前**写入的旧 `asked` 事实没有 `askedAt`，它们之间的先后仍按当时的写入时刻；
+只影响显示顺序、不影响谁会收到答复。真实数据上还剩这一处漂移，新数据不存在。
+
+**验证**：`quick-check` 全绿 / `verify-by-name` 新增失败 0 / `smoke.sh` = 10 tools + 26 commands；
+副本上复验路径 = `source:file`（缺 1 条）→ `backfillQuestions --apply` → `source:journal`，8 条用例覆盖。
+
 ## 2026-12-12 · 场景推演（4 组）+ 历史 bug 回归矩阵，并据此改方案
 
 - **意图**：用户要求①给出"加一个 agent 很难"的解决方案；②按方案把所有场景推演一遍，看有没有问题；③看历史 bug 还不会不会再现。

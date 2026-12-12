@@ -2071,3 +2071,40 @@ hydrate/reconcile 抓不到这一类：它只比对 `open/answered/cancelled`，
 **结论（流程性）**：**验收命令必须由 Pi 自己跑**，不要写进派单的 `verify` 当成"对方会跑"。
 派单时写 `verify` 只是给 `codex_merge` 用的；非 worktree 派发下它并不保证被执行。
 成本：这次多花一轮 665 credits，但换来一份"承认没验证"的老实回执，比假绿灯好得多。
+
+## I-064 · 对账"只看状态"抓不到字段缺口：待裁决切到日志源后消失（2026-12-12）
+
+**复现（真实数据副本，不碰线上日志）**：`~/.pi/agent/codex-runs` 有 14 条提问，日志里有 13 条 asked。
+`hydrateQuestions` 报"缺 1 条"→ 停在文件源（正确）。跑 `backfillQuestions --apply` 补齐后再看：
+`source:"journal"`、`file 14 / journal 14`、warnings 空——但**待答列表从 2 条变 1 条**，缺的是
+`d-557ec5fa…` 这条讨论待裁决。
+
+**根因**：`reconcileQuestions` 只比 `open/answered/cancelled`。那条老的 `asked` 事实没有
+`kind:"decision"` 与 `discussionDir`，状态一致所以判"干净"；切到日志后 `toQuestion` 映出的 `kind` 为空，
+`questions.current()` 按 agent 提问走 `meta.json` 判活，讨论 run 的 meta 对不上 → 整条被过滤掉。
+同一类还有 `worktree`（答复会落到错误工作区）。
+
+**处置**：
+- 对账新增 `incomplete`：只比**读端真会用的字段**（`expiresAt`/`revision`/`threadId`/`resumeSpec.cwd`/`worktree`/`owner`/`kind`/`discussionDir`），
+  比多了会让历史事实永远不干净，比少了就是这个事故。`hydrate` 把它计入阻断条件并给出字段名。
+- 回填对 `incomplete` **再追加一条 `asked`**：fold 是 `previous ?? payload`，缺字段会被补上，终态不动
+  （已答/已取消不会复活）。
+- 顺序：`at` 是写入时刻，回填改传 `askedAt`（= 文件 `createdAt`），否则补进来的老问题会排到最新。
+
+**遗留**：修复**之前**写入的旧 `asked` 事实没有 `askedAt`，它们之间的先后仍按当时的写入时刻（真实数据上还剩
+这一处漂移）。只影响 `alt+a` 列表的先后与"最早未答"的选择，不影响谁会收到答复；新数据不存在。
+要彻底对齐得允许"后来追加的 asked 覆盖 askedAt"——那会动"终态不可改写"的边界，**不做**，先观察。
+
+**教训**：**"状态一致"不等于"事实够用"。** 迁移读端时，对账必须逐字段比对读端真正读取的字段，
+否则"干净"只会把静默的错搬到新读端上。
+
+## I-065 · `/codex orchestration backfill` 与自己的告警文案不一致（2026-12-12）
+
+**现象**：hydrate 的告警写"日志里缺 N 条提问（**先跑 backfill**）"，但 `backfill` 子命令只调
+`backfillFromReceipts`（派发回执），根本不碰提问事实；提问回填只在 `enableOrchestration` 里自动跑一次。
+于是用户照提示操作、告警不变、切换永远不成立。
+
+**处置**：`backfill` 里同时跑 `backfillQuestions`，输出分两行（回执 / 提问事实：缺 N、丢终态 M、已补 K）。
+
+**教训**：**告警里让用户做的动作，必须是命令真能做到的动作。** 文案与实现分属两处时，要有一条用例把它们绑住
+（这里用"缺一条事实 → backfill → 同一判据切到日志源"的契约用例，而不是去测 UI 文案）。

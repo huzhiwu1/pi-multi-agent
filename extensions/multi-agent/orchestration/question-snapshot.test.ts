@@ -14,6 +14,7 @@ import type { OrchestrationPort } from "./port.js";
 import { createOrchestrationPort } from "./port.js";
 import { toAskedFacts, type QuestionJournalHooks } from "./question-journal.js";
 import { questionsFileEpoch } from "./question-hydrate.js";
+import { backfillQuestions, readFileQuestions } from "./question-reconcile.js";
 import { createQuestionSnapshot } from "./question-snapshot.js";
 
 interface QuestionFixture {
@@ -64,7 +65,8 @@ function writeOpenQuestion(runsDir: string, runId: string, questionId: string, o
 }
 
 async function recordAsked(port: OrchestrationPort, question: Question): Promise<void> {
-	await port.recordQuestion({ ...toAskedFacts(question), kind: "asked" });
+	// askedAt 传原始 createdAt：真实链路里两者只差毫秒，用例里要显式对齐才能断言先后顺序
+	await port.recordQuestion({ ...toAskedFacts(question), kind: "asked", askedAt: question.createdAt });
 }
 
 function pendingShape(questions: readonly Question[]) {
@@ -241,5 +243,90 @@ test("待裁决走日志源时仍在待答列表（kind 与 discussionDir 不许
 		);
 		assert.equal(fromJournal[0].kind, "decision");
 		assert.equal(fromJournal[0].discussionDir, dir, "裁决落盘要知道写哪个 discussion/");
+	});
+});
+
+test("旧事实缺 kind/discussionDir 时先判不干净；回填后待裁决回到待答列表", async () => {
+	await withQuestionFixture(async ({ runsDir, port }) => {
+		const dir = join(runsDir, "discussion-legacy");
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, "manifest.json"), "{}", "utf8");
+		const runDir = join(runsDir, "run-legacy");
+		mkdirSync(runDir, { recursive: true });
+		const decision: Question = {
+			questionId: "d-legacy",
+			runId: "run-legacy",
+			threadId: "",
+			agent: "codex",
+			question: "老版本的待裁决",
+			context: "",
+			nextStep: "选一个",
+			createdAt: Date.now() - 60_000,
+			expiresAt: Date.now() + 60_000,
+			revision: 1,
+			state: "open",
+			kind: "decision",
+			owner: "user",
+			options: ["A", "B"],
+			discussionDir: dir,
+			resumeSpec: { task: "（讨论待裁决）", cwd: dir },
+		};
+		writeFileSync(
+			join(runDir, "questions.json"),
+			JSON.stringify({ schemaVersion: 1, runId: "run-legacy", questions: [decision] }),
+			"utf8",
+		);
+		// 模拟修复前的写入：asked 事实里没有 decisionKind / discussionDir / owner
+		await port.recordQuestion({
+			runId: decision.runId,
+			questionId: decision.questionId,
+			kind: "asked",
+			prompt: decision.question,
+			options: decision.options,
+			expiresAt: decision.expiresAt,
+			revision: decision.revision,
+			resumeSpec: decision.resumeSpec,
+		});
+		const snapshot = createQuestionSnapshot({ port: () => port, runsDir });
+		await snapshot.refresh();
+		assert.equal(snapshot.state()?.source, "file", "字段缺口必须算不干净，否则切过去这条待裁决就消失了（真实数据复现过）");
+		assert.match(snapshot.state()?.warnings.join("\n") ?? "", /缺读端字段/, "缺口要能读出字段名，否则用户不知道 backfill 在补什么");
+
+		const applied = await backfillQuestions(port, readFileQuestions(runsDir).questions, { apply: true });
+		assert.equal(applied.applied, 1, "字段缺口靠追加一条 asked 修，不用重写历史");
+		await snapshot.refresh();
+		assert.equal(snapshot.state()?.source, "journal", "补齐后必须能切到日志源");
+		const pending = createQuestions(runsDir, {}, snapshot.take).open();
+		assert.deepEqual(
+			pending.map((question) => question.questionId),
+			[decision.questionId],
+		);
+		assert.equal(pending[0].owner, "user", "owner 丢了会把它从'待你回答'挪到'我处理中'");
+		assert.equal(pending[0].kind, "decision");
+	});
+});
+
+test("缺一条事实时切不过去；backfillQuestions 补齐后同一套判据切到日志源", async () => {
+	await withQuestionFixture(async ({ runsDir, port }) => {
+		// 两条都走 backfill 路径时要能保持原始先后：日志的 at 是写入时刻，直接当 askedAt 会把老问题排到最新
+		const recorded = writeOpenQuestion(runsDir, "run-1", "q-known", { createdAt: Date.now() - 5_000 });
+		await recordAsked(port, recorded);
+		const missing = writeOpenQuestion(runsDir, "run-2", "q-missing", { createdAt: Date.now() - 1_000 });
+		const snapshot = createQuestionSnapshot({ port: () => port, runsDir });
+		await snapshot.refresh();
+		assert.equal(snapshot.state()?.source, "file", "缺一条事实就该停在文件源，否则这条待答会消失");
+
+		// 用户能做的修就是 `/codex orchestration backfill --apply`；这里直接验它背后的契约
+		const files = readFileQuestions(runsDir).questions;
+		const applied = await backfillQuestions(port, files, { apply: true });
+		assert.equal(applied.applied, 1, "只补缺失的一条，已存在的不许重复写");
+		await snapshot.refresh();
+		assert.equal(snapshot.state()?.source, "journal", "补齐后必须能切过去，否则 backfill 等于白跑");
+		const pending = createQuestions(runsDir, {}, snapshot.take).open();
+		assert.deepEqual(
+			pending.map((question) => question.questionId),
+			[recorded.questionId, missing.questionId],
+			"顺序也要一致：两条互不相干的待答换了先后，alt+a 会让你选错",
+		);
 	});
 });

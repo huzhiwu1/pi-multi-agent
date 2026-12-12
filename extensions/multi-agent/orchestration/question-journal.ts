@@ -20,6 +20,11 @@ export type QuestionPayload =
 			readonly seq: number;
 			readonly prevSeq: number | null;
 			readonly at: number;
+			/**
+			 * 原提问时刻（回填时用）：日志自己的 `at` 是**写入**时刻，拿它当 askedAt 会让
+			 * 补进来的老问题排到最新（实测：真实数据上两条待答顺序整个反过来）。
+			 */
+			readonly askedAt?: number;
 			readonly prompt?: string;
 			readonly options?: string[];
 			/** 以下都是 questions.json 读端真正用到的字段，缺一个迁移后行为就会变（评审 Q4）。 */
@@ -190,7 +195,7 @@ export function foldQuestions(entries: readonly { readonly kind?: unknown; reado
 			byId.set(payload.questionId, {
 				questionId: payload.questionId,
 				runId: payload.runId,
-				askedAt: previous?.askedAt ?? payload.at,
+				askedAt: previous?.askedAt ?? payload.askedAt ?? payload.at,
 				prompt: previous?.prompt ?? payload.prompt,
 				options: previous?.options ?? payload.options,
 				state: previous?.state ?? "open",
@@ -256,6 +261,8 @@ export interface QuestionFacts {
 	readonly runId: string;
 	readonly questionId: string;
 	readonly kind: "asked" | "answered" | "cancelled";
+	/** 原提问时刻（只有回填需要传；正常提问用写入时刻即可）。 */
+	readonly askedAt?: number;
 	readonly prompt?: string;
 	readonly options?: string[];
 	readonly answer?: string | null;
@@ -282,6 +289,7 @@ export function nextQuestionPayload(
 		runId: string;
 		questionId: string;
 		kind: "asked" | "answered" | "cancelled";
+		askedAt?: number;
 		prompt?: string;
 		options?: string[];
 		answer?: string | null;

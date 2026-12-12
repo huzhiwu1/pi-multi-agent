@@ -121,7 +121,8 @@
 ②真实链路双写（finish/consume）③对账（missing/staleOpen/journalOnly/mismatched/errors）
 ④回填（默认 dry-run，启用时自动补齐）⑤切换判据（hydrate，含文件纪元稳定检查）
 ⑥默认关的同步读端快照（`PI_MULTI_AGENT_QUESTIONS_FROM_JOURNAL=1` 才启用；失败、缺日志或纪元变化均回退文件）。
-证据：`orchestration/question-snapshot.test.ts` 七条（干净切换、读失败、纪元变化、missing、缺 expiresAt、重启后提问/答复一致、待裁决不丢 kind/discussionDir）；
+证据：`orchestration/question-snapshot.test.ts` 九条（干净切换、读失败、纪元变化、missing、缺 expiresAt、重启后提问/答复一致、待裁决不丢 kind/discussionDir、回填后切换且顺序不变、旧事实缺字段→回填后恢复）；
+真实数据副本复验：14/13 → 缺 1 条停在文件源 → `backfillQuestions --apply` → 切到日志源且两条待答都在；
 `quick-check` 全绿 + `verify-by-name` 新增失败 0 + `smoke.sh` = 10 tools + 26 commands（2026-12-12 实测）。
 **未做**：steer/ask/answer 全面改走 Submission/Inbox、删 `questions.json`；当前仅 `open/listing` 可经开关读日志，
 consume/peek/markAnswered 仍读文件。审计现状：questions.json 明确读 2 / 可能读 3。

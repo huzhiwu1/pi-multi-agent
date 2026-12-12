@@ -98,11 +98,17 @@ export async function hydrateQuestions(port: Pick<OrchestrationPort, "journalQue
 	if (recon.missing.length > 0) warnings.push(`日志里缺 ${recon.missing.length} 条提问（先跑 backfill）`);
 	if (recon.staleOpen.length > 0) warnings.push(`${recon.staleOpen.length} 条日志说待答、文件说已处理（先跑 backfill）`);
 	if (recon.mismatched.length > 0) warnings.push(`${recon.mismatched.length} 条结论冲突（需人工确认）`);
+	if (recon.incomplete.length > 0)
+		warnings.push(
+			`${recon.incomplete.length} 条日志事实缺读端字段（${[...new Set(recon.incomplete.flatMap((item) => item.fields))].join("/")}）——先跑 backfill`,
+		);
 	const clean =
 		recon.missing.length === 0 &&
 		recon.staleOpen.length === 0 &&
 		recon.journalOnly.length === 0 &&
 		recon.mismatched.length === 0 &&
+		// 字段不全也算不干净：状态一致但 kind 缺失时，待裁决会被 current() 判死（实测）
+		recon.incomplete.length === 0 &&
 		read.errors.length === 0;
 	return { source: clean ? "journal" : "file", journal: fold.questions, file: read.questions, warnings, epoch: epochAfter };
 }
