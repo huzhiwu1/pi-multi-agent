@@ -14,13 +14,14 @@
  * - **seq 闸**：`recover()` 消费 `checkSeqChain()` 的结论；B0 由调用方传入判定（B1 读回 entries 后自动算）。
  * - 端口方法名是我们的；与上游的映射写在每个实现上方，避免下一个实现者去调不存在的方法。
  */
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { Harness, createRegistry, defineExtension } from "@earendil-works/pi-durable";
 import { openNodeJsonlStorage } from "@earendil-works/pi-durable/storage/jsonl/node";
 import { DispatchTask, type DispatchInput, type DispatchResult } from "./dispatch-task.js";
-import { DispatchEntry, foldJournal, type DispatchPayload, type FoldResult, type JournalEntry, type JournalRun } from "./journal.js";
+import { readReceiptStatus } from "./reconcile-scan.js";
+import { DispatchEntry, foldJournal, type DispatchPayload, type FoldResult, type JournalEntry } from "./journal.js";
 import { createSeqStamper } from "./seq.js";
 
 export type RunId = string;
@@ -68,6 +69,8 @@ export interface RecoveryDecision {
 export interface OpenOptions {
 	/** 存储根目录（JSONL 后端）。测试必须传临时目录。 */
 	readonly storageRoot: string;
+	/** run 目录根：launched 的 run 要交叉查磁盘回执（回执已写=其实已终结，不该判中断）。 */
+	readonly runsDir?: string;
 	/** 打开后是否立即启用调度；默认 false（必须先 inspectLive → recover 再 resume）。 */
 	readonly paused?: boolean;
 }
@@ -233,18 +236,6 @@ async function projectRuns(harness: Harness, firstSeen: Map<string, number>): Pr
 	return rows.sort((a, b) => a.sortKey - b.sortKey).map((r) => r.row);
 }
 
-/**
- * 从日志恢复（B2）。日志只有两种相位，所以决策也只有两种结果：
- * settled → 无事可做；launched → **判中断**（副作用可能已发生，绝不自动重派，由人决定）。
- * 这与 A2A 的「input-required 是非终态」一致：日志里没有 awaiting，就不会被误判成中断。
- */
-function decideFromJournal(run: JournalRun): RecoveryDecision {
-	if (run.phase === "settled") {
-		return { runId: run.runId, phase: "settled", action: "none", reason: `terminal: ${run.status ?? "unknown"}` };
-	}
-	return { runId: run.runId, phase: "launched", action: "settle-interrupted", reason: "owner-exited-after-launch" };
-}
-
 /** 恢复决策：只认 phase；上游 outcome.status==="faulted" 视为需要人工（不许当可重派）。 */
 function decideRecovery(run: RunProjection, state: { outcome?: { status?: string } } | undefined): RecoveryDecision {
 	if (state?.outcome?.status === "faulted") {
@@ -272,6 +263,7 @@ export function createOrchestrationPort(): OrchestrationPort {
 	let scheduling: "paused" | "running" | "closing" = "paused";
 	let readOnlyReason: string | undefined;
 	let storageRoot: string | undefined;
+	let runsDir: string | undefined;
 	const firstSeen = new Map<string, number>();
 
 	const requireWritable = (): Harness => {
@@ -357,6 +349,7 @@ export function createOrchestrationPort(): OrchestrationPort {
 			if (harness) throw new Error("port already open: close() before reopening");
 			readOnlyReason = undefined;
 			storageRoot = options.storageRoot;
+			runsDir = options.runsDir;
 			const heldBy = acquireOwnerLock(options.storageRoot, instanceToken);
 			if (heldBy !== undefined) {
 				// 另一个活进程正在用这个根：只读观测，绝不双开（B1 双写后会变成重复派发）
@@ -394,21 +387,72 @@ export function createOrchestrationPort(): OrchestrationPort {
 			if (options?.logIncomplete !== undefined) {
 				return [{ runId: "*", phase: "unknown", action: "none", reason: `log-incomplete: ${options.logIncomplete}` }];
 			}
-			// **日志优先**（B2）：日志里有这个 run 就以日志为唯一输入，task 投影只在日志为空时兜底。
-			// 原因：一旦双写开始，task 投影与日志会给出**互相矛盾**的答案（评审 F3），
-			// 而"日志即真相"要求恢复只认一份事实。
+			// **日志优先**（B2）：一旦日志被用过（sidecar 存在），它就是这个存储根的唯一真相。
+			// 两种成因必须分开（评审 S1）：sidecar 存在但没有条目 = 日志被剪/丢 → 报损坏，
+			// 不能"看起来为空"就回退到 task 投影——那等于用不可信来源恢复。
 			const journal = await foldJournal(await readJournalEntries());
 			if (journal.status === "log-incomplete") {
 				return [{ runId: "*", phase: "unknown", action: "none", reason: `log-incomplete: ${journal.reason}` }];
 			}
-			if (journal.runs.length > 0) return journal.runs.map(decideFromJournal);
-
-			const runs = await projectRuns(h, firstSeen);
-			const inspection = await h.inspect(portContext);
-			const outcomes = new Map(
-				inspection.tasks.map((task) => [runIdOf(task.record.input, task.record.id), task.record.state] as const),
-			);
-			return runs.map((run) => decideRecovery(run, outcomes.get(run.runId) as { outcome?: { status?: string } } | undefined));
+			const journalUsed = existsSync(conversationFile());
+			if (!journalUsed) {
+				// 迁移前的老存储根：没有日志可用，只能退回 task 投影（这条路径不改老行为）
+				const runs = await projectRuns(h, firstSeen);
+				const inspection = await h.inspect(portContext);
+				const outcomes = new Map(
+					inspection.tasks.map((task) => [runIdOf(task.record.input, task.record.id), task.record.state] as const),
+				);
+				return runs.map((run) => decideRecovery(run, outcomes.get(run.runId) as { outcome?: { status?: string } } | undefined));
+			}
+			if (journal.runs.length === 0) {
+				return [
+					{
+						runId: "*",
+						phase: "unknown",
+						action: "none",
+						reason: "log-incomplete: journal empty but sidecar exists (pruned or lost)",
+					},
+				];
+			}
+			const projection = await projectRuns(h, firstSeen);
+			const projected = new Map(projection.map((run) => [run.runId, run] as const));
+			const decisions: RecoveryDecision[] = journal.runs.map((run) => {
+				if (run.phase === "settled")
+					return {
+						runId: run.runId,
+						phase: "settled" as const,
+						action: "none" as const,
+						reason: `terminal: ${run.status ?? "unknown"}`,
+					};
+				// 日志只有两种相位，所以必须交叉核对两件"日志表达不了"的事（评审 S2）
+				const seen = projected.get(run.runId);
+				if (seen?.phase === "awaiting")
+					return { runId: run.runId, phase: "awaiting" as const, action: "keep-awaiting" as const, reason: "投影显示仍在等答复" };
+				const receipt = runsDir ? readReceiptStatus(runsDir, run.runId) : undefined;
+				if (receipt !== undefined) {
+					// 回执已落盘 = 其实已终结：settled 那条双写丢了，绝不能判中断让人重派
+					return {
+						runId: run.runId,
+						phase: "settled" as const,
+						action: "none" as const,
+						reason: `terminal-on-disk: ${receipt} (settled entry missing)`,
+					};
+				}
+				return {
+					runId: run.runId,
+					phase: "launched" as const,
+					action: "settle-interrupted" as const,
+					reason: "owner-exited-after-launch",
+				};
+			});
+			// **缺席者**（评审 S1 最危险的一条）：task 投影里有、日志里没有的 run，绝不能从决策里消失——
+			// 消失意味着"没人管它"，而它可能真的跑过。给 none 明确堵住重派。
+			const known = new Set(journal.runs.map((run) => run.runId));
+			for (const run of projection) {
+				if (known.has(run.runId)) continue;
+				decisions.push({ runId: run.runId, phase: run.phase, action: "none", reason: "journal-missing: 双写可能丢了，需人工确认" });
+			}
+			return decisions;
 		},
 
 		resume() {

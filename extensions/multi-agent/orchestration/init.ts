@@ -13,6 +13,8 @@ import type { OrchestrationPort, RecoveryDecision } from "./port.js";
 
 export interface InitOptions {
 	readonly storageRoot: string;
+	/** 传进 port.open：launched 的 run 要交叉查磁盘回执 */
+	readonly runsDir?: string;
 	/** 注入点：测试用它模拟"依赖缺失/打不开"。 */
 	readonly createPort: () => OrchestrationPort;
 }
@@ -30,7 +32,7 @@ export async function initOrchestration(options: InitOptions): Promise<InitResul
 	try {
 		// createPort 也可能抛（依赖没装时 import 就失败）：必须在 try 里，否则入口的 catch 兜不住。
 		port = options.createPort();
-		await port.open({ storageRoot: options.storageRoot, paused: true });
+		await port.open({ storageRoot: options.storageRoot, runsDir: options.runsDir, paused: true });
 		const readOnly = port.readOnly();
 		if (readOnly !== undefined) {
 			// 只读不是"没开成"：保留端口，让观测面能显示原因（F7）

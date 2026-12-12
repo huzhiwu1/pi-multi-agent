@@ -43,6 +43,7 @@ export default function (pi: ExtensionAPI) {
 				// 按天换根：上游 main.jsonl 不压缩，保留期只能靠换目录（不是原地压缩）
 				const result = await initOrchestration({
 					storageRoot: orchestrationStorageRoot(ctx.cwd),
+					runsDir: state.runsDir,
 					createPort: createOrchestrationPort,
 				});
 				if (result.port) state.orchestration = result.port;

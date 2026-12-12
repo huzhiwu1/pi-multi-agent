@@ -292,3 +292,63 @@ test("B2：恢复以日志为唯一输入——日志里有 run 时不许用 tas
 		rmSync(root, { recursive: true, force: true });
 	}
 });
+
+test("B2a 假绿盲区：同一 run 既有 task 投影又有 intent → journal 胜，判中断", async () => {
+	const root = tempRoot();
+	try {
+		const first = createOrchestrationPort();
+		await first.open({ storageRoot: root });
+		await first.recordIntent({ runId: "dual-run", agent: "codex" });
+		await first.close();
+
+		const second = createOrchestrationPort();
+		await second.open({ storageRoot: root, paused: true });
+		// 同时造一个"任务投影也在"的 run：dispatch 会建 task（未 resume → projection prepared）
+		await second.dispatch({ runId: "dual-run", briefRef: "b.md", agent: "codex" });
+		const decisions = await second.recover();
+		const decision = decisions.find((item) => item.runId === "dual-run");
+		assert.equal(decision?.action, "settle-interrupted", "两源同框时必须 journal 胜（否则丢写会被当成没派过）");
+		await second.close();
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("缺席者不能从决策里消失：task 有、日志没有 → none + journal-missing（堵重派）", async () => {
+	const root = tempRoot();
+	try {
+		const port = createOrchestrationPort();
+		await port.open({ storageRoot: root });
+		await port.recordIntent({ runId: "tracked", agent: "codex" });
+		await port.dispatch({ runId: "ghost", briefRef: "b.md", agent: "codex" }); // 只有 task，没有日志
+		const decisions = await port.recover();
+		const ghost = decisions.find((item) => item.runId === "ghost");
+		assert.equal(ghost?.action, "none", "日志里没有它时绝不能默认重派");
+		assert.match(String(ghost?.reason), /journal-missing/);
+		await port.close();
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("launched + 磁盘已有终态回执 → 不判中断（settled 只是双写丢了）", async () => {
+	const root = tempRoot();
+	const runsDir = mkdtempSync(join(tmpdir(), "port-runs-"));
+	try {
+		const runDir = join(runsDir, "20260101-lost-settled");
+		mkdirSync(runDir, { recursive: true });
+		writeFileSync(join(runDir, "receipt.json"), JSON.stringify({ status: "done" }), "utf8");
+
+		const port = createOrchestrationPort();
+		await port.open({ storageRoot: root, runsDir, paused: true });
+		await port.recordIntent({ runId: "lost-settled", agent: "codex" });
+		const decisions = await port.recover();
+		const decision = decisions.find((item) => item.runId === "lost-settled");
+		assert.equal(decision?.action, "none", "回执已经落盘 = 其实已终结，判中断会让人白重派一次");
+		assert.match(String(decision?.reason), /terminal-on-disk/);
+		await port.close();
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+		rmSync(runsDir, { recursive: true, force: true });
+	}
+});

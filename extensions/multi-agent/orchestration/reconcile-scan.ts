@@ -26,7 +26,7 @@ export interface ReconcileScan {
 
 const RECEIPT_STATUS = new Set(["done", "blocked", "failed", "stalled", "cancelled"]);
 
-function readReceiptStatus(runsDir: string, runId: string): string | undefined {
+export function readReceiptStatus(runsDir: string, runId: string): string | undefined {
 	let entries;
 	try {
 		entries = readdirSync(runsDir, { withFileTypes: true });
