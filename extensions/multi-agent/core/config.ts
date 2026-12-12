@@ -2,7 +2,18 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { readFileSync, writeFileSync, rmSync } from "node:fs";
 
-export const AGENT_DIR = process.env.PI_AGENT_DIR || join(homedir(), ".pi/agent");
+/**
+ * 代理目录**每次调用都重读环境**，不冻结成模块常量。
+ *
+ * 为什么（踩过三次）：ESM 的 import 先于模块顶层语句执行，测试里 `process.env.PI_AGENT_DIR = tmp`
+ * 写在 import 之后——如果这里在 import 时就把路径算死，测试会读到**真实** ~/.pi/agent。
+ * 表现是：本机真实配置有内容时用例红、干净 CI 绿，且三方 agent 各自复现不同结论。
+ */
+export function agentDir(): string {
+	return process.env.PI_AGENT_DIR || join(homedir(), ".pi/agent");
+}
+/** 兼容既有引用的常量形式：值为启动时快照，**新代码请用 agentDir()**。 */
+export const AGENT_DIR = agentDir();
 /**
  * run 目录。**测试必须显式指定**：漏设就会把 fixture 写进用户的真实数据目录。
  *
@@ -21,7 +32,11 @@ if (process.env.NODE_TEST_CONTEXT && !process.env.PI_CODEX_RUNS_DIR) {
 export const RUNS_DIR = process.env.PI_CODEX_RUNS_DIR || join(AGENT_DIR, "codex-runs");
 export const THREADS_FILE = join(AGENT_DIR, "codex-threads.json");
 export const WORKTREE_DIR = process.env.PI_CODEX_WORKTREE_DIR || join(AGENT_DIR, "codex-worktrees");
-export const AGENTS_FILE = join(AGENT_DIR, "agents.json");
+export function agentsFile(): string {
+	return join(agentDir(), "agents.json");
+}
+/** 同 AGENT_DIR：常量是启动快照，新代码用 agentsFile()。 */
+export const AGENTS_FILE = agentsFile();
 /** qoder 的默认档位：Qwen3.8-Flash（1M 上下文模型）+ high 推理强度。
  *  实测（本机 2026-12-05）：`-m Qwen3.8-Flash --reasoning-effort high` 生效，
  *  极简问答 1.47 credits（对照 Auto 为 0.67），modelUsage key 变成 `qfmodel`。

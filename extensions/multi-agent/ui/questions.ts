@@ -102,7 +102,13 @@ export function createQuestions(root = process.env.PI_CODEX_RUNS_DIR ?? RUNS_DIR
 			for (const state of await deps.hydrate()) cache.set(state.questionId, fromJournal(state));
 		})(),
 	);
-	void hydration.catch(() => undefined);
+	// 失败必须留痕（评审 2026-12-13）：以前这里 `void hydration.catch(() => undefined)` 把错误吞掉，
+	// 于是"日志读不出来"和"真的没有问题在等"在 UI 上完全同形——用户永远看不到有题在等。
+	// 现在把原因存下来，由 listing()/hydrationFailure() 暴露给 /codex status 与页脚。
+	let hydrationError: string | undefined;
+	void hydration.catch((error: unknown) => {
+		hydrationError = error instanceof Error ? error.message : String(error);
+	});
 	async function ready(): Promise<void> {
 		await hydration;
 		while (pendingWrites.size > 0) await Promise.all([...pendingWrites]);
@@ -121,10 +127,16 @@ export function createQuestions(root = process.env.PI_CODEX_RUNS_DIR ?? RUNS_DIR
 		[...cache.values()]
 			.filter((question) => question.state === "open" && question.expiresAt > Date.now() && current(question) && usable(question))
 			.sort((left, right) => left.createdAt - right.createdAt);
-	const listing = () =>
-		open()
-			.map((question) => `${question.questionId}  run=${question.runId}  revision=${question.revision}\n    ${question.question}`)
-			.join("\n") || "（无可用 questionId）";
+	const listing = () => {
+		const rows = open().map(
+			(question) => `${question.questionId}  run=${question.runId}  revision=${question.revision}\n    ${question.question}`,
+		);
+		if (rows.length) return rows.join("\n");
+		// 空列表要区分两种情况：真的没有待答 vs 账本读不出来（后者绝不能说"没有"）
+		return hydrationError ? `⚠️ 提问通道不可用：${hydrationError}` : "（无可用 questionId）";
+	};
+	/** 供 footer / 状态视图判断"空列表是不是真的空"（undefined = 正常）。 */
+	const hydrationFailure = () => hydrationError;
 	/**
 	 * 顺序就是耐久性本身：**先提交日志，成功后才改缓存**。
 	 * 反过来（先改缓存再写日志）在端口拒绝时会留下"界面显示已答复、账本里没有"的假状态，
@@ -370,6 +382,7 @@ export function createQuestions(root = process.env.PI_CODEX_RUNS_DIR ?? RUNS_DIR
 		consume,
 		open,
 		listing,
+		hydrationFailure,
 		claimNotifications,
 		renderNotification,
 		recover,

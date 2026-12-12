@@ -40,6 +40,11 @@ export function registerSteerTool(pi: ExtensionAPI, state: ExtensionState): void
 					details: { status: "unsupported" },
 				};
 			const result = await sessions.steer(params.run, params.message);
+			if (result.status !== "dropped") {
+				// 工具事件写在 protocol:<runId> 行；事件总线另有一行只负责 started/ended。
+				const tools = state.boardRows.get(`protocol:${result.runId}`)?.tools ?? state.boardRows.get(result.runId)?.tools;
+				state.bridgeEvents?.steer(result.runId, params.message, tools);
+			}
 			// 用"正向判断 dropped"而不是 else 分支：`status` 是"字面量联合"，TS 无法从 ==="applied" 的否定里收窄。
 			const text =
 				result.status === "dropped"

@@ -46,6 +46,33 @@ test("成功且无文件产物：必须显式声明 noArtifactByDesign，否则�
 	assert.deepEqual(validateReceipt(r), []);
 });
 
+test("回执出现 steerEffect：读取真实 bridge-events 并以 commands.length 为终值", (context) => {
+	const dir = mkdtempSync(join(tmpdir(), "receipt-steer-effect-"));
+	context.after(() => rmSync(dir, { recursive: true, force: true }));
+	const event = {
+		schemaVersion: 1,
+		eventId: "steer-event-1",
+		traceId: "run-1",
+		batchId: "run-1",
+		taskId: "run-1",
+		runId: "run-1",
+		attemptId: "attempt-1",
+		seq: 2,
+		time: "2026-12-13T00:00:00.000Z",
+		type: "steer",
+		payload: { steerText: "补一条回归用例", tools: 0 },
+	};
+	writeFileSync(join(dir, "bridge-events.jsonl"), `${JSON.stringify(event)}\n`);
+	const receipt = buildReceipt("run-1", run("completed", { runDir: dir }));
+	assert.deepEqual(receipt?.steerEffect, { total: 1, applied: 1, noVisibleEffect: 0, unknown: 0 });
+});
+
+test("回执缺省 steerEffect：没有 steer 事件日志时不伪造零值摘要", () => {
+	const receipt = buildReceipt("run-1", run("completed", { runDir: "/tmp/receipt-without-steer-events" }));
+	assert.ok(receipt);
+	assert.equal("steerEffect" in receipt, false);
+});
+
 test("失败也有回执：reason 与 artifactsEmptyReason 必须填", () => {
 	const r = buildReceipt("run-1", run("failed", { error: "子进程退出码 1" }));
 	assert.ok(r);

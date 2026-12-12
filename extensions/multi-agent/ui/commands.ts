@@ -108,7 +108,7 @@ export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
 	registerRunsCommand(codex);
 	registerLogCommand(codex, state);
 	registerFollowCommand(codex, state);
-	registerSteerCommand(codex, state.liveSessions);
+	registerSteerCommand(codex, state.liveSessions, state);
 	registerBudgetCommand(codex, state);
 	registerOpenCommand(codex);
 	registerMergeCommand(codex, state);

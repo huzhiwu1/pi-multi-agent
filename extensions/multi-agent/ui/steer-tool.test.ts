@@ -8,8 +8,7 @@ import { registerSteerTool } from "./steer-tool.js";
  * 模型手上没有任何入口 → "常驻进程可插话"对主 agent 实际不可用（用户实测发现）。
  * 这里锁住三条：能投递、已收工要说清怎么办、没有可投递会话时给出可操作的解释。
  */
-function tool(sessions: unknown) {
-	const state = createExtensionState(undefined, {});
+function tool(sessions: unknown, state = createExtensionState(undefined, {})) {
 	state.liveSessions = sessions as never;
 	let registered:
 		| {
@@ -38,6 +37,23 @@ test("applied / deferred 都回一句人话，且 status 如实回传", async ()
 
 	const deferred = tool({ steer: async () => ({ status: "deferred", runId: "run-2" }) });
 	assert.match((await deferred.execute("2", { run: "run-2", message: "x" })).content[0].text, /排队/);
+});
+
+test("投递成功记录文本与工具基线，dropped 不记录", async () => {
+	const state = createExtensionState(undefined, {});
+	state.boardRows.set("protocol:run-1", { tools: 4 } as never);
+	const observed: [string, string, number | undefined][] = [];
+	state.bridgeEvents = {
+		steer: (runId: string, text: string, tools?: number) => {
+			observed.push([runId, text, tools]);
+			return true;
+		},
+	} as never;
+	const applied = tool({ steer: async () => ({ status: "applied", runId: "run-1" }) }, state);
+	await applied.execute("1", { run: "run-1", message: "补回归用例" });
+	const dropped = tool({ steer: async () => ({ status: "dropped", runId: "run-2", reason: "already settled" }) }, state);
+	await dropped.execute("2", { run: "run-2", message: "不应落事件" });
+	assert.deepEqual(observed, [["run-1", "补回归用例", 4]]);
 });
 
 test("已收工时说清'怎么接着干'（不自动重启）", async () => {

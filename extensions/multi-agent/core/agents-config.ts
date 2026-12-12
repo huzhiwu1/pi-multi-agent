@@ -1,7 +1,7 @@
 import { validateConfig } from "./schema/validate.js";
 import type { AgentName, AgentProfile, AgentsConfig, ProfileModel } from "./types.js";
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { AGENTS_FILE, AGENT_DIR, QODER_EFFORT, QODER_MODEL, DEFAULT_BRIEF_LIMITS } from "./config.js";
+import { AGENT_DIR, QODER_EFFORT, QODER_MODEL, DEFAULT_BRIEF_LIMITS, agentsFile } from "./config.js";
 import { spawnSync } from "node:child_process";
 import { basename, join, resolve } from "node:path";
 import { homedir } from "node:os";
@@ -25,7 +25,7 @@ export type CheckedAgentsConfig = AgentsConfig & {
 export function checkAgentsConfig() {
 	let config: unknown;
 	try {
-		config = JSON.parse(readFileSync(AGENTS_FILE, "utf8"));
+		config = JSON.parse(readFileSync(agentsFile(), "utf8"));
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") config = {};
 		else return { config: {} as CheckedAgentsConfig, errors: [`agents.json: ${String(error)}`], warnings: [] as string[] };
@@ -71,7 +71,7 @@ export function resolveBriefLimits(config: CheckedAgentsConfig): BriefLimits {
 
 export function saveAgentsConfig(cfg: AgentsConfig): void {
 	mkdirSync(AGENT_DIR, { recursive: true });
-	writeFileSync(AGENTS_FILE, `${JSON.stringify(cfg, null, 2)}\n`);
+	writeFileSync(agentsFile(), `${JSON.stringify(cfg, null, 2)}\n`);
 	binCache.clear();
 }
 

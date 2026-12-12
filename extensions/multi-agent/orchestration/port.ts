@@ -23,13 +23,14 @@ import { DispatchTask, type DispatchInput, type DispatchResult } from "./dispatc
 import { readReceiptStatus } from "./reconcile-scan.js";
 import { QuestionEntry, foldQuestions, type QuestionFacts, type QuestionPayload, type QuestionFold } from "./question-journal.js";
 import { createQuestionLedger } from "./question-ledger.js";
+import { readAllJournalEntries } from "./journal-read.js";
 
 /**
  * 交给 harness 的 entry 必须满足上游 `Entry<D>`（payload 标了 `JsonValue` 约束），
  * 而我们的 payload 是"纯 JSON 结构但没标该类型"，TS 无法直接通过。结构等价、只在这一处断言。
  * 这样"记账"部分（journal/question-journal/entry.ts）才能不依赖 Pi 源码树。
  */
-import { DispatchEntry, foldJournal, type DispatchPayload, type FoldResult, type JournalEntry } from "./journal.js";
+import { DispatchEntry, foldJournal, type DispatchPayload, type FoldResult } from "./journal.js";
 import { createSeqStamper } from "./seq.js";
 
 export type RunId = string;
@@ -327,34 +328,16 @@ export function createOrchestrationPort(): OrchestrationPort {
 		return created.id;
 	};
 
-	const readJournalEntries = async (): Promise<JournalEntry[]> => {
-		// **只读也要能读**：第二个 Pi 因 owner.lock 降级只读时，观测面仍然要能看到日志。
-		// 原来这里调 requireWritable，只读实例连读都会抛（评审 Q2 指出的迁移前置缺口）。
-		// 只读实例没有 harness（没接调度器），但日志仍要能读——观测面不能因为只读就瞎
+	const readJournalEntries = () => {
+		// 只读实例也要能读：storage 打不开就抛（把"读不到"伪装成"没有内容"是最坏的失败方式）
 		if (!storage) throw new Error("port not open");
-		const conversationId = readConversationId();
-		if (conversationId === undefined || !storage) return [];
-		// branded id 只在编译期存在：从 sidecar 读回的是 number，这里还原一次
-		// 必须显式 ascending：上游 EntryQuery 默认是 **descending**（最新在前），
-		// 反过来喂给 fold 会让每个 run 的链从 seq=2 开始 → 被判"链头缺失/缺口"（实测踩过）。
-		// 分页取完：只取第一页(1000)会让待答/相位静默停在旧事实上（评审 Q2）
-		const items: { kind: string; data: unknown }[] = [];
-		let cursor: unknown;
-		for (let page = 0; page < 50; page++) {
-			const scanned = await storage.scanEntries(
-				{ conversationId: conversationId as never, order: "ascending" },
-				1000,
-				cursor as never,
-				portContext,
-			);
-			items.push(...scanned.items.map((item) => ({ kind: item.kind, data: item.data })));
-			cursor = scanned.next;
-			if (cursor === undefined || scanned.items.length === 0) break;
-		}
-		return items;
+		const reader = storage;
+		return readAllJournalEntries(async (query, limit, cursor) => {
+			const page = await reader.scanEntries(query as never, limit, cursor as never, portContext);
+			return { items: page.items.map((item) => ({ kind: String(item.kind ?? ""), data: item.data })), next: page.next as unknown };
+		}, readConversationId());
 	};
 
-	/** 追加一条派发事实：先 fold 出"该 run 的最后一条信封"，再续盖（每个 run 一条链）。 */
 	/**
 	 * 追加一条派发事实。
 	 *
@@ -423,6 +406,15 @@ export function createOrchestrationPort(): OrchestrationPort {
 				// 另一个活进程正在用这个根：只读观测，绝不双开（B1 双写后会变成重复派发）
 				readOnlyReason = `held by live pid ${heldBy}`;
 				scheduling = "paused";
+				// 只读实例**仍要打开存储**：否则 readJournalEntries 抛 "port not open" → 提问 hydrate
+				// 永久 reject → 第二个 Pi 的 footer 永远 0 待答、blocked 的新 run 被判 failed（评审实测路径）。
+				// 读日志不违反单写者：写入口仍由 owner.lock 挡住（scheduling=paused + requireWritable）。
+				try {
+					storage = await openNodeJsonlStorage(options.storageRoot, portContext);
+				} catch (error) {
+					readOnlyReason = `read-only, storage unreadable: ${error instanceof Error ? error.message : String(error)}`;
+				}
+
 				return;
 			}
 			try {

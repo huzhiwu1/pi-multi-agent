@@ -311,6 +311,14 @@ export interface TaskSpec {
 	withMcp?: string[];
 }
 
+/** steer 后的可见工具活动聚合；applied 不表示外部 agent 服从了指示方向。 */
+export interface SteerEffectSummary {
+	total: number;
+	applied: number;
+	noVisibleEffect: number;
+	unknown: number;
+}
+
 export interface RunAudit {
 	permissionExceptions?: string[];
 	auditedRoots?: string[];

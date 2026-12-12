@@ -15,7 +15,7 @@ export interface BridgeEvent {
 	attemptId: string;
 	seq: number;
 	time: string;
-	type: "started" | "progress" | "attempt-ended";
+	type: "started" | "progress" | "steer" | "attempt-ended";
 	payload: {
 		agent?: AgentName;
 		label?: string;
@@ -27,6 +27,8 @@ export interface BridgeEvent {
 		/** 实际使用的 profile 名（多账户时区分是哪个账户在跑） */
 		profile?: string;
 		text?: string;
+		/** 原样保留插话文本；tools 是投递成功时的工具计数基线。 */
+		steerText?: string;
 		tools?: number;
 		status?: string;
 		cancelReason?: string;
@@ -37,6 +39,14 @@ export interface BridgeEvent {
 export function createBridgeEvents(costs: CostLedger, onFailure: () => void = () => {}) {
 	let healthy = true;
 	const listeners = new Set<(event: BridgeEvent) => unknown>();
+	// UI 只有 runId；活跃 attempt 在这里解析，避免把事件文件路径与 attemptId 泄漏给命令层。
+	const activeAttempts = new Map<
+		string,
+		{
+			attemptId: string;
+			emit: (type: BridgeEvent["type"], payload: BridgeEvent["payload"]) => BridgeEvent | undefined;
+		}
+	>();
 	const fail = () => {
 		healthy = false;
 		onFailure();
@@ -113,6 +123,8 @@ export function createBridgeEvents(costs: CostLedger, onFailure: () => void = ()
 				})
 			: undefined;
 		if (startEvent) notify(startEvent);
+		const activeAttempt = { attemptId, emit };
+		activeAttempts.set(args.runId, activeAttempt);
 		return {
 			attemptId,
 			progress(text: string, tools?: number) {
@@ -125,6 +137,8 @@ export function createBridgeEvents(costs: CostLedger, onFailure: () => void = ()
 				// A repeated callback must not publish another terminal event or settle cost twice.
 				if (ended) return healthy;
 				ended = true;
+				// 重试可能已登记同 runId 的新 attempt，旧 attempt 收尾不能把它摘掉。
+				if (activeAttempts.get(args.runId) === activeAttempt) activeAttempts.delete(args.runId);
 				if (!startEvent) return false;
 				const reason = result.cancelReason ?? cancellationReason(result.status);
 				if (reason !== undefined) result.cancelReason = reason;
@@ -147,6 +161,12 @@ export function createBridgeEvents(costs: CostLedger, onFailure: () => void = ()
 	}
 	return {
 		start,
+		steer(runId: string, text: string, tools?: number): boolean {
+			const attempt = activeAttempts.get(runId);
+			if (!attempt || !healthy) return false;
+			// steer 只需持久化，不能 notify：看板订阅者把非 started/progress 事件视作终态。
+			return attempt.emit("steer", { steerText: text, tools }) !== undefined;
+		},
 		healthy: () => healthy,
 		subscribe(listener: (event: BridgeEvent) => unknown) {
 			listeners.add(listener);

@@ -53,3 +53,27 @@
 4. 同一 msg.id 重复投递 → 只有一条结论（幂等）
 5. 回执 `steerEffect` 上限生效（超 20 条丢弃最旧）
 6. 跨传输一致：app-server 与 sdk-qoder 同一输入得到同一结论
+
+## 7 落地路径（侦察结论：别建在没接线的地基上）
+
+**发现**：`bridge/message-relay.ts` 的 `createSteerRelay` 目前**只有测试在用**（`grep -rn createSteerRelay` 只命中定义与用例）。
+生产上真正会插话的两条路径是：
+1. `codex_steer` 工具（`ui/steer-tool.ts`）与 `/codex steer`（`ui/steer-command.ts`）——**Pi 手动插话，正是"是否生效"最需要判定的场景**；
+2. 重派边界的 brief 注入（`boundary-step.ts:50`）——那是"下次派发才读到"，不属于运行期插话。
+
+所以本方案**先只覆盖路径 1**（steer 工具/命令），把 `message-relay` 的接线作为独立后续项（它属于"agent↔agent 消息"能力，与 steer 观测正交）。
+
+### 落点（4 个文件，尽量不新增概念）
+
+| # | 文件 | 动作 |
+|---|---|---|
+| 1 | `bridge/bridge-events.ts` | `BridgeEvent.type` 增加 `"steer"`；payload 加 `steerText?`。**复用已有的 per-run 事件日志，不新建表** |
+| 2 | `ui/steer-tool.ts` + `ui/steer-command.ts` | 投递成功后追加一条 `steer` 事件，payload 带上投递时刻的 `tools`（现有字段）作为基线 |
+| 3 | `core/steer-effect.ts`（新，纯函数） | `classifySteerEffect(steers, finalTools)`：`finalTools > baseline` → applied；相等 → no-visible-effect；取不到基线 → unknown。**纯函数，无 IO，易测** |
+| 4 | `store/receipt.ts` + `core/types.ts` | 回执新增 `steerEffect?: { total, applied, noVisibleEffect, unknown }`；`finalize` 时用 bridge-events 的 steer 事件 + `result.commands.length` 算出 |
+
+### 判据的诚实边界（必须写进 README/回执注释）
+
+`applied` 只说明"插话之后确实多了工具调用"，**不证明它按我说的方向改了**。
+要证明方向一致需要语义比对，那是分类器——已被明确否决。所以字段命名用 `steerEffect: applied`，
+文档里写清"这是**可见效果的粗判**，不是服从性判定"。

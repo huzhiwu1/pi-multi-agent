@@ -1,9 +1,10 @@
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { isAbsolute, join, resolve } from "node:path";
-import type { AgentReport, RunAudit, RunResult, Status, TaskSpec } from "../core/types.js";
+import type { AgentReport, RunAudit, RunResult, Status, SteerEffectSummary, TaskSpec } from "../core/types.js";
 import type { Handoff, HandoffInput } from "../core/handoff.js";
 import { compactSteeringReceipt, type SteeringReceiptEntry } from "../core/steering.js";
+import { classifySteerEffect, type SteerObservation } from "../core/steer-effect.js";
 
 /**
  * 调用契约（SPEC-001）：每次派发都必须落到一条回执。
@@ -56,6 +57,8 @@ export interface Receipt extends RunAudit, Pick<RunResult, "warm" | "handshakeMs
 	loginSkipped?: boolean;
 	cancelReason?: string;
 	steering?: { turn: number; status: "applied" | "dropped"; reason?: string }[];
+	/** 可见效果粗判：applied 只表示插话后工具数增加，不是服从性判定。 */
+	steerEffect?: SteerEffectSummary;
 	artifacts: ReceiptArtifact[];
 	artifactsEmptyReason: string | null;
 	noArtifactByDesign: boolean;
@@ -115,6 +118,43 @@ const NEXT_BY_STATUS: Record<ReceiptStatus, string | null> = {
 const HASH_MAX_BYTES = 4 * 1024 * 1024;
 const MAX_CHANGED_FILES = 20;
 
+type WireSteerEvent = { type?: unknown; eventId?: unknown; payload?: { tools?: unknown } };
+
+/** wire 边界：只接受 steer 事件的最小契约；坏行跳过，缺 tools 的有效事件交给分类器判 unknown。 */
+function readSteerObservations(runDir: string): SteerObservation[] {
+	try {
+		return readFileSync(join(runDir, "bridge-events.jsonl"), "utf8")
+			.split("\n")
+			.flatMap((line): SteerObservation[] => {
+				if (!line) return [];
+				try {
+					const event: WireSteerEvent | null = JSON.parse(line);
+					if (
+						!event ||
+						typeof event !== "object" ||
+						event.type !== "steer" ||
+						typeof event.eventId !== "string" ||
+						!event.eventId ||
+						!event.payload ||
+						typeof event.payload !== "object"
+					)
+						return [];
+					const tools = event.payload.tools;
+					return [
+						{
+							eventId: event.eventId,
+							payload: { tools: typeof tools === "number" && Number.isSafeInteger(tools) && tools >= 0 ? tools : undefined },
+						},
+					];
+				} catch {
+					return [];
+				}
+			});
+	} catch {
+		return [];
+	}
+}
+
 function describeArtifact(path: string, kind: ReceiptArtifact["kind"], baseDir: string): ReceiptArtifact {
 	const abs = isAbsolute(path) ? path : resolve(baseDir, path);
 	try {
@@ -155,12 +195,15 @@ export function buildReceipt(
 				? "该任务按设计不需要产出文件"
 				: result.error || result.bridgeError || result.lastMessage?.slice(0, 200) || `终态 ${result.status} 无产物`
 			: null;
+	const steerObservations = readSteerObservations(baseDir);
+	const steerEffect = steerObservations.length ? classifySteerEffect(steerObservations, result.commands.length) : undefined;
 	return {
 		schemaVersion: 2,
 		// Omit absent metadata to preserve the serialized shape of older receipts.
 		...(status === "cancelled" && result.cancelReason !== undefined ? { cancelReason: result.cancelReason } : {}),
 		...(result.handoffId ? { handoffId: result.handoffId, confidence: spec?.handoff?.confidence } : {}),
 		...(result.steering?.length ? { steering: compactSteeringReceipt(result.steering) } : {}),
+		...(steerEffect ? { steerEffect } : {}),
 		reportRepairs: result.reportRepairs,
 		injected: result.injected,
 		reportIndex: result.structured && {

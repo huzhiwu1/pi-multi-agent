@@ -98,6 +98,23 @@ test("terminal persistence failure stops admission and does not settle cost", as
 	);
 });
 
+test("steer persists text and tool baseline only while its attempt is active", (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "bridge-steer-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const events = createBridgeEvents(createCostLedger());
+	const attempt = events.start({ runId: "run-steer", runDir: dir, agent: "codex", label: "task" });
+	assert.equal(events.steer("run-steer", "补一条用例", 3), true);
+	attempt.end(skipResult("task", ""));
+	assert.equal(events.steer("run-steer", "终态后不应记录", 3), false);
+	const stored = readFileSync(join(dir, "bridge-events.jsonl"), "utf8")
+		.trim()
+		.split("\n")
+		.map((line) => JSON.parse(line) as BridgeEvent);
+	const steers = stored.filter((event) => event.type === "steer");
+	assert.equal(steers.length, 1);
+	assert.deepEqual(steers[0].payload, { steerText: "补一条用例", tools: 3 });
+});
+
 test("feature switches default off and state factories never share accounting", () => {
 	const before = [process.env.PI_CODEX_SCHEDULER, process.env.PI_CODEX_BRIDGE_EVENTS];
 	try {
