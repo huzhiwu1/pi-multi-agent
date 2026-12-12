@@ -632,8 +632,7 @@ bash scripts/smoke.sh            # 真实加载冒烟
 | [`docs/specs/`](docs/specs) | 16 份规格（调用契约、会话、传输、单真源、handoff…） |
 | [`docs/DEVLOG.md`](docs/DEVLOG.md) | 按批次开发日志（含偏离与裁决） |
 | [`docs/ARCH-MAP.md`](docs/ARCH-MAP.md) | 脚本生成的架构地图 |
-| [`docs/PROPOSAL-V5.md`](docs/PROPOSAL-V5.md) | **下一步架构提案**（只出方案不写代码）：结构债 S1-S8、能力缺口 C1-C6、与业界偏离、八条不变量、四批迁移路线、度量 |
-| [`docs/PROPOSAL-V6.md`](docs/PROPOSAL-V6.md) | **当前架构方案（取代 V5 §5–§7）**：日志即真相——日志是唯一写入，回执/看板/成本/恢复全是 `fold()` 派生；原子原语 + 组合；自由度契约 |
+| [`docs/PROPOSAL.md`](docs/PROPOSAL.md) | **架构提案（单一事实源）**：现状诊断 → 业界基线 → 差距 S/C/D → 目标架构（12 张图）→ 裁决 → 五批迁移 → 度量 |
 
 ## 贡献
 
