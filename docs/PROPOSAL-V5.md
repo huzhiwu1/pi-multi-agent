@@ -14,7 +14,7 @@
 | 我们现在到底什么水平 | §2 现状基线 |
 | 业界到底怎么做、谁是共识谁在争 | §3 |
 | 哪些地方真该改、凭什么判 | §4 差距表（每条带 `path:line`） |
-| 改成什么样 | §5 目标形态 |
+| 改成什么样 | §5 目标架构（七层分层图 / 模块清单 / 依赖图 / 能力位 / 四个决策模块契约 / 相位状态机 / 派发时序 / 事实流） |
 | 关键取舍怎么定的 | §6 裁决记录 |
 | 怎么改、改坏了怎么退 | §7 迁移路线 |
 | 哪些明确不做 | §8 |
@@ -166,176 +166,223 @@ sed -n '130,140p' extensions/multi-agent/run/leases.ts                          
 sed -n '44,52p' extensions/multi-agent/run/dag.ts                                                        # DAG 强制只读
 ```---
 
-## 5 目标形态 V5
+## 5 目标架构
 
-### 5.1 分层（改完之后的调用方向，单向）
+> 本节回答三件事：**分几层、每层只允许干什么**；**决策集中在哪四个模块**；**一次派发与一次恢复在进程和磁盘上留下什么**。
+> 图按布局预算画（每图 ≤9 节点 / ≤12 边 / 1–2 个焦点）：图负责"长什么样"，文字负责"为什么"。
 
-```
-┌───────────────────────────────────────────────────────────┐
-│ Pi 主 agent（工具/命令只是薄适配：取 ctx → 调 → 渲染）      │
-└───────────────────────────┬───────────────────────────────┘
-                            ▼
-┌───────────────────────────────────────────────────────────┐
-│ dispatch/plan.ts   planDispatch(...)   ★ 纯函数，无 IO      │
-│   → { ok, specs[], warnings[], concurrency, refusal }      │
-└───────────────────────────┬───────────────────────────────┘
-                            ▼
-┌───────────────────────────────────────────────────────────┐
-│ run/attempt.ts     相位状态机（唯一业务流程）               │
-│   prepared → fenced → admitted → launched → settled        │
-│   settle() 是终态唯一出口（含 skip / refusal / awaiting）   │
-└───────────────────────────┬───────────────────────────────┘
-                            ▼ 查注册表，不写 if/else
-┌──────────────────────┬────────────────────────────────────┐
-│ agents/registry.ts   │ transports/registry.ts              │
-│ AgentDialect 能力位   │ TransportAdapter 能力位+失败分类      │
-└──────────────────────┴────────────────────────────────────┘
-                            ▼
-┌───────────────────────────────────────────────────────────┐
-│ bridge/  IO 层：spawn / stream / pool / steer / git        │
-└───────────────────────────┬───────────────────────────────┘
-                            ▼
-┌───────────────────────────────────────────────────────────┐
-│ store/   单写点持久化（receipt 唯一终态）+ journal 顺序证据  │
-│ views/   只读派生（footer / board / metrics / log）        │
-└───────────────────────────────────────────────────────────┘
+### 5.1 分层：七层，依赖单向向下
+
+```mermaid
+flowchart TD
+  L1["L1 接入 ui/ · 工具与命令（薄适配，只取 ctx / 调 / 渲染）"]
+  L2["L2 决策 dispatch/ · planDispatch + decideConcurrency（纯函数，零 IO）★"]
+  L3["L3 编排 run/ · attempt 相位机 + settle 唯一终态出口 ★"]
+  L4["L4 适配 agents/ + transports/ · 双注册表（能力位 + 失败分类）"]
+  L5["L5 IO bridge/ · spawn / stream / pool / steer / git"]
+  L6["L6 存储 store/ · receipt 单写点 + journal 顺序证据"]
+  L7["L7 视图 views/ · footer / board / metrics / log（只读派生）"]
+  L1 --> L2 --> L3 --> L4 --> L5 --> L6
+  L7 --> L6
 ```
 
-对照现状的三处位移：
+| 层 | 只允许 | 禁止 | 现状谁在干 |
+|---|---|---|---|
+| L1 接入 | 解析参数、取 `ctx`、渲染结果 | 任何策略判断（选 agent / 算并发 / 判隔离） | `ui/tools.ts:71-339` **在干策略** |
+| L2 决策 | 纯函数：输入快照 → 输出计划；返回 `refusal` 而非抛错 | 读磁盘、写磁盘、拿 `ctx` | 决策散在 L1；`core/{routing,dispatch-defaults,chain-plan,dispatch-guard}` 只是被调用的碎片 |
+| L3 编排 | 相位推进、重试、结算；**唯一允许决定终态** | 拼 argv（L4 的活）、直接 `writeFileSync` status（L6 的活） | `run/orchestrator.ts:333-580` 三层闭包一次干完 |
+| L4 适配 | 方言与传输能力、`probe`、`execute`、`classifyFailure` | 决定要不要回退（L3 的活）、写回执 | `sdk-attempt.ts:281-355` if/else；`bridge/adapters/*` 零引用 |
+| L5 IO | 起进程、读流、池化、发信号、git | 解释业务状态 | 边界清楚，保留 |
+| L6 存储 | 单写点持久化 + journal append | 做业务判断、发事件 | 4 个终态写点 |
+| L7 视图 | 读（文件或 `lifecycle-bus`）→ 渲染 | 写任何状态 | `board`/`footer` 各自 `readFileSync` |
 
-| 现在 | 之后 | 位移性质 |
+### 5.2 模块清单（目标形态，逐个文件）
+
+| 层 | 模块 | 文件（目标） | 唯一职责 | 契约 | 现状路径 |
+|---|---|---|---|---|---|
+| L2 | 派发计划 | `dispatch/plan.ts` | 路由 / profile 轮转 / preferred 救回 / plan-first / DAG 预检 / 会话预算 / brief lint / 前后台 → `specs` 或 `refusal` | `PlanInput → PlanResult` | `ui/tools.ts:71-339` |
+| L2 | 并发与隔离判据 | `dispatch/concurrency.ts` | `writers/git/lease/ceiling` → `limit + isolation + lockKey + queueCap` | `ConcurrencyInput → Concurrency` | `orchestrator.ts:645` + `leases.ts:136` + `scheduler.ts:231` 三处各算 |
+| L3 | 相位机 | `run/attempt.ts` | `prepared→fenced→admitted→launched→settled`；重试生成新 `attemptId` | `AttemptSpec → TerminalFacts` | `orchestrator.ts:333-580` |
+| L3 | 结算 | `run/settle.ts` | **终态唯一出口**：拒绝 / 跳过 / 完成 / 等待中 都从这里过 | `TerminalFacts → Receipt` | `runner-settlement.ts:216`、`result-post.ts:58`、`finalize.ts:43`、`receipt.ts:256` |
+| L3 | 对账 | `run/reconcile.ts` | 重启后判定「已结账 / 在飞 / 可重派」 | `RunDir → Reconciled` | `store/reconcile-runs.ts`（不认 awaiting） |
+| L4 | 事件归约 | `bridge/state-machine.ts` | `AgentEvent[] → Outcome(status/usage/commands/anomalies)`；**exec 与 SDK 共用** | `AsyncIterable<AgentEvent> → Outcome` | 已存在，只服务 SDK 三传输 |
+| L4 | agent 方言注册表 | `agents/registry.ts` + `agents/{codex,qoder}.ts` | bin 候选 / configDir / argv / parser / 模型来源 / 退出码 / 能力位 | `AgentName → Dialect` | 散在 18 个文件、~55 处 |
+| L4 | 传输注册表 | `transports/registry.ts` + `transports/{exec,app-server,sdk-codex,sdk-qoder}.ts` | `capabilities` / `probe` / `execute→RunHandle` / `classifyFailure` | `TransportName → Adapter` | `bridge/adapters/*`（死）+ `sdk-attempt.ts`（活） |
+| L5 | 进程与流 | `bridge/{agent-spawn,runner,codex-stream,qoder-stream,app-server-pool,live-sessions}.ts` | IO | 不变 | 不变 |
+| L6 | 回执 | `store/receipt.ts` | `Receipt` 类型 + 读写 + `ReceiptStatus` 单一来源 | — | 已是，但被 4 处绕开 |
+| L6 | 顺序证据 | `store/journal.ts`（新） | append-only 相位与边界证据 | `JournalEvent → void` | 现在是 `meta.json` 混装 + `events.jsonl` 只记流事件 |
+| L7 | 视图 | `ui/{board,log-view,receipt-view,job-tool}.ts` + footer | 只读派生 | — | 直读文件 |
+
+### 5.3 依赖方向（机器可判）
+
+```mermaid
+graph TD
+  ui["ui/ 接入"] --> dispatch["dispatch/ 决策"]
+  dispatch --> run["run/ 编排"]
+  run --> agents["agents/ 方言"]
+  run --> transports["transports/ 传输"]
+  transports --> bridge["bridge/ IO"]
+  run --> store["store/ 存储"]
+  bridge --> store
+  views["ui/ 视图"] --> store
+```
+
+三条硬规则（都能被 `node scripts/arch-map.mjs` 判）：
+
+1. **只向下**：`ui → dispatch → run → {agents,transports} → bridge → store`；反向依赖数必须保持 **0**（当前 128 文件 / 0 反向 / 0 目录环，这条是真资产，别弄丢）。
+2. **`core/` 只出不进**：只放纯类型与纯函数，谁都可以 import 它，它不 import 任何人。
+3. **视图只能读**：`ui/board`、footer、metrics、log 不许写状态；状态写入只有 `run/settle.ts` 一条路径。
+
+### 5.4 能力模型（把散文变成能力位）
+
+| 能力位 | 谁声明 | 谁消费 | 缺失/拒绝时 | 现状 |
+|---|---|---|---|---|
+| `structured`（结构化报告） | dialect | `resolveRunSpec` | 降级为文本 + 回执标注 | 有（`orchestrator.ts:222`） |
+| `maxTools` | dialect + adapter | 派发前 | 拒绝（不是静默不限） | 有，但两处各写 |
+| `contextWindow` | dialect | brief 预算 | 截断 + 告警 | 有 |
+| `readOutsideCwd` | dialect | brief 渲染 | 改指针 + 告警 | 有，但是 `agent !== "qoder"` 的**隐式**写法 |
+| `steer` / `resume` | adapter | 会话循环 | 拒发 steer / 新会话 | 有，散在 `fallbackReason` |
+| `canDetach` | adapter | 后台派发 | 转前台 + 说明 | 有 |
+| `enforcesTextOnly` | adapter | 问答传输白名单 | 拒绝该传输接问题 | 有（`sdk-attempt.ts:130`） |
+| `browser` / `deploy` / `network` | dialect + 派单显式授权 | 派发前闸门 + 审计 | **拒绝派发**（现状：靠散文 brief 写"别点按钮"） | **缺**（I-036/043/046/051） |
+| `writeRoots` | 派单 + 配置合并 | 路径策略 | 越界判逃逸 | 有（`roots`） |
+
+判据：**任何"某类任务能不能做"的问题，答案必须在表里，不允许靠提示词约束**（`docs/QUALITY.md` 的"散文不是安全边界"）。
+
+### 5.5 四个关键决策模块
+
+四个模块的共同点：**纯输入 → 纯输出，副作用在调用方**，所以每条判据都能用一个不启动子进程的用例锁住。
+
+**① `planDispatch(input, deps) → { ok, specs, warnings, concurrency } | { ok: false, refusal }`**
+- 输入是快照（`agentsConfig` / `routing` / `quotaSnapshot` / `recentRuns` / `parallelBudget`），不是 `ctx`。
+- 拦住的历史 bug：派发形态互斥（`task`/`tasks`/`chain` 同时给）、`resumeRun` 被 `routing.enforce` 误拒（I-029）、`preferRescue` 与轮转的先后、`creates` 命中残留（I-032）。
+- 测试接缝：六组合用例（`routing.enforce` / `preferRescue` / `rotate` / `planFirst` / `writers>1` / `leaseSlots<parallel`）。
+
+**② `decideConcurrency(input) → { limit, isolation, lockKey?, queueCap }`**
+- 把"什么时候必须隔离"变成表（§5.6 下方），而不是 `orchestrator.ts:645` 与 `leases.ts:136` 各说一半。
+- 拦住：`sharedLeases + parallel>2` → 2 槽撞满 → 排队 300s 超时；两进程各 1 写任务 → 同 cwd 无锁互写。
+
+**③ `adapter.classifyFailure(e) → { retryable, mayHaveRun, reason }`**
+- 回退语义（含 `mayHaveRun` 幂等判据）只有这一处；`sdk-attempt.ts:155-163` 那份并进来。
+- 拦住：标错 `bridgeError` → 上层回退 exec → 已执行过的任务重跑 → 双倍额度（`sdk-attempt.ts:222-224` 记的真实事故）。
+
+**④ `reduce(events)` + `settle(facts)` — 一个算状态，一个落终态**
+- `reduce` 是纯函数（现成 `consumAgentEvents` 就是），exec 与 SDK 共用。
+- `settle` 是**唯一**写终态的地方：完成 / 失败 / 跳过 / 拒绝 / 在飞，全从这一个出口过。
+- 拦住：跨传输落盘不一致（exec 17 字段 vs SDK 11 字段）、拒绝无回执、`questions.finish` 在两条传输由不同层调用（`orchestrator.ts:493` vs `runner-settlement.ts:104`）。
+
+### 5.6 相位状态机（把闭包状态搬到磁盘）
+
+```mermaid
+stateDiagram-v2
+  [*] --> prepared
+  prepared --> fenced: fence（attemptId + lease）
+  prepared --> settled: preflight 拒绝（refusalStage）
+  fenced --> admitted: 并发/额度准入
+  fenced --> settled: 准入拒绝（refusalStage）
+  admitted --> launched: spawn（副作用只从这里开始）
+  launched --> awaiting: agent 提问（非终态）
+  awaiting --> launched: 收到回答/取消
+  launched --> settled: 终态事件
+  settled --> admitted: 可修复码 → 新 attemptId
+  settled --> [*]
+```
+
+| 最后相位（崩溃后） | 恢复动作 | 为什么 |
 |---|---|---|
-| 决策在 `ui/tools.ts`（269 行），执行在 `run/` | 决策在 `dispatch/plan.ts`（纯函数），执行在 `run/attempt.ts` | 把决策从接入层搬到可测层 |
-| 传输选择 = `sdk-attempt.ts` if/else；`adapters/*` 死代码 | 传输 = 注册表遍历 + 能力打分；**只有一份实现** | 删除并存的两套 |
-| 终态 = 4 个写点 | 终态 = `settle()` 一个出口 | 收敛写路径 |
+| `prepared` / `fenced` | 可安全重派 | 副作用还没发生 |
+| `admitted` | 重派 + 记「可能空跑」告警 | spawn 与「已 spawn」之间是唯一窄窗口 |
+| `launched` + 足迹存在（git diff / 产物 sha256） | `settled(failed, interrupted after launch)`，**保留产物** | 已发生的事不能假装没发生；重跑会重复副作用 |
+| `launched` + 无足迹 | 重派 + 告警 | 大概率没跑起来 |
+| `awaiting`（未答问题仍在） | 保持 `awaiting`，**不判 failed** | A2A 的 `input-required` 也是非终态 |
 
-### 5.2 三个注册表（各自"加文件 + 注册一行"）
+**为什么"不重放"**：一次 agent 执行是**不可重放单元**（模型内部决策无法确定性重现）。Temporal 语义里对应的正是 Activity——"可能被执行多次，成功上报前崩溃会重试"（[Temporal](https://docs.temporal.io/activity-definition)）。所以正确分层是：**编排可续（相位 + journal），单元不可重放（幂等键 + 足迹检测）**，不需要 replay 引擎。
 
-**① `AgentDialect`（一个外部 agent 一个文件）**
+### 5.7 一次派发（正常路径 + 拒绝路径）
 
-```ts
-interface AgentDialect {
-  name: AgentName;
-  bin: { candidates: string[]; envOverride?: string };
-  configDir: { envName: string; mountRequired: boolean };
-  argv: (spec: LaunchSpec) => string[];          // 方言收在这里
-  parse: (line: string, ctx: ParseCtx) => AgentEvent[];
-  models: { source: "cli-catalog" | "config" | "none"; catalogRoot?: string };
-  exit: { ok: number[]; authHint: number[] };
-  capabilities: {
-    structured: boolean; maxTools: boolean; contextWindow: boolean;
-    readOutsideCwd: boolean; steer: boolean; resume: boolean;
-    browser: boolean; deploy: boolean; network: boolean;
-  };
-}
+```mermaid
+sequenceDiagram
+  participant Pi as Pi 主 agent
+  participant Plan as planDispatch
+  participant At as attempt
+  participant Ad as adapter
+  participant St as store
+  Pi->>Plan: delegate(参数)
+  alt 预检拒绝
+    Plan-->>Pi: refusal{stage}
+    Plan->>St: settle(refusal) → receipt
+  else 通过
+    Plan-->>Pi: specs + concurrency
+    Pi->>At: runBatch(specs)
+    At->>St: journal(prepared→fenced→admitted)
+    At->>Ad: execute(launch)
+    Ad-->>At: AgentEvent 流
+    At->>At: reduce(events) → Outcome
+    At->>St: settle → receipt.json（唯一终态）
+    St-->>Pi: 回执指针（≤1000 字）
+  end
 ```
 
-判据：`grep -c '"codex"'` 在生产代码里**不再出现**（现状 109 处）；新增第三个 agent 的 diff **≤ 3 个文件**（新增 dialect + 两处注册）。`x === "qoder" ? "qoder" : "codex"` 这类二值归一全部变成 `assertKnownAgent()`（未知即报错，不静默降级）。
+### 5.8 事实流与数据契约
 
-**② `TransportAdapter`（一个传输一个文件，复用已被设计好的 `RunHandle`）**
-
-```ts
-interface TransportAdapter {
-  name: TransportName;                            // 由注册表 key 派生，不再手写联合
-  capabilities: { canSteer; canResume; canDetach; enforcesTextOnly; limits?: { maxTools? } };
-  probe(ctx): Promise<boolean>;                   // 有缓存上限（修 S7）
-  execute(params): Promise<RunHandle>;            // meta / stream / steer / close
-  classifyFailure(e): { retryable: boolean; mayHaveRun: boolean; reason: string };
-}
+```mermaid
+flowchart LR
+  E["AgentEvent 流"] --> R["reduce() 纯函数"]
+  R --> F["TerminalFacts"]
+  F --> S["settle() 唯一出口"]
+  S --> RC["receipt.json 终态"]
+  S --> J["journal.jsonl 顺序"]
+  S --> M["meta.json 身份"]
+  RC --> V["视图 / 对账 / 合并门"]
+  J --> V
 ```
-
-`TransportName` 从注册表 key 派生，`schema enum` / 回执字段 / `bridge-events` 全部由它生成（消掉 6+ 份联合）。**回退语义（含 `mayHaveRun` 幂等判据）只写在 `classifyFailure` 一处**，不再散在 `sdk-attempt.ts:155-163`。
-
-`bridge/adapters/*` 的去向：**接线，不删除设计**。它已有 `RunHandle` 与三个实现骨架，缺的只是注册与调用方；把它接上并删掉 `sdk-attempt.ts` 的三分支，比保留两套便宜。
-
-**③ `AgentEvent → AttemptPhase` 单 reducer**
-
-已有 `bridge/state-machine.ts:34 consumeAgentEvents`（AgentEvent → receipt 形状）。**它只服务 SDK 三传输**，exec 路径在 `runner-settlement.finishRun` 自己算一遍。改成：两条路径共用这一个 reducer，exec 的事件流由 `codex-stream.ts` / `qoder-stream.ts` 产出（已有），SDK 的由 adapter 产出。
-
-### 5.3 不变量 v2（V4 六条 → 八条，两条升级）
-
-| # | 不变量 | 与 V4 的差别 |
-|---|---|---|
-| ① | 单一业务写路径 | 加强：终态只由 `settle()` 写；其它模块**不许**写 status |
-| ② | 全操作边界证据 | 加强：**拒绝也是终态**，回执带 `refusalStage`（preflight/fence/config/quota/steer） |
-| ③ | 资源发现 + fencing | 不变 |
-| ④ | 版本化契约探测 | 加强：未知能力默认**不可用**（现在 `explicitly unknown` 仍可能被当成可用） |
-| ⑤ | 终态对账 | 加强：对账判据改成**「要么有终态回执，要么可被证明在飞」**（journal 最后相位 + 未答 `questions.json` + 活 pid/lease）；`awaiting` 是**非终态**，靠 `questions.json` 表达，不伪造回执 |
-| ⑥ | 机器执行授权 | 加强：能力位（browser/deploy/network/writeRoots）代替散文 brief |
-| ⑦ | **不可重放单元 + 可验证足迹**（新增） | 一次 agent 执行不可重放；恢复时**不重跑**，靠足迹（git status/diff、产物 sha256、journal）判定"是否已发生" |
-| ⑧ | **单向派生**（新增） | board/footer/metrics/log 只读派生，不写状态；观测写点只在唯一漏斗 |
-
-### 5.4 数据契约（终态单写点）
 
 | 文件 | 谁写 | 内容 | 生命周期 |
 |---|---|---|---|
-| `receipt.json` | **只有 `settle()`** | `schemaVersion` + 终态（`done/blocked/failed/stalled/cancelled`，**不含 awaiting**）+ `usage/credits` + `attempt` + `artifacts[]`（含 sha256）+ `verify` + `refusalStage?` + 指针（report/briefing） | 一次 run 一份，幂等重写 |
-| `meta.json` | 只有 `prepareRunDir()` 一次 + 只读后续 | 身份（runId/attemptId/ownerPid）、argv、configDir、cwd、leaseId、`schemaVersion` | 写一次；**不再写 status** |
-| `journal.jsonl` | append-only | 相位转移（`prepared/fenced/admitted/launched/awaiting/settled`）+ 边界证据（spawn/connect/report/steer/cancel/merge/answer） | 崩溃后可重放到最后相位 |
-| `result.json` | 退役 | — | 兼容期一版：读到旧格式时派生 receipt（D4 已裁决"严格 v2，无兼容层"，这里给**读兼容一版**并登记日落） |
-| `questions.json` | 提问/回答 | 待答问题与状态 | `awaiting` 的**唯一事实源**；对账与 prune 都读它 |
+| `receipt.json` | **只有 `settle()`** | `schemaVersion` + 终态（`done/blocked/failed/stalled/cancelled`，**不含 awaiting**）+ `usage/credits` + `attempt` + `artifacts[]`（含 sha256）+ `verify` + `refusalStage?` + 指针 | 一次 run 一份，幂等重写 |
+| `meta.json` | 只有 `prepareRunDir()` 一次 | 身份（`runId/attemptId/ownerPid`）、`argv`、`configDir`、`cwd`、`leaseId`、`schemaVersion` | 写一次；**不再写 status** |
+| `journal.jsonl` | append-only | 相位转移 + 边界证据（spawn/connect/report/steer/cancel/merge/answer） | 崩溃后可重放到最后相位 |
+| `questions.json` | 提问 / 回答 | 待答问题与 `questionId/revision` | `awaiting` 的**唯一事实源** |
+| `result.json` | 退役 | — | 读兼容一版，然后删（`DEVLOG` 记日落） |
 
-**为什么 `awaiting` 不进回执**（这条是第一轮讨论里被推翻的草案写法，记录理由）：
+**为什么 `awaiting` 不进回执**（第一轮讨论推翻了我的草案，理由留档）：
 
-- A2A 里 `input-required` / `auth-required` 也是**非终态**，终态只有 `completed/failed/canceled/rejected`；强行给 `awaiting` 造一个回执，会让"回执=这件事结束了"这个语义失效。
-- "需要人回答"这个事实已有承载：`questions.json`（含 `questionId`/`revision`）+ `meta`/journal 的相位。回执不该当它的第二份拷贝。
-- 真正要修的是**对账**：`reconcile-runs.ts` 现在既不认 `awaiting` 也不读 `questions.json`，于是把待答 run 猜成 `failed`（§4.1 S2/J3）。改成"未答问题 ⇒ 保持 awaiting，心跳陈旧只作卡住线索"即可，不必新增终态。
+- A2A 里 `input-required` / `auth-required` 是**非终态**，终态只有 `completed/failed/canceled/rejected`；给 `awaiting` 造回执会让"回执=这件事结束了"失效。
+- "需要人回答"已有承载：`questions.json` + journal 相位；回执不该当它的第二份拷贝。
+- 真正要修的是**对账**：`reconcile-runs.ts` 现在既不认 `awaiting` 也不读 `questions.json`，于是把待答 run 猜成 `failed`。改成"未答问题 ⇒ 保持 awaiting，心跳陈旧只作卡住线索"即可。
+- 代价：awaiting 期间没有终态回执，所以「发起↔结果成对」要靠对账证明**它在飞**（journal 相位 + 未答问题 + 活 pid/lease）。这条判据必须显式，否则退化成"看不见的 run"。
 
-**代价与对策**：`awaiting` 期间磁盘上没有终态回执，于是"发起↔结果成对"要靠对账证明"它在飞"。这条判据必须显式化（journal 最后相位 + 未答问题 + 活 pid/lease），否则就退化成"看不见的 run"。
+### 5.9 观测与质量闸
 
-### 5.5 相位状态机（把 S4 的闭包状态搬到磁盘）
+**观测**
 
-```
-prepared ──fence──► fenced ──admit──► admitted ──launch──► launched ──settle──► settled
-                                   └─refuse──────────────────────────────────► settled(refusal)
-settled ──retry(可修复码)──► admitted（新 attemptId，幂等键不变）
-settled ──finalize──► 终态回执 + 足迹校验
-```
+1. 相位映射与 `beat()` 移进 `event-log.writeRunEvent`（唯一漏斗）——现在写在 `bridge/runner.ts:168`，新传输不会自动获得心跳。
+2. 补两档相位：`queued`（排队）、`awaiting`（等回答）。现在等回答停在 `finalizing`，footer 显示"在收尾"——**用户可见的错误信息**。
+3. `usage/credits` 进回执（现在得从 `meta/result/attempts` 三文件拼）。
+4. 命名对齐 OTel GenAI（`invoke_agent` / `execute_tool` / `plan` + usage/duration/error），**不引入 OTel SDK**，只借命名——以后接任何观测后端不用再翻译一次。
 
-规则（每条都能被一条用例锁住）：
-
-1. **相位只前进，不回退**；跳步即报错（这是 SPEC-010 已声明的不变量，现在没落地）。
-2. **副作用只发生在 `launched` 之后**（spawn 是 `admitted → launched` 的唯一动作）。
-3. **恢复 = 重放 journal 到最后一个相位，再决定后续动作**，绝不重跑已 `launched` 的 attempt：
-   - 最后相位 `prepared`/`fenced` → 可安全重派（副作用未发生）
-   - 最后相位 `launched` 且足迹存在 → `settled(failed, reason: "interrupted after launch")`，产物**保留并报"未完成"**
-   - 最后相位 `launched` 且足迹不存在 → 可重派，但要带"上次可能空跑"的告警进回执
-4. `attemptId` 每次唯一（已有 `prepareAttemptId`），**幂等键 = `runId:attemptId`**，进 journal 与回执。
-
-### 5.6 并发与隔离：一处判据（治 S6）
-
-```ts
-decideConcurrency({ writers, gitRepo, sharedLeases, localCeiling, leaseSlots })
-  → { limit, isolation: "worktree-per-run" | "shared-with-lock" | "none", lockKey?, queueCap }
-```
-
-规则（写成判据，不写成注释）：
-
-| 输入 | 结论 | 现在的行为 |
-|---|---|---|
-| `writers >= 2` 且 git 仓库 | `worktree-per-run`，`limit = min(localCeiling, leaseSlots)` | 相同，但 `limit` 在两处各算一遍 |
-| `writers >= 1` 且非 git 仓库 | `shared-with-lock`（`repo+cwd` 为 key 的跨进程锁） | **无锁**，多实例同 cwd 互写 |
-| `writers == 1` 且存在其它活 lease 指向同一 repo+cwd | 强制 `worktree-per-run` | **不开 worktree** |
-| `sharedLeases=true` 且 `parallel > leaseSlots` | 排队（不是 queue-full）；`queueCap` 与 `leaseSlots` 一起决定 | 2 槽撞满 → 排队 300s → queue-timeout |
-| 租约写盘失败 | 该条跳过并记 `boundary-anomaly`，**不停机** | `scheduler.stop()` → 所有排队任务 reject |
-
-### 5.7 观测
-
-1. **唯一漏斗**：相位映射与 `beat()` 移进 `event-log.writeRunEvent`（兑现 SPEC-OBSERVABILITY §3.2 的承诺；现在写在 `bridge/runner.ts:168`，新传输不会自动获得心跳）。
-2. **补两档相位**：`queued`（调度排队）、`awaiting`（等回答）。现在等回答期间停在 `finalizing`，footer 显示"在收尾"——这是**用户可见的错误信息**。
-3. **`usage/credits` 进回执**：现在只能从 `meta/result/attempts` 三文件拼（`metrics.ts:136-169`），缺 usage 不报警。
-4. **命名对齐 OTel GenAI**：`invoke_agent`（一次派发）/ `execute_tool`（工具调用）/ `plan`（计划提交），字段用 OTel 的 `agent id`、`conversation id`、`usage`。**不引入 OTel SDK**，只借命名与字段——这样以后接任何后端不用再翻译一次（OTel GenAI 仍是 Development，不承诺冻结）。
-5. **视图只读**：`board`/`footer`/`log-view` 改为订阅 `lifecycle-bus`，不再各自 `readFileSync`（现在 `lifecycle-bus` 只有 `finalize.ts:48` 一个发射点）。
-
-### 5.8 质量闸：从"数量"升级到"类型"
+**质量闸（从"数量"升级到"类型"）**
 
 | 闸 | 现在 | 加什么 |
 |---|---|---|
-| 对账 | 有 `verify-by-name` | **发起 N 次 ⇒ 磁盘 N 条 receipt**（含拒绝/跳过）；少一条即失败 |
-| 跨传输 | 无 | 同一 fixture 在 exec / app-server / sdk-qoder 三条路径落盘**字段集合相同**（现在 exec 17 字段、SDK 11 字段） |
-| 故障注入 | 无 | `kill -9` 在 `launched` 后 → 恢复出 `failed(interrupted)` 且产物保留；删 receipt → 对账能重建；journal 半行 → 不崩 |
-| 分类判定 | 喂合成 feedback（**反例**，见 AGENTS） | 原始报错文本 + 反向断言（普通失败不能被判成额度类） |
-| baseline 准入 | 靠注释自证 | 连续两次全量红自动剔除；`verify-by-name` 解析到 0 个失败名但汇总行有失败 → exit 2（防假绿灯） |
+| 对账 | `verify-by-name` | 发起 N 次 ⇒ 磁盘 N 条 receipt（含拒绝/跳过）；少一条即失败 |
+| 跨传输 | 无 | 同 fixture 三传输落盘字段集合相同（固定时钟与 ID，`deepStrictEqual` 精确键集合） |
+| 故障注入 | 无 | `launched` 后 `kill -9` → 恢复出 `failed(interrupted)` 且产物保留；journal 半行不崩 |
+| 分类判定 | 喂合成 `feedback`（反例） | 原始报错文本 + 反向断言（普通失败不能判成额度类） |
+| baseline 准入 | 靠注释自证 | 连续两次全量红自动剔除；解析到 0 个失败名但汇总行有失败 → exit 2 |
+
+### 5.10 不变量 v2（V4 六条 → 八条）
+
+| # | 不变量 | 与 V4 的差别 |
+|---|---|---|
+| ① | 单一业务写路径 | 加强：终态只由 `settle()` 写，其它模块不许写 status |
+| ② | 全操作边界证据 | 加强：**拒绝也是终态**，回执带 `refusalStage` |
+| ③ | 资源发现 + fencing | 不变 |
+| ④ | 版本化契约探测 | 加强：能力未知默认**不可用** |
+| ⑤ | 终态对账 | 加强：判据是「要么有终态回执，要么可被证明在飞」；`awaiting` 是非终态 |
+| ⑥ | 机器执行授权 | 加强：能力位（browser/deploy/network/writeRoots）代替散文 brief |
+| ⑦ | **不可重放单元 + 可验证足迹**（新） | 一次 agent 执行不可重放；恢复不重跑，靠 footprint 判定"是否已发生" |
+| ⑧ | **单向派生**（新） | 视图只读；观测写点只在唯一漏斗 |
 
 ---
 
@@ -374,6 +421,23 @@ decideConcurrency({ writers, gitRepo, sharedLeases, localCeiling, leaseSlots })
 ---
 
 ## 7 迁移路线（4 批，每批独立可回滚）
+
+```mermaid
+gantt
+  title 四批迁移与闸门（每批一个提交，独立回滚）
+  dateFormat YYYY-MM-DD
+  axisFormat %m-%d
+  section 结构
+  B1 注册表（不加行为）        :b1, 2026-12-15, 5d
+  B2a 拒绝终态              :b2a, after b1, 2d
+  B2b 终态单写点 + journal   :b2b, after b2a, 4d
+  B2c 退役 result.json + 回填 :b2c, after b2b, 3d
+  section 决策与观测
+  B3 planDispatch 决策层     :b3, after b2c, 4d
+  B4 观测漏斗 + 四道新闸     :b4, after b3, 5d
+```
+
+时间只表示**依赖顺序与相对体量**，不是承诺日期；任一批中止就停在原地，不往后推。
 
 | 批 | 内容 | 验收（真跑） | 回滚 | 中止条件 |
 |---|---|---|---|---|
