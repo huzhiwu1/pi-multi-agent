@@ -1594,6 +1594,25 @@ gantt
 | **B3 删 meta/heartbeat/checkpoint/attempts/questions** | **单向门** | B0 之前的历史 run **只有这些文件**，删掉即永久不可读 → 必须先跑完回填 + 抽查 |
 | **B4 里的"会话只存指针"、`homeMount` 改动** | **单向门** | 正文从此不在我们盘上，关掉开关也拿不回来；需保留"复制正文"开关一版 |
 
+### 7.1 B1 文件级计划（真实派发双写；用户已定：存储根共用仓库作用域）
+
+**裁决 D-A（2026-12-12，用户选 A）**：编排日志根按「主机 + 仓库（git common-dir）」共用，
+同一仓库的多个 worktree / 多个 Pi 会话**指向同一目录**。理由：要的是"这个仓库发生过什么"；
+并发安全由 `owner.lock` 兜住（第二个打开者降级只读，不写坏）。
+
+| 步骤 | 改哪个文件 | 做什么 | 为什么是这个顺序 |
+|---|---|---|---|
+| **B1a 端口支持外部驱动** | `orchestration/port.ts`、`orchestration/dispatch-task.ts` | 新增第二种任务：`ExternalDispatch`。`prepared` 只落 intent；`launched` **不 spawn**，而是 `waiting` 在一个「结算信号」上；由编排层显式 `settle(runId, status)` 推进到终态 | 现在的假任务是"自己跑完"，直接拿来双写会造出与真实派发不一致的影子状态 |
+| **B1b 编排侧打点** | `run/orchestrator.ts`（只加调用，不改既有逻辑）、`orchestration/mirror.ts`（新） | `prepareSpawnPhase` 成功后调 `port.intent(...)`；`finalizeSpawnPhase` 里 `writeReceipt` 之后调 `port.settle(...)`。两个调用都 **best-effort**：端口不存在/只读/抛错 → 记一条失败计数，不影响主流程 | 现有 `receipt` 仍是唯一对外的终态来源；B1 只做"同一事实写第二处" |
+| **B1c 对账用例（B1 的验收门）** | `orchestration/mirror.test.ts`（新） | 同一输入跑一次派发 → 断言 `receipt.status` 与端口里该 run 的终态**一致**；不一致即失败 | 没有这条用例，"双写"就是两套状态各说各话 |
+| **B1d 失败可见** | `ui/orchestration-command.ts`、`core/types.ts` | 新增 `orchestrationMirrorFailures` 计数与最后一条错误；命令里显示"镜像失败 N 次（最后：…）" | 双写失败若静默，等于日志里悄悄少了一条事实 |
+
+**B1 明确不做**：不改 `spawnOne` 的闭包结构（S4 留给 B3）、不动 `bridge/runner.ts`、
+不让端口成为派发的前置条件（端口只读/关闭时派发照旧跑，只是没有第二份记录）。
+
+**B1 的回滚**：端口侧改动都在 `orchestration/` 内；编排侧只有两处 `void mirror(...)` 调用，
+删掉即恢复今天的行为（这也是为什么 B1 不动 orchestrator 的结构）。
+
 **批间硬规则**：每批一个提交；`pnpm run check:fast` → `verify-by-name`（新增失败 0）→ `smoke.sh` → CI 绿；
 `DEVLOG` 与 `TRACEABILITY` 同批更新；每批结束重跑 `arch-map.mjs` 确认 0 反向依赖。
 
