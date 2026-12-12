@@ -8,6 +8,8 @@
  * 条目会丢且不可见（评审 F2）。所以写操作登记到 state.orchestrationPending，
  * 由 session_shutdown 带超时等待——收口而不是 await 在派发路径上。
  */
+import { appendFileSync } from "node:fs";
+import { join } from "node:path";
 import type { ExtensionState } from "../core/types.js";
 import type { FoldResult } from "./journal.js";
 
@@ -134,9 +136,26 @@ function readOnlyNow(state: ExtensionState): boolean {
 	return state.orchestrationReadOnly !== undefined;
 }
 
+/**
+ * 开关关着时完成的 run：**明确记一笔**，免得事后被"丢写检测"当成真丢写。
+ *
+ * 为什么需要：开关关着就不会写日志，这是**预期行为**；但事后扫描只看到"磁盘有回执、日志没有"，
+ * 与"双写丢了"完全一样。用户实测已因此看到过误报（能力开关一开一关之间完成的 run）。
+ */
+function markNotRecorded(state: ExtensionState, runId: string): void {
+	const dir = state.runsDir;
+	if (!dir) return;
+	try {
+		appendFileSync(join(dir, ".orchestration-not-recorded"), `${runId}\n`, "utf8");
+	} catch {
+		/* 记不上只是少一条说明，不影响任何行为 */
+	}
+}
+
 export async function mirrorIntent(state: ExtensionState, facts: MirrorIntentFacts): Promise<void | undefined> {
 	if (readOnlyNow(state)) return undefined;
 	if (!(await ensureOrchestrationPort(state))) {
+		if (!state.orchestrationEnabled) markNotRecorded(state, facts.runId);
 		// 开关开着却没有端口 = 装配漏了：必须让它可见，否则双写静默 no-op（评审 F4）
 		if (state.orchestrationEnabled) noteFailure(state, facts.runId, new Error("orchestration enabled but port missing"));
 		return undefined;
@@ -149,6 +168,7 @@ export async function mirrorSettled(state: ExtensionState, facts: MirrorSettledF
 	if (readOnlyNow(state)) return undefined;
 	if (!(await ensureOrchestrationPort(state))) {
 		if (state.orchestrationEnabled) noteFailure(state, facts.runId, new Error("orchestration enabled but port missing"));
+		else markNotRecorded(state, facts.runId);
 		return undefined;
 	}
 	const port = state.orchestration;

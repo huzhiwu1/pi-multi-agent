@@ -87,7 +87,7 @@ export interface UntrackedScan {
 export function scanUntracked(
 	runsDir: string,
 	fold: FoldResult,
-	options: { days?: number; now?: number; since?: number; acked?: ReadonlySet<string> } = {},
+	options: { days?: number; now?: number; since?: number; acked?: ReadonlySet<string>; notRecorded?: ReadonlySet<string> } = {},
 ): UntrackedScan {
 	if (fold.status === "log-incomplete") return { untracked: [], scanned: 0 };
 	const known = new Set(fold.runs.map((run) => run.runId));
@@ -118,7 +118,24 @@ export function scanUntracked(
 		if ([...known].some((runId) => entry.name.includes(runId))) continue;
 		// 已确认的历史缺口不再提示（只影响展示，不删日志、不伪造事实）
 		if (options.acked?.has(entry.name)) continue;
+		// 开关关着时完成的 run：明确知道"当时没在记录"，不是丢写
+		// 目录名形如 <时间戳>-<slug>-<hash>，清单里存的是 runId：用包含匹配（与 known 同口径）
+		if (options.notRecorded && [...options.notRecorded].some((runId) => entry.name.includes(runId))) continue;
 		untracked.push({ name: entry.name, mtime });
 	}
 	return { untracked, scanned };
+}
+
+/** 读"开关关闭期间完成"的 runId 清单（mirror 写的 sidecar；坏文件当空）。 */
+export function readNotRecorded(runsDir: string): Set<string> {
+	try {
+		return new Set(
+			readFileSync(join(runsDir, ".orchestration-not-recorded"), "utf8")
+				.split("\n")
+				.map((line) => line.trim())
+				.filter(Boolean),
+		);
+	} catch {
+		return new Set();
+	}
 }

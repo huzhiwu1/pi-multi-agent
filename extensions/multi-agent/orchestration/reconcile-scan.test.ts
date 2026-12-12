@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { foldJournal } from "./journal.js";
-import { scanReceipts, scanUntracked } from "./reconcile-scan.js";
+import { readNotRecorded, scanReceipts, scanUntracked } from "./reconcile-scan.js";
 
 const settledFold = (runId: string, status: string) =>
 	foldJournal([{ kind: "orchestration.dispatch", data: { runId, kind: "settled", seq: 1, prevSeq: null, at: 1, status } }]);
@@ -157,6 +157,20 @@ test("已确认的缺口不再提示（只影响展示，不删日志）", () =>
 		assert.equal(scan.untracked.length, 1, "确认过的要从提示里去掉");
 		assert.equal(scan.untracked[0].name, names[1]);
 		assert.equal(existsSync(join(runsDir, names[0], "receipt.json")), true, "确认不许删任何东西");
+	} finally {
+		rmSync(runsDir, { recursive: true, force: true });
+	}
+});
+
+test("开关关闭期间完成的 run 不算丢写（mirror 明确记过一笔）", () => {
+	const runsDir = mkdtempSync(join(tmpdir(), "untracked-"));
+	try {
+		runDirWithReceipt(runsDir, "during-off", "done");
+		writeFileSync(join(runsDir, ".orchestration-not-recorded"), "during-off\n", "utf8");
+		const fold = { status: "ok" as const, runs: [] };
+		assert.deepEqual(scanUntracked(runsDir, fold).untracked.length, 1, "没有清单时会被当成缺口");
+		const withList = scanUntracked(runsDir, fold, { notRecorded: readNotRecorded(runsDir) });
+		assert.deepEqual(withList.untracked, [], "清单里有它，就不是丢写");
 	} finally {
 		rmSync(runsDir, { recursive: true, force: true });
 	}

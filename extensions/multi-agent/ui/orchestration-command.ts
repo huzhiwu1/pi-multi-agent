@@ -135,9 +135,11 @@ export function registerOrchestrationCommand(codex: CommandRegistrar, state: Ext
 				const scan = scanReceipts(state.runsDir, journal);
 				const { ensureBaseline: baselineOf, orchestrationRoot } = await import("../orchestration/paths.js");
 				const { readAck } = await import("../orchestration/paths.js");
+				const { readNotRecorded } = await import("../orchestration/reconcile-scan.js");
 				const untracked = scanUntracked(state.runsDir, journal, {
 					since: baselineOf(orchestrationRoot(ctx.cwd)),
 					acked: readAck(orchestrationRoot(ctx.cwd)),
+					notRecorded: readNotRecorded(state.runsDir),
 				});
 				// 判据：晚于"最近一次成功记录"的缺口 = 真丢写；更早的 = 日志开始记录之前的历史 run
 				const newest = journal.status === "ok" ? Math.max(0, ...journal.runs.map((run) => run.lastAt)) : 0;
