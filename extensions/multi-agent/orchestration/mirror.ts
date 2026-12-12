@@ -119,7 +119,10 @@ export interface MirrorQuestionFacts {
 	readonly context?: string;
 	readonly nextStep?: string;
 	readonly owner?: string;
+	readonly worktree?: string;
 	readonly decisionKind?: string;
+	/** 待裁决的讨论目录：读端的 `current()` 靠它判断“这条裁决还新鲜吗”。 */
+	readonly discussionDir?: string;
 }
 
 /** 提问/答复的双写（B2 第一阶段：文件仍是读端，日志只追加事实）。 */

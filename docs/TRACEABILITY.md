@@ -117,10 +117,14 @@
 | **B3** 派生替换 | 回执/看板/footer/成本改 fold；**删** meta/result/heartbeat/checkpoint/attempts/questions；G13 跨进程协商；G15 实际模型入回执 | 🟡 **部分**：做了拆解（retry-phase / argv-args / repair-guard）与 owner.lock；**没有删任何派生文件**、没有把看板改成 fold、G15 未做 | 删文件是**单向门**，按 §7.2 必须先回填 + 抽查；未做 |
 | **B4** 放开自由度 | 去硬 schema 门槛、审批双向、一 run 多轮、会话只存指针、G16 验证器自验、§6.9 停注入 | ⛔ **未做**（G16 验证器自验已在早前单独落地） | 四个开关 `approvalPolicy`/`multiTurn`/`homeMount`/`mount` 尚未实现 |
 
-**更新（B2 收尾阶段）**：提问通道已有 ①日志契约（asked/answered/cancelled 全字段）
+**更新（B2 收尾阶段）**：提问通道已有 ①日志契约（asked/answered/cancelled 全字段，含 worktree/decisionKind/discussionDir）
 ②真实链路双写（finish/consume）③对账（missing/staleOpen/journalOnly/mismatched/errors）
-④回填（默认 dry-run，启用时自动补齐）⑤切换判据（hydrate，含文件纪元稳定检查）。
-**未做**：把快照接进 `open/current`、删 `questions.json`。审计现状：questions.json 明确读 2 / 可能读 3。
+④回填（默认 dry-run，启用时自动补齐）⑤切换判据（hydrate，含文件纪元稳定检查）
+⑥默认关的同步读端快照（`PI_MULTI_AGENT_QUESTIONS_FROM_JOURNAL=1` 才启用；失败、缺日志或纪元变化均回退文件）。
+证据：`orchestration/question-snapshot.test.ts` 七条（干净切换、读失败、纪元变化、missing、缺 expiresAt、重启后提问/答复一致、待裁决不丢 kind/discussionDir）；
+`quick-check` 全绿 + `verify-by-name` 新增失败 0 + `smoke.sh` = 10 tools + 26 commands（2026-12-12 实测）。
+**未做**：steer/ask/answer 全面改走 Submission/Inbox、删 `questions.json`；当前仅 `open/listing` 可经开关读日志，
+consume/peek/markAnswered 仍读文件。审计现状：questions.json 明确读 2 / 可能读 3。
 
 **一句话结论**：**"日志即真相"的闭环已成立**（写、读、恢复、对账、保留期、可视观测面），
 但**"删掉派生文件"与"放开自由度"两批没做**——前者是单向门（不可回滚），后者是产品行为变更。

@@ -11,6 +11,7 @@ import type { BridgeEvents } from "../bridge/bridge-events.js";
 import type { CostLedger, CostVector } from "../store/cost.js";
 import type { CostMetrics } from "../store/metrics.js";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { createQuestionSnapshot } from "../orchestration/question-snapshot.js";
 
 export type AgentName = "codex" | "qoder";
 // Recovery and scheduling share the lease contract without loading the lease service.
@@ -536,6 +537,8 @@ export interface ExtensionState extends BoardState {
 	 * 入口也不会 import port.js（它静态依赖 pi-durable，装不上会让整个扩展加载失败）。
 	 */
 	orchestration?: import("../orchestration/port.js").OrchestrationPort;
+	/** 默认关的日志读端快照；仅 PI_MULTI_AGENT_QUESTIONS_FROM_JOURNAL=1 时由装配根创建。 */
+	orchestrationQuestions?: ReturnType<typeof createQuestionSnapshot>;
 	/** 开关是否打开（`PI_MULTI_AGENT_ORCHESTRATION=1`）。只读展示用。 */
 	orchestrationEnabled?: boolean;
 	/** 打开失败的原因（依赖缺失 / 存储不可用）。命令据此提示，而不是静默。 */

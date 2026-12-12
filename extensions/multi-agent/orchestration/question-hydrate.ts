@@ -26,6 +26,8 @@ export interface HydrateResult {
 	readonly journal: readonly QuestionState[];
 	readonly file: readonly FileQuestion[];
 	readonly warnings: readonly string[];
+	/** 读后纪元：同步读端只接受与当前文件纪元相同的日志快照。 */
+	readonly epoch: string;
 }
 
 /**
@@ -34,7 +36,7 @@ export interface HydrateResult {
  * 为什么需要：hydrate 是**异步**读日志，期间用户可能刚提了一个新问题（文件已写、日志还没写）。
  * 读前读后纪元不同就说明这份快照已经过期——必须留在文件源，否则新问题会消失（评审阻断项 2）。
  */
-function fileEpoch(runsDir: string): string {
+export function questionsFileEpoch(runsDir: string): string {
 	try {
 		return readdirSync(runsDir, { withFileTypes: true })
 			.filter((entry) => entry.isDirectory())
@@ -55,7 +57,7 @@ function fileEpoch(runsDir: string): string {
 }
 
 export async function hydrateQuestions(port: Pick<OrchestrationPort, "journalQuestions">, runsDir: string): Promise<HydrateResult> {
-	const epochBefore = fileEpoch(runsDir);
+	const epochBefore = questionsFileEpoch(runsDir);
 	const read = readFileQuestions(runsDir);
 	const warnings: string[] = [...read.errors];
 	let fold: QuestionFold;
@@ -68,16 +70,29 @@ export async function hydrateQuestions(port: Pick<OrchestrationPort, "journalQue
 			journal: [],
 			file: read.questions,
 			warnings: [...warnings, `读日志失败：${error instanceof Error ? error.message : String(error)}`],
+			epoch: questionsFileEpoch(runsDir),
 		};
 	}
 	if (fold.status === "log-incomplete") {
-		return { source: "file", journal: [], file: read.questions, warnings: [...warnings, `日志不完整：${fold.reason}`] };
+		return {
+			source: "file",
+			journal: [],
+			file: read.questions,
+			warnings: [...warnings, `日志不完整：${fold.reason}`],
+			epoch: questionsFileEpoch(runsDir),
+		};
 	}
-	const epochAfter = fileEpoch(runsDir);
+	const epochAfter = questionsFileEpoch(runsDir);
 	const recon = reconcileQuestions(read.questions, fold, []);
 	if (epochAfter !== epochBefore) {
 		// 读日志期间文件变了：这份快照必然缺新问题
-		return { source: "file", journal: fold.questions, file: read.questions, warnings: ["hydrate 期间提问文件发生变化，本轮不切换"] };
+		return {
+			source: "file",
+			journal: fold.questions,
+			file: read.questions,
+			warnings: ["hydrate 期间提问文件发生变化，本轮不切换"],
+			epoch: epochAfter,
+		};
 	}
 	if (recon.journalOnly.length > 0) warnings.push(`日志里多出 ${recon.journalOnly.length} 条文件没有的待答（切过去会多催）`);
 	if (recon.missing.length > 0) warnings.push(`日志里缺 ${recon.missing.length} 条提问（先跑 backfill）`);
@@ -89,5 +104,5 @@ export async function hydrateQuestions(port: Pick<OrchestrationPort, "journalQue
 		recon.journalOnly.length === 0 &&
 		recon.mismatched.length === 0 &&
 		read.errors.length === 0;
-	return { source: clean ? "journal" : "file", journal: fold.questions, file: read.questions, warnings };
+	return { source: clean ? "journal" : "file", journal: fold.questions, file: read.questions, warnings, epoch: epochAfter };
 }

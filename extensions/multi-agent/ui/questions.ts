@@ -56,7 +56,7 @@ function atomic(path: string, data: unknown) {
 	writeFileSync(tmp, JSON.stringify(data, null, 2));
 	renameSync(tmp, path);
 }
-function createQuestionStore(root: string) {
+function createQuestionStore(root: string, source?: () => readonly Question[] | undefined) {
 	const dir = (runId: string) => join(root, runId);
 	const path = (runId: string) => join(dir(runId), "questions.json");
 	const load = (runId: string): QuestionFile =>
@@ -100,7 +100,7 @@ function createQuestionStore(root: string) {
 		return typeof cwd !== "string" || existsSync(cwd);
 	};
 	const open = () =>
-		all()
+		(source?.() ?? all())
 			.filter((q) => q.state === "open" && q.expiresAt > Date.now() && current(q) && usable(q))
 			.sort((a, b) => a.createdAt - b.createdAt);
 	const listing = () =>
@@ -170,11 +170,15 @@ function recoverQuestions(root: string) {
 		}
 	}
 }
-export function createQuestions(root = process.env.PI_CODEX_RUNS_DIR ?? RUNS_DIR, hooks: QuestionJournalHooks = {}) {
+export function createQuestions(
+	root = process.env.PI_CODEX_RUNS_DIR ?? RUNS_DIR,
+	hooks: QuestionJournalHooks = {},
+	source?: () => readonly Question[] | undefined,
+) {
 	// 默认根在**调用时**读环境：模块级常量在 import 时就算死了，单跑某个测试文件
 	// （不经 scripts/test.mjs 设 env）会把 fixture 写进真实的 ~/.pi/agent/codex-runs。
 	// 实测后果：52 个 `Which option?` 测试假问题挂在用户的待答列表里。
-	const { dir, path, load, locked, meta, patch, all, current, open, listing } = createQuestionStore(root);
+	const { dir, path, load, locked, meta, patch, all, current, open, listing } = createQuestionStore(root, source);
 	/** 提问只依赖这几个字段：exec 的 settle 与 app-server 的编排层都要能直接调。 */
 	type QuestionContext = Pick<SpawnArgs, "agent" | "cwd" | "questionTask" | "questionWorktree">;
 	function finish(result: RunResult, args: QuestionContext) {

@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
-import { foldQuestions, unanswered, type QuestionPayload } from "./question-journal.js";
+import { foldQuestions, toAskedFacts, unanswered, type QuestionPayload } from "./question-journal.js";
 
 const kind = "orchestration.question";
 const asked = (runId: string, questionId: string, seq: number, prevSeq: number | null): { kind: string; data: QuestionPayload } => ({
@@ -88,17 +88,10 @@ test("真实链路：createQuestions.finish 提问 → 钩子 → 日志能读�
 		await port.open({ storageRoot });
 		// 用**真实的 createQuestions**：这条用例的价值就是证明主链路挂了钩子
 		const questions = createQuestions(runsDir, {
-			onAsked: (question) => {
-				asked.push(question.questionId);
-				pending.push(
-					port.recordQuestion({
-						runId: question.runId,
-						questionId: question.questionId,
-						kind: "asked",
-						prompt: question.question,
-						options: question.options,
-					}),
-				);
+			onAsked: (facts) => {
+				asked.push(facts.questionId);
+				// 钩子入参就是映射结果：手抄字段清单漏过两次，而这里正需要“写端漏字段”能被用例看见
+				pending.push(port.recordQuestion({ ...facts, kind: "asked" }));
 			},
 		});
 		const runDir = join(runsDir, "run-1");
@@ -175,7 +168,6 @@ test("asked 带全字段时 fold 保留（过期/修订号/续跑规格，迁移
 });
 
 test("字段映射只有一处：toAskedFacts 覆盖读端要用的全部字段（防手写漏）", async () => {
-	const { toAskedFacts } = await import("./question-journal.js");
 	const facts = toAskedFacts({
 		runId: "r1",
 		questionId: "q1",
@@ -189,19 +181,28 @@ test("字段映射只有一处：toAskedFacts 覆盖读端要用的全部字段�
 		context: "ctx",
 		nextStep: "step",
 		owner: "user",
+		worktree: "/repo-wt",
+		kind: "decision",
+		discussionDir: "/repo/.pi/discussion/run-1",
 	});
 	assert.deepEqual(Object.keys(facts).sort(), [
 		"agent",
 		"context",
+		"decisionKind",
+		"discussionDir",
 		"expiresAt",
 		"nextStep",
 		"options",
 		"owner",
-		"question",
+		"prompt",
 		"questionId",
 		"resumeSpec",
 		"revision",
 		"runId",
 		"threadId",
+		"worktree",
 	]);
+	// 只多两个空键不算覆盖：待裁决的两个字段必须真的映到值
+	assert.equal(facts.decisionKind, "decision");
+	assert.equal(facts.discussionDir, "/repo/.pi/discussion/run-1");
 });

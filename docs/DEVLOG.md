@@ -3,6 +3,20 @@
 > 每条：意图 → 改了什么 → 验证 → 偏离/裁决 → 下一步。
 > 判定标准只有一个：**说的和代码一致**。
 
+## 2026-12-12 · B2 收尾：日志快照接入同步待答读端（默认关）
+
+- **意图**：不改 `open/listing` 的同步签名，让已通过 hydrate 对账的日志事实可以成为待答读端；同时补上原工作区 `worktree` 事实，避免答复续跑错位。
+- **改动**：新增 `question-snapshot.ts`（异步刷新、in-flight 去重、同步 take、纪元校验），`questions.ts` 仅给 `open()` 增加可选来源；`state.ts` 仅在 `PI_MULTI_AGENT_QUESTIONS_FROM_JOURNAL=1` 时创建并注入快照。`question-journal.ts`、`mirror.ts`、回填与装配根透传 `worktree`；`/codex orchestration questions` 展示快照来源、条数与前两条警告。
+- **安全判据**：无快照、无端口、非 journal、文件纪元变化都返回 `undefined` 并回退文件。缺 `expiresAt` 的旧日志按 askedAt + KEEP_DAYS 补默认期限。
+- **裁决：「空快照」也算合法结论**。交付版把 `questions.length === 0` 也判成"不可信"→ 回退文件，我改回"照用日志"：纪元检查已经覆盖了"日志落后于文件"的全部情形（新增/答复/取消都会改 `questions.json`），再把空当失败只会让开关永远没有可观测的生效时刻（"没有待答"本身就是最常见的状态）。
+- **产品口径**：服务所有需要逐步迁移提问存储的使用者；默认关，未设环境变量时 state 字段形状与文件读端均不变；开启成本是异步对账与日志读取，失败不阻塞文件通道；无端口、只读、不同操作系统均沿用文件回退，不假设某台机器的账户或路径。
+- **测试**：新增 `question-snapshot.test.ts` 七条，使用真实 port 与临时 questions.json，覆盖干净切换、读取抛错、纪元变化、missing、缺 expiresAt、提问答复后重建端口的一致性、待裁决走日志源；`toAskedFacts` 键集断言加入 `worktree`/`decisionKind`/`discussionDir`。
+- **复验时发现并修掉的真实缺口（S2）**：交付版只透传了 `worktree`，`decisionKind`/`discussionDir` 仍丢在双写之外——待裁决一旦从日志读，`current()` 会去查 run meta 而不是讨论目录，用户的待裁决就从待答列表里消失。根因是"写端手抄字段清单"（同一个坑第 3 次）。改法：`QuestionJournalHooks.onAsked` 的入参直接改成 `toAskedFacts` 的返回类型 `AskedFacts`，写端 `{ ...facts, kind: "asked" }` 展开，**不再有第二份平行字段表**。
+- **验证（Pi 复验，真实执行）**：`node scripts/quick-check.mjs` 全绿（含 prettier 修了 4 个文件）；`node scripts/verify-by-name.mjs` 新增失败 **0**；`bash scripts/smoke.sh` = `ok: 10 tools + 26 commands`。
+  注：首次 verify-by-name 出现过一条 `session loop without steering preserves legacy result and receipt bytes`，随后连跑两次 0 失败，该用例与本次改动无关（纯内存、不碰 receipt 时间戳），已记 ISSUES 待观察，**没有**塞进 baseline。
+- **偏离与裁决**：只迁 `open/listing`；`consume/peek/markAnswered` 仍读文件并双写，不提前改异步。本轮不 commit、不 push、不删 questions.json。
+- **下一步**：①在真实数据上跑一次 `/codex orchestration questions` 确认文件/日志待答一致（本机）；②审计归零前不删 `questions.json`；③B3 按 result → checkpoint → attempts → heartbeat → meta 顺序推进。
+
 ## 2026-12-12 · 场景推演（4 组）+ 历史 bug 回归矩阵，并据此改方案
 
 - **意图**：用户要求①给出"加一个 agent 很难"的解决方案；②按方案把所有场景推演一遍，看有没有问题；③看历史 bug 还不会不会再现。

@@ -30,6 +30,7 @@ export interface FileQuestion {
 	readonly context?: string;
 	readonly nextStep?: string;
 	readonly owner?: string;
+	readonly worktree?: string;
 	readonly createdAt?: number;
 }
 
@@ -168,6 +169,7 @@ export async function backfillQuestions(
 				context: question.context,
 				nextStep: question.nextStep,
 				owner: question.owner,
+				worktree: question.worktree,
 			});
 			// 再按文件里的结论补终态事实（不回填就等于让已答/已取消的在迁移后复活）
 			if (question.state === "answered") {

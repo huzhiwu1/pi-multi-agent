@@ -247,6 +247,7 @@ codex 一侧直接读 app-server 的 `account/rateLimits/read`（与交互式 `/
 | 字段 | 默认 | 说明 |
 |---|---|---|
 | `questions` | **true** | 交互式提问通道：外部 agent 停下来问人时进 `?N 待答` 列表、讨论的待裁决可 `alt+a` 作答。装完即可用，没有常驻成本（没人提问就不写盘）。`PI_CODEX_QUESTIONS=0/1` 可强制覆盖（排障/迁移用）。 |
+| `PI_MULTI_AGENT_QUESTIONS_FROM_JOURNAL` | **false** | 设为 `1` 时，待答列表优先读取已通过一致性对账的编排日志快照；默认关闭，关闭时与既有 `questions.json` 文件读端完全一致。日志缺失、损坏、读取失败或文件纪元变化都会自动回退文件源。 |
 | `reportTool` | **true** | 报告提交通道：给 qoder 挂一个 `submit_report` 的 MCP 工具，字段由函数调用强制（`status` 只能是 completed/partial/blocked…），不再靠提示词祈祷。只读任务不挂；关掉即回到"散文解析 + 返工"。`PI_REPORT_MCP=0` 可临时关（排障用）。 |
 | `discuss.enabled` | false | 多 agent 讨论（成本 = 参与方数 × 轮数 次派发，默认关）。开启后功能是完整的：立场、裁决、待裁决、磁盘产物、恢复都在。 |
 
@@ -550,7 +551,7 @@ node scripts/diagnose-codex-model.mjs --model gpt-6.2-sol
 | `/codex jobs [--status running\|done\|failed]` | 后台任务；超过 24h 的旧记录自动归档到 `~/.pi/agent/codex-jobs/archive/`。作业中断（owner Pi 退出/被强杀）时，**已完成的任务会逐个列出来并带上 run 目录**，未完成的显示为一条中断说明 |
 | `/codex log` | 查看派发日志 |
 | `/codex runs` | 查看历史与运行目录占用 |
-| `/codex orchestration [on\|off\|ack\|backfill [--apply]\|questions]` | 一句话体检（正常/异常）+ 存储路径 + 运行中的 run；`on`/`off` 就地开关并**记住选择**（下次 `/reload` 自动沿用）。优先级：`PI_MULTI_AGENT_ORCHESTRATION=1` 强制开、`=0` 强制关、不设则看记住的选择；`ack` 确认已知缺口（只影响提示，不改日志）；`backfill` 把历史回执补进日志（默认只报告，`--apply` 才写）；`questions` 只读对账：现在能不能把待答切到日志 |存储根用 `PI_MULTI_AGENT_ORCHESTRATION_DIR` 覆盖；进度日志按天分根、保留 `PI_MULTI_AGENT_RETENTION_DAYS`（默认 7）天 |
+| `/codex orchestration [on\|off\|ack\|backfill [--apply]\|questions]` | 一句话体检（正常/异常）+ 存储路径 + 运行中的 run；`on`/`off` 就地开关并**记住选择**（下次 `/reload` 自动沿用）。优先级：`PI_MULTI_AGENT_ORCHESTRATION=1` 强制开、`=0` 强制关、不设则看记住的选择；`ack` 确认已知缺口（只影响提示，不改日志）；`backfill` 把历史回执补进日志（默认只报告，`--apply` 才写）；`questions` 只读对账：现在能不能把待答切到日志，并显示常驻快照来源、条数与前 2 条警告 |存储根用 `PI_MULTI_AGENT_ORCHESTRATION_DIR` 覆盖；进度日志按天分根、保留 `PI_MULTI_AGENT_RETENTION_DAYS`（默认 7）天 |
 | `/codex open` | 查看回执和产物目录 |
 | `/codex steer <run-id\|latest> <text>` | 给进行中的派发追加指示 |
 | `/codex answer <id> <答复>` | 回答 agent 的追问（`awaiting` 状态）；需 `PI_CODEX_QUESTIONS=1` |

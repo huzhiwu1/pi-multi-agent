@@ -2028,3 +2028,46 @@ report-repair-2/report.md  开头：【结论】1) 「AI待回复」与「AI待�
 
 **教训（比这个 bug 重要）**：**安全边界要优先于功能完备**。这类误派发不产生任何价值，
 只烧钱和制造困惑，而它藏在"兜底分支"里——兜底分支必须按"最坏情况"设计。
+
+## I-061 · 双写"手抄字段清单"第 3 次漏字段：待裁决差点从待答列表里消失（2026-12-12）
+
+**现象**：B2 收尾把日志快照接进 `questions.open()` 时发现，日志 `asked` 事实里没有
+`worktree`、`decisionKind`、`discussionDir`。`worktree` 缺失 → 答复续跑到错误工作区；
+`decisionKind`/`discussionDir` 缺失 → 快照映射出的 `kind` 为空，`current()` 改去查 run 的
+`meta.json`，讨论待裁决因此**从待答列表消失**（用户看不到,alt+a 也选不到，而 `peek` 仍能按 id 找到它）。
+hydrate/reconcile 抓不到这一类：它只比对 `open/answered/cancelled`，字段丢了状态仍"一致"。
+
+**根因**：写入端有两份平行字段表——`toAskedFacts`（契约映射）与 `state.ts` 里手抄的
+`mirrorQuestion({...})` 实参。契约加字段时，第二份不会报错，于是静默丢。
+前两次分别是"丢了 7/12 字段"和 `worktree`。
+
+**处置**：
+- `QuestionJournalHooks.onAsked` 的入参直接改成 `ReturnType<typeof toAskedFacts>`（`AskedFacts`），
+  写端 `{ ...facts, kind: "asked" }` 展开——**结构上不再存在第二份字段表**。
+- `toAskedFacts` 输出键改名 `question` → `prompt`（与 `QuestionFacts`/`MirrorQuestionFacts` 同名），这样展开即合法实参。
+- 用例：`toAskedFacts` 键集断言加 `worktree`/`decisionKind`/`discussionDir` 并**断言取值**；
+  新增"待裁决走日志源时仍在待答列表"（`question-snapshot.test.ts`）。
+
+**教训**：**"字段映射只有一处"要靠类型强制，不能靠注释。** 只要还能手写第二份清单，下一次加字段照样漏。
+
+## I-062 · 首轮 `verify-by-name` 偶发红一条与改动无关的用例（2026-12-12）
+
+**现象**：B2 收尾第一次跑 `verify-by-name` 报 `session loop without steering preserves legacy result and receipt bytes`；
+同一份代码随后连跑两次 0 失败。
+
+**判断**：该用例（`run/session-loop.test.ts:93`）纯内存、只比较 `runTaskSession` 返回值与两次
+`buildReceipt()` 的字符串，不涉及本次改动的任何路径；本机测试并发会抢 CPU，属抖动。
+**还没定位到确定原因**（`buildReceipt` 不带时间戳，理论上应稳定），所以：
+
+- **不**把它写进 `scripts/test-baseline.json`（没有实测依据的豁免会让基线退化成垃圾桶）；
+- 先记录现象；若再复现一次，按"同一条用例第二次红"处理，去查 `completed` fixture 是否共享可变对象。
+
+## I-063 · 外部 agent 的验收命令会被权限层拒绝，报告只能算"部分完成"（2026-12-12）
+
+**现象**：qoder 跑完 B2 收尾后，三条验收命令（`quick-check` / `verify-by-name` / `smoke.sh`）全部被
+`Tool use was denied: this call requires approval, but this session has no approval surface` 拒绝，
+回执如实标注 `partial`、没有谎称绿灯——这一点它做对了。
+
+**结论（流程性）**：**验收命令必须由 Pi 自己跑**，不要写进派单的 `verify` 当成"对方会跑"。
+派单时写 `verify` 只是给 `codex_merge` 用的；非 worktree 派发下它并不保证被执行。
+成本：这次多花一轮 665 credits，但换来一份"承认没验证"的老实回执，比假绿灯好得多。

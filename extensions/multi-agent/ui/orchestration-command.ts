@@ -23,11 +23,19 @@ export function registerOrchestrationCommand(codex: CommandRegistrar, state: Ext
 				}
 				const { hydrateQuestions } = await import("../orchestration/question-hydrate.js");
 				const result = await hydrateQuestions(port, state.runsDir);
+				await state.orchestrationQuestions?.refresh();
+				const snapshot = state.orchestrationQuestions?.state();
+				const snapshotLine =
+					`常驻快照：${snapshot?.source ?? "file"}（${snapshot?.questions.length ?? 0} 条）；` +
+					`warnings：${snapshot?.warnings.slice(0, 2).join("；") || "无"}`;
 				const head =
 					result.source === "journal"
 						? `✅ 可以切换：日志与文件完全一致（${result.journal.length} 条提问）`
 						: `⛔ 暂不能切换：文件 ${result.file.length} 条 / 日志 ${result.journal.length} 条`;
-				ctx.ui.notify([head, ...result.warnings.slice(0, 5)].join("\n"), result.source === "journal" ? "info" : "warning");
+				ctx.ui.notify(
+					[head, snapshotLine, ...result.warnings.slice(0, 5)].join("\n"),
+					result.source === "journal" ? "info" : "warning",
+				);
 				return;
 			}
 			if (action === "backfill" || action === "backfill --apply") {

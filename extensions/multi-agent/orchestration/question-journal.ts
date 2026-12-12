@@ -31,6 +31,8 @@ export type QuestionPayload =
 			readonly context?: string;
 			readonly nextStep?: string;
 			readonly owner?: string;
+			/** 原提问所在工作区：答复必须回到这里，不能只靠 resumeSpec.worktree 的布尔值。 */
+			readonly worktree?: string;
 			readonly decisionKind?: string;
 			readonly discussionDir?: string;
 	  }
@@ -59,6 +61,11 @@ export const QuestionEntry = defineEntry<QuestionPayload>("orchestration.questio
 /**
  * 提问对象 → 双写事实的字段映射（只有一个地方定义，避免两边漂移）。
  * 用结构化参数而不是 `Question` 类型：契约模块不反向依赖 UI 层。
+ *
+ * 输入键沿用 `Question` 的 `question`（正文），**输出键叫 `prompt`**（与 QuestionFacts /
+ * MirrorQuestionFacts 同名）——这样写入端可以直接 `{ ...toAskedFacts(q), kind: "asked" }`，
+ * 不必手抄字段。手抄过两次，两次都漏（先是 `worktree`，后是 `decisionKind`/`discussionDir`，
+ * 后者会让待裁决在迁移后从待答列表里消失）。
  */
 export function toAskedFacts(question: {
 	runId: string;
@@ -73,11 +80,15 @@ export function toAskedFacts(question: {
 	context?: string;
 	nextStep?: string;
 	owner?: string;
+	worktree?: string;
+	/** 讨论待裁决为 "decision"；读端靠它决定要不要查 discussionDir 而不是 run meta。 */
+	kind?: "agent" | "decision";
+	discussionDir?: string;
 }) {
 	return {
 		runId: question.runId,
 		questionId: question.questionId,
-		question: question.question,
+		prompt: question.question,
 		options: question.options,
 		expiresAt: question.expiresAt,
 		revision: question.revision,
@@ -87,26 +98,22 @@ export function toAskedFacts(question: {
 		context: question.context,
 		nextStep: question.nextStep,
 		owner: question.owner,
+		worktree: question.worktree,
+		decisionKind: question.kind === "decision" ? "decision" : undefined,
+		discussionDir: question.discussionDir,
 	};
 }
 
 /** 双写钩子：`questions.ts` 在**文件写成功之后**调用，失败不许影响提问通道。 */
+export type AskedFacts = ReturnType<typeof toAskedFacts>;
+
+/**
+ * 钩子入参直接就是 `toAskedFacts` 的输出（`AskedFacts`），不再手写一份平行类型：
+ * 两份类型平行存在的代价已经衴过——契约加了 `worktree`，钩子没加，于是写端静默丢掉它。
+ * 写入端可以 `{ ...facts, kind: "asked" }` 直接用，不需要再跑一次映射。
+ */
 export interface QuestionJournalHooks {
-	readonly onAsked?: (question: {
-		runId: string;
-		questionId: string;
-		question: string;
-		options?: string[];
-		expiresAt?: number;
-		revision?: number;
-		threadId?: string;
-		resumeSpec?: { task?: string; cwd?: string; worktree?: string | boolean };
-		agent?: string;
-		context?: string;
-		nextStep?: string;
-		owner?: string;
-		decisionKind?: string;
-	}) => void;
+	readonly onAsked?: (facts: AskedFacts) => void;
 	readonly onAnswered?: (question: { runId: string; questionId: string }, answer: string) => void;
 	/** 取消也是一条事实：不记就等于让迁移后的读端把旧问题当"还在等"。 */
 	readonly onCancelled?: (question: { runId: string; questionId: string }, reason?: string) => void;
@@ -128,6 +135,7 @@ export interface QuestionState {
 	readonly context?: string;
 	readonly nextStep?: string;
 	readonly owner?: string;
+	readonly worktree?: string;
 	readonly decisionKind?: string;
 	readonly discussionDir?: string;
 	readonly answeredAt?: number;
@@ -194,6 +202,7 @@ export function foldQuestions(entries: readonly { readonly kind?: unknown; reado
 				context: previous?.context ?? payload.context,
 				nextStep: previous?.nextStep ?? payload.nextStep,
 				owner: previous?.owner ?? payload.owner,
+				worktree: previous?.worktree ?? payload.worktree,
 				decisionKind: previous?.decisionKind ?? payload.decisionKind,
 				discussionDir: previous?.discussionDir ?? payload.discussionDir,
 				answeredAt: previous?.answeredAt,
@@ -233,6 +242,7 @@ export function foldQuestions(entries: readonly { readonly kind?: unknown; reado
 			context: previous?.context,
 			nextStep: previous?.nextStep,
 			owner: previous?.owner,
+			worktree: previous?.worktree,
 			decisionKind: previous?.decisionKind,
 			answeredAt: previous?.answeredAt ?? payload.at,
 			answer: previous?.answer !== undefined ? previous.answer : payload.answer,
@@ -258,6 +268,7 @@ export interface QuestionFacts {
 	readonly context?: string;
 	readonly nextStep?: string;
 	readonly owner?: string;
+	readonly worktree?: string;
 	readonly decisionKind?: string;
 	readonly discussionDir?: string;
 }
@@ -283,7 +294,9 @@ export function nextQuestionPayload(
 		context?: string;
 		nextStep?: string;
 		owner?: string;
+		worktree?: string;
 		decisionKind?: string;
+		discussionDir?: string;
 	},
 	last: { seq: number; prevSeq: number | null } | undefined,
 	now = Date.now(),
