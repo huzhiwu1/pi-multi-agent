@@ -257,7 +257,15 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 			const sdk = await (options.loadQoder ?? loadQoderSdk)();
 			stop.signal.throwIfAborted();
 			const executable = resolveBin(agent, options.binPath);
-			if (!executable || basename(executable) !== "qoderclicn") throw new Error("Qoder SDK requires a qoderclicn executable");
+			if (!executable || basename(executable) !== "qoderclicn")
+				throw new Error(
+					[
+						"qoder 传输需要 qoderclicn 可执行文件：",
+						executable ? `当前解析到 ${executable}（文件名不是 qoderclicn）` : "PATH 里没有找到 qoderclicn",
+						"修复：/agent bin qoder <qoderclicn 的绝对路径>（例如 `which qoderclicn` 的输出），",
+						'或改派 `agent: "codex"`（走 app-server）。',
+					].join(" "),
+				);
 			// 参数映射（含报告通道挂载）在 sdk-qoder 里，这里只拿结果。
 			const qoderOptions = qoderAttemptOptions(options, agent, executable);
 			// 把 CLI 的 stderr 接进 run 的进度日志：MCP server 启动失败只在这里留痕，

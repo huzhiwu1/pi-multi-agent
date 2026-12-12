@@ -1,5 +1,41 @@
 # 开发日志（按批次倒序）
 
+## 2026-12-13 夜 · 收口：删两条传输、审批零策略、提问写端异步、插话可观测
+
+**意图**：把外部 agent 的 harness 能力放到最大（判断交回它），同时让多 agent 协作稳定、可回溯。
+用户裁决写成 AGENTS.md 顶部五条原则（harness 最大化 / 不做兼容 / 原子可回溯 / 单一源 / 复用 Pi）。
+
+**改了什么（按提交）**
+
+| 提交 | 内容 | 净效果 |
+|---|---|---|
+| `f2d1a1b` | `/codex follow` 实时面板 + `PI_TEST_OUT` 参数化 | 并行派单成为可能 |
+| `2f1c2e9` | qoder 全开：daemonEnv 继承 PATH/HOME、daemon 复用键加 env 指纹、恒挂 `canUseTool` | 探针实测 `node -v` 从 exit 127 → 0 |
+| `12c063e` | app-server 审批枚举改 `on-request`；续跑补 idle-stalled / no-progress | 长任务不再"到点即死" |
+| `26b33e3` | `allow-all` 设为默认；修 Node22 unref 定时器坑 | 本地/CI 判定一致 |
+| `e433e1b` | `/agent sync-skills`：主家 skills 软链到各 profile | 多账户不再丢技能 |
+| `3a7e1a6` | 一 run 多轮（默认 1 轮）+ 删 7 份历史文档 | 能力增、仓库瘦 |
+| `97f4c7d` | 审批零策略：删档位/开关/命令分类器 | `approval-policy.ts` 230→59 行 |
+| `2b3d379` | 提问写端异步：删 `questions.json` + 三件过渡件 | 日志成唯一真相 |
+| `b51e730` | 删 exec 与 sdk-codex，每端一条路；记账模块解除 pi-durable 静态依赖 | 传输 4→2 |
+| `69e7a97` | 测试自带占位 CODEX_HOME | 修 CI 27 条环境依赖红 |
+| `209e702` | steer 生效可观测（applied/no-visible-effect/unknown）+ 只读实例读日志修复 | 插话可查、第二 Pi 不再瞎 |
+| `93b5007` | 清死代码（adapters/agent-spawn/stale js）、qoder 报错补原因、SPEC-014 重写 | 删 ~700 行 |
+
+**验证**：每步都过 quick-check / verify-by-name / smoke；CI 全绿。三条环境依赖红全部定位并修掉了
+（PATH 缺 node、Node22 定时器、CI 未登录），验证方式统一为"把环境变坏再跑"。
+
+**偏离与裁决**（写进 PROPOSAL §7.0.1 与 ISSUES）
+- B3 的删除清单去掉 heartbeat/attempt（它们是运行时状态，删了崩掉的 run 补不上回执）
+- 审批不做分类器（实测两处漏判），改"放行 + 全量留痕"
+- B2 不绑上游 Inbox（其 mode 是封闭联合，对外部 CLI 不成立）
+- `homeMount` 不做（默认已是 preserve，profile 的 skills 已软链共享）
+- 存量 `questions.json` 不迁移不读
+
+**下一步（计划）**：删 `argv`/`capabilities`/`argv-guard`（需先迁移 roots/model 断言）、
+删 `transportFallback`/`loginSkipped` 旧契约、`message-relay` 接线（在跑）、S1–S7 场景用例（在跑）。
+
+
 > **2026-12-12 归档说明**：`docs/DESIGN-V3.md`、`PLAN-BAILIAN.md`、`PROPOSAL-V5.md`、`PROPOSAL-V6.md`、
 > `ISSUES-PLAN.md`、`SDD.md`、`PLAN.md` 已删除（内容并入 `PROPOSAL.md` / `TRACEABILITY.md` / 本日志；
 > 按"不做旧版本兼容、仓库不许臃肿"的原则不留并行方案）。下文对它们的提及属历史记录，不再可点。
