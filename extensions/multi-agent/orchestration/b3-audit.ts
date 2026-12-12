@@ -25,9 +25,14 @@ import { join } from "node:path";
  *   writeIdentity 写（**这不是跨进程互斥锁**——互斥靠 discover() 比对 pid 存活与 attemptId），
  *   且它就是为"meta.json 被整体覆写会丢字段"而生的。删掉它等于让 fencing 失明
  *   （见 core/run-identity.ts:74 的事故记录）。
+ * - `heartbeat.json` 是**跨进程判活**信号：`reconcile-runs.ts:103` 拿不到它就 `skipped`，
+ *   于是崩掉的 run 永远不会被补回执（下次启动只剩“没回执”的孤儿）；`log-view` 还靠它报
+ *   “疑似卡住”。它不是日志的派生视图——日志没有秒级进度事实，也读不到“pid 还活着吗”。
  * - `receipt.json` 是对外唯一终态（SPEC-001），不属派生。
+ *
+ * 一句话判据：**能从日志/回执重建的才叫派生**；需要跳进程、秒级、同步可见的是运行时状态。
  */
-export const DERIVED_FILES = ["meta.json", "result.json", "heartbeat.json", "checkpoint.json", "questions.json"] as const;
+export const DERIVED_FILES = ["meta.json", "result.json", "checkpoint.json", "questions.json"] as const;
 
 export interface FileAudit {
 	readonly file: string;

@@ -3,6 +3,26 @@
 > 每条：意图 → 改了什么 → 验证 → 偏离/裁决 → 下一步。
 > 判定标准只有一个：**说的和代码一致**。
 
+## 2026-12-12 · B3 第四步裁决：heartbeat.json 是运行时状态，不删（第二次偏离计划）
+
+- **意图**：按计划推进 `heartbeat.json`（审计 4 个稳态读者）。读完代码后结论是**不删**。
+- **证据**（缺一条都不够推翻计划，这里两条同时成立）：
+  1. 它不是日志的派生视图——日志里没有"秒级进度"和"pid 还活着吗"这两类事实，删了**无处重建**；
+  2. 删了会破坏功能：`store/reconcile-runs.ts:103-106` 拿不到 heartbeat 就 `skipped`，
+     于是**崩溃的 run 永远不会被补回执**（下次启动只剩"没回执"的孤儿，对账门永久报缺口）；
+     `ui/log-view.ts` 还会丢掉"疑似卡住"提示。
+- **处置**：从 `DERIVED_FILES` 移出，并在模块头把三个"故意不在名单里"的文件写清
+  （`attempt.json`=fencing、`heartbeat.json`=判活、`receipt.json`=对外终态），附一句判据：
+  **能从日志/回执重建的才叫派生；需要跨进程、秒级、同步可见的是运行时状态。**
+- **B3 的账因此改写**：计划里的五件套实际是——`result.json`/`checkpoint.json`/`attempts.json` 已退役；
+  `heartbeat.json`/`attempt.json` 判明是运行时状态不删；**只剩 `meta.json` 一件真派生文件**，
+  外加 `questions.json`（等写端异步化之后才能谈）。
+- **如果以后确实要删 heartbeat**：唯一可行路径是把判活改成"`events.jsonl` mtime + 末行相位 + `meta.pid`"，
+  代价是判活精度依赖 jsonl 是否被所有传输持续写（SDK 路径目前靠 beat 补），且要重算 reconcile 的
+  "陈旧 10 分钟"门槛。**要做就单独一件，不混在删文件里。**
+- **验证**：`quick-check` 绿、`verify-by-name` 新增失败 0；审计名单现在只剩
+  `meta.json 16/5`、`result.json 0/1(迁移件)`、`checkpoint.json 0/0(ready)`、`questions.json 3/3`。
+
 ## 2026-12-12 · CI 连红两天：看板在"没有 CLI 配置的机器"上丢失 agent 名
 
 - **现象**：push 后 `verify` 红，失败固定为 `subscribeBoard 从 started 事件取 profile/model/effort 填进看板行`；
