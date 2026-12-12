@@ -42,7 +42,7 @@
 - **根因**：具体到 `文件:行`，写"为什么这里会这样"，不写"感觉是这里"。
 - **全局视角（必答）**：这条根因还会从哪些入口复现？逐条勾：
   - 三种派发形态：`task` / `tasks` / `chain`（共享默认值、白名单、验收是否一致）
-  - 三条传输：`exec` / `sdk-codex` / `app-server`（以及 qoder 的 sdk 路径）
+  - 两条传输：`app-server`（codex）/ `sdk-qoder`（qoder）——exec 与 sdk-codex 已于 2026-12-13 删除，每端只留一条路
   - 生命周期：前台 vs `detach`、有/无 worktree、有/无 scheduler、恢复/续跑
   - 持久化契约：`meta.json` / `receipt.json` / `questions.json` / job 快照
   - 配置兼容：老 `agents.json`、缺省值、环境变量

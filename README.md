@@ -570,7 +570,7 @@ node scripts/diagnose-codex-model.mjs --model gpt-6.2-sol
 | `app-server` | Codex 常驻子进程 + stdio JSON-RPC | 会话续接、轮内插话、审批留痕、连接复用 | CLI/子命令/登录预检或握手失败即失败，不换通道 |
 | `sdk-qoder` | Qoder 常驻 SDK daemon | 类型化事件、会话续接、输入流插话、审批留痕 | 缺 PAT、SDK 加载失败或租约冲突即失败，不换通道 |
 
-Codex 默认并只能使用 `app-server`，Qoder 默认并只能使用 `sdk-qoder`；单次 `delegate` 可显式传对应值。Codex 预检依次执行 `app-server --help` 与 `auth.json` 检查：CLI 缺失时提示用 `/agent bin codex <路径>` 配置，子命令缺失时提示升级 CLI，未登录时提示运行 `codex login`。实现细节见 [SPEC-012](docs/specs/SPEC-012-transport-exec-vs-app-server.md)。
+Codex 默认并只能使用 `app-server`，Qoder 默认并只能使用 `sdk-qoder`；单次 `delegate` 可显式传对应值。Codex 预检依次执行 `app-server --help` 与 `auth.json` 检查：CLI 缺失时提示用 `/agent bin codex <路径>` 配置，子命令缺失时提示升级 CLI，未登录时提示运行 `codex login`。实现细节见 [TECHNICAL-DESIGN §3.2.1](docs/TECHNICAL-DESIGN.md) 与 [SPEC-014](docs/specs/SPEC-014-sdk-transports.md)。
 
 已执行的派发在 `receipt.json` 的 `transport` 中记录 `sdk-qoder` 或 `app-server`。借到池化 app-server 连接后，`warm` 标记是否复用，`handshakeMs` 记录该连接首次建立的耗时（毫秒）。
 

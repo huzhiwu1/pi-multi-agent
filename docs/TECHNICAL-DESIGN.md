@@ -1026,7 +1026,7 @@ sequenceDiagram
 
 先确认这个账户能用，再选连接方式，最后才决定用哪个模型。
 
-【计划】注册与登录引导见 SPEC-013，软件开发工具包（SDK）连接见 SPEC-014。登录是主路径的必经步骤。Codex 用 `codex login`，Qoder 当前验证路径使用个人访问令牌（PAT）。验证通过优先走 SDK，明确拒绝登录或 SDK 验证失败才兜底到命令行执行（exec）。现有仓库仍通过命令行派发。SPEC-012 保留早期「默认 exec」和 app-server 的取舍，目标优先级按后续 SPEC-013/014。
+【计划】注册与登录引导见 SPEC-013，软件开发工具包（SDK）连接见 SPEC-014。登录是主路径的必经步骤。Codex 用 `codex login`，Qoder 当前验证路径使用个人访问令牌（PAT）。验证通过优先走 SDK，明确拒绝登录或 SDK 验证失败才兜底到命令行执行（exec）。exec 传输已于 2026-12-13 删除（与 sdk-codex 一并）：每端只留一条路，探测失败即硬失败并给出可执行修复提示，不再兜底到命令行。
 
 ```mermaid
 flowchart TD

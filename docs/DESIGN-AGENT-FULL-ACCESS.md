@@ -179,7 +179,7 @@ dist/index.js: n.permissionMode === "yolo" ? e.push("--yolo") : e.push("--permis
 
 **目标词表（唯一真源，取值必须来自上面的权威集合）**：
 
-| 我们的档位 | qoder SDK（daemon） | codex exec | codex app-server | sdk-codex |
+| 我们的档位 | qoder SDK（daemon） | （已删除） | codex app-server | （已删除） |
 |---|---|---|---|---|
 | `read` | `permissionMode:"default"` + `allowedTools` 白名单 + `canUseTool`（只读工具 allow / 写工具 deny） | `-s read-only -a never` | `sandbox:"read-only"`, `approvalPolicy:"on-request"`（固定放行并留痕） | `sandboxMode:"read-only"` |
 | `workspace` | `"acceptEdits"` + `canUseTool`（编辑类 allow，其余交策略） | `-s workspace-write -a never` | `sandbox:"workspace-write"`, 同上 | `"workspace-write"` |
