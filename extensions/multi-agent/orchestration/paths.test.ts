@@ -41,7 +41,11 @@ test("开关：env 显式 1 覆盖一切；没有 env 时看持久化标记（�
 		assert.equal(orchestrationEnabled({ ...isolate, PI_MULTI_AGENT_ORCHESTRATION: "0" }), false);
 		assert.equal(orchestrationEnabled({ ...isolate, PI_MULTI_AGENT_ORCHESTRATION: "1" }), true);
 		setEnabledFlag(true, isolate);
-		assert.equal(orchestrationEnabled({ ...isolate, PI_MULTI_AGENT_ORCHESTRATION: "0" }), true, "点过 on 就记住（env=0 不清除标记）");
+		assert.equal(
+			orchestrationEnabled({ ...isolate, PI_MULTI_AGENT_ORCHESTRATION: "0" }),
+			false,
+			"env=0 是强制关（显式关闭优先于文件标记）",
+		);
 	} finally {
 		rmSync(isolate.PI_AGENT_DIR, { recursive: true, force: true });
 	}
@@ -70,6 +74,18 @@ test("开关持久化：on 记住、off 忘掉，且不影响 env 显式值", ()
 		setEnabledFlag(false, env);
 		assert.equal(orchestrationEnabled(env), false);
 		assert.equal(orchestrationEnabled({ ...env, PI_MULTI_AGENT_ORCHESTRATION: "1" }), true, "env 仍可强制打开");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("env=0 是强制关：文件标记还在也不许开（显式关闭的直觉）", () => {
+	const dir = mkdtempSync(join(tmpdir(), "switch0-"));
+	try {
+		const env = { PI_AGENT_DIR: dir };
+		setEnabledFlag(true, env);
+		assert.equal(orchestrationEnabled(env), true);
+		assert.equal(orchestrationEnabled({ ...env, PI_MULTI_AGENT_ORCHESTRATION: "0" }), false, "写 0 的意图就是别开");
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

@@ -57,13 +57,19 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_shutdown", async () => {
 		// 先收编排端口：它为同一存储根持有 harness，重载前不关就会与下一实例双开。
 		try {
-			// 先等在飞的镜像写落定（有上限），再关端口：顺序反了会丢最后一条终态
-			const { flushMirror } = await import("./multi-agent/orchestration/mirror.js");
+			// 顺序：先等自愈走完 → 再等镜像写落定 → 最后关端口。
+			// 反了会丢最后一条终态，或让自愈把端口塞回已关闭的 state（见 mirror.settleLazyOpen 注释）
+			const { flushMirror, settleLazyOpen } = await import("./multi-agent/orchestration/mirror.js");
+			await settleLazyOpen();
 			await flushMirror(state);
 			await state.orchestration?.close();
 			// 会话切换（newSession/fork）也会先发 session_shutdown：不清空的话下一次 session_start 会以为已经开过。
 			state.orchestration = undefined;
 			state.orchestrationRecovery = undefined;
+			// 这两个也必须清：unavailable 留着会让下次会话永久跳过自愈（一次瞬时失败就锁死）；
+			// orchestrationCwd 留着会让下次会话用**上一会话的根**自愈（两套根）
+			state.orchestrationUnavailable = undefined;
+			state.orchestrationCwd = undefined;
 		} catch {
 			/* 关闭失败不阻塞退出：下一次 open 会因为 "already open" 之外的原因暴露（只读/损坏） */
 		}

@@ -77,3 +77,24 @@ test("enable 记下 cwd：自愈必须复用同一个根，不许用 process.cwd
 		// 关掉后仍保留最后使用的 cwd：下次自愈不该因为进程 cwd 变化而换根
 		assert.equal(shelf.orchestrationCwd, "/repo/one");
 	}));
+
+test("并发 enable：只开一个端口（三个入口同时触发时的闸）", () =>
+	isolateAgentDir(async () => {
+		let ports = 0;
+		const shelf = state();
+		const deps = {
+			init: async () => {
+				ports += 1;
+				await new Promise((resolve) => setTimeout(resolve, 10));
+				return { port: { async close() {} } as never };
+			},
+		};
+		// 模拟 session_start / 命令 / 双写自愈同时进来
+		const [a, b, c] = await Promise.all([
+			enableOrchestration(shelf, "/repo", deps),
+			enableOrchestration(shelf, "/repo", deps),
+			enableOrchestration(shelf, "/repo", deps),
+		]);
+		assert.equal(a.ok && b.ok && c.ok, true);
+		assert.equal(ports, 1, "只允许真的打开一次，否则两个 port 会互相接管锁并双写");
+	}));

@@ -81,6 +81,18 @@ async function ensurePort(state: ExtensionState): Promise<boolean> {
 	return Boolean(state.orchestration);
 }
 
+/**
+ * shutdown 用：先等"自愈"这一趟走完，再 flush 在飞写。
+ *
+ * 顺序反了会出事：自愈是真实 I/O（import + open），若它还在飞，mirror* 的登记点排在 flush 之后，
+ * flush 会"看起来没有在飞的写"直接返回；随后 close 跳过（state.orchestration 还没赋值），
+ * 自愈完成又把端口塞回 state —— 端口泄漏、下个会话判"已开过"不再重开、在飞的那条写到已关端口上。
+ */
+export async function settleLazyOpen(timeoutMs = 3_000): Promise<void> {
+	if (!lazyOpen) return;
+	await Promise.race([lazyOpen, new Promise<void>((resolve) => setTimeout(resolve, timeoutMs).unref?.())]);
+}
+
 export async function mirrorIntent(state: ExtensionState, facts: MirrorIntentFacts): Promise<void | undefined> {
 	if (!(await ensurePort(state))) {
 		// 开关开着却没有端口 = 装配漏了：必须让它可见，否则双写静默 no-op（评审 F4）

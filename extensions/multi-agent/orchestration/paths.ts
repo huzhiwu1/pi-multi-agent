@@ -46,6 +46,8 @@ export function orchestrationRoot(cwd: string, env: NodeJS.ProcessEnv = process.
 
 /** 开关只在显式 "1" 时为真：新行为默认关（AGENTS.md 产品规）。 */
 export function orchestrationEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	// 显式 0 = 强制关：用户写 0 的意图就是"别开"，不能因为文件标记还在就又开回来
+	if (env[ORCHESTRATION_SWITCH_ENV] === "0") return false;
 	if (env[ORCHESTRATION_SWITCH_ENV] === "1") return true;
 	// 没有 env 时看持久化标记：用户点过 on 就该记住，不该每次 /reload 又变回未启用
 	return hasEnabledFlag(env);

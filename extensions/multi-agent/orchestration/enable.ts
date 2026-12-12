@@ -22,39 +22,65 @@ export interface EnableDeps {
 	readonly init?: (options: { storageRoot: string; runsDir?: string }) => ReturnType<typeof initOrchestration>;
 }
 
+/**
+ * 进程内单例：三个入口（session_start / 命令 / 双写自愈）都可能同时想开端口。
+ * 没有这道闸，两个 port 实例会各自 acquireOwnerLock 而**同 pid 的锁会被接管**（这是修
+ * "残留锁把自己锁在只读"时放宽的判据），于是双可写 → main.jsonl 交叉 append → seq 冲突 →
+ * 整份日志被判 log-incomplete，恢复与重派全停。
+ *
+ * 判据：只有"真的在跑"的那次算数，其余调用者 await 同一个 promise（结果一致，不会各开一个）。
+ */
+let inflightEnable: Promise<EnableResult> | undefined;
+
 export async function enableOrchestration(state: ExtensionState, cwd: string, deps: EnableDeps = {}): Promise<EnableResult> {
 	if (state.orchestration) {
 		state.orchestrationEnabled = true;
 		return { ok: true, message: "编排真相层已在运行。" };
 	}
-	// 真实路径要惰性拿到 createOrchestrationPort（它静态依赖 pi-durable）
-	const { createOrchestrationPort } = await import("./port.js");
-	const init: EnableDeps["init"] = deps.init ?? ((options) => initOrchestration({ ...options, createPort: createOrchestrationPort }));
-	const ownerRoot = orchestrationRoot(cwd);
-	// 记下"日志从此刻起生效"：丢写判定只认基线之后的回执（否则历史 run 会全被误报）
-	ensureBaseline(ownerRoot);
-	const pruned = pruneOrchestrationRoots(ownerRoot, { days: retentionDays() });
-	const result = await init({ storageRoot: orchestrationStorageRoot(cwd), runsDir: state.runsDir });
-	if (result.unavailable) {
-		// 失败不留半开状态：orchestrationEnabled 保持原值，端口不挂（否则后续双写静默失败）
-		state.orchestrationUnavailable = result.unavailable;
-		return { ok: false, message: `打开失败：${result.unavailable}` };
+	if (inflightEnable) return inflightEnable; // 并发入口复用同一次打开（三入口都会走到这里）
+	// 注入优先（测试）；否则走真实 port（惰性 import，见 createPortLazy）
+	const init: NonNullable<EnableDeps["init"]> =
+		deps.init ??
+		// createPort 必须是同步返回；真实工厂是 async import，所以要先拿到模块再同步建实例
+		((options) =>
+			import("./port.js").then(({ createOrchestrationPort }) =>
+				initOrchestration({ ...options, createPort: createOrchestrationPort }),
+			));
+
+	inflightEnable = doEnable();
+	try {
+		return await inflightEnable;
+	} finally {
+		inflightEnable = undefined;
 	}
-	state.orchestrationEnabled = true;
-	state.orchestrationCwd = cwd; // 自愈时复用它，避免 process.cwd() 与 ctx.cwd 不一致造成两套根
-	setEnabledFlag(true); // 记住选择：下次 /reload 或新会话自动开
-	state.orchestration = result.port;
-	state.orchestrationUnavailable = undefined;
-	state.orchestrationReadOnly = result.readOnly;
-	state.orchestrationRecovery = result.recovery;
-	const interrupted = result.recovery?.filter((decision) => decision.action === "settle-interrupted").length ?? 0;
-	const parts = [
-		result.readOnly ? `只读（${result.readOnly}）` : "可写",
-		`存储：${orchestrationStorageRoot(cwd)}`,
-		interrupted > 0 ? `待结算 ${interrupted} 个中断的 run` : undefined,
-		pruned.removed.length > 0 ? `已清理 ${pruned.removed.length} 天旧日志` : undefined,
-	];
-	return { ok: true, message: `编排真相层已启用（${parts.filter(Boolean).join("；")}）` };
+
+	async function doEnable(): Promise<EnableResult> {
+		const ownerRoot = orchestrationRoot(cwd);
+		// 记下"日志从此刻起生效"：丢写判定只认基线之后的回执（否则历史 run 会全被误报）
+		ensureBaseline(ownerRoot);
+		const pruned = pruneOrchestrationRoots(ownerRoot, { days: retentionDays() });
+		const result = await init({ storageRoot: orchestrationStorageRoot(cwd), runsDir: state.runsDir });
+		if (result.unavailable) {
+			// 失败不留半开状态：orchestrationEnabled 保持原值，端口不挂（否则后续双写静默失败）
+			state.orchestrationUnavailable = result.unavailable;
+			return { ok: false, message: `打开失败：${result.unavailable}` };
+		}
+		state.orchestrationEnabled = true;
+		state.orchestrationCwd = cwd; // 自愈时复用它，避免 process.cwd() 与 ctx.cwd 不一致造成两套根
+		setEnabledFlag(true); // 记住选择：下次 /reload 或新会话自动开
+		state.orchestration = result.port;
+		state.orchestrationUnavailable = undefined;
+		state.orchestrationReadOnly = result.readOnly;
+		state.orchestrationRecovery = result.recovery;
+		const interrupted = result.recovery?.filter((decision) => decision.action === "settle-interrupted").length ?? 0;
+		const parts = [
+			result.readOnly ? `只读（${result.readOnly}）` : "可写",
+			`存储：${orchestrationStorageRoot(cwd)}`,
+			interrupted > 0 ? `待结算 ${interrupted} 个中断的 run` : undefined,
+			pruned.removed.length > 0 ? `已清理 ${pruned.removed.length} 天旧日志` : undefined,
+		];
+		return { ok: true, message: `编排真相层已启用（${parts.filter(Boolean).join("；")}）` };
+	}
 }
 
 export async function disableOrchestration(state: ExtensionState): Promise<EnableResult> {
