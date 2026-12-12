@@ -1951,3 +1951,8 @@ steering / repair 分支护栏到位后再拆。
 
 **下一步**：`runOnce` 闭包的拆解仍待做（先补 steering / repair 两条假 CLI 护栏）。判据不变：
 拆前拆后 `verify-by-name` 失败集合完全相同 + 假 CLI 调用序列一致。
+
+**实测发现（写下来免得下次再试）**：exec 传输下 `repairReport` **不会真的起第二次进程**——
+它需要"能续的线程"才会重写报告。所以"违约 → 返工"这条分支只能在 SDK / app-server 传输上验证
+（`sdk-attempt.test.ts` 那条路径），用假 CLI + exec 造不出来。假 CLI 适合验：
+attempt 预算、worktree 隔离、spawn 前拒绝路径；不适合验返工。
