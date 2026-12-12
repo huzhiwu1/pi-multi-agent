@@ -3,6 +3,19 @@
 > 每条：意图 → 改了什么 → 验证 → 偏离/裁决 → 下一步。
 > 判定标准只有一个：**说的和代码一致**。
 
+## 2026-12-12 · CI 连红两天：看板在"没有 CLI 配置的机器"上丢失 agent 名
+
+- **现象**：push 后 `verify` 红，失败固定为 `subscribeBoard 从 started 事件取 profile/model/effort 填进看板行`；
+  本机 Node 22/24 全绿，且这条从 2026-12-11 就红（不是我今天的改动引入）。
+- **复现**：`HOME=<空目录>` 跑同一个测试文件 → 立刻红。`actual: '● 档位未配置 · scan · 0s · 启动'`。
+- **根因**：`core/agents-config.ts:398` 的 `formatAgentTarget` 返回 `[profile, model ?? "档位未配置", effort]`，
+  **第一段没有 agent 名**；本机之所以绿，是因为 `~/.codex/config.toml` 提供了模型名，恰好被断言正则放行。
+  对用户而言这是真缺陷：没配账户的机器上看板看不出谁在跑。
+- **改法**：第一段改成 `profile || agent`；新增用例用空 `CODEX_HOME` 构造"没有配置的机器"，断言 `codex · 档位未配置`。
+- **验证**：`quick-check` 绿；`verify-by-name` 新增失败 0；用 `HOME=/tmp/cihome CODEX_HOME=/tmp/cihome/.codex`
+  跑 board 测试 9/9 通过（这就是 CI 的形态）。
+- **教训记 ISSUES I-067**：本机全绿不是证据——凡读用户配置的判定，用例必须显式构造"没有配置"这一态。
+
 ## 2026-12-12 · 评审修复：历史 attempts.json 兼容口径（不给不可能的状态写分支）
 
 - **评审提出**：只保留 `attempts.json`、没有 `bridge-events.jsonl` 的历史 run，在退役读端后会退回

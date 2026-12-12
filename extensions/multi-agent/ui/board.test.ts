@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createBoard } from "./board.js";
+import { formatAgentTarget } from "../core/agents-config.js";
 import { createExtensionState } from "../app/state.js";
 import type { BoardState } from "../core/types.js";
 
@@ -238,4 +239,21 @@ test("讨论块进同一面板：待裁决用 ⚖ + 未决行，裁决后收成�
 	});
 	board.boardDraw();
 	assert.match(calls.pop()![1].map(stripAnsi).join("\n"), /⚖ 已裁决 → 引入状态机/);
+});
+
+test("没有 profile 也读不到 CLI 配置时，看板行仍要写出是哪个 agent", () => {
+	// 实测事故：CI 机器上没有 ~/.codex/config.toml，target 只剩「档位未配置」，
+	// 看板变成「● 档位未配置 · scan」——本机因为有配置所以一直绿（CI 红了两天）。
+	// 用空的 CODEX_HOME 把"没有配置的机器"在本机复现出来，否则这条用例自己也会变成环境依赖。
+	const before = process.env.CODEX_HOME;
+	const dir = mkdtempSync(join(tmpdir(), "no-cli-config-"));
+	process.env.CODEX_HOME = dir;
+	try {
+		const target = formatAgentTarget("codex", {});
+		assert.equal(target, "codex · 档位未配置", "第一段是 agent 名；读不到配置就别编模型名");
+	} finally {
+		if (before === undefined) delete process.env.CODEX_HOME;
+		else process.env.CODEX_HOME = before;
+		rmSync(dir, { recursive: true, force: true });
+	}
 });

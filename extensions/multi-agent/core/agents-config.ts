@@ -402,5 +402,8 @@ export function formatAgentTarget(
 	const needsFallback = !options.model;
 	const cli = needsFallback ? readCliDefaultModel(agent, options.configDir) : { model: options.model, effort: options.effort };
 	const effort = options.effort ?? cli.effort;
-	return [options.profile, cli.model ?? "档位未配置", effort ? `effort ${effort}` : ""].filter(Boolean).join(" · ");
+	// 第一段必须是**账户或 agent 名**：没配 profile 且读不到 CLI 配置时（CI/新机器），
+	// 原来这一行会变成「● 档位未配置 · scan」——看板看不出是哪个 agent 在跑。
+	// 本机测不出来，因为本机有 ~/.codex/config.toml，模型名恰好顶在这个位置（CI 红了两天）。
+	return [options.profile || agent, cli.model ?? "档位未配置", effort ? `effort ${effort}` : ""].filter(Boolean).join(" · ");
 }

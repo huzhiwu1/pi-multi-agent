@@ -2128,3 +2128,23 @@ hydrate/reconcile 抓不到这一类：它只比对 `open/answered/cancelled`，
 **教训**：**"本机为 0" 不等于"不存在"。** 判断一个文件名是否是笔误，证据必须是"代码里有没有人按这个名字读写"，
 而不是"我机器上有没有这个文件"。这条和我之前在 `questions`/`checkpoint` 上踩的是同一个根：
 **拿本机快照当全称事实**。
+
+## I-067 · CI 连红两天而本机全绿：`formatAgentTarget` 返回值里没有 agent 名（2026-12-12）
+
+**现象**：`verify` workflow 从 2026-12-11 起每次 push 都红，失败用例固定一条
+`subscribeBoard 从 started 事件取 profile/model/effort 填进看板行`；本机（含 Node 22/24 两种版本）连跑都绿。
+
+**根因**：`core/agents-config.ts:398` 的 `formatAgentTarget` 返回
+`[profile, cli.model ?? "档位未配置", effort]`——**没有 agent 名**。
+- 本机有 `~/.codex/config.toml`，模型名（`gpt-6.2-sol`…）顶在第一段，断言的正则 `/^● (codex|gpt-…)/` 恰好放行；
+- CI 机器没有该文件 → 第一段是 `档位未配置`，看板行变成 `● 档位未配置 · scan · 0s`，**用户看不出是哪个 agent 在跑**。
+
+这不是测试太严，是**产品缺陷**：没有账户配置的机器上，看板丢失了"谁在跑"。
+
+**处置**：
+- `formatAgentTarget` 第一段改成 `profile || agent`（有账户显示账户，没有就显示 agent 名）；
+- 新增用例用空的 `CODEX_HOME` **在本机复现"没配置的机器"**，断言 `codex · 档位未配置`——
+  否则这条用例自己又会变成环境依赖（用本机配置当全称事实，这是同一个坑的第三次）。
+
+**教训**：**"本机全绿"不是证据，`HOME`/`CODEX_HOME` 的差异会在 CI 上现形。**
+凡是读用户配置的判定，用例必须把"没有配置"这一态显式构造出来。
