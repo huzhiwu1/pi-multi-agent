@@ -1,15 +1,14 @@
 import { createRunnerSettlement } from "../run/runner-settlement.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Board, SpawnArgs } from "../core/types.js";
-import { readCheckpoint } from "../store/checkpoint.js";
 import { readHeartbeat } from "../store/heartbeat.js";
 import { createRunner } from "./runner.js";
 
-test("fake CLI run writes stage heartbeats and a tool checkpoint", async (context) => {
+test("fake CLI run writes stage heartbeats and leaves no checkpoint file", async (context) => {
 	const runDir = mkdtempSync(join(tmpdir(), "runner-heartbeat-"));
 	context.after(() => rmSync(runDir, { recursive: true, force: true }));
 	const outputPath = join(runDir, "last.md");
@@ -61,7 +60,7 @@ test("fake CLI run writes stage heartbeats and a tool checkpoint", async (contex
 	const observed = JSON.parse(readFileSync(observedPath, "utf8")) as string[];
 	assert.ok(new Set(observed).size >= 3, `observed phases: ${observed.join(", ")}`);
 	assert.equal(readHeartbeat(result.runDir)?.phase, "ended");
-	assert.equal(readCheckpoint(result.runDir)?.lastPhase, "tool");
-	assert.equal(readCheckpoint(result.runDir)?.lastToolCall, "cat src/example.ts");
+	// B3 新契约：checkpoint.json 已退役，跑完后 run 目录里不允许再出现它
+	assert.equal(existsSync(join(result.runDir, "checkpoint.json")), false, "settlement 不应再写 checkpoint.json");
 	assert.ok(dirname(outputPath) === result.runDir);
 });

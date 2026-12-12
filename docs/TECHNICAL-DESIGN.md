@@ -62,7 +62,7 @@ flowchart TD
   Orch --> Env["6 执行环境<br/>worktree · 写守卫 · 单真源挂载 · 隔离配置根"]
   Tr --> CLI["外部 agent：codex / qoder"]
   Env --> CLI
-  Orch --> Fact["7 事实层 · store/*<br/>meta / receipt / ledger / checkpoint"]
+  Orch --> Fact["7 事实层 · store/*<br/>meta / receipt / ledger"]
   Orch --> Obs["8 观测层<br/>heartbeat.json · progress.log · footer【计划】"]
   Fact -. 回执契约 .-> Obs
   Pol -. 能力与权限契约 .-> Tr
@@ -78,7 +78,7 @@ flowchart TD
 | 4 | **策略** | 用谁的钱/哪个模型/什么提示词/能碰哪些文件 | `core/sandbox.ts`、`core/agents-config.ts`、`core/dispatch-guard.ts`；`core/permissions.ts`【计划】、`core/providers.ts`【计划】、`prompt/*`+`roles/*`【计划】 | 意图冲突/未登记模型 → 派发前拒绝 |
 | 5 | **传输** | 怎么把任务交给外部 agent、怎么读回事件 | `core/argv.ts`、`bridge/runner.ts`、`bridge/agent-spawn.ts`、`bridge/event-log.ts`、`bridge/codex-stream.ts`、`bridge/qoder-stream.ts`；`bridge/transport.ts`+`sdk-*`【计划】 | 启动错/超时/取消各有终态；更早的异常可能缺回执（M2.13 补） |
 | 6 | **执行环境** | 在哪改、改完怎么合、技能和工具从哪来 | `run/sandbox-guard.ts`、worktree（由 `store/runs.ts` 记录）、`CODEX_HOME`/`--config-dir` 隔离；`core/mount.ts`【计划】 | 逃逸/受保护路径 → `blocked`，保留 worktree |
-| 7 | **事实** | 磁盘上谁说了算：回执、台账、检查点、会话索引 | `store/runs.ts`、`store/receipt.ts`、`store/ledger.ts`、`store/checkpoint.ts`、`store/memory.ts`、`store/metrics.ts`、`store/job-query.ts`；`store/reconcile.ts`、`store/policy.ts`、`store/audit.ts`【计划】 | 写失败不推进终态；缺失由 reconciler 补 orphan【计划】 |
+| 7 | **事实** | 磁盘上谁说了算：回执、台账、会话索引 | `store/runs.ts`、`store/receipt.ts`、`store/ledger.ts`、`store/memory.ts`、`store/metrics.ts`、`store/job-query.ts`；`store/reconcile.ts`、`store/policy.ts`、`store/audit.ts`【计划】 | 写失败不推进终态；缺失由 reconciler 补 orphan【计划】 |
 | 8 | **观测** | 现在卡在哪、为什么、谁在动 | `heartbeat.json`、`progress.log`（`bridge/runner.ts` 写）；`store/diagnostics.ts`【计划】、`ui/footer.ts`【计划】 | 停滞 → `stalled`（可续，不判失败） |
 
 ### 3.3 谁写哪些文件（事实的归属）
@@ -94,14 +94,14 @@ flowchart LR
   Rec --> Receipt["receipt.json<br/>五态 + 产物 + 命令 + next"]
   Final --> Led["store/ledger.ts"]
   Led --> Md["ledger/<仓库>.md<br/>人读的台账；JSONL 双写【计划】"]
-  Meta --> Readers["ui/commands.ts · store/job-query.ts · checkpoint"]
+  Meta --> Readers["ui/commands.ts · store/job-query.ts"]
   Receipt --> Reader2["readReceipt / 合并消费者【计划】"]
   Md --> Brief["下一次 brief 的上下文"]
 ```
 
 | 文件 | 谁写 | 谁读 | 一句话 |
 |---|---|---|---|
-| `meta.json` | runner（启动时）、`updateMeta`（收尾） | 看板、`/codex log`、checkpoint | 这次跑的"身份证"（argv、pid、threadId、终态） |
+| `meta.json` | runner（启动时）、`updateMeta`（收尾） | 看板、`/codex log` | 这次跑的"身份证"（argv、pid、threadId、终态） |
 | `events.jsonl` | runner 逐行追加 | 人（排障）、诊断【计划】 | 过程流水，只追加不改写 |
 | `heartbeat.json` | runner | 停滞判定、看板 | 还活着的证据（phase 分档，`finalizing` 静默不算卡死） |
 | `progress.log` | runner | 人 | 阶段摘要，模型不看 |
@@ -1053,7 +1053,7 @@ flowchart LR
 | 选择 | 用途 | 理由 |
 |---|---|---|
 | TypeScript + Node 子进程 | Pi 扩展与本机 CLI bridge | 与现有仓库栈一致；argv、进程组、流式输出可直接控制 |
-| JSON 文件 + 原子 rename | call、receipt、meta、checkpoint | 小规模本机状态可读、易恢复；无需引入数据库 |
+| JSON 文件 + 原子 rename | call、receipt、meta | 小规模本机状态可读、易恢复；无需引入数据库 |
 | JSONL append | events、policy、ledger | 追加事实自然表达顺序；损坏时可定位尾部 |
 | 登录验证后优先 SDK | 【已实现】当前桥接走命令行；【计划】注册验证通过后优先接 Codex 或 Qoder SDK，exec 按条件兜底；app-server 单列为已探明协议 | 会话固定传输并公开降级后的能力 |
 | Markdown 契约 | SDD、SPEC、技术方案 | 人可评审，验收语义与实现边界可追溯 |

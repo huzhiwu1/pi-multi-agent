@@ -3,6 +3,19 @@
 > 每条：意图 → 改了什么 → 验证 → 偏离/裁决 → 下一步。
 > 判定标准只有一个：**说的和代码一致**。
 
+## 2026-12-12 · B3 第二步：checkpoint.json 与「不要重做」摘要退役（路线 B）
+
+- **意图**：删掉第二个派生文件。用户已拍板路线 B：接受「续跑时 agent 可能重做已完成的工具工作」，换取删掉 checkpoint.json 的读写与摘要注入；**续跑能力（resumeThread 传递）必须原样保留**。
+- **改动**：`store/checkpoint.ts`/`checkpoint.test.ts` 物理删除；`run/orchestrator.ts` 的 prompt/continuePrompt 原样返回，不再经 `prepareCheckpointPrompts`/`findThreadCheckpoint`；`run/runner-settlement.ts` 去掉 `recordCommand`/`updateCheckpoint` 两处写入（heartbeat 顺序不变）；`bridge/runner-hooks.ts` 与 `bridge/runner.ts` 同步移除只为 checkpoint 存在的 `recordCommand` 钩子（命令仍进 `result.commands`）；`bridge/runner-heartbeat.test.ts` 改断言「跑完 runDir 内不存在 checkpoint.json」，heartbeat 断言未动。
+- **审计口径**：`b3-audit.ts` DERIVED_FILES 从子串（`heartbeat`/`checkpoint`/`attempts`）改成精确文件名（`heartbeat.json`/`checkpoint.json`/`attempt.json`）——子串会把 `port.ts` 的 durable `state.checkpoint` 误判成磁盘读者；新增反例用例钉住。`store/metrics.ts:92` 的调度判别 `attempts.json` 改成真实存在的 `attempt.json`（fencing 标记；`attempts.json` 只在 bridge 事件开启时才有）。
+- **回归锁**：新增 `run/continue-prompt.test.ts`——①残留 checkpoint.json 时 stdin 提示词逐字等于 briefing.md（无「上次已完成/不要重做」前缀）；②argv 仍含 `resume <threadId>`。
+- **产品口径**：服务所有使用者；无新开关（删除即生效，回滚=还原代码）；代价是续跑可能重做已完成工具工作（用户已接受）；换机器无特殊假设。影响面：仅续跑派发的提示词内容与 run 目录产物清单。
+- **全局视角**：三条传输共用 `createRunnerSettlement`，checkpoint 写入只在 exec settle 路径存在，删一处即全删；app-server/sdk 本就不写；前台/detach 共用同一 orchestrator 出口；恢复判据不依赖 checkpoint.json（看 meta.status + receipt + 编排日志），无恢复行为变化；旧 run 目录里残留的 checkpoint.json 从此无人读，等 Pi 备份后统一删。
+- **验证（Pi 复跑，真实执行）**：`quick-check` 全绿；`verify-by-name` **新增失败 0**（实现 agent 那边看到的两条 `ui/setup*` PAT 用例在我这里没复现——它跑的环境里 `PI_AGENT_DIR`/CLI 身份探测与用例预期不符，属环境差异，未见回归）；`smoke.sh` = 10 tools + 26 commands；审计实测 `checkpoint.json 读者 0 / 迁移 0 / 可能 0 / 不可审计 0 → ready`（六个派生文件中唯一 ready）。修审计名后其余文件读者数也回到真实值：`heartbeat.json` 6→4、`attempt.json` 5→2、`meta.json` 16（原 17 是我上一步新增的回填模块在读）。
+- **裁决**：两条 setup 失败未塞进 `test-baseline.json`——它们不是抖动而是本机环境差异，登记与否由 Pi 裁决；本改动未触碰 ui/setup 及其依赖。
+- **存量处置**：备份 `~/.pi/agent/backups/checkpoint-json-2026-12-12.tar.gz`（9 个文件，比第一次数出来的 8 个多一个——期间又有 run 落了新的快照，备份按实际为准）后全部删除；`ls */checkpoint.json` 归零。
+- **下一步**：按 `attempt.json`（读者 2：run-identity / metrics）→ `heartbeat.json`（读者 4：sdk-attempt / heartbeat / runs / log-view）→ `meta.json`（16/5）推进。
+
 ## 2026-12-12 · B3 第一步：result.json 停写与 meta.json 单读端
 
 - **意图**：恢复与成本统计只认 `meta.json`，CLI 收尾停写 `result.json`；旧目录通过一次性、幂等、只缺补的回填保留证据。

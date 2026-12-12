@@ -16,7 +16,6 @@ import type { Questions } from "../ui/questions.js";
 import { createRunner } from "../bridge/runner.js";
 import { quotaFailureMessage, runError, runStatus } from "../bridge/termination.js";
 import { beat, readHeartbeat, refreshRunHeartbeat } from "../store/heartbeat.js";
-import { recordToolCheckpoint, updateCheckpoint } from "../store/checkpoint.js";
 import {
 	leaseMeta,
 	loadThreads,
@@ -262,12 +261,8 @@ export function createRunnerSettlement(): RunnerHooks {
 		beat,
 		refreshHeartbeat: refreshRunHeartbeat,
 		readHeartbeat,
-		recordCommand: recordToolCheckpoint,
 		recordTool(runDir, toolCount) {
-			// Preserve the tool heartbeat before recording the checkpoint so
-			// recovery sees activity even if checkpoint persistence fails.
 			beat(runDir, "tool", `tool ${toolCount}`);
-			updateCheckpoint(runDir, { lastPhase: "tool", attempts: 1 });
 		},
 		recordPid(runDir, pid) {
 			updateMeta(runDir, { pid });

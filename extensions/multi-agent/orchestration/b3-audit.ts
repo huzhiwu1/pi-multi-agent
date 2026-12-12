@@ -2,7 +2,7 @@
  * B3「删派生文件」的前置审计：**先证明删了会坏哪里**，再删。
  *
  * 为什么要有这一步：方案的 §7.2 把删派生文件列为**单向门**（删掉即永久不可读），
- * 而 meta.json / heartbeat / checkpoint 目前仍有生产读取点，result.json 仍有一次性历史回填读取点。
+ * 而 meta.json / heartbeat.json 目前仍有生产读取点，result.json 仍有一次性历史回填读取点。
  * 所以顺序固定为：① 契约覆盖（日志里要有视图需要的字段）→ ② 消费者迁移 → ③ 审计为 0 才删。
  *
  * 边界：只读；只统计 `extensions/**` 里的**源码**（.ts 非测试），不判断"该不该删"。
@@ -12,7 +12,9 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-export const DERIVED_FILES = ["meta.json", "result.json", "heartbeat", "checkpoint", "attempts", "questions.json"] as const;
+// 必须是**精确文件名**而不是子串：子串 "checkpoint" 会把 port.ts 里 durable task 的
+// state.checkpoint（内存/日志字段，与磁盘文件无关）误判成 checkpoint.json 的读者。
+export const DERIVED_FILES = ["meta.json", "result.json", "heartbeat.json", "checkpoint.json", "attempt.json", "questions.json"] as const;
 
 export interface FileAudit {
 	readonly file: string;

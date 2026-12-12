@@ -33,7 +33,6 @@ export interface RunnerHooks {
 	beat(runDir: string, phase: RunnerLifecycle["phase"], detail: string): void;
 	refreshHeartbeat(runDir: string, phase: RunnerLifecycle["phase"], line: string): RunnerLifecycle["phase"];
 	readHeartbeat(runDir: string): RunHeartbeat | undefined;
-	recordCommand(runDir: string, phase: RunnerLifecycle["phase"], command: string): void;
 	recordTool(runDir: string, toolCount: number): void;
 	recordPid(runDir: string, pid: number | undefined): void;
 	// Final logging sits between question handling and settlement. The callback

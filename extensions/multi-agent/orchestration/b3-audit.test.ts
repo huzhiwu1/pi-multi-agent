@@ -78,6 +78,26 @@ test("fail-closed：只是提到文件名（包装器/常量抽走）也算可�
 	}
 });
 
+test("精确文件名：durable task 的 state.checkpoint 字段不算 checkpoint.json 的读者", () => {
+	const root = mkdtempSync(join(tmpdir(), "b3-audit-"));
+	try {
+		mkdirSync(join(root, "orchestration"), { recursive: true });
+		// 复刻 port.ts 现场：只出现内存/编排日志里的 state.checkpoint 字段，与磁盘文件无关。
+		// 旧实现按子串 "checkpoint" 匹配，会把这类源码误判成读者，导致门禁永远达不成。
+		writeFileSync(
+			join(root, "orchestration", "port.ts"),
+			"const phase = (state.checkpoint as { phase?: string } | undefined)?.phase;\n",
+		);
+		const audit = auditDerivedFiles(root);
+		const checkpoint = audit.find((item) => item.file === "checkpoint.json");
+		assert.deepEqual(checkpoint?.readers, [], "state.checkpoint 不是磁盘读调用");
+		assert.deepEqual(checkpoint?.possibleReaders, [], "源码里连 checkpoint.json 这个文件名都没出现");
+		assert.ok(deletionReady(audit).ready.includes("checkpoint.json"), "读者为空就该判可删");
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test("fail-closed：读不出来的源码算不可删（原来会被排除）", () => {
 	const root = mkdtempSync(join(tmpdir(), "b3-audit-"));
 	try {

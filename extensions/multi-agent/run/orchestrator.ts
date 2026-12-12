@@ -57,7 +57,6 @@ import { retryAndValidatePhase } from "./orchestrator/retry-phase.js";
 
 import { buildBriefingWithContext } from "./orchestrator/brief-context.js";
 import { resolveDispatchIntent } from "../core/sandbox.js";
-import { findThreadCheckpoint, prepareCheckpointPrompts } from "../store/checkpoint.js";
 import { MAX_STEERING_MESSAGES, runTaskSession } from "./session-loop.js";
 import { prepareSpec as prepareSpecFor } from "./orchestrator/prepare.js";
 /** runBatch 的入参：三种派发形态 + 共用的信号/进度回调。 */
@@ -182,11 +181,10 @@ export function createOrchestrator(
 					`Read the delegation brief at ${briefPath} and follow it exactly. Section 3 lists only forbidden paths, not the allowed ones: you may modify any file inside the repository except those. Report in the section 7 / 7.1 format at the end. If the brief and the repository disagree, trust the repository and say so. (run ${p.runId})`;
 		return {
 			promptHash,
-			...prepareCheckpointPrompts(
-				questions && spec.answer ? spec.answer.prompt : small ? brief : pointer,
-				`继续上一次未完成的同一任务：你已有完整上下文，不要重新通读仓库、不要重读 brief。上次被中止是上游传输层卡住，不是你的判断错误；把剩下的部分做完，并按 brief 第 7 / 7.1 节格式给出最终答复。(run ${p.runId})`,
-				findThreadCheckpoint(runsDir, p.runDir, p.resumeThread),
-			),
+			// 续跑不再注入「上次已完成」摘要（B3 删派生快照，路线 B）：摘要来自派生文件，
+			// 删除后接受「续跑 agent 可能重做已完成的工具工作」；resumeThread 的传递保持不变。
+			prompt: questions && spec.answer ? spec.answer.prompt : small ? brief : pointer,
+			continuePrompt: `继续上一次未完成的同一任务：你已有完整上下文，不要重新通读仓库、不要重读 brief。上次被中止是上游传输层卡住，不是你的判断错误；把剩下的部分做完，并按 brief 第 7 / 7.1 节格式给出最终答复。(run ${p.runId})`,
 		};
 	};
 	/** brief 期的原生清单：只用于"去重"，枚举不到就返回 undefined（全量注入）。 */

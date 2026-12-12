@@ -140,7 +140,6 @@ function applyEffect(context: RunContext, effect: StreamEffect, kill: () => void
 			break;
 		case "command": {
 			result.commands.push(effect.command);
-			context.hooks.recordCommand(a.runDir, context.phase, effect.command.command.trim());
 			break;
 		}
 		case "credits":
