@@ -15,15 +15,15 @@ test("引用即拦（fail-closed）：只写不读也必须先改掉写入方，
 		const dir = join(root, "multi-agent");
 		mkdirSync(join(dir, "store"), { recursive: true });
 		writeFileSync(join(dir, "store", "writer.ts"), 'writeFileSync(join(dir, "meta.json"), "{}")\n');
-		writeFileSync(join(dir, "store", "reader.ts"), 'const raw = readFileSync(join(dir, "result.json"), "utf8")\n');
+		writeFileSync(join(dir, "store", "reader.ts"), 'const raw = readFileSync(join(dir, "questions.json"), "utf8")\n');
 		const audit = auditDerivedFiles(root);
 		const meta = audit.find((item) => item.file === "meta.json");
 		// 写入方也要算：删了文件它照样在写，等于把运行时错误留在原地
 		assert.equal(meta?.possibleReaders.length, 1, "只写不读算'可能读'，同样拦");
-		const result = audit.find((item) => item.file === "result.json");
-		assert.equal(result?.readers.length, 1, "明确读的必须拦");
+		const questions = audit.find((item) => item.file === "questions.json");
+		assert.equal(questions?.readers.length, 1, "明确读的必须拦");
 		assert.ok(!deletionReady(audit).ready.includes("meta.json"), "有写入方引用就不许删");
-		assert.ok(!deletionReady(audit).ready.includes("result.json"));
+		assert.ok(!deletionReady(audit).ready.includes("questions.json"));
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
@@ -115,25 +115,6 @@ test("fail-closed：读不出来的源码算不可删（原来会被排除）", 
 			[],
 			"有不可审计文件时谁都不许删（本机以 root 运行时权限位不生效，此断言会退化成空转）",
 		);
-	} finally {
-		rmSync(root, { recursive: true, force: true });
-	}
-});
-
-test("迁移模块单列但门禁仍严格：稳态读者 0 不等于可删", () => {
-	const root = mkdtempSync(join(tmpdir(), "b3-audit-"));
-	try {
-		// 精确复刻白名单路径：迁移模块读 result.json 只为把旧文件搬进新读端
-		mkdirSync(join(root, "multi-agent", "store"), { recursive: true });
-		writeFileSync(
-			join(root, "multi-agent", "store", "result-meta.ts"),
-			'const raw = readFileSync(join(runDir, "result.json"), "utf8")\n',
-		);
-		const audit = auditDerivedFiles(root);
-		const result = audit.find((item) => item.file === "result.json");
-		assert.deepEqual(result?.readers, [], "迁移模块不算稳态读者，否则门禁永远达不成");
-		assert.equal(result?.migrationReaders.length, 1, "但要单列出来：它确实是唯一还在读的代码");
-		assert.ok(!deletionReady(audit).ready.includes("result.json"), "单列不等于豁免：门禁仍按读端拦");
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}

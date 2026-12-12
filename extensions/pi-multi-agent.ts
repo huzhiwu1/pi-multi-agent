@@ -6,7 +6,6 @@ import { registerEvents } from "./multi-agent/ui/events.js";
 import { registerPrompts } from "./multi-agent/ui/prompts.js";
 import { shutdownAll } from "./multi-agent/bridge/sdk-qoder.js";
 import { reapOrphansOnStartup } from "./multi-agent/core/reap-daemons.js";
-import { backfillResultMetadata } from "./multi-agent/store/result-meta.js";
 
 /** 只在第一次 session_start 自愈一次：同一进程里反复扫没有意义，登记文件也不会变。 */
 let didStartupReap = false;
@@ -41,12 +40,8 @@ export default function (pi: ExtensionAPI) {
 		if (didStartupReap) return;
 		didStartupReap = true;
 		setImmediate(() => {
-			try {
-				// 历史回填与启动自愈共用一次性闸门；单个坏目录由回填内部隔离，启动失败不能影响会话。
-				backfillResultMetadata();
-			} catch {
-				/* 旧快照不兼容时保留原文件，读端仍按现有元数据恢复。 */
-			}
+			// 历史 result.json 的回填已移除（不做旧版本兼容）：读端只认 meta.json，
+			// 旧文件留在原地也无人读。要恢复旧 run 请查备份，不再有第二套读法。
 			void reapOrphansOnStartup()
 				.then((result) => {
 					if (!result.killed) return;
