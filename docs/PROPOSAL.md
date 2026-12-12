@@ -578,6 +578,7 @@ graph TD
 | `briefing.md` | 产物（agent 要读） | **留** |
 | 报告正文 / `commands.json` / `validation*` | 唯一权威正文 + 指针 | **留其一，其余删** |
 | `changes.patch`、`worktree` | 产物 | **留** |
+| skills/MCP 注入（`marketplace.json` 软链、qoder `run/config/mcp.json`） | **不注入**：只给只读根 + 显式 opt-in（§6.9） | **删注入逻辑**，保留 dry-run 与存量清理 |
 
 ### 5.11 观测与质量闸
 
@@ -1283,6 +1284,62 @@ policy.decide(req) → "allow" | "deny" | "ask-human";
 
 ---
 
+### 6.9 skills / MCP：砍掉"软链注入"，只留"发现 + 显式 opt-in + 给根"
+
+**决策（2026-12-12，用户授权）**：把 SPEC-015 的"注入式挂载"降级为"只读发现 + 显式 opt-in"。
+默认 `mount = none`：**不改外部 agent 的 home、不改它的配置**。
+
+#### 6.9.1 为什么砍
+
+| 理由 | 依据 |
+|---|---|
+| 与 §6.8 的"保留它自己的 habitat"自相矛盾 | 注入动作 = 往 `$CODEX_HOME` 里写 `marketplace.json` + 软链 `plugins/pi-bundle/skills/*` |
+| 注入物正在自己消失 | 注入的 MCP 主要是 `report-mcp`（强制报告契约）与 `pi_message`（仿造提问），两者在 §6.4 下线后，注入清单只剩"共享几个 skill" |
+| 成本压在热路径 | 每次派发都读 `marketplace.json` 决定用哪个 `CODEX_HOME`（`core/mount.ts:437` ← `run/orchestrator.ts:44`） |
+| 有更便宜的等价手段 | codex 支持 `--add-dir`（`core/argv.ts:42,55` 已在用），把 `~/.pi/agent/skills` 作为**只读根**给出去即可，无需改配置 |
+
+规模：`core/mount.ts` 477 + `core/mount.test.ts` 242 + `ui/mount-command.ts` 92 ≈ **811 行**，其中与"注入/清理/冲突"相关的占大头。
+
+#### 6.9.2 改成什么
+
+```mermaid
+flowchart LR
+  subgraph OLD["现在：注入（改它家）"]
+    O1["Pi 的 skills"] -->|"软链"| O2["$CODEX_HOME/plugins/pi-bundle"]
+    O3["Pi 的 MCP"] -->|"生成"| O4["run/config/mcp.json"]
+  end
+  subgraph NEW["改成：给根 + 显式声明（不改它家）"]
+    N1["Pi 的 skills"] -->|"--add-dir 只读根"| N2["agent 自己的 harness"]
+    N3["显式 --with-mcp x"] -->|"一条 entry 记审计"| N2
+  end
+```
+
+| 能力 | 现状 | 改成 |
+|---|---|---|
+| 默认挂载 | 自动软链 skills + 生成 qoder `run/config/mcp.json` | **不挂**（`mount=none`） |
+| 共享 skills | 软链进对方 home | **给根**：`--add-dir ~/.pi/agent/skills`（只读），不改对方配置 |
+| 共享 MCP | 写进对方 config（含我们的 report MCP） | **显式 opt-in**：`--with-mcp <name>`，逐个声明 |
+| 记录"给了它什么" | 无（挂载状态在对方 home 里） | 一条 entry：`capability.granted{mount:[skills…], mcp:[…]}`，回执显示 |
+| 冲突检测 / marker 清理 | 有（踩过坑） | **保留**——但只在"显式 opt-in 挂载"与"存量清理"时使用 |
+| dry-run 预览 | `/agent mount --dry-run` | **保留并提升为默认入口**：先看要改什么，再决定 |
+
+#### 6.9.3 存量清理（不能只改文档）
+
+已经挂过的用户，`$CODEX_HOME` 里有我们写的 `marketplace.json` 与 `pi-bundle` 软链。必须一次性卸干净，且**可回滚**：
+
+1. 读 marker（现有 `planMarkedJson` 的标记），只删"我们写的块"，用户自己的条目原样保留；
+2. 删除前把改动过的文件备份到 `<configDir>/backup-<ts>/`；
+3. 卸载脚本幂等（跑两遍结果一致），跑完 `--dry-run` 必须显示"无待改"；
+4. 回执/文档写明："本次升级会移除旧的 skills 注入，若你依赖它，请改用 `--with-skills` 显式声明"。
+
+#### 6.9.4 代价与边界
+
+- **放弃的便利**：不再是"Pi 装一次，所有 agent 都有"。每个 agent 要看它的 harness 是否支持额外根；不支持的，只能显式 opt-in。
+- **承接的判断**：`SPEC-015` 的"单一真源"目标**保留**（Pi 侧仍是唯一维护点），变的是**投递方式**：从"改写对方配置"变成"给一个只读根/显式声明"。
+- **必须同步的文档**：`README`（`/agent mount` 用法与默认值）、`docs/specs/SPEC-015-single-source-mount.md`（改结论）、`docs/PI-INTEGRATION.md`（挂载→给根的绕行说明）。
+
+---
+
 ## 7 迁移路线
 
 ```mermaid
@@ -1306,7 +1363,7 @@ gantt
 | **B1 派发改为 task** | 一次派发 = 一个自定义 task；外部 agent 作为外部副作用（三明治） | ① 三传输同一输入 → 同一组 entry 形状；② **压测门**：3 并发 × 100 事件/秒，记录 entry/marker 字节、commit p50/p99、`kill -9` 丢失条数；p99 超窗口或已提交进度回退即不通过 | 旧派发保留一版 | 压测不过 → 停 |
 | **B2 通信改 Submission** | steer / ask / answer 全走 Inbox；`requestId` 去重 | 投递丢失用例：对方不消费 → `dropped` 进回执 | 双写一版 | 出现"投递成功但无记录" → 停 |
 | **B3 派生替换** | 回执/看板/footer/成本改 `fold()`；删 `meta/result/heartbeat/checkpoint/attempts/questions`；补 G13 跨进程协商、G14 保留期契约、G15 实际模型入回执 | ① 删文件后视图数值不变；② **两个 Pi 各派 1 写任务不再互踩**；③ 保留期到期后终态摘要仍在 | 快照对比不过则回滚 | 任一数值变化或保留期删掉终态 → 停 |
-| **B4 放开自由度 + 验证器自验** | ①去掉硬 schema 门槛与 `pi_message` 仿造工具；② **审批改双向消息**（§6.8.1）；③ **一 run 多轮**、退订只在终态（§6.8.2）；④ 会话只存指针（§6.8.3）；⑤ G16 验证器自验 | ① 真机 3 任务：格式漂移不再返工、插话三条传输可送达；② **agent 的 approval.request 能被允许/拒绝并留痕**；③ 一次派发内 agent 自己连做 ≥2 轮；④ 伪 runner 六种输出全部 fail-closed | 三个独立开关（`approvalPolicy` / `multiTurn` / `homeMount`） | ①种伪输出仍 exit 0；②审批默认变成"放行"；③任一条退化为"静默拒绝" → 停 |
+| **B4 放开自由度 + 验证器自验 + 卸载注入** | ①去掉硬 schema 门槛与 `pi_message` 仿造工具；② **审批改双向消息**（§6.8.1）；③ **一 run 多轮**、退订只在终态（§6.8.2）；④ 会话只存指针（§6.8.3）；⑤ G16 验证器自验；⑥ 按 §6.9 停止注入并清理存量 | ① 真机 3 任务：格式漂移不再返工、插话三条传输可送达；② **agent 的 approval.request 能被允许/拒绝并留痕**；③ 一次派发内 agent 自己连做 ≥2 轮；④ 伪 runner 六种输出全部 fail-closed | 四个独立开关（`approvalPolicy` / `multiTurn` / `homeMount` / `mount`） | ①种伪输出仍 exit 0；②审批默认变成"放行"；③任一条退化为"静默拒绝" → 停 |
 
 **批间硬规则**：每批一个提交；`pnpm run check:fast` → `verify-by-name`（新增失败 0）→ `smoke.sh` → CI 绿；
 `DEVLOG` 与 `TRACEABILITY` 同批更新；每批结束重跑 `arch-map.mjs` 确认 0 反向依赖。
@@ -1334,6 +1391,8 @@ gantt
 | 崩溃后可答"走到哪一步" | 部分 | 100% | `kill -9` 注入用例 |
 | 加一个 agent / 传输的 diff | 18 文件 / 17 处 | ≤3 文件 | `git diff --stat` |
 | **harness 能力利用率**（8 项） | 3 项放开 / 2 项半 / 3 项压着 | 6 项放开 / 2 项半（审批、多轮、会话指针对齐） | §6.8 的判定表逐项核对 |
+| skills/MCP 挂载代码量 | 811 行（mount 477 + test 242 + command 92） | ≤300 行（只留发现/冲突/显式挂载/清理） | `wc -l` 三个文件 |
+| 默认是否改外部 agent 的 home | 是 | **否** | `git diff` 后跑一次派发，检查 `$CODEX_HOME` 未变 |
 | commit p99（3 并发 × 100 事件/s） | 未测 | ≤ 窗口（200ms） | 压测脚本 |
 
 ---
