@@ -71,6 +71,7 @@ const RESERVED = new Set([
 	"jobs",
 	"runs",
 	"log",
+	"follow",
 	"steer",
 	"merge",
 	"resume",

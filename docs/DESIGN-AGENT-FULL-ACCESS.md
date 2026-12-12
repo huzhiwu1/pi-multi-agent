@@ -44,7 +44,10 @@ flowchart LR
 
 1. **默认安全**：`PI_MULTI_AGENT_APPROVAL` 默认 `off`；`sandbox` 默认值改动必须写进 README。
 2. **能力位单一来源**：一处算出"这条传输能不能审批/能不能写/能不能 exec"，其他地方只读它。
-3. **放行必须留痕**：`allow-all` 也不许静默——每条判定进回执 `approvalDecisions`（上限 20）。
+3. **放行必须可审计**（评审纠正过口径）：要么有**审批留痕**（`approvalDecisions`，我们参与了判定），
+   要么有**执行留痕**（`result.commands` + `events.jsonl`，它自己跑的命令）。
+   `never` / `bypassPermissions+skip` 之下传输根本不问，声称"每条都有审批记录"是假的；
+   但"看不见它干了什么"永远不成立——命令与事件全量在盘上。
 4. **可回滚**：每个开关关掉即回到今天的行为，不留半开状态。
 5. **不伪造**：没有通道就说"没有通道"（`deny(no-backchannel)`），不许写成"已询问"。
 
@@ -157,17 +160,35 @@ env 变了就是另一个 daemon；旧 daemon 由现有 idle 回收收走。
 
 **现状**：`full → bypassPermissions`；探针证明它**不够**（管道被拒）。SDK 类型里另有 `yolo`。
 
-**目标词表（唯一真源，写进注释并被用例锁住）**：
+**先纠正我原先的处方（被 SDK dist 证伪）**：
 
-| 我们的档位 | qoder SDK `permissionMode` | codex exec | codex app-server |
-|---|---|---|---|
-| `read` | `dontAsk` | `-s read-only` | `sandbox:"read-only"`, `approvalPolicy:"never"` |
-| `workspace` | `acceptEdits` | `-s workspace-write` | `sandbox:"workspace-write"`, `approvalPolicy:"never"` |
-| `full` | **`yolo`** | `-s danger-full-access` + `-a never` | `sandbox:"danger-full-access"`, `approvalPolicy:"never"` |
+我从 SDK 的 `.d.ts` 看到 `PermissionMode` 含 `yolo` 就以为 `full → yolo`，**错了**。挖 dist 得到两条铁证：
 
-> 为什么 `full` 用 `yolo` 而不是 `bypassPermissions`：实测 `bypassPermissions` 下带管道的命令仍
-> 走审批（被自动拒绝），`yolo` 才是"跳过所有权限检查"的那一档；CLI 侧的等价 flag 是
-> `--dangerously-skip-permissions`。
+```
+dist/index.js: permissionMode=${e} is not supported for daemon Queries;
+              use default, acceptEdits, auto, or bypassPermissions.
+dist/index.js: n.permissionMode === "yolo" ? e.push("--yolo") : e.push("--permission-mode", n.permissionMode),
+              n.allowDangerouslySkipPermissions && n.permissionMode !== "yolo" && e.push("--dangerously-skip-permissions")
+```
+
+结论两条：
+1. **daemon 查询（我们的传输）只认四个值**：`default | acceptEdits | auto | bypassPermissions`。
+   `yolo` / `dontAsk` / `plan` 传进去会**直接抛错**（我原方案写的 `read → dontAsk` 会把只读任务打挂）。
+2. **真正"全开"的开关不是 permissionMode，而是 `allowDangerouslySkipPermissions: true`**
+   ——它才会给 CLI 加 `--dangerously-skip-permissions`；`bypassPermissions` 单独并不覆盖复合命令的审批。
+
+**目标词表（唯一真源，取值必须来自上面的权威集合）**：
+
+| 我们的档位 | qoder SDK（daemon） | codex exec | codex app-server | sdk-codex |
+|---|---|---|---|---|
+| `read` | `permissionMode:"default"` + `allowedTools` 白名单 + `canUseTool`（只读工具 allow / 写工具 deny） | `-s read-only -a never` | `sandbox:"read-only"`, `approvalPolicy:"on-request"`（off 档 `never`） | `sandboxMode:"read-only"` |
+| `workspace` | `"acceptEdits"` + `canUseTool`（编辑类 allow，其余交策略） | `-s workspace-write -a never` | `sandbox:"workspace-write"`, 同上 | `"workspace-write"` |
+| `full` | `"bypassPermissions"` **+ `allowDangerouslySkipPermissions:true`** + `canUseTool`（恒 allow） | `-s danger-full-access -a never` | `sandbox:"danger-full-access"`, `approvalPolicy:"never"` | `"danger-full-access"` |
+
+**P2 的真正根因**（评审指出，我原先归错因）：不是"档位词表写错"，而是
+**full 档今天根本不挂 `canUseTool`** ——SDK 要审批却没人应答，于是"没有审批面 → 自动拒绝"。
+所以修法的主线是"**每条写档都挂 canUseTool**"，而不是换枚举值；`allowDangerouslySkipPermissions`
+只是把"根本不会问"的部分也一起放过。
 
 **审批面仍要接**（yolo 之外的降级路径）：
 
@@ -366,3 +387,99 @@ flowchart TD
 
 **不做什么**：不改 qoder/codex 的私有协议；不自己实现审批 UI（复用 SDK 的 `canUseTool` 与
 app-server 的 handler）；不为了"看起来通过"把闸门放宽（判据只认用例名与命令输出）。
+---
+
+## 9 已否决的方案：改用「用户手动开 N 个终端 + 我们 send-keys 派发」（2026-12-12）
+
+**提议**：不 headless 起进程，让用户自己开多个终端跑 qoder/codex（交互式 = 天然拥有完整 harness：
+审批面、会话连续、多轮、自己的 home、能跑命令），我们用程序向这些终端投递任务并取回结果。
+
+**为什么这个提议有道理**（先认下来）：今天七个问题里有三个正是"headless 起进程"自己造的——
+P1（PATH 没传）、P2（没有审批面）、P3（档位词表）。交互式终端里这三条统统不存在。
+
+**为什么最终否决**——不是"抓不到屏幕"（`tmux capture-pane` 技术上一路可用），而是**终端没有机器可判的终态**：
+
+| 我们依赖的信号 | 来源 | 终端里有吗 |
+|---|---|---|
+| 这一轮结束了 | `turn.finished`（`bridge/state-machine.ts:63`） | ❌ 只能等提示符出现，会和模型输出撞车 |
+| 命令成败 | 事件里的 `event.ok` → `exitCode`（`:25`、`receipt.ts:27`） | ❌ 只有渲染文本 |
+| 进程是否还活着 | `heartbeat.json` + `reconcile-runs.ts:103` | ❌ 没有我们的 beat |
+| 这一笔是哪个账户 | 复用键 `profile::configDir::凭据指纹`（`sdk-qoder.ts:349`） | ❌ 靠用户开窗口时 export 对了没有 |
+| 可回放的事实 | `receipt.json` + 编排日志（log is truth） | ❌ 在滚动缓冲里，被 TUI 重绘覆盖 |
+
+也就是说：换终端方案要重写 `state-machine`、`receipt`、`heartbeat`+`reconcile`、fencing、profile 归属，
+以及 B3 之后所有"日志即真相"的判据——**不是简化，是把已付过的成本再付一遍**，且换来的是更弱的判据。
+
+**附加否决理由**（各自都有实测支撑）：`send-keys` 无事务无 ack，两个 Pi 派同一终端会交错输入；
+模型生成期间的按键会被 CLI 当 UI 指令处理，语义随版本变；跨平台（Windows 原生无 tmux）；
+审批仍要人坐在旁边——与"长任务无人值守"直接冲突。
+
+**留下的是什么**：如果以后要做，唯一可接受的形态是 `transport:"pty"` 作为**第四条传输**，明写
+「不产出终态回执（`status` 只能是 `unknown`），不进对账、不进丢写检测」，且不得成为默认。
+
+**结论**：保留 headless 做真相层；把交互式体验用 `follow` TUI + P1/P2/P3 三处修复补齐。
+
+---
+
+## 10 权限模型裁决（2026-12-12，用户）：**从"拦截式"改为"声明式"**
+
+**决定**（用户原话意译）：`allow-all` 常开、发挥最大 harness 能力；不需要权限控制，删掉也行；
+改成**说明"不能做什么、不能改什么"**即可。
+
+### 10.1 采纳
+
+| 项 | 落法 |
+|---|---|
+| `allow-all` 常开 | 代码里新增该档（恒 `allow`，仍逐条进 `approvalDecisions`）；**在本机 `agents.json` 的 defaults 里写死**（不改成产品默认值——默认值对没配置的人必须安全，见 AGENTS 产品守则） |
+| 最大 harness | `sandbox=full` 已是默认；补 `allowDangerouslySkipPermissions` 与 `canUseTool`（P2/P3） |
+| 删除拦截式校验 | 删掉"命令分类 → 拒绝"这条主路线的**默认阻断**：默认不再 deny，只记录。保留 `deny-blacklist` 仅作为**显式配置**（`PI_MULTI_AGENT_APPROVAL=allowlist`）下的行为 |
+
+### 10.2 审批模型的最终形态：**不做分类器，只接"咨询 Pi"这条通道**
+
+（用户裁决 + 评审教训）我原来的设计是"我们写分类器替它判断能不能跑"——这是**错的**，两个理由：
+
+1. **不可靠**：评审实测抓出两处漏判（`git log --output=<任意路径>` 被判只读、换行注入绕过元字符闸门）。
+   任何"命令文本分类器"都迟早被绕过，而它一旦误判就是**放行**（危险）或**拒绝**（挡活儿）。
+2. **越权**：判断该由 agent 自己做。yolo 模式下它自己会按任务上下文决定该不该删、该不该改；
+   真需要人拍板时，它自带 `blocked` 报告通道。
+
+所以最终形态：
+
+| 层 | 做什么 | 我们做什么 |
+|---|---|---|
+| 传输权限 | `--dangerously-skip-permissions` / `approvalPolicy:"never"` | **全开**，不插分类器 |
+| agent 自己的判断 | 它决定要不要删/改 | 什么都不做（这正是"发挥最大 harness"） |
+| **需要人决策** | 它会 `blocked` + `nextStep`（已有通道） | **接住并转给 Pi**：写 `questions` → Pi 用 `codex_answer` 作答 → 同一 thread 续跑（已实现，B2 收尾） |
+
+**分类器保留但不进默认路径**：`approvalPolicy=allowlist` 作为**可选 opt-in**（给"想拦一类命令"的人），
+默认 `relay`（= 全开 + 只接咨询）。这样：
+- 默认不卡任何人（用户要的）；
+- 想收紧的人有开关（产品守则要求）；
+- 我们不再假装能靠正则判断安全。
+
+### 10.3 必须保留的三样（不是权限，是防数据损坏）
+### 10.4 声明式契约（替代权限控制）
+
+把约束从"程序拦你"改成"brief 里写清、回执里回引"：
+
+```ts
+// core/types.ts（拟定）
+forbidden?: {
+  paths?: string[];      // 不许改的路径（如 .env*、migrations/、.git/）
+  commands?: string[];   // 不许执行的命令（如 git push、rm -rf /）
+  effects?: string[];    // 不许产生的副作用（如改 CI 配置、发网络请求）
+};
+```
+
+- 来源：`delegate` 的 `constraints` 参数 + 仓库级默认（`agents.json` 的 `forbidden`）；
+- 落地：渲染进 brief §3（现有 `run/brief.ts` 已有白名单位置，改为"禁区清单"语义）；
+- 复核：回执回引本轮 `forbidden` 与 agent 自报的 `changedFiles`，**不一致就标红**（不改行为，只做对账）；
+- 判据：`brief-lint.ts` 增加"声明了约束就必须渲染进 brief"，`check-comments` 同级闸门。
+
+**代价（明写）**：声明式 = 事后可查，不是事前阻断。它能回答"它改了不该改的东西吗"，
+不能回答"它没碰过不该碰的东西"。用户已接受这个交换。
+
+### 10.5 与"默认安全"的关系
+
+代码默认值仍是 `off`（不配置的人拿到的是保守行为）；本机通过 `agents.json` 开到 `allow-all`。
+如果以后要把 `allow-all` 变成产品默认，那是另一个决策，需要先回答"换台机器/换个人用会怎样"。

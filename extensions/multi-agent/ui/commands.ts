@@ -12,6 +12,7 @@ import { createControlService } from "../run/control-service.js";
 import { readDagManifest, renderTaskBoard, summarizeTaskBoard } from "./tasks-view.js";
 import { renderTimeline, unansweredCount } from "./messages-view.js";
 import { renderLogTimeline } from "./log-view.js";
+import { describeJobLoad, registerFollowCommand } from "./follow-view.js";
 import { registerDiscussCommand } from "./discuss-view.js";
 import { registerOrchestrationCommand } from "./orchestration-command.js";
 
@@ -106,6 +107,7 @@ export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
 	registerDiscussCommand(codex, state);
 	registerRunsCommand(codex);
 	registerLogCommand(codex, state);
+	registerFollowCommand(codex, state);
 	registerSteerCommand(codex, state.liveSessions);
 	registerBudgetCommand(codex, state);
 	registerOpenCommand(codex);
@@ -170,7 +172,9 @@ function registerJobsCommand(router: CommandRegistrar, state: ExtensionState) {
 					const secs = ((j.finishedAt ?? Date.now()) - j.startedAt) / 1000;
 					const ids = j.results.map((r) => r.id).join(" ");
 					const mark = here(j) ? "★" : " ";
-					return `${mark} ${j.id}  ${j.status.padEnd(7)} ${secs.toFixed(0)}s  ${j.label}  @${shortCwd(j.cwd)}${ids ? `\n      run: ${ids}` : ""}`;
+					// 三列补充（attempt / 续跑 / 距空闲上限剩余）：回答"这个作业烧了几次额度、还剩多少静默预算"
+					const load = describeJobLoad(j);
+					return `${mark} ${j.id}  ${j.status.padEnd(7)} ${secs.toFixed(0)}s  ${load}  ${j.label}  @${shortCwd(j.cwd)}${ids ? `\n      run: ${ids}` : ""}`;
 				})
 				.join("\n");
 			ctx.ui.notify(

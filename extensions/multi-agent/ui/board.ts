@@ -7,9 +7,10 @@ import { formatAgentTarget } from "../core/agents-config.js";
 /**
  * 面板颜色：只给"状态"上色，正文保持默认色——用户扫一眼要知道"谁在跑、卡没卡、成没成"，
  * 而不是看一屏彩色字。NO_COLOR / 非 TTY 时全退化（日志、CI、重定向里不该出现转义序列）。
+ * 导出给 follow-view 复用：颜色语义（绿=好、红=坏、暗=次要）只能有一份，否则两个 widget 会各自漂。
  */
 const COLOR = !process.env.NO_COLOR && process.stdout?.isTTY !== false;
-function paint(kind: "ok" | "warn" | "fail" | "run" | "dim", text: string): string {
+export function paint(kind: "ok" | "warn" | "fail" | "run" | "dim", text: string): string {
 	if (!COLOR) return text;
 	const code = { ok: "32", warn: "33", fail: "31", run: "36", dim: "2" }[kind];
 	return `\x1b[${code}m${text}\x1b[0m`;

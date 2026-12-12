@@ -15,8 +15,10 @@ void known;
 // 优先用仓库自己的编译+测试入口，绕开 pnpm 的版本/策略差异：
 // 曾经 pnpm 直接报错、一行测试都没跑，脚本却打印"0 个失败"（假绿灯）。
 const hasLocalTsc = existsSync(new URL("../node_modules/.bin/tsc", import.meta.url));
+// 同 test.mjs：目录必须可覆盖，否则并行写任务的闸门会互相覆盖（假失败）
+const testOut = process.env.PI_TEST_OUT ?? "/tmp/pi-multi-agent-test";
 const cmd = hasLocalTsc
-	? "rm -rf /tmp/pi-multi-agent-test && ./node_modules/.bin/tsc -p tsconfig.test.json && node scripts/test.mjs"
+	? `rm -rf ${testOut} && ./node_modules/.bin/tsc -p tsconfig.test.json --outDir ${testOut} && PI_TEST_OUT=${testOut} node scripts/test.mjs`
 	: "pnpm_config_store_dir=${pnpm_config_store_dir:-/tmp/pi-ark-pnpm-store} pnpm test";
 const run = spawnSync("bash", ["-lc", cmd], {
 	encoding: "utf8",

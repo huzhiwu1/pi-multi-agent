@@ -2148,3 +2148,32 @@ hydrate/reconcile 抓不到这一类：它只比对 `open/answered/cancelled`，
 
 **教训**：**"本机全绿"不是证据，`HOME`/`CODEX_HOME` 的差异会在 CI 上现形。**
 凡是读用户配置的判定，用例必须把"没有配置"这一态显式构造出来。
+
+## I-068 · app-server 用了不存在的 codex 审批取值 `unless-trusted`（2026-12-12）
+
+**现象**：`bridge/app-server.ts:384` 在审批策略非 off 时把 `thread/start` 的 `approvalPolicy` 设为
+`"unless-trusted"`。而 codex CLI 的 `--ask-for-approval` 只认两个值（`codex --help` 实测）：
+
+```
+-a, --ask-for-approval <APPROVAL_POLICY>
+  - on-request: The model decides when to ask the user for approval
+  - never:      Never ask for user approval ...
+```
+
+**后果**：现在默认 off 走 `never`，所以**今天不会暴露**；用户一旦开启审批策略（`PI_MULTI_AGENT_APPROVAL=allowlist`），
+app-server 握手就会带一个非法枚举值——轻则被忽略退化成设计外行为，重则 `thread/start` 直接失败。
+
+**为什么能溜进来**：这条值是实现时"按语义顺手写的"，没有对着 `--help` 或协议 schema 核一次；
+而方案文档里也没写清"取值必须来自哪个枚举"。评审（codex 侧）把它当成事实复述了一遍，没标"非法"。
+
+**处置（待做，与 P1/P3 一起）**：改成 `on-request`（非 off 档），`never`（off 档）；补用例断言取值 ∈ 合法集合。
+
+**教训**：**枚举值必须有来源**——要么来自 `--help`/schema，要么来自我们自己的字面量联合类型。
+像 `approvalPolicy` 这种跨进程协议字段，随手写一个"听起来对"的字符串，等于把错误推迟到"用户真的开启它"的那一天。
+
+## I-069 · 权限模型改为声明式后的**保留清单**（2026-12-12）
+
+用户裁决把权限控制改为"声明不能做什么"，并要求允许全开。工程上必须保留三样**互斥/隔离**机制，
+它们不是权限、删了会直接造成损坏：`owner.lock`（同存储根单写者）、`attempt.json` + `discover()`
+（同 run 目录 fencing）、测试输出目录隔离（`PI_TEST_OUT`，否则并发跑闸门出假失败）。
+判据：这三样出问题时表现为"数据被写坏/结论是假的"，而不是"某个动作被拒绝"。

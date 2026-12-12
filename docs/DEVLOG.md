@@ -3,6 +3,37 @@
 > 每条：意图 → 改了什么 → 验证 → 偏离/裁决 → 下一步。
 > 判定标准只有一个：**说的和代码一致**。
 
+## 2026-12-12 · W1：`/codex follow` 常驻 widget（增量读盘的实时进度）
+
+- **意图**：`/codex log` 是一次性快照，用户要的是「它现在在干什么」的常驻视图；同时 `/codex jobs`
+  看不出这个作业烧了几次 attempt、续跑了几次、离静默上限还剩多少秒。
+- **改了什么**：
+  - 新增 `ui/follow-view.ts`：`createIncrementalLineReader`（offset 增量读；文件变小即重置；半行留 carry
+    等下一帧，不当坏行丢）、`summarizeProgressLines`（`[automatic retry N]` → attempt、`[continuation N]` → 续跑）、
+    `createFollowTracker` + `renderFollowLines`（≤12 行：头部固定行 / 红字告警第二行 / 最近 8 条事件 /
+    思考片段截 60 字）、`createFollowController`（250ms 一帧；run 终结或 30s 无新数据即停并告知用户）、
+    `resolveFollowRunDir`（用注入的 runsDir，不复用读模块常量的 `latestRunDir()`）、`describeJobLoad`、
+    `registerFollowCommand`。
+  - `ui/follow-view.test.ts`：10 条用例，断言契约（增量字节数、轮转重置、行数上限与告警位置、
+    空闲/终结停表、坏行不抛、jobs 三列）。
+  - `ui/commands.ts`：注册 `/codex follow`；`/codex jobs` 每行补 `a{attempt}/3 续{n} 空闲剩{秒}`。
+  - `ui/command-router.ts`：`follow` 进 RESERVED——否则 `/codex follow` 会被当成任务描述派出去白烧额度。
+  - `ui/board.ts`：`paint` 导出给 follow 复用（颜色语义只留一份，两个 widget 不会各自漂）。
+  - `scripts/smoke.sh`：期望命令集加 `codex-follow`（26 → 27）；`README.md`：命令表加 `/codex follow`，
+    jobs 行补三列说明。
+- **验证**：⚠ 本会话无审批面（Bash 绝大多数命令被自动拒绝，`node`/`ls` 不在 PATH），四道闸**未运行**。
+  用例已写好但绿灯证据待正常环境补跑：`node scripts/quick-check.mjs`、`node scripts/verify-by-name.mjs`、
+  `bash scripts/smoke.sh`。
+- **偏离与裁决**：
+  1. 验收写 `smoke.sh = 10 tools + 26 commands`，但 26 是**改动前**的数字：`/codex follow` 经
+     command-router 注册会同时产生扁平别名 `codex-follow`，所以实际是 27 commands（tools 仍 10）。
+     已同步 smoke.sh 的期望清单，数字口径请 Pi 裁决。
+  2. 任务书的数据源写的是 events.jsonl + heartbeat.json + progress.log，实现还读了 `meta.json` 的
+     `status`：判「run 是否已终结」需要它（heartbeat 只有相位，`ended` 也可能因写入失败而缺失）。
+  3. 思考片段：SDK 的 `thinking.delta` **不带正文**（`bridge/transport.ts` 的契约），所以片段取自 exec 的
+     `reasoning` item，SDK 路径退化成 `message.delta`，都没有时如实显示「这条传输不投递思考正文」。
+- **下一步**：正常环境跑四道闸；`docs/TRACEABILITY.md` 的 W1 状态待同步（表里目前只有 G 行）。
+
 ## 2026-12-12 · W2 后半：到上游上限后自动续跑同一 thread（continuation 相位）
 
 - **意图**：接上一条的"13 分钟换气"另一半——`status==="timeout"` 且回执未提交且有 threadId 时，

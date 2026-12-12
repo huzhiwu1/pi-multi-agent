@@ -6,7 +6,9 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 // Compilation emits ES modules outside the repo; provide their package boundary.
-const output = "/tmp/pi-multi-agent-test";
+// 输出目录可用 PI_TEST_OUT 覆盖：并行派单时两个写者各用各的目录，
+// 否则互相 rm -rf 会产出假失败（实测：同一份代码在两个 worktree 同时跑闸门，结果互毁）。
+const output = process.env.PI_TEST_OUT ?? "/tmp/pi-multi-agent-test";
 writeFileSync(join(output, "package.json"), '{"type":"module"}\n');
 // 产物在 /tmp，Node 解析不到仓库里的依赖。把仓库 node_modules 整体软链进输出目录：
 // typebox、@earendil-works/pi-durable 以及今后任何新依赖都能直接解析，不必逐包探测。
