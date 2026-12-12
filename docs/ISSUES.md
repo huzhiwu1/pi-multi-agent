@@ -2009,3 +2009,22 @@ report-repair-2/report.md  开头：【结论】1) 「AI待回复」与「AI待�
    现在的口径：不可用/只读/自愈失败都写进 state，`/codex orchestration` 直接展示。
 
 **验证**：三条都有对应用例（切会话重开、开关持久化、同 pid 残留锁接管）。
+
+## I-060 · `/codex orchestration` 落到派发路径，白起一个付费 agent（2026-12-12）
+
+**现象**：用户敲 `/codex orchestration`，界面开始输出仓库文件列表、`→ --version`、`(9/23)` 之类的
+进度——那是**一个 codex agent 被真的启动**了，把 "orchestration" 当任务描述去执行。
+
+**根因**：`command-router.ts` 的兜底是 `if (dispatch) return dispatch(input, ctx)`——
+只要子命令表里没命中，就把整行当任务派发。于是**任何**拼错/注册失败的名字都会变成付费派发。
+（那次为什么没命中我没能复现；注册在 `smoke.sh` 里是存在的，用户此前也用过成功。）
+
+**处置**：
+- 引入 `RESERVED` 保留字集合（orchestration/jobs/runs/log/steer/merge/resume/open/tasks/messages/
+  budget/discuss/cost/answer）：**这些名字永远不许落到派发路径**，未命中时给可读提示。
+- 判据从"当前是否注册成功"改成"名字像不像我们的子命令"——注册失败（开关关闭、模块加载出错）时
+  更需要安全，否则一个名字没匹配上就是白烧额度。
+- 用例 3 条：保留字不派发且要提示；真任务描述仍派发（不许误伤）；已注册子命令优先。
+
+**教训（比这个 bug 重要）**：**安全边界要优先于功能完备**。这类误派发不产生任何价值，
+只烧钱和制造困惑，而它藏在"兜底分支"里——兜底分支必须按"最坏情况"设计。
