@@ -25,7 +25,7 @@ report.md          = 只写了一半
 - 终态只有五种：`done | blocked | failed | stalled | cancelled`
 - 回执里必须带 artifacts、checks、commands、reason、next
 
-**非范围**：不改上游 CLI 行为；不引入数据库（JSON + 原子 rename 即可）；历史 run 不迁移（缺 receipt 的视为 orphan）。
+**非范围**：不改上游 CLI 行为；不引入数据库（JSON + 原子 rename 即可）；历史 run 不补写 receipt（缺 receipt 的视为 orphan），仅将旧 `result.json` 的缺失字段一次性回填到 `meta.json`。
 
 ## 接口
 
@@ -73,7 +73,7 @@ Pi 扩展注册 `/codex`、`/qoder`、`/agent`。Codex 首词优先匹配子命�
 - 子进程被 SIGKILL/超时：由 orchestrator 补写 `stalled|failed` + `commands[].timedOut=true`，**绝不留空**
 - reconciler：Pi 启动与 `/codex jobs` 时扫一遍，`call` 无 `receipt` → 写 `orphan.json` 并在看板标红
 - `delegate` 返回值恒为「receipt 摘要 + artifacts」，不再返回半截报告；detach 唤醒前同样必须有 receipt
-- `report.md` / `result.json` / `validation.json` 降级为回执附件
+- `report.md` / `validation.json` 降级为回执附件；`result.json` 已停写，仅保留为历史元数据回填来源
 
 ## 验收
 
@@ -88,7 +88,7 @@ node scripts/verify-by-name.mjs
 
 ## 回滚
 
-`PI_MULTI_AGENT_RECEIPT=0` 时退回旧行为（只写 meta/result），仍写 `call.json` 便于事后补账。
+`PI_MULTI_AGENT_RECEIPT=0` 时退回旧行为（只写 meta），仍写 `call.json` 便于事后补账。
 
 ## 未决
 

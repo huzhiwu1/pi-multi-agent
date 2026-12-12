@@ -120,12 +120,11 @@ test("merged requires a valid disk receipt; completion/patch/verify alone never 
 
 test("rebuild unions disk attempts and JSONL by ID, includes overwritten retry costs and is repeatable", (t) => {
 	const root = temp(t),
-		dir = run(root, "retry", { agent: "qoder", attempts: 2 });
+		dir = run(root, "retry", { agent: "qoder", attempts: 2, usage: { input: 9999, cached: 0, output: 9999 } });
 	const first = event("retry", "first", 20, 10_000),
 		second = event("retry", "second", 30, 20_000);
 	json(dir, "attempts.json", { schemaVersion: 1, runId: "retry", attempts: [second, second] });
 	writeFileSync(join(dir, "bridge-events.jsonl"), [first, first, second].map((e) => JSON.stringify(e)).join("\n") + "\n");
-	json(dir, "result.json", { usage: { input: 9999, cached: 0, output: 9999 } });
 	merge(dir);
 	const a = createCostMetrics(root).snapshot(),
 		b = createCostMetrics(root).snapshot();
@@ -148,8 +147,7 @@ test("rebuild unions disk attempts and JSONL by ID, includes overwritten retry c
 test("missing usage, corrupt meta/JSONL and incomplete historical retries are visible and never crash", (t) => {
 	const root = temp(t);
 	run(root, "missing", { usage: undefined, attempts: 2, durationMs: undefined });
-	const fallback = run(root, "fallback", { usage: undefined });
-	json(fallback, "result.json", { usage: { input: 10, output: 2 } });
+	const fallback = run(root, "fallback", { usage: { input: 10, output: 2 } });
 	writeFileSync(join(fallback, "bridge-events.jsonl"), "{truncated\n");
 	const bad = run(root, "bad");
 	writeFileSync(join(bad, "meta.json"), "{broken");
@@ -168,8 +166,7 @@ test("missing usage, corrupt meta/JSONL and incomplete historical retries are vi
 test("status totals respect authoritative meta, awaiting/orphaned and structured blocked", (t) => {
 	const root = temp(t);
 	for (const status of ["completed", "failed", "blocked", "awaiting", "capped", "stalled", "timeout", "orphaned"]) {
-		const dir = run(root, status, { status });
-		json(dir, "result.json", { status: "completed" });
+		run(root, status, { status });
 	}
 	run(root, "report-blocked", { status: "completed", structured: { status: "blocked" } });
 	const m = rebuildCostMetrics(root);

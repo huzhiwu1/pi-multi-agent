@@ -148,7 +148,7 @@ function finishRun(context: RunnerLifecycle, exit: AgentExit, log: (text: string
 		result.status = "failed";
 	}
 	result.integrity = persistReportArtifacts(context, streamResponse);
-	writeRunReceipts(context);
+	writeRunMetadata(context);
 	context.phase = "ended";
 	beat(a.runDir, context.phase, result.status);
 	return result;
@@ -213,9 +213,9 @@ function persistReportArtifacts(context: RunnerLifecycle, streamResponse: string
 	return envelope;
 }
 
-function writeRunReceipts(context: RunnerLifecycle): void {
+function writeRunMetadata(context: RunnerLifecycle): void {
 	const { a, result, started, questions, toolCount } = context;
-	const receipt = {
+	const runnerSnapshot = {
 		id: result.id,
 		name: result.name,
 		agent: result.agent ?? a.agent,
@@ -225,8 +225,7 @@ function writeRunReceipts(context: RunnerLifecycle): void {
 		attempts: result.attempts,
 		threadId: result.threadId,
 		durationMs: result.durationMs,
-		// 回执是唯一真相：exitCode 必须在里面，否则从 result.json 重建 envelope 时
-		// createReportEnvelope 的 `exitCode === 0` 判据失效，同一份运行会得到 complete:false（实测踩过）。
+		// exitCode 参与报告完整性判定；缺失会让同一次运行在恢复后变成 complete:false（实测踩过）。
 		exitCode: result.exitCode,
 		usage: result.usage,
 		credits: result.credits,
@@ -238,7 +237,7 @@ function writeRunReceipts(context: RunnerLifecycle): void {
 		bridgeError: result.bridgeError,
 	};
 	const meta = {
-		...receipt,
+		...runnerSnapshot,
 		...leaseMeta(a.lease, started),
 		argv: a.argv,
 		cwd: a.cwd,
@@ -250,15 +249,10 @@ function writeRunReceipts(context: RunnerLifecycle): void {
 		finishedAt: new Date().toISOString(),
 	};
 	// Runner snapshots precede orchestrator validation/verify; neither is a merge receipt.
-	for (const [file, data] of [
-		["meta.json", meta],
-		["result.json", receipt],
-	] as const) {
-		try {
-			writeFileSync(join(a.runDir, file), JSON.stringify(data, null, 2));
-		} catch {
-			/* Preserve the existing receipt failure behavior. */
-		}
+	try {
+		writeFileSync(join(a.runDir, "meta.json"), JSON.stringify(meta, null, 2));
+	} catch {
+		/* Metadata failure must not replace the settled process result. */
 	}
 }
 

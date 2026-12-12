@@ -114,7 +114,7 @@
 | **B1** 派发双写 + 保留期 | intent/settled 双写、对账门、`PI_RETENTION` | ✅ 完成（实现改为 entry 日志层，非 ExternalDispatch task） | `journal.ts`、`mirror.ts`、`reconcile-scan.ts`、`retention.ts` |
 | **B2** 通信改 Submission | steer/ask/answer 全走 Inbox，`requestId` 去重 | ⛔ **未做**（当前 awaiting/提问仍走旧 `questions.json` 通道） | 缺口：G13 的通信面、`questions` 迁移 |
 | **B2a/B2b** 恢复改日志 | 恢复只认日志 + intent 打点 | ✅ 完成 | `port.recover`（journal ∪ 投影、journal-missing、terminal-on-disk）、端到端用例 |
-| **B3** 派生替换 | 回执/看板/footer/成本改 fold；**删** meta/result/heartbeat/checkpoint/attempts/questions；G13 跨进程协商；G15 实际模型入回执 | 🟡 **部分**：做了拆解（retry-phase / argv-args / repair-guard）与 owner.lock；**没有删任何派生文件**、没有把看板改成 fold、G15 未做 | 删文件是**单向门**，按 §7.2 必须先回填 + 抽查；未做 |
+| **B3** 派生替换 | 回执/看板/footer/成本改 fold；**删** meta/result/heartbeat/checkpoint/attempts/questions；G13 跨进程协商；G15 实际模型入回执 | 🟡 **部分**：**result.json 已完成**（停写 + 读端迁到 meta.json + 存量 8 个旧文件已备份并删除）；其余 heartbeat/checkpoint/attempts/meta 未动、看板未改 fold | result.json 证据：真实目录副本回填幂等（`scanned 8 / updated 0 / skipped 8`，因为那 8 个的字段本来就是 meta 子集）、删除前逐键比对无 drift 回退、审计 `稳态读 0 / 迁移读 1`、`quick-check` 绿 + `verify-by-name` 新增失败 0 + `smoke` 10/26（2026-12-12 实测） |
 | **B4** 放开自由度 | 去硬 schema 门槛、审批双向、一 run 多轮、会话只存指针、G16 验证器自验、§6.9 停注入 | ⛔ **未做**（G16 验证器自验已在早前单独落地） | 四个开关 `approvalPolicy`/`multiTurn`/`homeMount`/`mount` 尚未实现 |
 
 **更新（B2 收尾阶段）**：提问通道已有 ①日志契约（asked/answered/cancelled 全字段，含 worktree/decisionKind/discussionDir）

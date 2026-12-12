@@ -89,14 +89,13 @@ export function rebuildCostMetrics(root = RUNS_DIR, limit = 10) {
 	for (const id of dirs) {
 		const dir = join(root, id);
 		// Batch manifests/other folders are not worker dispatches.
-		if (!["meta.json", "result.json", "attempts.json", "bridge-events.jsonl"].some((f) => existsSync(join(dir, f)))) continue;
+		if (!["meta.json", "attempts.json", "bridge-events.jsonl"].some((f) => existsSync(join(dir, f)))) continue;
 		const meta = read(join(dir, "meta.json"));
 		if (!meta || !statuses.includes(meta.status) || (meta.id !== undefined && meta.id !== id)) {
 			diagnostics.skippedRuns++;
 			continue;
 		}
-		const result = read(join(dir, "result.json"));
-		const snapshot = { ...result, ...meta };
+		const snapshot = meta;
 		let status = meta.status as MetricStatus;
 		// blocked is an AgentReport status, not a runner Status; awaiting/orphaned retain precedence.
 		if (["completed", "failed"].includes(status) && snapshot.structured?.status === "blocked") status = "blocked";
@@ -163,7 +162,7 @@ export function rebuildCostMetrics(root = RUNS_DIR, limit = 10) {
 			}
 		} else {
 			attempts += Math.max(started.size, number(snapshot.attempts) ? snapshot.attempts : 1);
-			accumulate({ tokens: meta.usage ?? result?.usage, credits: meta.credits ?? result?.credits }, snapshot.durationMs);
+			accumulate({ tokens: meta.usage, credits: meta.credits }, snapshot.durationMs);
 			// Old snapshots contain only the last attempt. Do not multiply its usage to invent history.
 			if (snapshot.attempts > 1 || started.size > 1) diagnostics.incompleteRetryRuns++;
 		}

@@ -99,3 +99,22 @@ test("fail-closed：读不出来的源码算不可删（原来会被排除）", 
 		rmSync(root, { recursive: true, force: true });
 	}
 });
+
+test("迁移模块单列但门禁仍严格：稳态读者 0 不等于可删", () => {
+	const root = mkdtempSync(join(tmpdir(), "b3-audit-"));
+	try {
+		// 精确复刻白名单路径：迁移模块读 result.json 只为把旧文件搬进新读端
+		mkdirSync(join(root, "multi-agent", "store"), { recursive: true });
+		writeFileSync(
+			join(root, "multi-agent", "store", "result-meta.ts"),
+			'const raw = readFileSync(join(runDir, "result.json"), "utf8")\n',
+		);
+		const audit = auditDerivedFiles(root);
+		const result = audit.find((item) => item.file === "result.json");
+		assert.deepEqual(result?.readers, [], "迁移模块不算稳态读者，否则门禁永远达不成");
+		assert.equal(result?.migrationReaders.length, 1, "但要单列出来：它确实是唯一还在读的代码");
+		assert.ok(!deletionReady(audit).ready.includes("result.json"), "单列不等于豁免：门禁仍按读端拦");
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});

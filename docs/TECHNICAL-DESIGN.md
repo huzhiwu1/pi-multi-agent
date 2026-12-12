@@ -161,7 +161,7 @@ sequenceDiagram
   Run->>Bridge: runCodex(argv, cwd, prompt)
   Bridge->>CLI: 启动并送入任务说明
   CLI-->>Bridge: 输出事件与退出结局
-  Bridge-->>Run: 写 meta.json / result.json，返回运行结果
+  Bridge-->>Run: 写 meta.json，返回运行结果
   Run->>Run: 按配置验证、预算内重试或修复
   Run->>Store: 记账、补丁与回执
   Store-->>Tools: 返回运行结果
@@ -183,9 +183,9 @@ sequenceDiagram
 | 5 | 准备隔离目录 | `store/runs.ts`、`run/orchestrator.ts` | 【部分】按请求及批量策略创建 | 独立 Git 工作目录（worktree）与基线信息 | 创建错误可早退，未必有 `receipt.json`；检查 Git 工作目录列表 | 修正 Git 条件再派；核对已有目录和修改 |
 | 6 | 拼参数并启动 | `core/argv.ts`、`bridge/agent-spawn.ts` | 【已实现】命令行路径 | 先打开日志与心跳，收尾快照记 `argv` | 子进程启动错误可走收尾；准备异常可能只留下说明或日志 | 先查进程及现有证据。可识别的传输故障才可能走预算内恢复 |
 | 7 | 收事件和心跳 | `bridge/runner.ts` | 【已实现】 | `events.jsonl`、`heartbeat.json`、`commands.json` 按相应路径留下线索 | 日志可能截断。超时或停滞保留已写事件 | 确认进程已退出后按线程续跑或带摘要重派 |
-| 8 | 收尾验证 | `run/validation.ts` | 【部分】验证路径由 `PI_CODEX_VALIDATE=1` 启用 | `validation.json` 记录校验结果 | 例如验收命令非零，最终结果可变为 `failed`。早期 `result.json` 仍可能是 `completed` | 修正改动并重验。仅受支持的报告修复可在同 run 内尝试 |
+| 8 | 收尾验证 | `run/validation.ts` | 【部分】验证路径由 `PI_CODEX_VALIDATE=1` 启用 | `validation.json` 记录校验结果 | 例如验收命令非零，最终结果可变为 `failed`。早期 `meta.json` 仍可能是 `completed` | 修正改动并重验。仅受支持的报告修复可在同 run 内尝试 |
 | 9 | 写本次回执 | `run/orchestrator/finalize.ts`、`store/receipt.ts` | 【部分】覆盖到达收尾的终态 | 临时文件改名为 `receipt.json` 后返回 | 可能只剩快照、台账或临时文件 | 先查已有工作与进程。自动补回执【计划】 |
-| 10 | 核对台账与最终结论 | `bridge/runner.ts`、`run/orchestrator/finalize.ts` | 【部分】实际顺序为快照 → 验证 → 记账 → 回执 | `meta.json`、`result.json`、适用时写仓库台账 | 快照、台账、回执可能只写了一部分 | 手工比对旧 run。跨重启同请求键复用已有 run【计划】M4.6 |
+| 10 | 核对台账与最终结论 | `bridge/runner.ts`、`run/orchestrator/finalize.ts` | 【部分】实际顺序为快照 → 验证 → 记账 → 回执 | `meta.json`、适用时写仓库台账 | 快照、台账、回执可能只写了一部分 | 手工比对旧 run。跨重启同请求键复用已有 run【计划】M4.6 |
 
 ### 4.2 一次真实派发长什么样（2026-12-08 实测）
 
@@ -538,7 +538,7 @@ stateDiagram-v2
 
 【部分】两条有仓库证据的轨迹：
 
-- **失败**：§11.1 记录的并行写任务遇到主仓基线改变。当前对应代码路径是 runner 先写 `result.json.status=completed`（若进程已正常结束）→ `validation.json` 记录 `base-drift` → 编排更新 `meta.json.status=failed` → `receipt.json.status=failed`、`sourceStatus=failed`。这是按现行代码重建的轨迹，历史事故的逐文件写入顺序未确证。
+- **失败**：§11.1 记录的并行写任务遇到主仓基线改变。当前对应代码路径是 runner 先写 `meta.json.status=completed`（若进程已正常结束）→ `validation.json` 记录 `base-drift` → 编排更新同一 `meta.json.status=failed` → `receipt.json.status=failed`、`sourceStatus=failed`。这是按现行代码重建的轨迹，历史事故的逐文件写入顺序未确证。
 - **成功**：§4.2 记录的 `mxeqf3ip-smoke-after-reload` 留下 `receipt.json.status=done`、报告产物和退出码为 0 的命令。按 `store/receipt.ts` 的真实映射，此回执对应 `sourceStatus=completed`。两种映射也有 `store/receipt.test.ts` 覆盖。
 
 常见误判：
@@ -1159,7 +1159,7 @@ flowchart TD
 | 症状 | 根因 | 现在的防线 | 还缺什么 |
 |---|---|---|---|
 | 实现轮沿用了计划轮的只读权限，事故记录约消耗 1.5M token | resume argv 漏传 `-s`，使上游沿用会话策略 | 【已实现】`core/argv.ts` 显式构造 cwd 与 sandbox，全局参数位于 resume 前，并有 argv 回归 | 【计划】M2.5／M2.6，用持久化策略重建、在 spawn 前核对策略与 argv，再做跨进程回归 |
-| 同一 run 的 `meta.status=failed` 与 `result.json.status=completed` 冲突 | 多份状态快照可独立写入，模型字段、runner 退出与编排验证的语义分离，事故的具体写入顺序未确证 | 【部分】runner 从同一个结果写两份快照，随后编排层据收尾结果生成五态 `receipt.json`，验证有独立证据 | 【计划】M2.13／M2.15／M3.5，把启动异常与半写入纳入唯一终态转换，并让合并消费者核对同一回执 |
+| 同一 run 的 `meta.status=failed` 与 `result.json.status=completed` 冲突 | 多份状态快照可独立写入，模型字段、runner 退出与编排验证的语义分离，事故的具体写入顺序未确证 | 【部分】runner 只写 `meta.json`，恢复与成本读端不再读取 `result.json`；启动回填只补历史元数据缺失字段，编排层据收尾结果生成五态 `receipt.json` | 【计划】M2.13／M2.15／M3.5，把启动异常与半写入纳入唯一终态转换，并让合并消费者核对同一回执 |
 | 主 agent 在两个写 run 期间提交，两份成果均被判失败 | 写任务依赖启动基线，主仓 HEAD 前移触发漂移校验 | 【已实现】只读任务豁免该检查，写任务仍按基线校验且可保留隔离产物供复核 | 【计划】M4.4／M4.5，区分可在新基线重验的补丁与真实冲突，保留原基线及复验链 |
 | chain 第 2 步只出计划，指定的顶层 cwd 未生效 | 顶层 `plan` 是未覆盖步骤的默认值。顶层 cwd 只装进单任务默认参数，chain 没有收到它 | 【部分】`withPlanFirst` 单独插入计划步，步骤可显式声明 `planOnly:false` 和 `sandbox:"workspace"`。跨目录 chain 可在目标 Pi cwd 发起 | 【计划】明确顶层 cwd 与步骤 cwd 的可用范围，派发前显示每步解析后的 cwd 与权限，并回归两步真实入口 |
 
@@ -1226,7 +1226,7 @@ flowchart TD
 | `policy.jsonl`【计划】 | session controller | 每次策略变化 | Session 恢复、审计 | 只追加，可重放 |
 | `validation.json` | validator | 检查执行后 | merge gate、receipt builder | 仅含真实执行结果 |
 | `report.md` | report builder/agent | 任务结束阶段 | 人与日志命令 | 长文档附件，不进默认摘要 |
-| `result.json` | adapter/finalizer | adapter 结束 | 兼容消费者 | 附件；不得覆盖 receipt 权威性 |
+| `result.json`【历史】 | 旧 adapter | 旧版 adapter 结束时写入；当前已停写 | 仅启动历史回填 | 只补 `meta.json` 缺失的权威字段；活动 run 不动，原件保留 |
 | `orphan.json`【计划】 | reconciler | 发现 call 无 receipt | 看板与人工恢复 | 明确标记不完整 run |
 | patch 文件 | merge preparation | 三门之前/之后 | 人工复核、merge 命令 | 冲突时保留 |
 | artifact 索引 | receipt builder | 收尾时 | 主 agent、UI | path、bytes、hash、kind |
@@ -1235,7 +1235,7 @@ flowchart TD
 
 先让记录可完整读取，再把结论交给调用方。
 
-- 【部分】回执先写同目录临时文件再改名。runner 直接写 `meta.json` 和 `result.json`。统一快照提交规则是 SPEC-001 的目标。
+- 【部分】回执先写同目录临时文件再改名。runner 直接写 `meta.json`；历史 `result.json` 回填通过同目录临时文件原子替换元数据。统一快照提交规则是 SPEC-001 的目标。
 - 关键状态在 rename 成功前不得向调用方宣称已提交。
 - JSONL 每条记录是一条完整 JSON 对象，包含时间与关联 id。
 - 不以整文件覆盖方式更新事件、策略或 ledger。

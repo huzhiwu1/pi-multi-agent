@@ -9,7 +9,7 @@ import { compactSteeringReceipt, type SteeringReceiptEntry } from "../core/steer
  * 调用契约（SPEC-001）：每次派发都必须落到一条回执。
  *
  * 与 tool_call ↔ tool_result 同构：**失败也有回执**。
- * 回执是唯一真相，`result.json` / `report.md` / `validation.json` 都只是它的附件。
+ * 回执是唯一真相，`meta.json` / `report.md` / `validation.json` 都只是它的附件。
  */
 export type ReceiptStatus = "done" | "blocked" | "failed" | "stalled" | "cancelled";
 

@@ -148,7 +148,6 @@ export function createRunRecovery(
 				atomicJson(path, meta);
 			}
 			if (!meta.jobId) continue;
-			const receipt = read(join(dir, "result.json"));
 			const result = {
 				exitCode: null,
 				durationMs: 0,
@@ -157,10 +156,7 @@ export function createRunRecovery(
 				messages: [],
 				lastMessage: "",
 				truncated: false,
-				...receipt,
 				...meta,
-				// Retain runner evidence lazily; the empty recovery placeholder proves nothing.
-				integrity: meta.integrity ?? receipt.integrity,
 				status: meta.status,
 				id,
 				name: meta.name ?? id,

@@ -80,9 +80,8 @@ test("runner preserves stdin, split JSONL, final unterminated line, usage and re
 	assert.equal(lines[0], "plain CLI progress");
 	assert.equal(lines.length, 3);
 	assert.equal(JSON.parse(lines[2]).type, "turn.completed");
-	const receipt = JSON.parse(readFileSync(join(result.runDir, "result.json"), "utf8"));
-	for (const key of ["id", "name", "agent", "status", "durationMs", "usage", "tools"]) assert.ok(Object.hasOwn(receipt, key));
 	const meta = JSON.parse(readFileSync(join(result.runDir, "meta.json"), "utf8"));
+	for (const key of ["id", "name", "agent", "status", "durationMs", "usage", "tools"]) assert.ok(Object.hasOwn(meta, key));
 	for (const key of [
 		"id",
 		"name",

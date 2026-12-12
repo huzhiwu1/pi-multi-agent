@@ -149,8 +149,8 @@ test("delegate artifact mode propagates the exact renderer envelope and a readab
 	if (!fixture) return context.skip("本机找不到 Pi 的 typebox（pnpm/npm 全局都没有）");
 	const returned = await fixture.execute(40);
 	const detail = returned.details.results[0];
-	const receipt = JSON.parse(readFileSync(join(detail.runDir, "result.json"), "utf8"));
-	const restored = { ...receipt, runDir: detail.runDir, lastMessage: "", commands: [] };
+	const meta = JSON.parse(readFileSync(join(detail.runDir, "meta.json"), "utf8"));
+	const restored = { ...meta, runDir: detail.runDir, lastMessage: "", commands: [] };
 	assert.equal(readReportArtifact(restored), body);
 	const rendered = renderReports([restored], { maxOutputChars: 40 });
 	assert.deepEqual(detail.integrity, rendered.envelopes[0]);

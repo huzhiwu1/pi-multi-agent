@@ -148,7 +148,6 @@ test("recovery retains the same envelope lazily and leaves historical missing ev
 		join(runDir, "meta.json"),
 		JSON.stringify({ name: "persisted", status: "completed", jobId: "report-job", integrity: result.integrity }),
 	);
-	writeFileSync(join(runDir, "result.json"), JSON.stringify(result));
 	const historicalDir = join(root, "historical");
 	mkdirSync(historicalDir);
 	writeFileSync(join(historicalDir, "meta.json"), JSON.stringify({ name: "historical", status: "completed", jobId: "old-job" }));

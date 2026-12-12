@@ -36,14 +36,13 @@ function finalScript(raw: string): string {
 	return `console.log(JSON.stringify({type:'result',result:${JSON.stringify(raw)}}));`;
 }
 
-function assertReceipts(result: RunResult): void {
+function assertRunMetadata(result: RunResult): void {
 	assert.ok(result.integrity);
 	assert.equal(result.integrity.partial, !result.integrity.complete);
-	for (const file of ["meta.json", "result.json"]) {
-		const receipt = JSON.parse(readFileSync(join(result.runDir, file), "utf8"));
-		assert.deepEqual(receipt.integrity, result.integrity);
-		assert.equal(receipt.truncated, result.truncated);
-	}
+	const meta = JSON.parse(readFileSync(join(result.runDir, "meta.json"), "utf8"));
+	assert.deepEqual(meta.integrity, result.integrity);
+	assert.equal(meta.truncated, result.truncated);
+	assert.equal(existsSync(join(result.runDir, "result.json")), false);
 	for (const artifact of result.integrity.artifacts) {
 		const bytes = readFileSync(artifact.path);
 		assert.equal(bytes.length, artifact.bytes);
@@ -64,7 +63,7 @@ for (const [name, raw, body] of [
 		assert.equal(readReportArtifact(result), body);
 		assert.equal(readFileSync(join(result.runDir, "last.md"), "utf8"), raw);
 		assert.equal(readFileSync(join(result.runDir, "commands.json"), "utf8"), "[]");
-		assertReceipts(result);
+		assertRunMetadata(result);
 	});
 }
 
@@ -106,7 +105,7 @@ for (const scenario of ["exit143", "timeout", "null-exit", "capped", "assistant-
 			scenario === "exit143" ? 143 : scenario === "assistant-only" ? 0 : scenario === "final-then-failed" ? 7 : null,
 		);
 		assert.equal(readReportArtifact(result), "现有证据");
-		assertReceipts(result);
+		assertRunMetadata(result);
 	});
 }
 
@@ -115,7 +114,7 @@ test("normal blocked is complete, while model partial stays incomplete", async (
 		const result = await fixture(context, finalScript(JSON.stringify({ status, summary: "结论", report: "证据" }))).run();
 		assert.equal(result.status, "completed");
 		assert.equal(result.integrity?.complete, status === "blocked");
-		assertReceipts(result);
+		assertRunMetadata(result);
 	}
 });
 
@@ -130,7 +129,7 @@ test("Codex keeps conflicting last.md and stdout, with authoritative canonical b
 	assert.equal(readFileSync(join(result.runDir, "last.md"), "utf8"), disk);
 	assert.equal(readFileSync(join(result.runDir, "response.md"), "utf8"), streamed);
 	assert.equal(result.integrity?.partial, true);
-	assertReceipts(result);
+	assertRunMetadata(result);
 });
 
 test("artifact write failure cannot promise a complete persisted report", async (context) => {
@@ -142,7 +141,7 @@ test("artifact write failure cannot promise a complete persisted report", async 
 	assert.match(result.bridgeError!, /report artifact persistence failed/);
 	assert.ok(!result.integrity?.artifacts.some((artifact) => artifact.kind === "report"));
 	assert.ok(readdirSync(result.runDir).every((name) => !name.endsWith(".tmp")));
-	assertReceipts(result);
+	assertRunMetadata(result);
 });
 
 for (const scenario of ["events-overflow-rotates", "events-overflow-multibyte", "oversized-final"] as const) {
@@ -172,6 +171,6 @@ for (const scenario of ["events-overflow-rotates", "events-overflow-multibyte", 
 			assert.ok(merged.includes("final evidence"), "轮转后最终答复仍要落盘");
 		}
 		assert.equal(readReportArtifact(result), scenario === "oversized-final" ? "evidence".repeat(MAX_RUN_BYTES) : "final evidence");
-		assertReceipts(result);
+		assertRunMetadata(result);
 	});
 }

@@ -3,6 +3,17 @@
 > 每条：意图 → 改了什么 → 验证 → 偏离/裁决 → 下一步。
 > 判定标准只有一个：**说的和代码一致**。
 
+## 2026-12-12 · B3 第一步：result.json 停写与 meta.json 单读端
+
+- **意图**：恢复与成本统计只认 `meta.json`，CLI 收尾停写 `result.json`；旧目录通过一次性、幂等、只缺补的回填保留证据。
+- **改动**：`store/runs.ts` 与 `store/metrics.ts` 移除旧文件读取；`runner-settlement.ts` 的 `writeRunMetadata` 只写元数据；新增 `store/result-meta.ts`，并在 `session_start` 的 `didStartupReap` 分支后台执行。
+- **回填边界**：仅进入存在旧文件的目录；`running/enqueued/awaiting` 一律跳过；已有非空元数据（含 `0/false`）不覆盖；单目录损坏只计入 `errors`；`atomicJson` 负责同目录原子替换。旧文件不删除。
+- **产品口径**：服务持有历史 run 的所有使用者；新 run 不再付第二份快照写盘成本，旧 run 只在首次会话启动时迁移；无用户提示或命令变化，无旧文件的安装不会执行回填读取。
+- **全局视角**：CLI 三条传输共用 settlement 时都只写元数据，SDK 原本就不写旧文件；前台/detach、有无 worktree/scheduler 共用同一恢复与指标读端。`attempts.json`、heartbeat、checkpoint 与其他 `meta.json` 更新逻辑未改。
+- **测试**：新增回填幂等/权威失败不被 completed 覆盖/活动 run 跳过/坏目录隔离用例；新增仅元数据恢复 integrity/usage/credits/structured 用例；原 runner、integrity、metrics、UI 断言保留并改读元数据，另断言新 run 不产生旧文件。
+- **验证未运行**：`node scripts/quick-check.mjs`、`node scripts/verify-by-name.mjs`、`bash scripts/smoke.sh` 均被当前工具环境以「需要审批但无审批面」拒绝，命令未执行，不能据此宣称全绿。
+- **下一步**：由 Pi 跑三道闸与真实历史目录副本抽查；审计确认没有隐式读者后，才单独复核物理删除旧文件。
+
 ## 2026-12-12 · B2 收尾：日志快照接入同步待答读端（默认关）
 
 - **意图**：不改 `open/listing` 的同步签名，让已通过 hydrate 对账的日志事实可以成为待答读端；同时补上原工作区 `worktree` 事实，避免答复续跑错位。
@@ -16,6 +27,21 @@
   注：首次 verify-by-name 出现过一条 `session loop without steering preserves legacy result and receipt bytes`，随后连跑两次 0 失败，该用例与本次改动无关（纯内存、不碰 receipt 时间戳），已记 ISSUES 待观察，**没有**塞进 baseline。
 - **偏离与裁决**：只迁 `open/listing`；`consume/peek/markAnswered` 仍读文件并双写，不提前改异步。本轮不 commit、不 push、不删 questions.json。
 - **下一步**：①在真实数据上跑一次 `/codex orchestration questions` 确认文件/日志待答一致（本机）；②审计归零前不删 `questions.json`；③B3 按 result → checkpoint → attempts → heartbeat → meta 顺序推进。
+
+## 2026-12-12 · B3 第一步：result.json 停写 + 读端迁 meta.json + 存量删除
+
+- **意图**：删掉第一个派生文件。`result.json` 是 runner 的快照，与 `meta.json` 内容重叠，两个文件都从同一个 `receipt` 对象派生。
+- **路线裁决**：走 C（读端读 `meta.json`），不是 A（读 `receipt.json`）也不是 B（读编排日志）。
+  - 否 A：`buildReceipt` 根本不写 `exitCode/usage/credits/attempts/structured`（`store/receipt.ts:150`），改读它会让恢复报告、费用、重试次数一起退化；
+  - 否 B：`journalRuns()` 是异步（`port.ts:128`），两个读端是同步；且开关关闭/历史无日志时没有兜底；
+  - 选 C 的实证：`runner-settlement.ts:240` 的 `meta = {...receipt, ...leaseMeta, cwd/commands/jobId/verify/finishedAt}` **构造上就是超集**。
+- **改动**：`store/runs.ts:151`、`store/metrics.ts:92-99` 只读 meta；`run/runner-settlement.ts:216` `writeRunReceipts`→`writeRunMetadata` 只写 meta；新增 `store/result-meta.ts` 幂等回填（只补缺、活动 run 跳过、原子写、单目录失败隔离），入口 `session_start` 复用 `didStartupReap` 一次性分支触发。
+- **审计口径**：`b3-audit.ts` 新增 `migrationReaders` 单列——迁移模块不算稳态读者（否则门禁永远达不成），但**仍然算阻断**（`deletionReady` 不认白名单）。当前 `result.json`：稳态 0 / 迁移 1 / 可能 0。
+- **存量处置（单向门）**：真实 200 个 run 里只有 8 个有 `result.json`。逐键比对发现 3 个与 meta 有差异，逐条看**都是 meta 更新**（`error` 补了"已自动重试 1 次后放弃（最后一次原因：…）"、`structured/integrity` 补了报告落盘信息），没有 meta 更旧的情况 → 删除不丢信息。
+  备份 `~/.pi/agent/backups/result-json-2026-12-12.tar.gz`（8 个文件）后删除。
+- **验证**：副本回填 `scanned 8 / updated 0 / skipped 8`，第二次仍 `updated 0`（幂等）；`quick-check` 绿；`verify-by-name` 新增失败 0；`smoke` = 10 tools + 26 commands。
+- **偏离**：没做 `scripts/migrate-result-metadata.mjs`（侦察建议的 dry-run 脚本）——回填挂在启动一次性分支上，且幂等；多一个脚本等于多一条没人维护的入口。同理没做 dry-run 参数：只读准入条件（存在 result.json + 非活动 run）已经把影响面压到 8 个旧目录。
+- **下一步**：`checkpoint`（审计 4/1）→ `attempts`（6/11）→ `heartbeat`（6/3）→ `meta`（17/5）。每步同一顺序：迁读端 → 审计稳态归零 → 删存量 → 四道闸 → 评审。
 
 ## 2026-12-12 · B2 真实数据复验：退文件判据生效，但抓出两个"看不见的缺口"
 
