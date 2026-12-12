@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { ensureBaseline, orchestrationEnabled, orchestrationOwnerKey, orchestrationRoot, readBaseline } from "./paths.js";
+import { ensureBaseline, orchestrationEnabled, orchestrationOwnerKey, orchestrationRoot, readBaseline, setEnabledFlag } from "./paths.js";
 
 test("显式 env 覆盖：原样使用，不拼 owner 子目录", () => {
 	assert.equal(orchestrationRoot("/repo", { PI_MULTI_AGENT_ORCHESTRATION_DIR: "/tmp/orch" }), "/tmp/orch");
@@ -49,5 +49,20 @@ test("迁移基线：只写一次，之后复用（否则每次启用都刷新�
 		assert.equal(readBaseline(root), 1_000);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("开关持久化：on 记住、off 忘掉，且不影响 env 显式值", () => {
+	const dir = mkdtempSync(join(tmpdir(), "flag-"));
+	try {
+		const env = { PI_AGENT_DIR: dir };
+		assert.equal(orchestrationEnabled(env), false, "默认关");
+		setEnabledFlag(true, env);
+		assert.equal(orchestrationEnabled(env), true, "on 之后必须记住（/reload 不该忘）");
+		setEnabledFlag(false, env);
+		assert.equal(orchestrationEnabled(env), false);
+		assert.equal(orchestrationEnabled({ ...env, PI_MULTI_AGENT_ORCHESTRATION: "1" }), true, "env 仍可强制打开");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
 	}
 });

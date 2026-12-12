@@ -10,7 +10,7 @@
  * 不同主机的两个 Pi 会话各用一根，避免 §5.15 说的"共享一根互相踩"。
  */
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { hostname } from "node:os";
 import { join } from "node:path";
@@ -46,7 +46,9 @@ export function orchestrationRoot(cwd: string, env: NodeJS.ProcessEnv = process.
 
 /** 开关只在显式 "1" 时为真：新行为默认关（AGENTS.md 产品规）。 */
 export function orchestrationEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-	return env[ORCHESTRATION_SWITCH_ENV] === "1";
+	if (env[ORCHESTRATION_SWITCH_ENV] === "1") return true;
+	// 没有 env 时看持久化标记：用户点过 on 就该记住，不该每次 /reload 又变回未启用
+	return hasEnabledFlag(env);
 }
 
 /** 按天分目录：`<root>/<YYYY-MM-DD>`。为什么按天：上游 main.jsonl 不压缩，保留期只能靠换根。 */
@@ -92,5 +94,41 @@ export function readBaseline(ownerRoot: string): number | undefined {
 		return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
 	} catch {
 		return undefined;
+	}
+}
+
+/**
+ * 开关的持久化。
+ *
+ * 为什么需要：`on` 只作用于当前进程，`/reload` 重建扩展后又会变回"未启用"——
+ * 用户实测两次都是"我明明开过"。所以把选择落在文件里：存在=想用，删除=不想用。
+ * 优先级仍是：环境变量显式 `1` > 文件 > 默认关（环境变量用于一次性/CI 场景）。
+ */
+const ENABLED_FILE = "enabled";
+
+function agentOrchestrationDir(env: NodeJS.ProcessEnv = process.env): string {
+	const agentDir = env.PI_AGENT_DIR?.trim() || join(homedir(), ".pi/agent");
+	return join(agentDir, "orchestration");
+}
+
+export function hasEnabledFlag(env: NodeJS.ProcessEnv = process.env): boolean {
+	try {
+		return readFileSync(join(agentOrchestrationDir(env), ENABLED_FILE), "utf8").trim() === "1";
+	} catch {
+		return false;
+	}
+}
+
+export function setEnabledFlag(value: boolean, env: NodeJS.ProcessEnv = process.env): void {
+	const dir = agentOrchestrationDir(env);
+	try {
+		if (!value) {
+			rmSync(join(dir, ENABLED_FILE), { force: true });
+			return;
+		}
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, ENABLED_FILE), "1\n", "utf8");
+	} catch {
+		/* 落盘失败只影响"下次自动开启"，不该让当前会话失败 */
 	}
 }

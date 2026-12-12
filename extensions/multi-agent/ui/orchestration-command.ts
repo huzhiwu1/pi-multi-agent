@@ -43,39 +43,39 @@ export function registerOrchestrationCommand(codex: CommandRegistrar, state: Ext
 			try {
 				const live = await port.inspectLive();
 				const readOnly = port.readOnly();
-				// settled 不算"运行中"（评审 F6：已终结的 run 混进来会让人以为还在跑）
 				const active = live.runs.filter((run) => run.phase !== "settled");
 				const settled = live.runs.length - active.length;
 				const recovery = state.orchestrationRecovery ?? [];
-				// 对账门接在生产里（评审：只在单测里调用等于死代码）
+				const interrupted = recovery.filter((decision) => decision.action === "settle-interrupted").length;
 				const { scanReceipts, scanUntracked } = await import("../orchestration/reconcile-scan.js");
 				const journal = await port.journalRuns();
 				const scan = scanReceipts(state.runsDir, journal);
-				// 丢写的唯一可查证据：磁盘有回执、日志里没有
-				// ensureBaseline 在这里是**一次性回填**：早期版本没有基线文件，读不到就会把
-				// 历史 run 全算成丢写（实测 180 条误报）。补写一次之后不再变化。
 				const { ensureBaseline: baselineOf, orchestrationRoot } = await import("../orchestration/paths.js");
 				const untracked = scanUntracked(state.runsDir, journal, { since: baselineOf(orchestrationRoot(ctx.cwd)) });
-				const interrupted = recovery.filter((decision) => decision.action === "settle-interrupted").length;
+				const problems = scan.mismatches.length + untracked.untracked.length + (state.orchestrationMirrorFailures ?? 0);
+
+				// 第一段：一句人话结论。体检全绿时不该让人读五行技术字段。
+				const head =
+					problems === 0
+						? `✅ 正常：已记录 ${live.runs.length} 次派发（运行中 ${active.length}），日志没丢、与回执一致。`
+						: `⚠ 有 ${problems} 处异常，逐条见下。`;
 				const lines = [
-					`调度：${live.scheduling}`,
-					readOnly ? `只读：${readOnly}` : "可写",
-					active.length === 0 ? "运行中：无" : `运行中：${active.length}`,
-					settled > 0 ? `已终结：${settled}` : undefined,
-					interrupted > 0 ? `待结算（启动时判定中断）：${interrupted}` : undefined,
-					...active.slice(0, 10).map((run) => `  ${run.runId} · ${run.phase} · ${run.displayStatus}`),
+					head,
+					`存储：${orchestrationRoot(ctx.cwd)}`,
+					readOnly ? `只读（${readOnly}）—— 另一个 Pi 正在用同一份日志，这里只看不写` : undefined,
+					interrupted > 0 ? `上次退出时有 ${interrupted} 个任务跑到一半，已标记为「中断」，需要你决定是否重派` : undefined,
+					...active.slice(0, 10).map((run) => `  ▶ ${run.runId} · ${run.phase} · ${run.displayStatus}`),
+					settled > 0 ? `已终结：${settled}（用 /codex runs 看目录）` : undefined,
 					(state.orchestrationMirrorFailures ?? 0) > 0
-						? `⚠ 双写失败 ${state.orchestrationMirrorFailures} 次（最后：${state.orchestrationMirrorLastError ?? "unknown"}）`
+						? `✖ 有 ${state.orchestrationMirrorFailures} 次终态没写进日志（最后一条：${state.orchestrationMirrorLastError ?? "unknown"}）`
 						: undefined,
-					scan.mismatches.length > 0
-						? `⚠ 对账不一致 ${scan.mismatches.length} 条（已比对 ${scan.checked}，跳过 ${scan.skipped}）`
-						: undefined,
-					...scan.mismatches.slice(0, 5).map((item) => `  ✖ ${item.runId}：${item.reason}`),
+					scan.mismatches.length > 0 ? `✖ ${scan.mismatches.length} 条「回执与日志结论不一致」` : undefined,
+					...scan.mismatches.slice(0, 5).map((item) => `    ${item.runId}：${item.reason}`),
 					untracked.untracked.length > 0
-						? `⚠ 有回执但不在日志里 ${untracked.untracked.length} 条（双写可能丢，已扫 ${untracked.scanned}）`
+						? `✖ ${untracked.untracked.length} 条「磁盘有回执、日志里没有」——可能是日志写失败`
 						: undefined,
 				].filter((line): line is string => line !== undefined);
-				ctx.ui.notify(lines.join("\n"), readOnly || interrupted > 0 ? "warning" : "info");
+				ctx.ui.notify(lines.join("\n"), problems === 0 && !readOnly ? "info" : "warning");
 			} catch (error) {
 				ctx.ui.notify(`读取编排状态失败：${error instanceof Error ? error.message : String(error)}`, "error");
 			}

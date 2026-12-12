@@ -9,7 +9,7 @@
  */
 import type { ExtensionState } from "../core/types.js";
 import { initOrchestration } from "./init.js";
-import { ensureBaseline, orchestrationRoot, orchestrationStorageRoot } from "./paths.js";
+import { ensureBaseline, orchestrationRoot, orchestrationStorageRoot, setEnabledFlag } from "./paths.js";
 import { pruneOrchestrationRoots, retentionDays } from "./retention.js";
 
 export interface EnableResult {
@@ -41,6 +41,7 @@ export async function enableOrchestration(state: ExtensionState, cwd: string, de
 		return { ok: false, message: `打开失败：${result.unavailable}` };
 	}
 	state.orchestrationEnabled = true;
+	setEnabledFlag(true); // 记住选择：下次 /reload 或新会话自动开
 	state.orchestration = result.port;
 	state.orchestrationUnavailable = undefined;
 	state.orchestrationReadOnly = result.readOnly;
@@ -58,6 +59,7 @@ export async function enableOrchestration(state: ExtensionState, cwd: string, de
 export async function disableOrchestration(state: ExtensionState): Promise<EnableResult> {
 	const port = state.orchestration;
 	state.orchestrationEnabled = false;
+	setEnabledFlag(false);
 	state.orchestration = undefined;
 	state.orchestrationReadOnly = undefined;
 	state.orchestrationRecovery = undefined;

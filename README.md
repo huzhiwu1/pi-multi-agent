@@ -550,7 +550,7 @@ node scripts/diagnose-codex-model.mjs --model gpt-6.2-sol
 | `/codex jobs [--status running\|done\|failed]` | 后台任务；超过 24h 的旧记录自动归档到 `~/.pi/agent/codex-jobs/archive/`。作业中断（owner Pi 退出/被强杀）时，**已完成的任务会逐个列出来并带上 run 目录**，未完成的显示为一条中断说明 |
 | `/codex log` | 查看派发日志 |
 | `/codex runs` | 查看历史与运行目录占用 |
-| `/codex orchestration [on\|off]` | 查看编排真相层状态（调度 / 各 run 相位 / 对账 / 丢写 / 只读原因）；`on`/`off` 就地开启或关闭，无需重启 |存储根用 `PI_MULTI_AGENT_ORCHESTRATION_DIR` 覆盖；进度日志按天分根、保留 `PI_MULTI_AGENT_RETENTION_DAYS`（默认 7）天 |
+| `/codex orchestration [on\|off]` | 一句话体检（正常/异常）+ 存储路径 + 运行中的 run；`on`/`off` 就地开关并**记住选择**（下次 `/reload` 自动沿用） |存储根用 `PI_MULTI_AGENT_ORCHESTRATION_DIR` 覆盖；进度日志按天分根、保留 `PI_MULTI_AGENT_RETENTION_DAYS`（默认 7）天 |
 | `/codex open` | 查看回执和产物目录 |
 | `/codex steer <run-id\|latest> <text>` | 给进行中的派发追加指示 |
 | `/codex answer <id> <答复>` | 回答 agent 的追问（`awaiting` 状态）；需 `PI_CODEX_QUESTIONS=1` |
