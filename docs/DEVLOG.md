@@ -1881,3 +1881,37 @@ stalled = false
 
 **遗留**：codex 侧真机验证等 12/14 额度恢复；单测已用实测报文结构覆盖映射
 （`assistant/tool_use`、`user/tool_result`、`assistant/thinking`）。
+
+---
+
+## 2026-12-12 编排真相层 B0 → B2b（日志即真相的最小闭环）
+
+**意图**：把"单一可信源"从方案落到代码——派发生命周期写进 append-only 日志，其余（相位、恢复、
+对账）全部由日志派生；同时保证**默认关时与改造前逐字节一致**。
+
+**改了什么**（每步都过四道闸，均有评审回执）：
+
+| 批次 | 内容 | 关键教训（评审逼出来的） |
+|---|---|---|
+| B0 | `orchestration/{port,dispatch-task,seq}.ts`，端口 + 假任务 + 信封 | 判定只认 phase，不许靠"感觉"；假绿用例要重写 |
+| B0.5 | 接线：`ExtensionState` 三槽 + 惰性 `import()` + `/codex orchestration` | port.js 静态依赖 pi-durable，静态 import 会让**整个扩展**加载失败 |
+| B0.6 | 修 F1-F7 | ① 模块级 `didInitOrchestration` 让**切会话后编排永久死亡**（上游 newSession 也发 shutdown 但不重载模块）② 跨进程双开无防护（上游 JSONL 无锁）→ `owner.lock` + pid/token 活性检测 |
+| 保留期 | 按天换根 + 删过期根 | 上游 main.jsonl 不压缩；用**目录名**而非 mtime 判过期 |
+| B1a | 日志层 intent/settled + fold | ① 全量单链 → **第二次派发必判"日志损坏"**，改每 run 一条链 ② 终态必须类型必填 status ③ `EntryQuery` 默认 **descending**，不显式 ascending 会把链读反 |
+| B1b | 双写终态 + 对账函数 | 对账门**接在单测里等于死代码**；fire-and-forget 退出丢写要 shutdown flush |
+| B1 收口 | reconcile-scan + flushMirror + 失败环形缓冲 | skip 路径必须豁免，否则门第一天就红 |
+| B2a | 恢复改日志优先 | **部分丢写会让 run 从决策数组消失**→ 并集 + `journal-missing`；「日志空」与「日志被剪」用 sidecar 存在性区分 |
+| B2b | intent 打点 | 先内联两个单次变量腾行数（`orchestrator.ts` 620 行上限，只减不增） |
+| 修误报 | 迁移基线 | 用户实测「180 条丢写」实为迁移前历史 run——时间窗分不出两种情况 |
+| 加固 | 并发写串行化 | 读两次日志取链尾 → 并发撞 seq，**表现为"日志损坏"** |
+
+**验证**：`check:fast` 全绿 / `verify-by-name` 0 新增失败 / `smoke.sh` 10 tools + 26 commands /
+orchestration 69 条用例（含真 SIGKILL、并发、端到端对账）。
+
+**偏离与裁决**：
+- 计划里的「ExternalDispatch 任务」实现改为 **entry 日志层**（理由：任务相位机要另造一套等待语义）；
+- intent 打点从 B1 推迟到 B2b（理由：`orchestrator.ts` 行数上限，只减不增）；
+- worktree 共享存储根 = **有意**（用户选 A），并发安全由 owner.lock 兜住。
+
+**下一步**：B3 拆 `spawnOne`（`retryAndValidatePhase` 现在 7 参数、74 行，抽出去可一次性
+解决 620 行上限，为后续 B4 腾空间）。

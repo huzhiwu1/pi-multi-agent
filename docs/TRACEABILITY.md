@@ -89,3 +89,16 @@
 | 裁决入口（默认关）：`discuss` 默认后台启动、完成唤醒，`discuss_decide` 落盘，超时由规则聚合接管 | SPEC-DISCUSS §5.0/§10/§11 | `ui/discuss-decide.ts`、`run/discussion-job.ts`、`ui/tools.ts`、`core/schema/config.schema.json` | 🔨 代码与用例已补；本轮验证命令被权限层拒绝 | `run/discussion-job.test.ts`（立即返回与唤醒）；`ui/discuss-decide.test.ts`（默认关、模型两两不同、拒绝回显）；`run/discussion.test.ts` T15 与时限计时器 |
 | 待裁决落成 Question（`kind:"decision"` + `options`，可点选也可自由描述，`decidedBy:"user"`） | SPEC-DISCUSS §4.1/§10.1（T23/T24） | — | ⏳ 未实现：待裁决只落 `manifest.state`，不在 `?N 待答` 列表里 | — |
 | 讨论面板与 `/codex discuss` | SPEC-DISCUSS §10（T10/T11） | `ui/discuss-view.ts`、`ui/commands.ts` | 🔨 逐轮只读视图与命令已实现；本轮验证命令被权限层拒绝 | `ui/discuss-view.test.ts`（立场/原文/路径、无讨论、latest 选择） |
+
+## 编排真相层（B0–B2b，2026-12-12）
+
+| 目标 | SPEC / 设计 | 代码 | 验证证据 |
+|---|---|---|---|
+| 单一可信源：派发生命周期进 append-only 日志 | `docs/PROPOSAL.md` §3/§5.6 | `orchestration/journal.ts`（entry + fold）、`port.ts`（record/write/read） | `journal.test.ts` 12 条、`port.test.ts` 17 条 |
+| 恢复只认日志；丢写不得被当成"没派过" | §5.14 | `port.ts:recover`（journal ∪ 投影 + journal-missing + terminal-on-disk） | `port.test.ts` 三条（双源同框 / 缺席者 / 回执交叉查） |
+| 终态双写且失败可见 | SPEC-001 + §7.1 B1b | `orchestration/mirror.ts`、`run/orchestrator/finalize.ts` | 单元 4 条 + 接线 2 条（含真端口端到端） |
+| 对账（call ↔ result） | §8.1 | `orchestration/reconcile-scan.ts` | 一致性 / 不一致 / 日志损坏 / 基线前不误报 |
+| 保留期 7 天 | P2 | `orchestration/retention.ts`、`paths.ts` | `retention.test.ts` 4 条 |
+| 默认关时零影响 | 产品规矩 | `app/state.ts`（只读开关）、`extensions/pi-multi-agent.ts`（惰性 import） | `wiring.test.ts` 2 条 + 真机 `/codex orchestration` |
+
+**已知偏离**：B1 只抄终态（intent 在 B2b 补上）；B3/B4 未开始（结构改善，不阻塞可用性）。
