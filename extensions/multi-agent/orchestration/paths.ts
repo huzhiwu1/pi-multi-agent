@@ -47,3 +47,14 @@ export function orchestrationRoot(cwd: string, env: NodeJS.ProcessEnv = process.
 export function orchestrationEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
 	return env[ORCHESTRATION_SWITCH_ENV] === "1";
 }
+
+/** 按天分目录：`<root>/<YYYY-MM-DD>`。为什么按天：上游 main.jsonl 不压缩，保留期只能靠换根。 */
+export function dayKey(now: number = Date.now()): string {
+	return new Date(now).toISOString().slice(0, 10);
+}
+
+export function orchestrationStorageRoot(cwd: string, now: number = Date.now(), env: NodeJS.ProcessEnv = process.env): string {
+	const root = orchestrationRoot(cwd, env);
+	// 显式覆盖时**不**再按天分：测试与验收要能精确指到一个空目录，否则每次跑都开新根、旧根还在。
+	return env[ORCHESTRATION_DIR_ENV]?.trim() ? root : join(root, dayKey(now));
+}

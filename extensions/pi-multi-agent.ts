@@ -31,9 +31,20 @@ export default function (pi: ExtensionAPI) {
 				// 惰性 import：port.js 静态依赖 pi-durable。用户没装依赖时若静态 import，
 				// 整个扩展会在加载期崩掉（delegate/qoder 全不可用）——评审点名的降级要求。
 				const { createOrchestrationPort } = await import("./multi-agent/orchestration/port.js");
-				const { orchestrationRoot } = await import("./multi-agent/orchestration/paths.js");
+				const { orchestrationRoot, orchestrationStorageRoot } = await import("./multi-agent/orchestration/paths.js");
+				const { pruneOrchestrationRoots, retentionDays } = await import("./multi-agent/orchestration/retention.js");
+				// 保留期（P2：7 天）在开会话时清一次。删的是"按天分的过期根"，失败只影响空间不影响可用性。
+				const pruned = pruneOrchestrationRoots(orchestrationRoot(ctx.cwd), { days: retentionDays() });
+				if (pruned.removed.length) {
+					ctx.ui.setStatus(
+						"orchestration-retention",
+						`已清理 ${pruned.removed.length} 天的编排日志（${(pruned.bytes / 1024 / 1024).toFixed(1)}MB）`,
+					);
+					setTimeout(() => ctx.ui.setStatus("orchestration-retention", undefined), 5_000).unref?.();
+				}
 				const port = createOrchestrationPort();
-				await port.open({ storageRoot: orchestrationRoot(ctx.cwd), paused: true });
+				// 按天换根：上游 main.jsonl 不压缩，保留期只能靠换目录（不是原地压缩）
+				await port.open({ storageRoot: orchestrationStorageRoot(ctx.cwd), paused: true });
 				// 顺序固定：inspect → recover → resume（先 resume 会让调度器抢在足迹判定前重进 handler）
 				await port.inspectLive();
 				await port.recover();
