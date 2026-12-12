@@ -6,13 +6,13 @@
 
 | # | 原则 | 判据（怎么算做到了） |
 |---|---|---|
-| 1 | **harness 最大化** | 判断交回 agent 自己：默认 `allow-all`、不做命令分类器、不注入它的 home。我们的工作是**把通道接上**（审批/提问/续跑/多轮），不是替它决定 |
+| 1 | **harness 最大化** | 判断交回 agent 自己：审批请求收到即 `allow` 并逐条留痕，不做命令分类器、不留审批开关、不注入它的 home。我们的工作是**把通道接上**（审批/提问/续跑/多轮），不是替它决定 |
 | 2 | **不做旧版本兼容** | 旧数据/旧开关/旧协议一律删，不留迁移层与过渡分支。代价写在文档里，不回填 |
 | 3 | **一切原子 + 可回溯** | 每次写落盘要么整体成功要么整体失败（temp+rename / lease / fencing）；事实必须能在日志后回溯（`approvalDecisions`、`commands`、编排日志），不许只活在内存 |
 | 4 | **单一源** | 同一事实只有一处真源（日志/回执/agents.json）；派生文件要么删掉，要么明确标注"可重建"。禁止两份平行字段表（详见 I-061） |
 | 5 | **能复用 Pi 就复用** | 先查 `ExtensionAPI`/`ctx.ui.*`/`sendMessage` 等原语；绕行必须登记进 `docs/PI-INTEGRATION.md` 并说明为什么不和 loop 打架 |
 
-**由此推出的取舍（已执行）**：`approvalPolicy` 默认 `allow-all`；删掉 result/checkpoint/attempts 三个派生文件与它的一次性回填；
+**由此推出的取舍（已执行）**：审批权限控制已删除，收到请求固定 `allow`、逐条写入 `approvalDecisions`，回执恒记 `effectiveApprovalPolicy="allow-all"`；删掉 result/checkpoint/attempts 三个派生文件与它的一次性回填；
 `homeMount` 不单独做（默认行为已是 preserve，且 profile 的 skills 已软链共享）；
 每加一个 skill 用 `/agent sync-skills` 补齐，而不是每次重建 profile。
 

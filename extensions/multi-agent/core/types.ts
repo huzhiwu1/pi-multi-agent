@@ -406,7 +406,7 @@ export interface RunResult extends RunAudit {
 	continuations?: number;
 	/** 非正常收尾：续跑失败、自动多轮预算耗尽，或跨 attempt 无进展。 */
 	endReason?: "upstream-ceiling" | "idle-stalled" | "no-progress" | "turn-limit";
-	/** 审批判定留痕（仅非 off 档写）：每次 canUseTool / 服务端审批请求的 verdict 汇聚于此。 */
+	/** 审批请求留痕：每次 canUseTool / 服务端审批请求的固定 allow 响应汇聚于此。 */
 	approvalDecisions?: import("./approval-policy.js").ApprovalDecisionEntry[];
 }
 

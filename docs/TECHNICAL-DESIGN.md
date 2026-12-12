@@ -81,6 +81,30 @@ flowchart TD
 | 7 | **事实** | 磁盘上谁说了算：回执、台账、会话索引 | `store/runs.ts`、`store/receipt.ts`、`store/ledger.ts`、`store/memory.ts`、`store/metrics.ts`、`store/job-query.ts`；`store/reconcile.ts`、`store/policy.ts`、`store/audit.ts`【计划】 | 写失败不推进终态；缺失由 reconciler 补 orphan【计划】 |
 | 8 | **观测** | 现在卡在哪、为什么、谁在动 | `heartbeat.json`、`progress.log`（`bridge/runner.ts` 写）；`store/diagnostics.ts`【计划】、`ui/footer.ts`【计划】 | 停滞 → `stalled`（可续，不判失败） |
 
+### 3.2.1 传输矩阵：**每端一条路**（2026-12-12 裁决）
+
+删掉 `exec` 与 `sdk-codex` 之后，合法传输只有两条，且与 agent 一一对应：
+
+| agent | 唯一传输 | 凭据/进程 | 能力（决定 harness 上限） |
+|---|---|---|---|
+| codex | `app-server` | 起 `codex app-server` 子进程 | thread 可续 + 审批面 + 插话（steer） |
+| qoder | `sdk-qoder` | 常驻 daemon | thread 可续 + 审批面 + 插话 |
+
+被删的两条为什么不合格（判据是**能力**，不是偏好）：
+
+| 传输 | 缺什么 | 后果 |
+|---|---|---|
+| `exec` | 无 threadId、无审批面、无插话 | 到上游上限即死（换不了气）、命令被 SDK 自动拒、多轮/插话全不可用 |
+| `sdk-codex` | 有 thread，但无审批面、无插话 | 能续不能批，能力仍少一半；且让 codex 出现第三条路，每条都要单独验 |
+
+**不做降级**：某条传输不可用时**硬失败**，不再静默换一条能力残缺的路。代价用预检补齐——
+派发前检查「CLI 是否存在 / 该 agent 的子命令是否存在 / 是否已登录 / 端口是否被占」，
+四种原因给四条可执行修复提示。判据：**错误信息里必须出现能照做的动作**，
+否则等于把"静默降级"换成"静默失败"，稳定性没有真正提高。
+
+**为什么这是稳定性的提升**：路径数从 4 降到 2，每条能力只实现一次、只验一次；
+不存在"两套实现行为不一致"和"某台机器偷偷走了另一条路"这两类故障。
+
 ### 3.3 谁写哪些文件（事实的归属）
 
 ```mermaid

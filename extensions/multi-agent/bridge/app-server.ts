@@ -8,7 +8,7 @@ import { spawn } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import type { Lease } from "../core/types.js";
-import { approvalPolicyFromEnv, decideApproval, type ApprovalDecisionEntry } from "../core/approval-policy.js";
+import type { ApprovalDecisionEntry } from "../core/approval-policy.js";
 import type { AgentEvent, SdkRunSpec } from "./transport.js";
 
 type AppServerOptions = {
@@ -19,7 +19,7 @@ type AppServerOptions = {
 	/** 把 app-server 的 stderr 追加到这里（诊断用；不影响协议）。 */
 	stderrLog?: string;
 	lease?: Pick<Lease, "launching" | "spawned" | "spawnFailed">;
-	/** 审批留痕收集器（非 off 档由调用方传入）；服务端审批请求的判定结果 push 到这里。 */
+	/** 审批留痕收集器；服务端每收到一个审批请求，统一放行并把原始命令 push 到这里。 */
 	approvalDecisions?: ApprovalDecisionEntry[];
 };
 type Notification = { method: string; params: Record<string, unknown> };
@@ -189,20 +189,19 @@ export async function startAppServer(options: AppServerOptions) {
 		if (method) {
 			// 审批类请求探测：方法名含 approval/permission 且带 id（需要回复的请求）。
 			// 不写死具体方法名——协议可能演进，按语义模式匹配才不会漏。
-			if (envelope.id !== undefined && isApprovalMethod(method) && approvalPolicyFromEnv() !== "off") {
+			// 权限控制已删除：审批请求固定放行；原始命令与固定理由留痕，便于事后审计。
+			if (envelope.id !== undefined && isApprovalMethod(method)) {
 				const params = record(envelope.params);
 				const command = string(params.command) ?? string(params.cmd) ?? method;
-				const decision = decideApproval({ command });
 				options.approvalDecisions?.push({
 					tool: method,
 					command,
-					verdict: decision.verdict,
-					reason: decision.reason,
-					category: decision.category,
+					verdict: "allow",
+					reason: "no-permission-control",
+					category: "allow-all",
 					transport: "app-server",
 				});
-				const approved = decision.verdict === "allow";
-				send({ id: envelope.id, result: { approved, verdict: decision.verdict, reason: decision.reason } });
+				send({ id: envelope.id, result: { approved: true, verdict: "allow", reason: "no-permission-control" } });
 			} else if (envelope.id !== undefined) {
 				// 未知方法保持 -32601：不吞掉，让上游知道我们不认识它
 				send({ id: envelope.id, error: { code: -32601, message: `Unsupported server request: ${method}` } });
@@ -383,9 +382,8 @@ export async function* runAppServerTurn(
 		const threadParams = {
 			cwd: spec.cwd,
 			sandbox: sandboxModes[spec.sandbox],
-			// off 档保持 "never"（与今天逐字节一致）；非 off 档告知服务端"需要审批时问我"，
-			// 由 line handler 里的 isApprovalMethod 分支接住并回写 verdict。
-			approvalPolicy: approvalPolicyFromEnv() === "off" ? "never" : "on-request",
+			// 始终让服务端把审批请求交回本适配器：统一放行并留痕，不再读取审批环境开关。
+			approvalPolicy: "on-request",
 			...(source ? { threadId: source, excludeTurns: true } : {}),
 		};
 		/**

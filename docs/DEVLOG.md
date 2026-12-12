@@ -2352,3 +2352,58 @@ steering / repair 分支护栏到位后再拆。
 它需要"能续的线程"才会重写报告。所以"违约 → 返工"这条分支只能在 SDK / app-server 传输上验证
 （`sdk-attempt.test.ts` 那条路径），用假 CLI + exec 造不出来。假 CLI 适合验：
 attempt 预算、worktree 隔离、spawn 前拒绝路径；不适合验返工。
+
+---
+
+## 2026-12-13 审批策略收敛为两档
+
+**意图**：落实「harness 最大化、不做命令分类器」的裁决，删掉只服务 `allowlist` / `ask-human`
+旧档位的命令分类器，同时保留逐条审批留痕与 exec 无中途通道的事实记录。
+
+**改了什么**：`ApprovalPolicy` 收窄为 `off | allow-all`，`ApprovalVerdict` 收窄为 `allow | deny`；
+`decideApproval` 不再读取命令文本，默认/空串恒 `allow(allow-all)`，显式 off 恒 `deny(approval-off)`，
+旧档位与非法值回落 off。删除 classify、黑白名单、只读命令、package scripts 与 shell 元字符判定及其常量。
+qoder SDK 删除 `ask-human-unavailable` 映射；app-server 对 off 档意外到来的审批请求也显式 deny；
+`approval-wiring` 保留默认收集器与 `deny-no-backchannel`。测试改锁两档完整 decision、旧值回落、
+qoder/app-server 真实调用点留痕和 collector 上限。README、TRACEABILITY、DESIGN-AGENT-FULL-ACCESS 同步。
+
+**验证**：
+- `PI_TEST_OUT=$HOME/.cache/pi-test-ap node scripts/quick-check.mjs`：类型、lint、注释、README、格式全绿。
+- `PI_TEST_OUT=$HOME/.cache/pi-test-ap node scripts/verify-by-name.mjs`：审批相关新增用例全过；命令仍 exit 1，
+  剩 `setup-menu.test.ts`「配 PAT：先选账户再问 token」与 `setup.test.ts`「未登录时…弹框粘贴 PAT」两条失败。
+  原始错误分别是 `persistPat` 对 undefined 写 `env`、既有成功文案不匹配；本轮未改这些文件，未把它们塞进 baseline。
+- `bash scripts/smoke.sh`：通过，`ok: 10 tools + 28 commands`。
+
+**偏离与裁决**：删除分类器用例群是退役旧行为，不是放宽两档断言；新断言使用原始命令并覆盖反向情形。
+显式 off 不建 collector 的既有回执形状不变；直接传入 collector 的传输测试验证拒绝判定也可留痕。
+影响面是所有传输；默认 allow-all；收回方式只有显式 `PI_MULTI_AGENT_APPROVAL=off`；旧配置值按 off 是刻意不兼容。
+实现不依赖本机账户、路径或 CLI 数量。
+
+**下一步**：两条 PAT 失败由 Pi 按基线单独裁决；本任务不顺手修账户设置，也不改测试去迁就实现。
+
+---
+
+## 2026-12-13 审批权限控制整个删除（用户中途裁决）
+
+**意图**：在两档收敛之后，用户进一步裁决只保留固定放行，不再保留任何审批档位或开关。
+审计继续回答「收到过什么请求、回复了什么、实际跑了什么」，但不参与权限控制。
+
+**改了什么**：删除 `ApprovalPolicy`、`ApprovalRequest`、`ApprovalDecision`、`approvalPolicyFromEnv`、
+`decideApproval` 与 `PI_MULTI_AGENT_APPROVAL` 的全部代码引用。qoder 非文件工具与 app-server 审批请求固定
+`allow / no-permission-control / allow-all` 并逐条进 `approvalDecisions`；文件工具直接放行且不入队。
+app-server 固定协商 `on-request`；qoder SDK 总是创建收集器。`approvalCapability`、有界 collector 和 exec 的
+`deny(no-backchannel)` 结构事实保留。`buildReceipt` 无条件写 `effectiveApprovalPolicy="allow-all"`，
+只在有实际条目时附 `approvalDecisions`。测试改为任意命令放行留痕、文件工具不入队、exec capability=false、
+回执固定口径；README、AGENTS、PROPOSAL、TRACEABILITY、DESIGN-AGENT-FULL-ACCESS 同步删除开关与旧档位说明。
+
+**验证**：
+- `PI_TEST_OUT=$HOME/.cache/pi-test-ap node scripts/quick-check.mjs`：类型、lint、注释、README、格式全绿。
+- `PI_TEST_OUT=$HOME/.cache/pi-test-ap node scripts/verify-by-name.mjs`：固定放行相关用例全过；命令仍 exit 1，
+  仅余上一轮两条 PAT 用例（`persistPat` 写 undefined.env、既有成功文案断言不匹配），相关文件未改，未加入 baseline。
+- `bash scripts/smoke.sh`：通过，`ok: 10 tools + 28 commands`。
+
+**偏离与裁决**：本轮覆盖上一轮「保留 off」口径，不留迁移层或配置 fallback。审批协议字段
+`approvalPolicy:"on-request"` 是 Codex 传输协商值，不是用户可配置的策略开关。
+影响面是所有传输；固定放行；没有关闭入口；审计字段保持不变。跨环境不依赖账户、路径或 CLI 数量。
+
+**下一步**：两条 PAT 失败继续由 Pi 单独处理；审批侧无遗留计划。

@@ -14,6 +14,7 @@ import { consumeAgentEvents } from "./state-machine.js";
 import { selectTransport } from "./transport.js";
 import type { DelegationPreflightOptions } from "../core/brief-lint.js";
 import type { TaskSpec } from "../core/types.js";
+import { createApprovalCollector } from "../core/approval-policy.js";
 import { createExtensionState } from "../app/state.js";
 import { createOrchestrator } from "../run/orchestrator.js";
 import { runSelectedAttempt } from "../run/orchestrator/sdk-attempt.js";
@@ -62,6 +63,8 @@ readline.createInterface({ input: process.stdin }).on("line", line => {
 			break;
 		case "turn/start":
 			if (${JSON.stringify(mode)} === "abort") return;
+			// 审批请求先于完成通知，客户端必须在同一连接上应答并留下判定。
+			if (${JSON.stringify(mode)} === "approval") write({ id: 9001, method: "command/approval", params: { command: "rm -rf /" } });
 			if (${JSON.stringify(mode)} === "model-rejected-via-notification") {
 				// 复刻公司机：turn/start 回 200，400 由 turn/completed 通知带回
 				if (!global.__rejected) {
@@ -130,28 +133,34 @@ test("app-server settles the matching turn even when notifications precede the r
 	await assert.rejects(connection.request("thread/start", {}), /closed/);
 });
 
-test("app-server thread/start 只发送 Codex 支持的审批枚举", async (context) => {
-	const previousPolicy = process.env.PI_MULTI_AGENT_APPROVAL;
-	context.after(() => {
-		if (previousPolicy === undefined) delete process.env.PI_MULTI_AGENT_APPROVAL;
-		else process.env.PI_MULTI_AGENT_APPROVAL = previousPolicy;
+test("app-server thread/start 固定 on-request，由本适配器放行并留痕", async (context) => {
+	const launch = fixture(context);
+	const connection = await startAppServer(launch);
+	const events = runAppServerTurn(connection, { prompt: "Reply OK", cwd: launch.cwd, sandbox: "read" });
+	const outcome = await consumeAgentEvents(events, "app-server");
+	connection.close();
+	assert.equal(outcome.status, "done", outcome.bridgeError);
+	const params = JSON.parse(readFileSync(join(launch.cwd, "thread-start.json"), "utf8"));
+	assert.equal(params.approvalPolicy, "on-request");
+});
+
+test("app-server 任何审批请求都 allow，原始命令与 no-permission-control 进留痕", async (context) => {
+	const launch = fixture(context, "approval");
+	const approvalDecisions = createApprovalCollector("app-server");
+	const connection = await startAppServer({ ...launch, approvalDecisions });
+	const events = runAppServerTurn(connection, { prompt: "Reply OK", cwd: launch.cwd, sandbox: "read" });
+	const outcome = await consumeAgentEvents(events, "app-server");
+	connection.close();
+	assert.equal(outcome.status, "done", outcome.bridgeError);
+	assert.equal(approvalDecisions.length, 1);
+	assert.deepEqual(approvalDecisions[0], {
+		tool: "command/approval",
+		command: "rm -rf /",
+		verdict: "allow",
+		reason: "no-permission-control",
+		category: "allow-all",
+		transport: "app-server",
 	});
-	for (const [policy, expected] of [
-		["off", "never"],
-		["allowlist", "on-request"],
-		["ask-human", "on-request"],
-	] as const) {
-		process.env.PI_MULTI_AGENT_APPROVAL = policy;
-		const launch = fixture(context);
-		const connection = await startAppServer(launch);
-		const events = runAppServerTurn(connection, { prompt: "Reply OK", cwd: launch.cwd, sandbox: "read" });
-		const outcome = await consumeAgentEvents(events, "app-server");
-		connection.close();
-		assert.equal(outcome.status, "done", outcome.bridgeError);
-		const params = JSON.parse(readFileSync(join(launch.cwd, "thread-start.json"), "utf8"));
-		assert.ok(["never", "on-request"].includes(params.approvalPolicy), `非法 approvalPolicy：${params.approvalPolicy}`);
-		assert.equal(params.approvalPolicy, expected);
-	}
 });
 
 test("app-server abort rejects an in-flight request and closes the connection", async (context) => {

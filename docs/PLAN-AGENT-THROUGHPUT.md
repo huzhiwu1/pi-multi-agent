@@ -24,7 +24,7 @@
 | **W1** | 可观测：`/codex follow` + jobs 增强 | 看不见 | 常驻 widget（增量读 events.jsonl）+ jobs 表加 attempt/超时/剩余时间 |
 | **W2** | 取消墙钟超时，改"活着就不打断" | 41 分钟里最大那块浪费 | idle-watch + 硬顶默认关 + 超时后**续跑同一 thread** + 回执 `endReason` |
 | **W3** | 测试输出目录参数化 | 写任务串行 | `scripts/test.mjs` 读 `PI_TEST_OUT`；配合 worktree 真并行 |
-| **W4** | `approvalPolicy` 收尾 | 外派不能自验 | 评审 5 条必须改（暖连接串 run、`ask-human-unavailable` 未持久化、exec 伪命令、`FallbackContext` 放宽、`ApprovalCategory` 未用上） |
+| **W4**（已被取代） | ~~`approvalPolicy` 收尾~~ → 见 `DESIGN-AGENT-FULL-ACCESS.md` §10：审批改为**零策略**（只有 allow-all，无开关），外派自验由 PATH/HOME 继承 + `allow-all` 解决 | 外派不能自验 | 评审 5 条必须改（暖连接串 run、`ask-human-unavailable` 未持久化、exec 伪命令、`FallbackContext` 放宽、`ApprovalCategory` 未用上） |
 | **W5** | B4 剩余 | 能力上限 | `homeMount` → `multiTurn` → 会话只存指针（单向门，最后） |
 
 ## 2 W2 细则（用户已明确定口径：**只要还在干活就不该被打断**）

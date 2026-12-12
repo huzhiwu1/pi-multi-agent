@@ -206,20 +206,45 @@ export function registerAgentStatus(pi: ExtensionAPI, state: ExtensionState) {
 	// 会话开始就把"当前配置"写进 footer；之后每次工具起止都会覆盖它，跑完再落回这一行。
 	const startTicker = (ctx: any) => {
 		if (ticker) return;
+		// 上一帧画出来的内容与判活结果：内容没变就不重绘（纯展示，重绘只为反映变化）
+		let lastFrame = "";
+		const aliveCache = new Map<number, { at: number; alive: boolean }>();
+		// pid 判活一秒一次是浪费：存活状态只可能"进程退出"这一种变化，而 job 行本身有心跳/时间戳兜底
+		const PID_CHECK_MS = 5000;
+		const aliveThrottled = (pid: number): boolean => {
+			const now = Date.now();
+			const hit = aliveCache.get(pid);
+			if (hit && now - hit.at < PID_CHECK_MS) return hit.alive;
+			const alive = processAlive(pid) !== false;
+			aliveCache.set(pid, { at: now, alive });
+			return alive;
+		};
 		ticker = setInterval(() => {
 			// 只要还有"在跑的任务行"或"未结束的作业"就继续刷新：
 			// detach 派发不经过 activeTools，旧逻辑下 footer 会一直停在第一帧（用户看到"收尾中"但面板已有 3 个任务）。
 			const liveRows = [...state.boardRows.values()].some((row) => !row.done);
-			const liveJobs = [...state.jobs.values()].some((job) => job.status === "running" && processAlive(job.ownerPid) !== false);
-			if (activeTools.size || liveRows || liveJobs) {
-				// 会话切换后 ctx 已失效：render 内部写状态栏会抛 stale，
-				// 这里捕获并按"该停了"处理（否则进程被定时器带崩，正在跑的作业全成假失败）。
-				try {
-					render(ctx);
-				} catch (error) {
-					if (/stale/i.test(String((error as Error)?.message ?? error))) stopTicker();
-				}
-			} else stopTicker();
+			const liveJobs = [...state.jobs.values()].some(
+				(job) => job.status === "running" && (job.ownerPid === undefined || aliveThrottled(job.ownerPid)),
+			);
+			if (!activeTools.size && !liveRows && !liveJobs) {
+				stopTicker();
+				return;
+			}
+			// 内容指纹：行数 + 每行的关键字段 + 是否有活动工具。不变就不重绘。
+			const frame = [
+				[...state.boardRows.values()].map((row) => `${row.label}|${row.done ? 1 : 0}|${row.lastAction}|${row.tools}`).join(";"),
+				[...state.jobs.values()].map((job) => `${job.id}|${job.status}`).join(";"),
+				[...activeTools].join(","),
+			].join("#");
+			if (frame === lastFrame) return;
+			lastFrame = frame;
+			// 会话切换后 ctx 已失效：render 内部写状态栏会抛 stale，
+			// 这里捕获并按"该停了"处理（否则进程被定时器带崩，正在跑的作业全成假失败）。
+			try {
+				render(ctx);
+			} catch (error) {
+				if (/stale/i.test(String((error as Error)?.message ?? error))) stopTicker();
+			}
 		}, 1000);
 		// 不要让一个纯展示用的定时器把进程钉住
 		(ticker as unknown as { unref?: () => void }).unref?.();

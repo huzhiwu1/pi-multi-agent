@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { delimiter, dirname } from "node:path";
 import { registerDaemon, unregisterDaemons } from "../core/daemon-registry.js";
 import { bareQoderPids } from "../core/reap-daemons.js";
-import { approvalPolicyFromEnv, createApprovalCollector, decideApproval, type ApprovalDecisionEntry } from "../core/approval-policy.js";
+import { createApprovalCollector, type ApprovalDecisionEntry } from "../core/approval-policy.js";
 import type { AgentEvent, SdkRunSpec } from "./transport.js";
 
 const permissionModes = {
@@ -137,16 +137,15 @@ export interface QoderRunOptions {
 /** 只读档允许的工具（官方文档示例用 Read/Grep；Glob 只读） */
 const READ_ONLY_TOOLS = ["Read", "Grep", "Glob"];
 const WRITE_TOOLS = ["Write", "Edit", "MultiEdit", "NotebookEdit", "Bash"];
-/** 文件操作类工具：审批策略下直接放行（permissionMode=acceptEdits 已经管了文件编辑的权限）。 */
+/** 文件操作类工具：permissionMode=acceptEdits 已管文件权限，直接放行且不伪造审批留痕。 */
 const FILE_TOOLS = ["Edit", "Write", "Read", "Grep", "Glob"];
 
 /**
  * 把「我们的传输参数」翻译成 qoder SDK 的 query options。
  * 单独导出是为了能单测：每条映射都能对上一个公开字段名。
  *
- * approvalDecisions 是外部传入的有界收集器（createApprovalCollector），canUseTool 每次判定
- * 往里 push 一条。写档**必须**挂 canUseTool（P2 真因：不挂时 SDK 对要审批的动作无人应答，
- * 自动拒绝）；off 档只是不建收集器（runQoderSdk 里策略非 off 才建），回执不写 approvalDecisions。
+ * approvalDecisions 是外部传入的有界收集器（createApprovalCollector），canUseTool 每次收到审批请求
+ * 都往里 push 一条固定 allow 记录。写档**必须**挂 canUseTool（不挂时 SDK 无人应答，会自动拒绝）。
  */
 export function buildQoderQueryOptions(
 	spec: SdkRunSpec,
@@ -184,7 +183,6 @@ export function buildQoderQueryOptions(
 	};
 	if (Object.keys(extraArgs).length) queryOptions.extraArgs = extraArgs;
 	if (options.maxTurns && options.maxTurns > 0) queryOptions.maxTurns = options.maxTurns;
-	const policy = approvalPolicyFromEnv();
 	if (options.readOnly) {
 		queryOptions.allowedTools = [...READ_ONLY_TOOLS];
 		queryOptions.disallowedTools = [...WRITE_TOOLS];
@@ -192,23 +190,21 @@ export function buildQoderQueryOptions(
 			const name = tool?.name ?? "";
 			// 只读档下写类工具始终拒绝——审批策略不改变只读语义
 			if (WRITE_TOOLS.includes(name)) return { behavior: "deny", message: `${name} 在只读派发中不可用` };
-			// off 档与只读白名单直接放行；其余（理论上已被 allowedTools 限制）走审批兜底。
-			// 兜底不看收集器在不在：判定结果不许取决于"有没有人记账"。
-			if (policy === "off" || READ_ONLY_TOOLS.includes(name)) return { behavior: "allow" };
+			// 只读清单内的工具直接放行；其余未登记工具也放行，但留下一条审批审计记录。
+			if (READ_ONLY_TOOLS.includes(name)) return { behavior: "allow" };
 			return toolVerdict(name, tool?.input, approvalDecisions);
 		};
 	} else {
 		// 写档必须挂 canUseTool（P2 真因：不挂时 SDK 对要审批的动作无人应答 → 自动拒绝）。
-		// 文件操作直接放行（permissionMode 管它们的权限），其余由审批策略裁决；off 档恒 deny(approval-off)。
+		// 文件操作直接放行（permissionMode 管它们的权限），其余审批请求统一放行并留痕。
 		queryOptions.canUseTool = async (tool) => toolVerdict(tool?.name ?? "", tool?.input, approvalDecisions);
 	}
 	return queryOptions;
 }
 
 /**
- * canUseTool 的单次裁决：文件工具直接 allow（写档下 permissionMode 已管权限），其余把 command
- * 交给 decideApproval；每条判定 push 进 collector 留痕（allow-all 也不例外）。
- * ask-human 在非交互会话里无人可问，必须 fail-closed 成 deny（ask-human-unavailable）。
+ * canUseTool 不再做权限判定：文件工具直接 allow 且不留痕，其余审批请求统一 allow，
+ * 并把原始命令与 no-permission-control 理由 push 进 collector。
  */
 async function toolVerdict(
 	name: string,
@@ -217,18 +213,15 @@ async function toolVerdict(
 ): Promise<{ behavior: "allow" | "deny"; message?: string }> {
 	if (FILE_TOOLS.includes(name)) return { behavior: "allow" };
 	const command = typeof input?.command === "string" ? input.command : name;
-	const decision = decideApproval({ command });
 	approvalDecisions?.push({
 		tool: name,
 		command,
-		verdict: decision.verdict,
-		reason: decision.reason,
-		category: decision.category,
+		verdict: "allow",
+		reason: "no-permission-control",
+		category: "allow-all",
 		transport: "sdk-qoder",
 	});
-	if (decision.verdict === "allow") return { behavior: "allow" };
-	if (decision.verdict === "ask-human") return { behavior: "deny", message: `ask-human-unavailable: ${decision.reason}` };
-	return { behavior: "deny", message: decision.reason };
+	return { behavior: "allow" };
 }
 
 export async function loadQoderSdk(): Promise<QoderSdkLike> {
@@ -455,8 +448,8 @@ export async function runQoderSdk(sdk: QoderSdkLike, spec: SdkRunSpec, options: 
 	const borrowed = await getDaemon(sdk, options);
 	const daemon = borrowed.daemon;
 	const prompt = createPrompt(spec.prompt);
-	// 审批留痕：非 off 档时收集每次 canUseTool 的判定，附到回执里
-	const approvalDecisions = approvalPolicyFromEnv() !== "off" ? createApprovalCollector("sdk-qoder") : undefined;
+	// 权限控制已删除：每个 canUseTool 审批请求都放行，并统一汇入回执留痕。
+	const approvalDecisions = createApprovalCollector("sdk-qoder");
 	const query = sdk.query({ prompt, options: buildQoderQueryOptions(spec, options, daemon, approvalDecisions) });
 	const cancel = async () => {
 		try {
@@ -473,7 +466,7 @@ export async function runQoderSdk(sdk: QoderSdkLike, spec: SdkRunSpec, options: 
 		close: prompt.close,
 		warm: borrowed.warm,
 		...(borrowed.handshakeMs !== undefined ? { handshakeMs: borrowed.handshakeMs } : {}),
-		...(approvalDecisions ? { approvalDecisions } : {}),
+		approvalDecisions,
 	};
 }
 

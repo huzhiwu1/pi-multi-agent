@@ -58,9 +58,9 @@ flowchart LR
 | `run/orchestrator.ts` | 605 |
 | `core/types.ts` | 604 |
 | `orchestration/port.ts` | 590 |
-| `bridge/sdk-qoder.ts` | 586 |
+| `bridge/sdk-qoder.ts` | 584 |
 | `ui/questions.ts` | 540 |
-| `bridge/app-server.ts` | 537 |
+| `bridge/app-server.ts` | 538 |
 | `ui/tools.ts` | 517 |
 | `ui/follow-view.ts` | 516 |
 | `run/orchestrator/sdk-attempt.ts` | 503 |
@@ -83,5 +83,5 @@ flowchart LR
 
 ## 文件数 / 总行数
 
-- 文件 212 个，总行数 30742
+- 文件 212 个，总行数 30642
 - 目录分布：(root) 16 · app 1 · bridge 25 · core 58 · prompt 7 · run 35 · store 23 · ui 47

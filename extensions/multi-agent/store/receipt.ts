@@ -4,7 +4,6 @@ import { isAbsolute, join, resolve } from "node:path";
 import type { AgentReport, RunAudit, RunResult, Status, TaskSpec } from "../core/types.js";
 import type { Handoff, HandoffInput } from "../core/handoff.js";
 import { compactSteeringReceipt, type SteeringReceiptEntry } from "../core/steering.js";
-import { approvalPolicyFromEnv, type ApprovalPolicy } from "../core/approval-policy.js";
 
 /**
  * 调用契约（SPEC-001）：每次派发都必须落到一条回执。
@@ -69,9 +68,9 @@ export interface Receipt extends RunAudit, Pick<RunResult, "warm" | "handshakeMs
 	continuations?: number;
 	/** 非正常收尾的原因标签（如 upstream-ceiling：上游上限到了但拿不到 threadId）。 */
 	endReason?: RunResult["endReason"];
-	/** 本次派发实际生效的审批档位；没有审批发生也要写，回答「当时到底放没放行」。 */
-	effectiveApprovalPolicy?: ApprovalPolicy;
-	/** 审批判定留痕（≤20 条，仅非 off 档写）：回答「哪些动作被审了、verdict 是什么」。 */
+	/** 本次派发采用无权限控制口径；恒为 allow-all，不能省略审计归属。 */
+	effectiveApprovalPolicy?: "allow-all";
+	/** 审批请求留痕（≤20 条）：文件工具无审批往返，不伪造条目。 */
 	approvalDecisions?: import("../core/approval-policy.js").ApprovalDecisionEntry[];
 }
 
@@ -227,10 +226,9 @@ export function buildReceipt(
 		// 只在发生过续跑/带原因标签时写：老 run 没有这两个字段，回执形状保持不变。
 		...(result.continuations !== undefined ? { continuations: result.continuations } : {}),
 		...(result.endReason !== undefined ? { endReason: result.endReason } : {}),
-		// 只在非 off 档写：off 是默认值，写出来会改动默认回执的字节（steering-receipt 有字节级用例锁着），
-		// 而 off 档本来就没有任何审批需要归属。开了审批才需要回答「这次是谁批的」。
-		...(approvalPolicyFromEnv() === "off" ? {} : { effectiveApprovalPolicy: approvalPolicyFromEnv() }),
-		...(approvalPolicyFromEnv() === "off" || !result.approvalDecisions?.length ? {} : { approvalDecisions: result.approvalDecisions }),
+		// 权限控制已删除，但回执始终回答「本次是什么口径」；有实际审批请求时才附逐条数组。
+		effectiveApprovalPolicy: "allow-all",
+		...(result.approvalDecisions?.length ? { approvalDecisions: result.approvalDecisions } : {}),
 	};
 }
 

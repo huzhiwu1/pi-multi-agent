@@ -52,7 +52,7 @@
 | 目标 | SPEC | PLAN | 代码与验证证据 |
 |---|---|---|---|
 | daemon env 继承 PATH/HOME/LANG；复用键含 env 指纹（E1 分支） | DESIGN-AGENT-FULL-ACCESS P1 | — | `bridge/sdk-qoder.ts` `daemonEnv()`/`envFingerprint()`。证据：`sdk-qoder.test.ts` 三条（铺设顺序、改 PATH 必换 daemon、还原后复用旧槽）。🔨 四道闸未运行（本会话无审批面） |
-| 写档恒挂 `canUseTool`；`allow-all` 档恒 allow 且逐条留痕 | DESIGN-AGENT-FULL-ACCESS P2 | — | `bridge/sdk-qoder.ts` `toolVerdict()`、`core/approval-policy.ts` allow-all 分支。证据：`approval-wiring.test.ts`、`approval-policy.test.ts`。🔨 同上 |
+| 写档恒挂 `canUseTool`；审批请求固定 allow 且逐条留痕，不再有审批档位或开关 | DESIGN-AGENT-FULL-ACCESS P2 | — | `bridge/sdk-qoder.ts` `toolVerdict()` 与 `bridge/app-server.ts` 审批分支统一写 `no-permission-control`；`core/approval-policy.ts` 只保留收集器与能力位。证据：`approval-wiring.test.ts`、`approval-policy.test.ts`、`app-server.test.ts`。 |
 | full 档 = `bypassPermissions` + `--dangerously-skip-permissions`（不用 yolo/dontAsk） | DESIGN-AGENT-FULL-ACCESS P3 | — | `bridge/sdk-qoder.ts` `buildQoderQueryOptions()`。证据：`approval-wiring.test.ts` full 档用例。🔨 同上 |
 
 ## M2.10 / M2.11 派发追踪
@@ -124,7 +124,7 @@
 | **B2** 通信改 Submission | steer / ask / answer 全走 Inbox，`requestId` 去重 | 🟡 **一半**：提问契约（asked/answered/cancelled，含 worktree/decisionKind/discussionDir）+ 双写 + 对账（missing/staleOpen/journalOnly/mismatched/incomplete）+ 回填 + 默认关的日志快照读端全部完成并过评审 | **未做**：写端异步化（`questions.finish/consume` 仍同步写文件）、`requestId` 去重、`dropped` 进回执。这也是 `questions.json` 仍不能删的唯一原因 |
 | **B2a/B2b** 恢复改日志 | 恢复只认日志 + intent 打点 | ✅ 完成 | `port.recover`（journal ∪ 投影、journal-missing、terminal-on-disk）、端到端用例 |
 | **B3** 派生替换 | 回执/看板/footer/成本改 fold；删 meta/result/heartbeat/checkpoint/attempts/questions | 🟡 **派发类已收口**：`result.json` 完全退役（停写 + 读端并入 meta + 存量删 + 回填模块移除）、`checkpoint.json` 整模块退役、`attempts.json` 退役（是 bridge-events 的副本）、`attempt.json` 与 `heartbeat.json` 判明是**运行时状态不删**（删 heartbeat 会让崩掉的 run 永远补不上回执） | **剩**：`meta.json`（16 个读端，卡在「日志默认开」这个产品决策）、`questions.json`（卡在 B2 写端）、看板/成本改 fold、G13/G14/G15 |
-| **B4** 放开自由度 | 去硬 schema 门槛、审批双向、一 run 多轮、会话只存指针、G16、§6.9 停注入 | 🟡 **三件已落地**：①`approvalPolicy`（off/allowlist/ask-human/**allow-all**）+ 三传输接线 + 回执留痕；②`mount` 停注入（改 `--add-dir` 只读根 + `--with-mcp` opt-in + 幂等清理与备份）；③`multiTurn`（`PI_AGENT_MAX_TURNS`，默认 1；报告判停 + turn-limit + thread lease + app-server 非终态保留 writer） | **剩**：`homeMount`、会话只存指针（单向门）、去硬 schema 门槛。证据：`test/regressions/20261213-multiturn-contract.test.ts` 六条、`run/thread-lease.test.ts` 两条。审批按用户裁决为声明式（不做分类器、只接「咨询 Pi」） |
+| **B4** 放开自由度 | 去硬 schema 门槛、审批双向、一 run 多轮、会话只存指针、G16、§6.9 停注入 | 🟡 **三件已落地**：①审批权限控制与开关已删除，三传输收到请求固定 allow + `no-permission-control` 留痕，回执恒写 `effectiveApprovalPolicy="allow-all"`；②`mount` 停注入（改 `--add-dir` 只读根 + `--with-mcp` opt-in + 幂等清理与备份）；③`multiTurn`（`PI_AGENT_MAX_TURNS`，默认 1；报告判停 + turn-limit + thread lease + app-server 非终态保留 writer） | **剩**：`homeMount`、会话只存指针（单向门）、去硬 schema 门槛。证据：`approval-policy.test.ts`、`approval-wiring.test.ts`、`app-server.test.ts` 固定放行契约；`test/regressions/20261213-multiturn-contract.test.ts` 六条、`run/thread-lease.test.ts` 两条。需要人拍板时只接 agent 的 blocked/提问通道 |
 
 **更新（B2 收尾阶段）**：提问通道已有 ①日志契约（asked/answered/cancelled 全字段，含 worktree/decisionKind/discussionDir）
 ②真实链路双写（finish/consume）③对账（missing/staleOpen/journalOnly/mismatched/errors）

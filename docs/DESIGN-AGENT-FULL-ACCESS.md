@@ -42,7 +42,7 @@ flowchart LR
 
 ## 1 不变量（任何实现都不许破坏）
 
-1. **默认安全**：`PI_MULTI_AGENT_APPROVAL` 默认 `off`；`sandbox` 默认值改动必须写进 README。
+1. **无权限控制**：审批请求固定 `allow` 并逐条留痕，不再有审批档位或环境开关；`sandbox` 默认值改动必须写进 README。
 2. **能力位单一来源**：一处算出"这条传输能不能审批/能不能写/能不能 exec"，其他地方只读它。
 3. **放行必须可审计**（评审纠正过口径）：要么有**审批留痕**（`approvalDecisions`，我们参与了判定），
    要么有**执行留痕**（`result.commands` + `events.jsonl`，它自己跑的命令）。
@@ -94,7 +94,7 @@ flowchart TB
 
 | 模块 | 职责 | 关键契约 | 文件 |
 |---|---|---|---|
-| 权限判定 | 命令 → `allow/deny/ask-human/allow-all` | 纯函数、无 I/O 副作用（只读 package.json 与 env） | `core/approval-policy.ts` |
+| 审批审计 | 收集固定 `allow` 留痕与传输能力位 | 不读命令内容、不读环境开关、不做权限判定 | `core/approval-policy.ts` |
 | 权限接线 | 把判定接到三条传输，留痕进回执 | `approvalCollectorFor(transport)` / `noBackchannelDecisions()` | `bridge/approval-wiring.ts` |
 | 档位映射 | 我们的 `read/workspace/full` → 各 CLI 的真实词表 | 一张表，禁止散落 | `core/argv.ts`、`bridge/app-server.ts`、`bridge/sdk-qoder.ts` |
 | 环境铺设 | 给 agent 的 shell 一个能用的 PATH/HOME | 必须含 `dirname(process.execPath)` | `bridge/sdk-qoder.ts:daemonEnv` |
@@ -181,7 +181,7 @@ dist/index.js: n.permissionMode === "yolo" ? e.push("--yolo") : e.push("--permis
 
 | 我们的档位 | qoder SDK（daemon） | codex exec | codex app-server | sdk-codex |
 |---|---|---|---|---|
-| `read` | `permissionMode:"default"` + `allowedTools` 白名单 + `canUseTool`（只读工具 allow / 写工具 deny） | `-s read-only -a never` | `sandbox:"read-only"`, `approvalPolicy:"on-request"`（off 档 `never`） | `sandboxMode:"read-only"` |
+| `read` | `permissionMode:"default"` + `allowedTools` 白名单 + `canUseTool`（只读工具 allow / 写工具 deny） | `-s read-only -a never` | `sandbox:"read-only"`, `approvalPolicy:"on-request"`（固定放行并留痕） | `sandboxMode:"read-only"` |
 | `workspace` | `"acceptEdits"` + `canUseTool`（编辑类 allow，其余交策略） | `-s workspace-write -a never` | `sandbox:"workspace-write"`, 同上 | `"workspace-write"` |
 | `full` | `"bypassPermissions"` **+ `allowDangerouslySkipPermissions:true`** + `canUseTool`（恒 allow） | `-s danger-full-access -a never` | `sandbox:"danger-full-access"`, `approvalPolicy:"never"` | `"danger-full-access"` |
 
@@ -190,33 +190,20 @@ dist/index.js: n.permissionMode === "yolo" ? e.push("--yolo") : e.push("--permis
 所以修法的主线是"**每条写档都挂 canUseTool**"，而不是换枚举值；`allowDangerouslySkipPermissions`
 只是把"根本不会问"的部分也一起放过。
 
-**审批面仍要接**（yolo 之外的降级路径）：
+**审批面只做固定放行与审计**（2026-12-13 权限控制整个删除）：
 
 ```mermaid
 sequenceDiagram
   participant A as 外部 agent
   participant T as 我们的传输层
-  participant P as approval-policy
   participant R as 回执/日志
-  A->>T: 要执行 `ls -1 / | head -3`
-  alt 档位=full(yolo)
-    T-->>A: 直接放行（无审批往返）
-    T->>R: 记 allow-all（仍然留痕）
-  else 档位=allowlist / ask-human
-    T->>P: decideApproval({command})
-    P-->>T: allow / deny / ask-human
-    alt ask-human 且无人类通道
-      T-->>A: deny(reason="ask-human-unavailable")
-      T->>R: 记 deny/ask-human-unavailable
-    else allow
-      T-->>A: 放行
-      T->>R: 记 allow/<category>
-    end
-  end
+  A->>T: 审批请求（附原始命令）
+  T-->>A: allow / no-permission-control
+  T->>R: 原始命令 + allow + no-permission-control + allow-all
 ```
 
-**`allow-all` 档**（用户明确要"不要卡住"）：`decideApproval` 恒 `allow`，`category:"allow-all"`，
-**但每条仍进 `approvalDecisions`**。README 必须写：这等于把机器执行权交给 agent。
+不解释命令文本，也没有审批开关。文件工具在 qoder 写档仍按既有约定直接放行且不入队；
+app-server 固定协商 `on-request`，保证审批请求回到本适配器留下审计记录。
 
 ### P4-0 · 先修一个**设计缺陷**：per-attempt 的 idle 判据永远触发不到
 
@@ -343,11 +330,7 @@ flowchart TD
   B -->|read| C["只读根：不加 add-dir"]
   B -->|workspace| D["允许写仓内"]
   B -->|full| E["yolo / danger-full-access"]
-  A --> F{"approvalPolicy?"}
-  F -->|off| G["不挂 canUseTool；off 档回执不加字段"]
-  F -->|allowlist| H["三类白名单 → allow；其余 ask-human"]
-  F -->|ask-human| I["分类同 allowlist，文案区分"]
-  F -->|allow-all| J["恒 allow，但逐条留痕"]
+  A --> F["审批请求固定 allow / no-permission-control，并逐条留痕"]
   A --> K["铺 env：PATH/HOME/configDir"]
   K --> L{"node 可解?"}
   L -->|否| M["fail-fast：报 command not found + 建议"]
@@ -380,7 +363,7 @@ flowchart TD
 
 | 风险 | 处置 |
 |---|---|
-| `yolo` + `allow-all` = 机器执行权完全交给外部 agent | 默认关；README 写明；即使 allow-all 也逐条留痕；保留 `PI_AGENT_FORBID_FULL=1` |
+| `bypassPermissions` + `allowDangerouslySkipPermissions` + 固定审批放行 = 机器执行权完全交给外部 agent | README 写明只审计、不拦截；审批请求逐条留痕，命令另有 `result.commands` + `events.jsonl`；保留 `PI_AGENT_FORBID_FULL=1` |
 | 把 PATH/HOME 传进 agent 后，它能读到什么 | **事实**：profile 的凭据本来就经 `envExtra` 进 daemon env（`orchestrator.ts:375` ← `prof.profile.env`），agent `echo $QODERCN_PERSONAL_ACCESS_TOKEN` 就能拿到——那是它的登录态，删了它就不工作。加 `HOME` 后它也能读 `~/.ssh`、`~/.codex/auth.json`。所以口径是：**只传它自己需要的（PATH/HOME/LANG + 它自己的凭据），不整包 `process.env`**——避免把 Pi 自己的其它密钥带进去；不要写成"避免把 token 带进去"，那是假的 |
 | 续跑让"失败"看起来像"成功" | 回执必须写 `continuations`；连续 N 次仍未完成 → 判失败并说明 |
 | 并行后资源争抢（CPU/daemon） | `PI_TEST_OUT` + 现有 scheduler 并发上限，不另开池 |
@@ -430,9 +413,9 @@ P1（PATH 没传）、P2（没有审批面）、P3（档位词表）。交互式
 
 | 项 | 落法 |
 |---|---|
-| `allow-all` | 该档恒 `allow`（连黑名单也不看），仍逐条进 `approvalDecisions`；**2026-12-12 用户裁决：设为代码默认值**（不设 env 即 allow-all）。收回去用 `PI_MULTI_AGENT_APPROVAL=off`（全拒）或 `=allowlist`。代价写进 README：程序不再替你把关命令本身，但它跑过什么仍有 `result.commands` + `events.jsonl` 全量留痕 |
+| 固定放行 | 审批请求恒 `allow`，理由 `no-permission-control`，逐条进 `approvalDecisions`；回执恒写 `effectiveApprovalPolicy="allow-all"`。代价写进 README：程序不再替你把关命令本身，执行命令另有 `result.commands` + `events.jsonl` 全量留痕 |
 | 最大 harness | `sandbox=full` 已是默认；补 `allowDangerouslySkipPermissions` 与 `canUseTool`（P2/P3） |
-| 删除拦截式校验 | 删掉"命令分类 → 拒绝"这条主路线的**默认阻断**：默认不再 deny，只记录。保留 `deny-blacklist` 仅作为**显式配置**（`PI_MULTI_AGENT_APPROVAL=allowlist`）下的行为 |
+| 删除权限控制 | 删除命令分类、策略类型、判定函数与审批环境开关；审批只负责固定放行和审计，需要人决策时走 agent 自己的 blocked/提问通道 |
 
 ### 10.2 审批模型的最终形态：**不做分类器，只接"咨询 Pi"这条通道**
 
@@ -451,11 +434,12 @@ P1（PATH 没传）、P2（没有审批面）、P3（档位词表）。交互式
 | agent 自己的判断 | 它决定要不要删/改 | 什么都不做（这正是"发挥最大 harness"） |
 | **需要人决策** | 它会 `blocked` + `nextStep`（已有通道） | **接住并转给 Pi**：写 `questions` → Pi 用 `codex_answer` 作答 → 同一 thread 续跑（已实现，B2 收尾） |
 
-**分类器保留但不进默认路径**：`approvalPolicy=allowlist` 作为**可选 opt-in**（给"想拦一类命令"的人），
-默认 `relay`（= 全开 + 只接咨询）。这样：
-- 默认不卡任何人（用户要的）；
-- 想收紧的人有开关（产品守则要求）；
-- 我们不再假装能靠正则判断安全。
+**分类器与审批开关均已删除（2026-12-13）**：审批请求固定 `allow`，理由固定 `no-permission-control`，
+每次请求都有原始命令与结果留痕；回执用 `effectiveApprovalPolicy="allow-all"` 标明本次口径。
+这样：
+- 不再因策略配置改变执行结果；
+- 审计只记录事实，不参与控制；
+- 我们不再假装能靠正则判断安全，也不保留策略层死重量。
 
 ### 10.3 必须保留的三样（不是权限，是防数据损坏）
 ### 10.4 声明式契约（替代权限控制）
@@ -481,5 +465,5 @@ forbidden?: {
 
 ### 10.5 与"默认安全"的关系
 
-代码默认值仍是 `off`（不配置的人拿到的是保守行为）；本机通过 `agents.json` 开到 `allow-all`。
-如果以后要把 `allow-all` 变成产品默认，那是另一个决策，需要先回答"换台机器/换个人用会怎样"。
+权限控制已整个删除，所有环境都采用同一固定放行口径；跨机器不依赖账户、CLI 数量、环境变量或本机路径。
+代价是默认不做命令级事前拦截，审计依赖回执 `approvalDecisions`、`result.commands` 与事件日志。

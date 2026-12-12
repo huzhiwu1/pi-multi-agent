@@ -110,7 +110,13 @@ export const DEFAULT_TIMEOUT_SEC = num(process.env.PI_CODEX_TIMEOUT_SEC, 900);
  */
 export const QODER_MAX_SEC = num(process.env.PI_QODER_MAX_SEC, 780);
 
-/** 允许的"续跑次数"上限：到上游上限就续一口气，但不能无限续（默认 6 = 约 78 分钟）。 */
+/**
+ * 续跑次数兜底（默认 30 ≈ 6.5 小时）。
+ *
+ * 为什么从 6 提到 30：真正的停止信号已经有三条更硬的——已交报告 / 无新工具调用（no-progress）/
+ * 跨 attempt 空闲（idle-stalled）。次数上限只是防跑飞的兜底，设得太低会**误杀在干活的 agent**
+ * （实测一次重构 40 分钟仍在稳定产出，6 次刚好卡在边界）。兜底就该宽，判据才该严。
+ */
 export const AGENT_MAX_CONTINUATIONS = readAgentMaxContinuations();
 
 /**
@@ -118,8 +124,8 @@ export const AGENT_MAX_CONTINUATIONS = readAgentMaxContinuations();
  * 测试要能用 env 压成 1 验证"到上限就停"；const 在模块加载时定格，env 后改就看不见了。
  */
 export function readAgentMaxContinuations(): number {
-	const raw = Number(process.env.PI_AGENT_MAX_CONTINUATIONS ?? 6);
-	return Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : 6;
+	const raw = Number(process.env.PI_AGENT_MAX_CONTINUATIONS ?? 30);
+	return Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : 30;
 }
 
 export const AGENT_MAX_TURNS = readAgentMaxTurns();

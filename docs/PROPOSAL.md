@@ -1261,7 +1261,7 @@ sequenceDiagram
 | 用哪些 MCP / skills | **agent 自己**（我们只做冲突检测与审计） | 现状已部分保留（`mount.ts`） |
 | 会话怎么走、要不要 resume/fork | **agent 自己**（用它的原生 resume） | 我们只记指针（详见 §6.8.3） |
 | 报告写成什么样 | **agent 自己**（散文也行） | 结构化只是加分项（§6.4） |
-| **审批 / 沙箱升级** | **agent 提请求，策略引擎裁决** | 现状是硬拒（`-32601`），必须改成双向消息——详见 §6.8.1 |
+| **审批 / 沙箱升级** | **agent 提请求，传输固定放行并审计** | qoder / app-server 收到请求即 `allow`，理由 `no-permission-control`，逐条写入 `approvalDecisions` |
 | **一次派发干几轮** | **agent 自己**（多轮） | 现状是 turn 完就卸载 thread，详见 §6.8.2 |
 | 进程/连接生命周期 | **程序** | 泄漏 3.7GB（I-005）、孤儿进程 |
 | 投递是否送达 | **程序**（ack/retry/dropped 全留痕） | 模型无法自证收到 |
@@ -1380,7 +1380,7 @@ sequenceDiagram
 | 工具 / MCP | 默认合并保留；`PI_MULTI_AGENT_STRICT_MCP=1` 才屏蔽 | 归它（§6.1） | ✅ 放开 |
 | resume / fork | 用它原生 RPC，但只当 token 存 | task 长驻 + 指针 | 🟡 **半**：没接它自己的 `session_index.jsonl` / `sessions/` |
 | 扩展生态（hooks / plugins / skills / rules / memories） | 隔离 `CODEX_HOME`，部分覆盖 `config.toml` | 一句话"归它" | 🟡 **半**：介于"没覆盖"和"没接管"之间，**从未验证真实生效** |
-| **审批与沙箱升级** | `approvalPolicy:"never"`（`app-server.ts:355`）；任何服务端请求一律回 `-32601 Unsupported server request`（`app-server.ts:177-180` 注释自认"no Pi approval handler"）；exec 侧 `-a never`（`argv.ts:49`） | §6.4 只说"声明式策略 + 审计事件" | ❌ **没放开（硬拒）** |
+| **审批与沙箱升级** | qoder / app-server 已接审批回调；原始命令进 `approvalDecisions` | 固定 `allow / no-permission-control`，不再有权限控制或审批开关 | ✅ **已放开且可审计** |
 | **多轮连续作业** | 一次派发只开一个 turn，`turn/completed` 后立刻 `thread/unsubscribe`（`app-server.ts:351,415,378`；注释说"codex 对同 thread 只允许一个 ad-store writer"） | 未涉及 | ❌ **没放开**：agent 不能自己连续干几轮 |
 | 它自己的会话事实 | 自建 `codex-runs/` + `threads` 注册表 | 指针 | 🟡 半：我们维护了"第二份会话目录" |
 
@@ -1388,77 +1388,42 @@ sequenceDiagram
 `session_index.jsonl`、`sessions/`、`thread-writer-locks/`、`memories_*.sqlite`，`config.toml` 里有 **15 处
 `approval_mode`**（逐工具审批）。也就是说：**它的 harness 比我们现在放开的丰富得多。**
 
-#### 6.8.1 放开一：审批不再是"一律拒绝"，而是双向消息
+#### 6.8.0 最终裁决（2026-12-12，覆盖本节后续所有"策略引擎"表述）
+
+用户裁决：**不做任何权限控制**。理由与我们自己的实测一致——判断该由 agent 自己做（它自带
+`blocked`/提问通道），程序写一个命令分类器只会两头出错（误放行危险命令 / 挡掉正常活儿）。
+
+| 项 | 最终形态 |
+|---|---|
+| 权限控制 | **整个删除**：不再有审批档位、策略类型、判定函数或审批环境变量 |
+| 命令分类器 | 删除（实测两处漏判：`git log --output=<任意路径>` 被判只读、换行注入绕过元字符闸门） |
+| 传输侧 | qoder：`bypassPermissions` + `allowDangerouslySkipPermissions` + 恒挂 `canUseTool`；codex app-server：`approvalPolicy:"on-request"`，回本适配器固定放行 |
+| 审计 | 收到审批请求就放行，但**逐条记 `approvalDecisions`**；实际执行另有 `result.commands` + `events.jsonl` 全量留痕 |
+| 传输矩阵 | 只留 `app-server`（codex）与 `sdk-qoder`（qoder）；`exec`/`sdk-codex` 删除（缺审批面/插话/续跑之一）。不做降级，改派前预检并给出可执行修复提示 |
+
+§6.8.1 已按这一裁决改写为固定放行与审计契约；§6.8.4 同步记录无审批开关的边界。
+
+#### 6.8.1 审批通道：固定放行，只保留审计
 
 ```mermaid
 flowchart LR
-  subgraph AG["外部 agent（它自己的 harness）"]
-    A1["要跑需批准的命令"]
-    A2["想澄清 / 提问"]
-  end
-  subgraph US["我们（程序守边界）"]
-    IB["Inbox（同一条通道）<br/>approval.request · question · steer"]
-    PE["策略引擎<br/>allowlist / denylist / 默认拒绝"]
-    AD["审计 entry<br/>谁批准了什么"]
-  end
-  H["人或 Pi 主 agent"]
-  A1 -->|"approval.request"| IB
-  A2 -->|"question"| IB
-  IB --> PE
-  PE -->|"allow / deny（自动）"| AD
-  PE -->|"ask-human"| H
-  H -->|"approval.response"| AD
-  AD -->|"写回 agent"| AG
+  A["外部 agent 发出审批请求"] --> T["qoder canUseTool / app-server JSON-RPC handler"]
+  T -->|"allow / no-permission-control"| A
+  T -->|"原始命令 + allow-all"| R["回执 approvalDecisions"]
+  R --> C["result.commands + events.jsonl 记录实际执行"]
 ```
 
-现状的后果很具体：agent 想装依赖、想读仓外文件、想跑带副作用的命令时，它**询问的通道被我们回了一个
-JSON-RPC 错误**，于是只有两条路——失败，或者绕过（写脚本自己干）。它不是"没有审批能力"，是"问了没人接"。
+**当前契约**：不做权限判定，也不把请求转成人工作业。qoder 的文件工具直接放行、不入队；其它工具与
+app-server 的审批请求统一返回 `allow`，理由为 `no-permission-control`，类别为 `allow-all`。
+回执恒写 `effectiveApprovalPolicy="allow-all"`，因此即使某次没有审批请求，也能回答这次运行采用什么口径。
 
-**改成（契约）**：
-
-> ⚠ 评审修正：**不能用 `InboxItem.mode:"approval"`**——上游 `mode` 是封闭联合 `steer|followUp|write`
-> （`spec.md:2254-2256`），而且高层 `Conversation.submit` 会启动 Pi 内部的 `pi.generation`
-> （`submissions.ts:188-205`），对**外部 CLI** 不成立。审批必须走**我们自己的 message ledger**（task 级 entries + document）。
-
-```ts
-// 我们自己的 approval 账本（不是 pi-durable 的 submission）
-await rt.commit(async (tx, cur) => {
-	await tx.appendEntry(ApprovalEntry, rt.conversationId, {
-		approvalId: `ap:${threadId}:${reqId}`,
-		request: { command, paths, risk, sandboxEscalation },
-		state: "pending",
-	});
-	return { status: "running", checkpoint: cur.checkpoint };   // 审批不改变相位
-}, ctx);
-
-const verdict = policy.decide(req);        // "allow" | "deny" | "ask-human"（策略在程序侧）
-await recordVerdict(rt, ctx, { approvalId, verdict, by: verdict === "ask-human" ? "human" : "policy" });
-```
-
-**逐传输能不能真双向（评审要求补表，否则就是"名义双向"）**
-
-| 传输 | 通道 | 能否真回写 | 做不到时 |
-|---|---|---|---|
-| app-server | JSON-RPC 对称；`-32601` 只是我们没写 handler（`app-server.ts:177-180`） | **能**：实现 handler + 异步响应信封（方法名要按实际版本探测，不写死） | — |
-| SDK（codex/qoder） | `canUseTool` 回调（进程内同步） | **能**，真双向 | — |
-| MCP 侧 | `elicitation`（`2025-06-18` 规范） | 依赖对方实现了 MCP client 端 | 未验证 → 按 false 处理 |
-| **exec** | 无中途通道（`SPEC-012:38-44`） | **不能** | `approvalResponse=false` → 直接 `deny(no-backchannel)` + 留痕，**不许假装问了** |
-
-能力位：`capabilities.approvalResponse: boolean`。为 false 时，"放开审批"退化为"明确拒绝并说明"，
-回执里写 `approval: {mode:"deny-no-backchannel"}`，不能写成"已询问"。
-
-**starter allowlist（否则 deny-by-default 只是"问了必拒"）**：默认只放三类——
-① 只读命令（`rg/ls/cat/git status/git diff`）；② 项目声明的构建与测试命令（`package.json` 里的 script 名）；③ `--version` 类探测。
-其余一律 `ask-human`。**空 allowlist 等于没放开**，这条写进 README。
-
-| 策略档 | 谁决定 | 什么时候用 |
+| 传输 | 通道 | 当前行为 |
 |---|---|---|
-| `allow` | 白名单（如只读命令、已验证的构建命令） | 高频、无副作用 |
-| `deny` | 黑名单（`rm -rf`、写保护区、`git push`） | 一律拒绝并留痕 |
-| `ask-human` | 人 / Pi 主 agent（经 `deliver` + `unanswered` 超时） | 其余 |
+| app-server | JSON-RPC 对称请求 | 固定 `on-request`；handler 回复 allow 并留痕 |
+| qoder SDK | `canUseTool` | 非文件工具回复 allow 并留痕；文件工具直接 allow、不入队 |
+| exec | 一次性 spawn，无中途通道 | `approvalResponse=false`；只记 `deny(no-backchannel)` 结构事实，不假装问过 |
 
-**必须同时有的三件**：① 四种结果（`allow/deny/timeout/expired`）全部进日志；② `approval` 的默认值
-**不做命令分类器**（2026-12-12 裁决：分类器实测有 `git --output`、换行注入两处漏判，已从默认路径撤下）；③ 回执里写 `effectiveApprovalPolicy`，让人知道这次是"谁批的"。
+审计数组由 `createApprovalCollector` 限界为 20 条；实际执行命令另由 `result.commands` 与 `events.jsonl` 留痕。
 
 #### 6.8.2 放开二：一个 run = 一个 thread 的多轮，退订只在终态
 
@@ -1488,19 +1453,18 @@ await recordVerdict(rt, ctx, { approvalId, verdict, by: verdict === "ask-human" 
 
 | 默认值 | 取值 | 为什么 |
 |---|---|---|
-| `approval.policy` | **`allow-all`（2026-12-12 用户裁决）** | 判断交回 agent 自己：它自带 `blocked`/提问通道，需要人拍板时会问 Pi。程序不再替你把关命令本身，但每条判定仍进 `approvalDecisions`、跑过的命令另有 `result.commands` 全量留痕。收回去：`=off`（全拒）或 `=allowlist`（三类白名单）。**默认值变更理由见 DEVLOG「裁决：allow-all 设为代码默认」** |
+| 审批 | **权限控制已删除（见 §6.8.0）** | 判断交回 agent 自己；审批请求固定 `allow` 并写入 `approvalDecisions`，回执恒写 `effectiveApprovalPolicy="allow-all"`，实际命令另有 `result.commands` 全量留痕 |
 | `multiTurn.maxTurns` / `maxTokens` | 有上限（默认如 8 轮 / 预算） | 多轮 = 多花上下文；没有上限就是无底洞 |
 | `home.mount` | `preserve`（保留用户 hooks/plugins/skills） | 只有显式 `strict` 才隔离；隔离要写明"会失去什么" |
 | 审计 | 每次 approval / escalation 一条 entry | 没有审计的放开等于没放开 |
 
-**风险**：放开审批后，"程序保证安全"这句话的含金量变了——它保证的是"**每条请求都有一次被拒绝的机会**"，
-而不是"**命令不会造成损害**"。这句话必须写进 README，不能含糊。
+**风险**：固定放行意味着程序不提供命令级安全保证；它保证的是「审批请求与实际命令都可事后审计」。
+这句话必须写进 README，不能把审计描述成拦截。
 
 #### 6.8.5 一句话回答"能不能发挥真实 harness"
 
-> 报告形态、提问、工具/MCP：**能**（方案已放开）。
-> 审批、多轮、会话事实：**现在不能，上面三处补上才能**——而这三处的零件方案里已经有了
-> （Inbox/Submission 天然承载审批、task 天然长驻、指针天然引用），缺的是把它们写成契约而不是"以后再说"。
+> 报告形态、提问、工具/MCP 与审批通道：**能**；审批请求固定放行并留痕。
+> 多轮已接入；会话事实仍以指针化目标为准，避免维护第二份会话目录。
 
 ---
 
@@ -1583,7 +1547,7 @@ gantt
 | **B1 派发改为 task** | 一次派发 = 一个自定义 task；外部 agent 作为外部副作用（三明治）；**同时双写**（写 entry 也写旧 meta/result）并落 **G14a 保留期契约**；修 `appServerProbe` 无界缓存 | ① 三传输同一输入 → 同一组 entry 形状；② **压测门**：3 并发 × 100 事件/秒，记录 entry/marker 字节、commit p50/p99、`kill -9` 丢失条数；p99 超窗口或已提交进度回退即不通过 | 旧派发保留一版（**双写是回滚前提**） | 压测不过，或连续写 1 小时磁盘增量超预算 → 停 |
 | **B2 通信改 Submission** | 走**我们自己的消息账本**（不绑上游 Inbox：其 `mode` 是封闭联合、高层 `Conversation.submit` 会启动 Pi 内部 generation，对**外部 CLI** 不成立）；`requestId` 去重 | 投递丢失用例：对方不消费 → `dropped` 进回执 | 双写一版 | 出现"投递成功但无记录" → 停 |
 | **B3 派生替换** | 回执/看板/footer/成本改 `fold()`；删 `meta/result/checkpoint/attempts/questions`（**heartbeat/attempt 属运行时状态，不删**——删 heartbeat 后崩溃的 run 永远补不上回执，见 `reconcile-runs.ts:103`；`attempt.json` 是 fencing 主状态）；补 G13 跨进程协商、G14 保留期契约、G15 实际模型入回执 | ① 删文件后视图数值不变；② **两个 Pi 各派 1 写任务不再互踩**；③ 保留期到期后终态摘要仍在 | 快照对比不过则回滚 | 任一数值变化或保留期删掉终态 → 停 |
-| **B4 放开自由度 + 验证器自验 + 卸载注入** | ①去掉硬 schema 门槛与 `pi_message` 仿造工具；② **审批改双向消息**（§6.8.1）；③ **一 run 多轮**、退订只在终态（§6.8.2）；④ 会话只存指针（§6.8.3）；⑤ G16 验证器自验；⑥ 按 §6.9 停止注入并清理存量 | ① 真机 3 任务：格式漂移不再返工、插话三条传输可送达；② **agent 的 approval.request 能被允许/拒绝并留痕**；③ 一次派发内 agent 自己连做 ≥2 轮；④ 伪 runner 六种输出全部 fail-closed | 四个独立开关（`approvalPolicy` / `multiTurn` / `homeMount` / `mount`） | ①种伪输出仍 exit 0；②审批默认变成"放行"；③任一条退化为"静默拒绝" → 停 |
+| **B4 放开自由度 + 验证器自验 + 卸载注入** | ①去掉硬 schema 门槛与 `pi_message` 仿造工具；② **审批固定放行并留痕**（§6.8.1）；③ **一 run 多轮**、退订只在终态（§6.8.2）；④ 会话只存指针（§6.8.3）；⑤ G16 验证器自验；⑥ 按 §6.9 停止注入并清理存量 | ① 真机 3 任务：格式漂移不再返工、插话三条传输可送达；② **任何审批请求都固定 allow，且原始命令与 no-permission-control 进 approvalDecisions**；③ 一次派发内 agent 自己连做 ≥2 轮；④ 伪 runner 六种输出全部 fail-closed | 独立开关只保留 `multiTurn` / `homeMount` / `mount`；审批无开关 | ①种伪输出仍 exit 0；②审批请求未放行或未留痕；③任一条退化为"静默拒绝" → 停 |
 
 ### 7.0.1 实现期的五处裁决（覆盖上文，2026-12-12）
 
@@ -1592,8 +1556,8 @@ gantt
 | # | 方案原文 | 实测事实 | 现行口径 |
 |---|---|---|---|
 | 1 | B3 删 `meta/result/heartbeat/checkpoint/attempts/questions` | 删 `heartbeat.json` → `reconcile-runs.ts:103` 拿不到心跳就 `skipped` → 崩溃的 run **永远补不上回执**；`attempt.json` 是 fencing 主状态（`core/run-identity.ts:74`） | 删 `result`（已完成）/`checkpoint`（已完成）/`attempts`（已完成）/`meta`/`questions`；**`heartbeat` 与 `attempt` 保留**，它们是运行时状态而非派生视图 |
-| 2 | 审批默认 `deny-by-default + allowlist` | 用户裁决：不给外部 agent 设审批闸门（`allow-all` 已成为代码默认，`26b33e3`） | 默认 `allow-all`；`off`/`allowlist` 作为可选收紧 |
-| 3 | 审批走策略引擎（allowlist/denylist/ask-human） | 分类器实测两处漏判（`git log --output=`、换行注入），且天然"要么放行危险命令、要么挡正常活儿" | **不做分类器**；全开 + 只接"咨询 Pi"通道（agent 自己 `blocked` → questions → Pi 作答）。分类器降级为 opt-in |
+| 2 | 审批由程序裁决 | 用户裁决：不给外部 agent 设审批闸门，权限控制整个删除 | 审批请求固定 `allow`；没有审批开关或策略配置 |
+| 3 | 审批走策略引擎 | 分类器实测两处漏判（`git log --output=`、换行注入），且天然"要么放行危险命令、要么挡正常活儿" | **不做分类器**；固定放行 + `no-permission-control` 留痕，需要人拍板时只接 agent 自己的 blocked/提问通道 |
 | 4 | B2「steer/ask/answer 全走 Inbox」 | 上游 `InboxItem.mode` 是封闭联合 `steer\|followUp\|write`；高层 `Conversation.submit` 会启动 Pi 内部 generation，对**外部 CLI** 不成立 | 走**我们自己的消息账本**：questions 契约/双写/对账/回填/快照读端已完成；剩写端异步化 + `requestId` 去重 + `dropped` 留痕 |
 | 5 | 验收＝`check:fast`→`verify-by-name`→`smoke.sh` | ①`smoke` 命令数 26→**27**（新增 `/codex follow`）；②CI 跑 **Node 22**、本地 Node 24，`unref` 定时器让 `await` 在 22 下判"事件循环已空"（为此 CI 连红两天）；③本机 `/tmp` 一次会话被清 3 次，产物被清后用例会**悄悄变少不报错** | 三道闸 + **Node 22 与 24 双跑**；测试产物目录用 `~/.cache/pi-test-*`，**不用 `/tmp`**；另加一条硬约束：**qoder 上游每次会话约 800s 被 SIGTERM**，长任务靠 continuation 换气（`AGENT_MAX_CONTINUATIONS`，默认 6） |
 
@@ -1720,7 +1684,7 @@ I-029 与 I-030 视觉相连。本轮已修正标题行。
 
 | # | 场景 | 为什么高频 | 现在怎么答 |
 |---|---|---|---|
-| **M1** | agent 中途要装依赖（npm/pip/apt） | 实测最常见的卡点，写任务失败的首要原因 | 走 §6.8.1 审批：`approval.request` → starter allowlist（构建/测试命令放行，`npm install` 默认 `ask-human`）→ 批准后放行；**未批准不得绕过** |
+| **M1** | agent 中途要装依赖（npm/pip/apt） | 实测最常见的卡点，写任务失败的首要原因 | 审批请求固定放行并留痕；agent 自己判断依赖是否该装，实际命令进 `result.commands` 与 `events.jsonl` |
 | **M2** | verify 失败是环境而非代码（缺依赖/DB 未起/Node 版本） | 用户最常误判成"agent 写错了" | 验证输出记 `{path, sha, exitCode, firstErrorKind}`；`firstErrorKind` 区分 `env`（ECONNREFUSED/ENOENT/版本）与 `code`，**env 类不许自动返工** |
 | **M3** | owner 还活着，用户问"跑到哪了" | detach 后最高频操作 | `fold(runId)` 出相位 + 最近里程碑；footer/看板读**已提交**投影（最坏落后 700ms），回执给指针不给正文 |
 | **M4** | chain/DAG 单步失败只重试该步 | 全链重跑 = 双倍额度 | 每个节点是独立 task；重试 = 该 task 新 attemptId，父节点不再跑（`waiting{on}` 已 terminal 的不会重入） |
@@ -1859,7 +1823,6 @@ I-029 与 I-030 视觉相连。本轮已修正标题行。
 |---|---|---|
 | skills/MCP 软链注入 | **砍**（§6.9） | 使用率近零（`~/.pi/agent/mounts/` 为空），且与"保留它自己的 harness"矛盾 |
 | 结构化报告 | 降为加分项（§6.4） | 返工循环会改工作区（I-007）、烧额度（I-003） |
-| 审批默认值 | `deny-by-default` + starter allowlist（§6.8.1） | 空 allowlist = "问了必拒"，比不问更挫败 |
 | pi-durable 版本 | 钉死 **1.1.0**（§6.2） | 与评审核过的源码同版本，且少 4 个重包 |
 
 ---
@@ -1869,8 +1832,8 @@ I-029 与 I-030 视觉相连。本轮已修正标题行。
 | # | 变差点 | 为什么比以前差 | 缓解 |
 |---|---|---|---|
 | **Z1** | WSL 重启会静默吃掉尾部进度 | 现在 `heartbeat.json` 是覆盖写，重启后至少知道"最后活着的时间"；新方案 `fsync:false` + 窗口，掉电时尾部 entry 丢失且**无告警**，用户看到 `running` 实际已死 | ① 掉电口径写进 README/回执；② 恢复时若发现"最后 entry 早于进程启动时间"→ 判 `log-incomplete` 并告警；③ 提供 `fsync:true` 档（性能换安全） |
-| **Z2** | 审批"问了必拒"比"不问"更挫败 | 现在 `-a never`，agent 知道不能问就自己想办法；新方案若 allowlist 为空，agent 会反复请求反复被拒，浪费轮次 | starter allowlist 默认值（§6.8.1）+ 连续 N 次被拒后**改走 ask-human**，不再重试 |
-| **Z3** | `home.mount=preserve` 让 agent 自己的 hooks 与我们的策略打架 | agent 自己的 `hooks.json` / 15 处 `approval_mode` 可能 auto-approve，绕过 deny-by-default；用户不知道"谁批的" | ① 回执写 `effectiveApprovalPolicy` **与来源**（agent-hook / our-policy / human）；② 派发时探测并记录"哪些 hook 生效"；③ 提供 `strict` 模式一键隔离 |
+| **Z2** | 固定审批放行不提供命令级事前防护 | 危险命令也会执行，使用者只能依赖 agent 自己的判断 | 每条审批请求写 `approvalDecisions`，实际命令写 `result.commands` 与事件日志；文档明确审计不等于拦截 |
+| **Z3** | agent 自己的 hooks 可能直接处理权限请求 | 并非每个动作都会经过我们的审批 handler，不能声称所有动作都有审批条目 | 回执恒写 `effectiveApprovalPolicy="allow-all"`；只有实际收到的请求才写 `approvalDecisions`，实际执行另由命令与事件留痕 |
 
 ---
 
@@ -1886,11 +1849,10 @@ WSL 重启（I-008 实测两次）等效掉电 → 你可能回来发现"连终�
 **建议**：`detach` 类任务默认 `fsync:true`（它们才是"关了终端还想续"的），前台任务保持 `fsync:false`。
 代价：每次 commit 多一次 flush（毫秒级），只影响 detach 路径。**需要你确认**。
 
-### 11.2 P1 选了"只审计"，但"装依赖"这类仓内命令仍需审批 —— 请确认分工
+### 11.2 仓内命令也不再由审批层拦截
 
-P1 的只审计针对**浏览器/部署/DB/删除**；但一个 agent 想让 `npm install` 装依赖，改的是**你的仓库**，
-这类仍应走 §6.8.1 的审批（策略=构建/测试命令放行，`install` 默认问人）。两者不冲突，但要在 README 里写清：
-**"改你仓库的动作我们会拦；动外部系统的动作我们只记账。"**
+装依赖、构建、测试与删除等命令都交回 agent 自己判断；审批请求固定放行并留痕。
+写 roots、保护区与沙箱仍是独立边界，不属于审批策略；审计记录不能冒充这些边界已经通过。
 
 ### 11.3 7 天保留会波及现有 199 个历史 run —— 迁移必须先归档
 
@@ -1928,12 +1890,11 @@ P1 的只审计针对**浏览器/部署/DB/删除**；但一个 agent 想让 `np
 
 ---
 
-### 需要你一句话的三条
+### 需要你一句话的两条
 
 | # | 问题 | 我的建议 |
 |---|---|---|
 | Q1 | detach 任务是否默认开 `fsync:true`（换"掉电也能续"） | 是 |
-| Q2 | "改仓库的动作拦、动外部系统的动作只记账"这个分工是否认可 | 认可 |
 | Q3 | 终态摘要永久保留（7 天删进度，摘要不删） | 是 |
 
 ---
