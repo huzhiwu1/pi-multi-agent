@@ -132,3 +132,18 @@ test("开关开着但端口没有：双写自愈（尝试打开一次），失�
 		rmSync(tmp, { recursive: true, force: true });
 	}
 });
+
+test("只读是正常状态：不写、也**不算失败**（同仓库另一个 Pi 正在用这份日志）", async () => {
+	const state = {
+		orchestrationEnabled: true,
+		orchestrationReadOnly: "held by live pid 4242",
+		orchestrationPending: new Set(),
+		orchestration: {
+			async recordSettled() {
+				throw new Error("storage-readonly: held by live pid 4242");
+			},
+		},
+	} as unknown as ExtensionState;
+	await mirrorSettled(state, { runId: "r1", status: "done" });
+	assert.equal(state.orchestrationMirrorFailures ?? 0, 0, "只读时写不进去是预期的，不该刷失败计数");
+});

@@ -93,7 +93,13 @@ export async function settleLazyOpen(timeoutMs = 3_000): Promise<void> {
 	await Promise.race([lazyOpen, new Promise<void>((resolve) => setTimeout(resolve, timeoutMs).unref?.())]);
 }
 
+/** 只读是**正常状态**（同仓库另一个 Pi 正在用这份日志）：不写、也不算失败。 */
+function readOnlyNow(state: ExtensionState): boolean {
+	return state.orchestrationReadOnly !== undefined;
+}
+
 export async function mirrorIntent(state: ExtensionState, facts: MirrorIntentFacts): Promise<void | undefined> {
+	if (readOnlyNow(state)) return undefined;
 	if (!(await ensurePort(state))) {
 		// 开关开着却没有端口 = 装配漏了：必须让它可见，否则双写静默 no-op（评审 F4）
 		if (state.orchestrationEnabled) noteFailure(state, facts.runId, new Error("orchestration enabled but port missing"));
@@ -104,6 +110,7 @@ export async function mirrorIntent(state: ExtensionState, facts: MirrorIntentFac
 }
 
 export async function mirrorSettled(state: ExtensionState, facts: MirrorSettledFacts): Promise<void | undefined> {
+	if (readOnlyNow(state)) return undefined;
 	if (!(await ensurePort(state))) {
 		if (state.orchestrationEnabled) noteFailure(state, facts.runId, new Error("orchestration enabled but port missing"));
 		return undefined;
