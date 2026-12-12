@@ -9,11 +9,10 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { StorageReadOnlyError, createOrchestrationPort } from "./port.js";
-import { setSpawnStub } from "./dispatch-task.js";
 
 const tempRoot = (): string => mkdtempSync(join(tmpdir(), "b0-port-"));
 
@@ -71,31 +70,16 @@ test("恢复顺序可证伪：resume 之后再调 recover 必须抛错", async (
 	}
 });
 
-test("launched 之后崩溃 → settle-interrupted；prepared 崩溃 → resume（反向断言）", async () => {
+test("prepared 未 resume → recover 给 resume（反向断言：不是所有 run 都判中断）", async () => {
 	const root = tempRoot();
-	const restore = setSpawnStub(() => new Promise(() => {})); // 永不返回：模拟进程起了但没结论
 	try {
-		const first = createOrchestrationPort();
-		await first.open({ storageRoot: root });
-		const launchedRun = await first.dispatch({ runId: "will-launch", briefRef: "a.md", agent: "codex" });
-		first.resume();
-		let phase = "";
-		for (let i = 0; i < 200 && phase !== "launched"; i++) {
-			await new Promise((r) => setTimeout(r, 10));
-			phase = (await first.getRun(launchedRun))?.phase ?? "";
-		}
-		assert.equal(phase, "launched", "应先推进到 launched 再模拟崩溃");
-
-		// 第二个 port 不 resume：先派一个 prepared 的任务，用来验反向断言
-		const second = createOrchestrationPort();
-		await second.open({ storageRoot: root });
-		const preparedRun = await second.dispatch({ runId: "still-prepared", briefRef: "b.md", agent: "codex" });
-		const decisions = await second.recover();
-		assert.equal(decisions.find((d) => d.runId === launchedRun)?.action, "settle-interrupted", "副作用可能已发生 → 只能判中断");
-		assert.equal(decisions.find((d) => d.runId === preparedRun)?.action, "resume", "没到副作用点 → 允许续跑");
-		await second.close();
+		const port = createOrchestrationPort();
+		await port.open({ storageRoot: root });
+		const runId = await port.dispatch({ runId: "still-prepared", briefRef: "b.md", agent: "codex" });
+		const decisions = await port.recover();
+		assert.equal(decisions.find((d) => d.runId === runId)?.action, "resume", "没到副作用点 → 允许续跑");
+		await port.close();
 	} finally {
-		restore();
 		rmSync(root, { recursive: true, force: true });
 	}
 });
@@ -198,6 +182,43 @@ test("真 SIGKILL：子进程被 kill -9 后重开，存储仍可打开且判 se
 		const decisions = await reopened.recover();
 		assert.equal(decisions.find((d) => d.runId === "killed")?.action, "settle-interrupted", "被杀的 launched 只能判中断");
 		await reopened.close();
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("同一存储根被活主占用：第二个 opener 只读，不双开（F2）", async () => {
+	const root = tempRoot();
+	try {
+		const first = createOrchestrationPort();
+		await first.open({ storageRoot: root });
+		assert.equal(first.readOnly(), undefined, "第一个 opener 应当拿到锁");
+
+		const second = createOrchestrationPort();
+		await second.open({ storageRoot: root });
+		assert.match(String(second.readOnly()), /held by live pid/, "第二个 opener 必须只读，否则 B1 双写会重复派发");
+		await assert.rejects(() => second.dispatch({ runId: "x", briefRef: "x.md", agent: "codex" }), StorageReadOnlyError);
+
+		await first.close();
+		const third = createOrchestrationPort();
+		await third.open({ storageRoot: root });
+		assert.equal(third.readOnly(), undefined, "前一个关闭后锁必须释放，新的 opener 可写");
+		await third.close();
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("死主的锁必须能被接管（否则崩溃后永远开不了）", async () => {
+	const root = tempRoot();
+	try {
+		mkdirSync(root, { recursive: true });
+		// 用一个必然不存在的 pid 当"死主"
+		writeFileSync(join(root, "owner.lock"), JSON.stringify({ pid: 999_999, hostname: hostname(), startedAt: 0 }), "utf8");
+		const port = createOrchestrationPort();
+		await port.open({ storageRoot: root });
+		assert.equal(port.readOnly(), undefined, "死主的锁要被接管，不能把用户永久锁在只读里");
+		await port.close();
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}

@@ -20,6 +20,10 @@ export function registerOrchestrationCommand(codex: CommandRegistrar, state: Ext
 				ctx.ui.notify(`编排真相层不可用：${state.orchestrationUnavailable}`, "error");
 				return;
 			}
+			if (state.orchestrationReadOnly) {
+				ctx.ui.notify(`编排真相层只读：${state.orchestrationReadOnly}\n（正在被另一个活进程占用，或日志损坏）`, "warning");
+				return;
+			}
 			const port = state.orchestration;
 			if (!port) {
 				ctx.ui.notify("编排真相层尚未打开（session_start 未完成或已关闭）。", "warning");
@@ -28,13 +32,20 @@ export function registerOrchestrationCommand(codex: CommandRegistrar, state: Ext
 			try {
 				const live = await port.inspectLive();
 				const readOnly = port.readOnly();
+				// settled 不算"运行中"（评审 F6：已终结的 run 混进来会让人以为还在跑）
+				const active = live.runs.filter((run) => run.phase !== "settled");
+				const settled = live.runs.length - active.length;
+				const recovery = state.orchestrationRecovery ?? [];
+				const interrupted = recovery.filter((decision) => decision.action === "settle-interrupted").length;
 				const lines = [
 					`调度：${live.scheduling}`,
 					readOnly ? `只读：${readOnly}` : "可写",
-					live.runs.length === 0 ? "运行中：无" : `运行中：${live.runs.length}`,
-					...live.runs.slice(0, 10).map((run) => `  ${run.runId} · ${run.phase} · ${run.displayStatus}`),
-				];
-				ctx.ui.notify(lines.join("\n"), readOnly ? "warning" : "info");
+					active.length === 0 ? "运行中：无" : `运行中：${active.length}`,
+					settled > 0 ? `已终结：${settled}` : undefined,
+					interrupted > 0 ? `待结算（启动时判定中断）：${interrupted}` : undefined,
+					...active.slice(0, 10).map((run) => `  ${run.runId} · ${run.phase} · ${run.displayStatus}`),
+				].filter((line): line is string => line !== undefined);
+				ctx.ui.notify(lines.join("\n"), readOnly || interrupted > 0 ? "warning" : "info");
 			} catch (error) {
 				ctx.ui.notify(`读取编排状态失败：${error instanceof Error ? error.message : String(error)}`, "error");
 			}

@@ -14,6 +14,9 @@
  * - **seq 闸**：`recover()` 消费 `checkSeqChain()` 的结论；B0 由调用方传入判定（B1 读回 entries 后自动算）。
  * - 端口方法名是我们的；与上游的映射写在每个实现上方，避免下一个实现者去调不存在的方法。
  */
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
+import { join } from "node:path";
 import { Harness, createRegistry, defineExtension } from "@earendil-works/pi-durable";
 import { openNodeJsonlStorage } from "@earendil-works/pi-durable/storage/jsonl/node";
 import { DispatchTask, type DispatchInput, type DispatchResult } from "./dispatch-task.js";
@@ -99,10 +102,140 @@ function runIdOf(input: unknown, taskId: number | string): string {
 	return String(taskId);
 }
 
+/**
+ * 存储根的跨进程占用锁（F2）。
+ *
+ * 为什么必须：`openNodeJsonlStorage` **没有任何锁**（上游 jsonl/node 无 lock/O_EXCL），
+ * 而 port 的 "already open" 闸只是闭包变量——多 tab / 双 worktree 会双开同一根，
+ * B1 双写真实派发之后就是重复派发与日志交叉写。
+ * 只有"活主"才拦：同一 storageRoot 上 pid 还活着 → 降级只读；死主的锁直接接管（否则崩溃后永远开不了）。
+ */
+interface OwnerLock {
+	pid: number;
+	hostname: string;
+	startedAt: number;
+	token: string;
+}
+
+function readLock(path: string): OwnerLock | undefined {
+	try {
+		const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<OwnerLock>;
+		if (typeof parsed.pid !== "number" || typeof parsed.hostname !== "string") return undefined;
+		return {
+			pid: parsed.pid,
+			hostname: parsed.hostname,
+			startedAt: Number(parsed.startedAt ?? 0),
+			token: typeof parsed.token === "string" ? parsed.token : "",
+		};
+	} catch {
+		return undefined;
+	}
+}
+
+function aliveOnThisHost(lock: OwnerLock): boolean {
+	if (lock.hostname !== hostname()) return false; // 别的机器上的锁：本机无法判活，按"可能活着"处理更安全
+	try {
+		process.kill(lock.pid, 0);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** 返回 heldBy：活主 pid；undefined 表示已取得锁（或死主被接管）。 */
+export function acquireOwnerLock(storageRoot: string, token: string): number | undefined {
+	mkdirSync(storageRoot, { recursive: true });
+	const path = join(storageRoot, "owner.lock");
+	for (let attempt = 0; attempt < 2; attempt++) {
+		try {
+			writeFileSync(
+				path,
+				`${JSON.stringify({ pid: process.pid, hostname: hostname(), startedAt: Date.now(), token } satisfies OwnerLock)}\n`,
+				{
+					flag: "wx",
+				},
+			);
+			return undefined;
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code;
+			if (code !== "EEXIST") throw error;
+			const lock = readLock(path);
+			if (!lock) {
+				rmSync(path, { force: true }); // 坏锁（半写）：接管
+				continue;
+			}
+			// 只有"同一个实例重入"才放行：同 pid 不同实例（一个进程里开两个 port、或测试里连开两次）
+			// 必须判占用，否则 F2 的跨进程防护会被"同进程"这个特例打穿。
+			if (lock.pid === process.pid && lock.token === token) return undefined;
+			if (aliveOnThisHost(lock) || lock.hostname !== hostname()) return lock.pid;
+			rmSync(path, { force: true }); // 死主：接管
+		}
+	}
+	return undefined;
+}
+
+function releaseOwnerLock(storageRoot: string, token: string): void {
+	const path = join(storageRoot, "owner.lock");
+	const lock = readLock(path);
+	// 只释放"自己那把"：别人的活锁不能被我们 close() 顺手删掉
+	if (lock && lock.token === token) rmSync(path, { force: true });
+}
+
+/** 相位：只从 checkpoint 取；terminal 一律 settled。 */
+function phaseOf(state: { status: string; checkpoint?: unknown; outcome?: { status?: string } }): RunPhase {
+	if (state.status === "terminal") return "settled";
+	const phase = (state.checkpoint as { phase?: RunPhase } | undefined)?.phase;
+	return phase ?? "prepared";
+}
+
+/** 把上游 inspection 投影成我们的 DTO；排序用上游 task id（runId 由调用方给，可能是任意字符串）。 */
+async function projectRuns(harness: Harness, firstSeen: Map<string, number>): Promise<readonly RunProjection[]> {
+	const inspection = await harness.inspect(portContext);
+	const now = Date.now();
+	const rows = inspection.tasks.map((task) => {
+		const record = task.record;
+		const key = runIdOf(record.input, record.id);
+		if (!firstSeen.has(key)) firstSeen.set(key, now);
+		return {
+			row: {
+				runId: key,
+				phase: phaseOf(record.state as never),
+				attemptId: (record.state as never as { checkpoint?: { attemptId?: string } }).checkpoint?.attemptId ?? "unknown",
+				displayStatus: record.state.status,
+				firstSeenAt: firstSeen.get(key) ?? now,
+			} satisfies RunProjection,
+			sortKey: Number(record.id),
+		};
+	});
+	return rows.sort((a, b) => a.sortKey - b.sortKey).map((r) => r.row);
+}
+
+/** 恢复决策：只认 phase；上游 outcome.status==="faulted" 视为需要人工（不许当可重派）。 */
+function decideRecovery(run: RunProjection, state: { outcome?: { status?: string } } | undefined): RecoveryDecision {
+	if (state?.outcome?.status === "faulted") {
+		return { runId: run.runId, phase: run.phase, action: "none", reason: "task-faulted-needs-human" };
+	}
+	switch (run.phase) {
+		case "settled":
+			return { runId: run.runId, phase: run.phase, action: "none", reason: "terminal" };
+		case "awaiting":
+			return { runId: run.runId, phase: run.phase, action: "keep-awaiting", reason: "未答问题仍在" };
+		case "launched":
+			return { runId: run.runId, phase: run.phase, action: "settle-interrupted", reason: "owner-exited-after-launch" };
+		case "admitted":
+			return { runId: run.runId, phase: run.phase, action: "resume", reason: "may-have-run-empty" };
+		case "prepared":
+		case "fenced":
+			return { runId: run.runId, phase: run.phase, action: "resume", reason: "no-side-effect-yet" };
+	}
+}
+
 export function createOrchestrationPort(): OrchestrationPort {
+	const instanceToken = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 	let harness: Harness | undefined;
 	let scheduling: "paused" | "running" | "closing" = "paused";
 	let readOnlyReason: string | undefined;
+	let storageRoot: string | undefined;
 	const firstSeen = new Map<string, number>();
 
 	const requireWritable = (): Harness => {
@@ -111,46 +244,24 @@ export function createOrchestrationPort(): OrchestrationPort {
 		return harness;
 	};
 
-	/** 相位：只从 checkpoint 取；terminal 一律 settled。 */
-	const phaseOf = (state: { status: string; checkpoint?: unknown; outcome?: { status?: string } }): RunPhase => {
-		if (state.status === "terminal") return "settled";
-		const phase = (state.checkpoint as { phase?: RunPhase } | undefined)?.phase;
-		return phase ?? "prepared";
-	};
-
-	const project = async (): Promise<readonly RunProjection[]> => {
-		const h = requireWritable();
-		const inspection = await h.inspect(portContext);
-		scheduling = inspection.scheduling;
-		const now = Date.now();
-		const rows = inspection.tasks.map((task) => {
-			const record = task.record;
-			const key = runIdOf(record.input, record.id);
-			if (!firstSeen.has(key)) firstSeen.set(key, now);
-			return {
-				row: {
-					runId: key,
-					phase: phaseOf(record.state as never),
-					attemptId: (record.state as never as { checkpoint?: { attemptId?: string } }).checkpoint?.attemptId ?? "unknown",
-					displayStatus: record.state.status,
-					firstSeenAt: firstSeen.get(key) ?? now,
-				} satisfies RunProjection,
-				// 上游 task id 单调，用它排序；runId 由调用方给，可能是任意字符串
-				sortKey: Number(record.id),
-			};
-		});
-		return rows.sort((a, b) => a.sortKey - b.sortKey).map((r) => r.row);
-	};
-
 	return {
 		async open(options) {
 			if (harness) throw new Error("port already open: close() before reopening");
 			readOnlyReason = undefined;
+			storageRoot = options.storageRoot;
+			const heldBy = acquireOwnerLock(options.storageRoot, instanceToken);
+			if (heldBy !== undefined) {
+				// 另一个活进程正在用这个根：只读观测，绝不双开（B1 双写后会变成重复派发）
+				readOnlyReason = `held by live pid ${heldBy}`;
+				scheduling = "paused";
+				return;
+			}
 			let storage;
 			try {
 				storage = await openNodeJsonlStorage(options.storageRoot, portContext);
 			} catch (error) {
 				readOnlyReason = error instanceof Error ? error.message : String(error);
+				releaseOwnerLock(options.storageRoot, instanceToken);
 				scheduling = "paused";
 				return;
 			}
@@ -164,7 +275,7 @@ export function createOrchestrationPort(): OrchestrationPort {
 		},
 
 		async inspectLive() {
-			return { scheduling, runs: await project() };
+			return { scheduling, runs: await projectRuns(requireWritable(), firstSeen) };
 		},
 
 		async recover(options) {
@@ -176,38 +287,12 @@ export function createOrchestrationPort(): OrchestrationPort {
 			if (options?.logIncomplete !== undefined) {
 				return [{ runId: "*", phase: "unknown", action: "none", reason: `log-incomplete: ${options.logIncomplete}` }];
 			}
-			const runs = await project();
+			const runs = await projectRuns(h, firstSeen);
 			const inspection = await h.inspect(portContext);
 			const outcomes = new Map(
 				inspection.tasks.map((task) => [runIdOf(task.record.input, task.record.id), task.record.state] as const),
 			);
-			return runs.map((run) => {
-				const state = outcomes.get(run.runId) as { status?: string; outcome?: { status?: string } } | undefined;
-				// faulted 是"需要人工"：不许当成可重派（否则把坏任务重跑一遍还是坏）
-				if (state?.outcome?.status === "faulted") {
-					return { runId: run.runId, phase: run.phase, action: "none", reason: "task-faulted-needs-human" } as const;
-				}
-				switch (run.phase) {
-					case "settled":
-						return { runId: run.runId, phase: run.phase, action: "none", reason: "terminal" } as const;
-					case "awaiting":
-						return { runId: run.runId, phase: run.phase, action: "keep-awaiting", reason: "未答问题仍在" } as const;
-					case "launched":
-						// 副作用可能已发生：只判中断，不重派（是否重派由人决定）
-						return {
-							runId: run.runId,
-							phase: run.phase,
-							action: "settle-interrupted",
-							reason: "owner-exited-after-launch",
-						} as const;
-					case "admitted":
-						// spawn 与「已 spawn」之间是唯一窄窗口：可重派，但必须带告警（§5.6 表）
-						return { runId: run.runId, phase: run.phase, action: "resume", reason: "may-have-run-empty" } as const;
-					case "prepared":
-					case "fenced":
-						return { runId: run.runId, phase: run.phase, action: "resume", reason: "no-side-effect-yet" } as const;
-				}
-			});
+			return runs.map((run) => decideRecovery(run, outcomes.get(run.runId) as { outcome?: { status?: string } } | undefined));
 		},
 
 		resume() {
@@ -218,9 +303,11 @@ export function createOrchestrationPort(): OrchestrationPort {
 		},
 
 		async close() {
-			if (!harness) return;
-			await harness.close(portContext);
-			harness = undefined;
+			if (harness) {
+				await harness.close(portContext);
+				harness = undefined;
+			}
+			if (storageRoot !== undefined) releaseOwnerLock(storageRoot, instanceToken);
 			scheduling = "closing";
 		},
 
@@ -242,12 +329,12 @@ export function createOrchestrationPort(): OrchestrationPort {
 		},
 
 		async getRun(runId) {
-			const runs = await project();
+			const runs = await projectRuns(requireWritable(), firstSeen);
 			return runs.find((run) => run.runId === runId);
 		},
 
 		async scanRuns(limit, cursor) {
-			const runs = await project();
+			const runs = await projectRuns(requireWritable(), firstSeen);
 			const from = cursor ? Number(cursor) : 0;
 			const items = runs.slice(from, from + limit);
 			const next = from + limit < runs.length ? String(from + limit) : undefined;

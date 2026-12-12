@@ -9,8 +9,6 @@ import { reapOrphansOnStartup } from "./multi-agent/core/reap-daemons.js";
 
 /** 只在第一次 session_start 自愈一次：同一进程里反复扫没有意义，登记文件也不会变。 */
 let didStartupReap = false;
-/** 编排端口同样只开一次：/reload 会重置模块级变量，但旧会话的 shutdown 会先 close 掉旧端口。 */
-let didInitOrchestration = false;
 
 /** Pi entry: one state container, registration in dependency order. */
 export default function (pi: ExtensionAPI) {
@@ -25,11 +23,11 @@ export default function (pi: ExtensionAPI) {
 	 * 只回收登记对得上、owner 确认已死的（判据见 core/reap-daemons.ts）；认不出主人的不动。
 	 */
 	pi.on("session_start", async (_event, ctx) => {
-		if (state.orchestrationEnabled && !didInitOrchestration) {
-			didInitOrchestration = true;
+		if (state.orchestrationEnabled && !state.orchestration && !state.orchestrationUnavailable) {
 			try {
 				// 惰性 import：port.js 静态依赖 pi-durable。用户没装依赖时若静态 import，
 				// 整个扩展会在加载期崩掉（delegate/qoder 全不可用）——评审点名的降级要求。
+				const { initOrchestration } = await import("./multi-agent/orchestration/init.js");
 				const { createOrchestrationPort } = await import("./multi-agent/orchestration/port.js");
 				const { orchestrationRoot, orchestrationStorageRoot } = await import("./multi-agent/orchestration/paths.js");
 				const { pruneOrchestrationRoots, retentionDays } = await import("./multi-agent/orchestration/retention.js");
@@ -42,16 +40,28 @@ export default function (pi: ExtensionAPI) {
 					);
 					setTimeout(() => ctx.ui.setStatus("orchestration-retention", undefined), 5_000).unref?.();
 				}
-				const port = createOrchestrationPort();
 				// 按天换根：上游 main.jsonl 不压缩，保留期只能靠换目录（不是原地压缩）
-				await port.open({ storageRoot: orchestrationStorageRoot(ctx.cwd), paused: true });
-				// 顺序固定：inspect → recover → resume（先 resume 会让调度器抢在足迹判定前重进 handler）
-				await port.inspectLive();
-				await port.recover();
-				port.resume();
-				state.orchestration = port;
+				const result = await initOrchestration({
+					storageRoot: orchestrationStorageRoot(ctx.cwd),
+					createPort: createOrchestrationPort,
+				});
+				if (result.port) state.orchestration = result.port;
+				state.orchestrationUnavailable = result.unavailable;
+				state.orchestrationReadOnly = result.readOnly;
+				state.orchestrationRecovery = result.recovery;
+				// 只读 / 不可用 / 需要人工的恢复决策都必须**一次可见**（F4/F5：静默失败是最贵的失败）
+				const notice = result.unavailable
+					? `编排真相层不可用：${result.unavailable}`
+					: result.readOnly
+						? `编排真相层只读：${result.readOnly}`
+						: undefined;
+				if (notice) ctx.ui.notify(notice, result.unavailable ? "error" : "warning");
+				const pending = result.recovery?.filter((decision) => decision.action === "settle-interrupted").length ?? 0;
+				if (pending > 0) ctx.ui.notify(`编排恢复：${pending} 个中断的 run 需要结算（/codex orchestration 查看）`, "warning");
 			} catch (error) {
+				// 动态 import 失败（依赖没装）也走这里：不要静默，否则用户只会看到"没反应"
 				state.orchestrationUnavailable = error instanceof Error ? error.message : String(error);
+				ctx.ui.notify(`编排真相层不可用：${state.orchestrationUnavailable}`, "error");
 			}
 		}
 		if (didStartupReap) return;
@@ -75,6 +85,9 @@ export default function (pi: ExtensionAPI) {
 		// 先收编排端口：它为同一存储根持有 harness，重载前不关就会与下一实例双开。
 		try {
 			await state.orchestration?.close();
+			// 会话切换（newSession/fork）也会先发 session_shutdown：不清空的话下一次 session_start 会以为已经开过。
+			state.orchestration = undefined;
+			state.orchestrationRecovery = undefined;
 		} catch {
 			/* 关闭失败不阻塞退出：下一次 open 会因为 "already open" 之外的原因暴露（只读/损坏） */
 		}

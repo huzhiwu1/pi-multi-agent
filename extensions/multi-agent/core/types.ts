@@ -535,6 +535,10 @@ export interface ExtensionState extends BoardState {
 	orchestrationEnabled?: boolean;
 	/** 打开失败的原因（依赖缺失 / 存储不可用）。命令据此提示，而不是静默。 */
 	orchestrationUnavailable?: string;
+	/** 只读原因（存储被别的活进程占用 / 日志损坏）。只读时端口仍在，命令可展示。 */
+	orchestrationReadOnly?: string;
+	/** 启动时 recover() 的决策（要留痕：判定结果不能只活在内存里一拍就没了）。 */
+	orchestrationRecovery?: readonly import("../orchestration/port.js").RecoveryDecision[];
 	appServerPool?: import("../bridge/app-server-pool.js").AppServerPool;
 	liveSessions?: import("../bridge/live-sessions.js").LiveSessions;
 	metrics?: CostMetrics;
