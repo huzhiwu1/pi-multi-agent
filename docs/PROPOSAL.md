@@ -1458,7 +1458,7 @@ await recordVerdict(rt, ctx, { approvalId, verdict, by: verdict === "ask-human" 
 | `ask-human` | 人 / Pi 主 agent（经 `deliver` + `unanswered` 超时） | 其余 |
 
 **必须同时有的三件**：① 四种结果（`allow/deny/timeout/expired`）全部进日志；② `approval` 的默认值
-**不是全放**，而是 `deny-by-default + allowlist`；③ 回执里写 `effectiveApprovalPolicy`，让人知道这次是"谁批的"。
+**不做命令分类器**（2026-12-12 裁决：分类器实测有 `git --output`、换行注入两处漏判，已从默认路径撤下）；③ 回执里写 `effectiveApprovalPolicy`，让人知道这次是"谁批的"。
 
 #### 6.8.2 放开二：一个 run = 一个 thread 的多轮，退订只在终态
 
@@ -1488,7 +1488,7 @@ await recordVerdict(rt, ctx, { approvalId, verdict, by: verdict === "ask-human" 
 
 | 默认值 | 取值 | 为什么 |
 |---|---|---|
-| `approval.policy` | `deny-by-default + allowlist` | 放开审批后，安全边界从"沙箱"移到"策略"，**默认必须是拒绝** |
+| `approval.policy` | **`allow-all`（2026-12-12 用户裁决）** | 判断交回 agent 自己：它自带 `blocked`/提问通道，需要人拍板时会问 Pi。程序不再替你把关命令本身，但每条判定仍进 `approvalDecisions`、跑过的命令另有 `result.commands` 全量留痕。收回去：`=off`（全拒）或 `=allowlist`（三类白名单）。**默认值变更理由见 DEVLOG「裁决：allow-all 设为代码默认」** |
 | `multiTurn.maxTurns` / `maxTokens` | 有上限（默认如 8 轮 / 预算） | 多轮 = 多花上下文；没有上限就是无底洞 |
 | `home.mount` | `preserve`（保留用户 hooks/plugins/skills） | 只有显式 `strict` 才隔离；隔离要写明"会失去什么" |
 | 审计 | 每次 approval / escalation 一条 entry | 没有审计的放开等于没放开 |
@@ -1581,9 +1581,21 @@ gantt
 |---|---|---|---|---|
 | **B0 接原语** | 引入 `pi-durable` + `orchestration/port.ts`（`open(paused)→inspectLive()→recover()→resume()` 顺序）；跑通"假 task 落盘 + 重开续跑" | `kill -9` 后重开：**task 在 `pending`（不是 running）且 checkpoint 不变**；`recover()` 先于 `resume()` | 开关关掉即回旧路径 | 重开后相位错，或 scheduler 抢在 recover 前重跑 → 停 |
 | **B1 派发改为 task** | 一次派发 = 一个自定义 task；外部 agent 作为外部副作用（三明治）；**同时双写**（写 entry 也写旧 meta/result）并落 **G14a 保留期契约**；修 `appServerProbe` 无界缓存 | ① 三传输同一输入 → 同一组 entry 形状；② **压测门**：3 并发 × 100 事件/秒，记录 entry/marker 字节、commit p50/p99、`kill -9` 丢失条数；p99 超窗口或已提交进度回退即不通过 | 旧派发保留一版（**双写是回滚前提**） | 压测不过，或连续写 1 小时磁盘增量超预算 → 停 |
-| **B2 通信改 Submission** | steer / ask / answer 全走 Inbox；`requestId` 去重 | 投递丢失用例：对方不消费 → `dropped` 进回执 | 双写一版 | 出现"投递成功但无记录" → 停 |
-| **B3 派生替换** | 回执/看板/footer/成本改 `fold()`；删 `meta/result/heartbeat/checkpoint/attempts/questions`；补 G13 跨进程协商、G14 保留期契约、G15 实际模型入回执 | ① 删文件后视图数值不变；② **两个 Pi 各派 1 写任务不再互踩**；③ 保留期到期后终态摘要仍在 | 快照对比不过则回滚 | 任一数值变化或保留期删掉终态 → 停 |
+| **B2 通信改 Submission** | 走**我们自己的消息账本**（不绑上游 Inbox：其 `mode` 是封闭联合、高层 `Conversation.submit` 会启动 Pi 内部 generation，对**外部 CLI** 不成立）；`requestId` 去重 | 投递丢失用例：对方不消费 → `dropped` 进回执 | 双写一版 | 出现"投递成功但无记录" → 停 |
+| **B3 派生替换** | 回执/看板/footer/成本改 `fold()`；删 `meta/result/checkpoint/attempts/questions`（**heartbeat/attempt 属运行时状态，不删**——删 heartbeat 后崩溃的 run 永远补不上回执，见 `reconcile-runs.ts:103`；`attempt.json` 是 fencing 主状态）；补 G13 跨进程协商、G14 保留期契约、G15 实际模型入回执 | ① 删文件后视图数值不变；② **两个 Pi 各派 1 写任务不再互踩**；③ 保留期到期后终态摘要仍在 | 快照对比不过则回滚 | 任一数值变化或保留期删掉终态 → 停 |
 | **B4 放开自由度 + 验证器自验 + 卸载注入** | ①去掉硬 schema 门槛与 `pi_message` 仿造工具；② **审批改双向消息**（§6.8.1）；③ **一 run 多轮**、退订只在终态（§6.8.2）；④ 会话只存指针（§6.8.3）；⑤ G16 验证器自验；⑥ 按 §6.9 停止注入并清理存量 | ① 真机 3 任务：格式漂移不再返工、插话三条传输可送达；② **agent 的 approval.request 能被允许/拒绝并留痕**；③ 一次派发内 agent 自己连做 ≥2 轮；④ 伪 runner 六种输出全部 fail-closed | 四个独立开关（`approvalPolicy` / `multiTurn` / `homeMount` / `mount`） | ①种伪输出仍 exit 0；②审批默认变成"放行"；③任一条退化为"静默拒绝" → 停 |
+
+### 7.0.1 实现期的五处裁决（覆盖上文，2026-12-12）
+
+> 按仓库规矩：**先改目标表再改代码**。以下每条都是"实测证伪了方案原文"，不是口味问题。
+
+| # | 方案原文 | 实测事实 | 现行口径 |
+|---|---|---|---|
+| 1 | B3 删 `meta/result/heartbeat/checkpoint/attempts/questions` | 删 `heartbeat.json` → `reconcile-runs.ts:103` 拿不到心跳就 `skipped` → 崩溃的 run **永远补不上回执**；`attempt.json` 是 fencing 主状态（`core/run-identity.ts:74`） | 删 `result`（已完成）/`checkpoint`（已完成）/`attempts`（已完成）/`meta`/`questions`；**`heartbeat` 与 `attempt` 保留**，它们是运行时状态而非派生视图 |
+| 2 | 审批默认 `deny-by-default + allowlist` | 用户裁决：不给外部 agent 设审批闸门（`allow-all` 已成为代码默认，`26b33e3`） | 默认 `allow-all`；`off`/`allowlist` 作为可选收紧 |
+| 3 | 审批走策略引擎（allowlist/denylist/ask-human） | 分类器实测两处漏判（`git log --output=`、换行注入），且天然"要么放行危险命令、要么挡正常活儿" | **不做分类器**；全开 + 只接"咨询 Pi"通道（agent 自己 `blocked` → questions → Pi 作答）。分类器降级为 opt-in |
+| 4 | B2「steer/ask/answer 全走 Inbox」 | 上游 `InboxItem.mode` 是封闭联合 `steer\|followUp\|write`；高层 `Conversation.submit` 会启动 Pi 内部 generation，对**外部 CLI** 不成立 | 走**我们自己的消息账本**：questions 契约/双写/对账/回填/快照读端已完成；剩写端异步化 + `requestId` 去重 + `dropped` 留痕 |
+| 5 | 验收＝`check:fast`→`verify-by-name`→`smoke.sh` | ①`smoke` 命令数 26→**27**（新增 `/codex follow`）；②CI 跑 **Node 22**、本地 Node 24，`unref` 定时器让 `await` 在 22 下判"事件循环已空"（为此 CI 连红两天）；③本机 `/tmp` 一次会话被清 3 次，产物被清后用例会**悄悄变少不报错** | 三道闸 + **Node 22 与 24 双跑**；测试产物目录用 `~/.cache/pi-test-*`，**不用 `/tmp`**；另加一条硬约束：**qoder 上游每次会话约 800s 被 SIGTERM**，长任务靠 continuation 换气（`AGENT_MAX_CONTINUATIONS`，默认 6） |
 
 **哪些是单向门（落盘后回不去，必须先做前置快照）**
 

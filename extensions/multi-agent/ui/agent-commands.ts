@@ -15,6 +15,7 @@ import { describeCooldown, renderQuotaReport } from "../core/quota-cooldown.js";
 import { describeWindow, probeCodexQuotaCached } from "../bridge/quota-probe.js";
 import { join, resolve } from "node:path";
 import { registerCleanupCommand } from "./cleanup-command.js";
+import { describeSync, syncProfileSkills } from "./sync-skills.js";
 import { registerParallelCommand } from "./parallel-command.js";
 import { identityText, readAccountIdentity } from "../core/account.js";
 import { checkEffort } from "../core/model-catalog.js";
@@ -468,6 +469,22 @@ export function registerTransportCommand(router: CommandRegistrar): void {
 			else current.transport = action;
 			saveAgentsConfig(config);
 			ctx.ui.notify(`${name}: transport 已设为 ${action}（下一次派发生效）`, "info");
+		},
+	});
+	/**
+	 * `/agent sync-skills [--apply]`：把主家的 skills / external-commands 补链到各隔离 profile。
+	 * 默认 dry-run。只共享工具类资产（不碰 auth / memories / settings，见 sync-skills.ts 模块头）。
+	 */
+	router.addCommand("sync-skills", {
+		description: "把主家 skills/external-commands 补链到各隔离 profile（默认 dry-run）",
+		handler: async (args, ctx) => {
+			const apply = (args ?? "").includes("--apply");
+			const result = syncProfileSkills(loadAgentsConfig(), { apply });
+			if (!result.actions.length) {
+				ctx.ui.notify("没有需要补链的条目（各 profile 已是最新，或没有带 configDir 的 profile）。", "info");
+				return;
+			}
+			ctx.ui.notify(describeSync(result), apply ? "info" : "warning");
 		},
 	});
 }
