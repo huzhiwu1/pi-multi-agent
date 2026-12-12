@@ -1,11 +1,11 @@
 import type { AgentName, RunResult, SpawnArgs, Status } from "../core/types.js";
 import type { AgentExit } from "./agent-spawn.js";
 import { REPORT_INDEX_INSTRUCTIONS } from "../core/report-repair.js";
-import { IDLE_STALL_SEC } from "../core/config.js";
+import { IDLE_STALL_SEC, readAgentMaxContinuations } from "../core/config.js";
 import type { RunHeartbeat } from "../store/heartbeat.js";
 import type { Writable } from "node:stream";
 
-export type AttemptKind = "initial" | "transport" | "repair";
+export type AttemptKind = "initial" | "transport" | "repair" | "continuation";
 export function shouldStallRun(now: number, lastActivityAt: number, heartbeat: RunHeartbeat | undefined): boolean {
 	const lastActiveAt = heartbeat?.at ?? lastActivityAt;
 	const thresholdMs = IDLE_STALL_SEC * 1000 * (heartbeat?.phase === "finalizing" ? 2 : 1);
@@ -93,9 +93,17 @@ export function applyTransportRetryNotice(result: RunResult, retries: number): R
 }
 /** A logical task has one shared budget, including retries and format-only repair. */
 export function createAttemptBudget() {
-	const counts = { initial: 0, transport: 0, repair: 0 };
+	const counts = { initial: 0, transport: 0, repair: 0, continuation: 0 };
 	return {
 		take(kind: AttemptKind): boolean {
+			// 续跑不占「每次任务 ≤3 次 attempt」的额度：它接的是同一 thread 的进度，
+			// 上限由 PI_AGENT_MAX_CONTINUATIONS 单独管（到上游上限才续一口气，不能无限续）。
+			if (kind === "continuation") {
+				if (!counts.initial) return false;
+				if (counts.continuation >= readAgentMaxContinuations()) return false;
+				counts.continuation++;
+				return true;
+			}
 			if (counts.initial + counts.transport + counts.repair >= 3 || counts[kind] >= 1) return false;
 			if (kind !== "initial" && !counts.initial) return false;
 			counts[kind]++;
@@ -163,7 +171,9 @@ export function isTransportFailure(r: RunResult): boolean {
 	if (isQuotaExhaustedText(r.error) || isQuotaExhaustedText(r.lastMessage)) return false;
 	if (r.retryable === false && r.structured?.status === "blocked") return false;
 	if (/outside-whitelist|read-only-changed|blocked|brief.{0,30}(?:disagree|conflict)|需要.{0,12}决定/i.test(r.error ?? "")) return false;
-	if (r.status === "stalled" || r.status === "timeout") return true;
+	// timeout 不再算传输失败：到上游上限后的处置是「续跑同一 thread」（continuation 相位），
+	// 拿不到 threadId 则直接失败——两条路都不该走"重新派发"，重发等于把已完成的工作再跑一遍。
+	if (r.status === "stalled") return true;
 	if (r.status !== "failed") return false;
 	if (!r.lastMessage) return true;
 	return /spawn|ENOENT|EAGAIN|EPIPE|ECONNRESET|ETIMEDOUT|429|rate limit|fetch failed|超时|中止/i.test(r.error ?? "");

@@ -65,6 +65,10 @@ export interface Receipt extends RunAudit, Pick<RunResult, "warm" | "handshakeMs
 	reason: string;
 	next: string | null;
 	sourceStatus: Status;
+	/** 到上游上限后的「续跑同一 thread」次数（与传输重试 automaticRetries 分开，语义不同）。 */
+	continuations?: number;
+	/** 非正常收尾的原因标签（如 upstream-ceiling：上游上限到了但拿不到 threadId）。 */
+	endReason?: RunResult["endReason"];
 	/** 本次派发实际生效的审批档位；没有审批发生也要写，回答「当时到底放没放行」。 */
 	effectiveApprovalPolicy?: ApprovalPolicy;
 	/** 审批判定留痕（≤20 条，仅非 off 档写）：回答「哪些动作被审了、verdict 是什么」。 */
@@ -220,6 +224,9 @@ export function buildReceipt(
 		reason: result.error || result.bridgeError || REASON_BY_STATUS[status],
 		next: NEXT_BY_STATUS[status],
 		sourceStatus: result.status,
+		// 只在发生过续跑/带原因标签时写：老 run 没有这两个字段，回执形状保持不变。
+		...(result.continuations !== undefined ? { continuations: result.continuations } : {}),
+		...(result.endReason !== undefined ? { endReason: result.endReason } : {}),
 		// 只在非 off 档写：off 是默认值，写出来会改动默认回执的字节（steering-receipt 有字节级用例锁着），
 		// 而 off 档本来就没有任何审批需要归属。开了审批才需要回答「这次是谁批的」。
 		...(approvalPolicyFromEnv() === "off" ? {} : { effectiveApprovalPolicy: approvalPolicyFromEnv() }),

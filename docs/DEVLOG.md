@@ -3,6 +3,31 @@
 > 每条：意图 → 改了什么 → 验证 → 偏离/裁决 → 下一步。
 > 判定标准只有一个：**说的和代码一致**。
 
+## 2026-12-12 · W2 后半：到上游上限后自动续跑同一 thread（continuation 相位）
+
+- **意图**：接上一条的"13 分钟换气"另一半——`status==="timeout"` 且回执未提交且有 threadId 时，
+  自动续跑**同一 thread**（prompt 明确"不要重读仓库或 brief、已完成的部分不要重做"），
+  而不是走传输重试从头重派；拿不到 threadId 则直接失败，不许假装续跑也不许重派。
+- **改了什么**：
+  - 新增 `run/orchestrator/continuation.ts`：`continueAfterCeiling(initial, ctx)` 相位循环
+    （判据三件套 + 上限 + 收尾），`CONTINUATION_PROMPT` 常量。复用既有 `runOnce(threadId)` 路径
+    （kind 新增 `"continuation"`），不新造重试。
+  - `bridge/termination.ts`：`isTransportFailure` 去掉 `timeout`（续跑相位接管，重派=重做一遍工作）；
+    `createAttemptBudget` 给 continuation 单独计数，上限读 `readAgentMaxContinuations()`。
+  - `run/orchestrator/retry-phase.ts`：返工之后、验收之前接 `continueAfterCeiling`（续跑可能带回
+    可验收的最终报告）。
+  - `core/config.ts`：加 `readAgentMaxContinuations()` 实时读 env（const 在加载时定格，测试压 env=1
+    验"到上限就停"需要实时读）；`core/types.ts` RunResult 加 `continuations` / `endReason`；
+    `store/receipt.ts` 回执映射这两个字段（与 automaticRetries 分开）；
+    `store/logs.ts` 加 `appendContinuationDetail`（progress.log 每条续跑一行）。
+  - `bridge/runner.test.ts`：isTransportFailure 的 timeout 期望从 true 改 false（old: `["stalled","timeout","failed"].includes(status)`；new: `["stalled","failed"]` + 单独一条 timeout=false 用例）——语义变了不是削断言。
+- **验证**：⚠ 本会话无审批面（Bash 全部被自动拒绝，含 tsc），四道闸**未运行**；`continuation.test.ts`
+  四条用例已按新契约写好（①假 CLI 出事件后挂住→续跑同 thread、continuations=1；②无 threadId→failed+
+  endReason=upstream-ceiling；③env=1 到上限停；④反向断言：已提交报告不续跑），绿灯证据待正常环境补跑。
+- **偏离与裁决**：任务书与 PLAN-AGENT-THROUGHPUT.md W2 两处口径冲突（拿不到 threadId 时"直接失败"而非
+  "从头重派"；回执字段用 `continuations` 而非 `resumed`）——按任务书（目标表 → SPEC → 代码顺序）。
+- **下一步**：正常环境跑四道闸；`docs/TECHNICAL-DESIGN.md` 的编排相位图与 `docs/TRACEABILITY.md` W2 状态待同步。
+
 ## 2026-12-12 · B4 第三件：注入式挂载退役（mount=none）+ 存量清理 + withMcp opt-in
 
 - **意图（用户已批的口径）**：Pi 不再往外部 CLI 的 home 写任何东西。共享 skills 改成派发时给

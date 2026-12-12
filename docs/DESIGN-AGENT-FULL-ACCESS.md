@@ -134,6 +134,18 @@ const inherited = {
 **验收**：探针 `node -v` 必须 `exit 0` 且输出与 `process.version` 一致；`pnpm -v`、`tsc -v` 同理
 （用例：起一个假 daemon，断言 `env.PATH` 含 `dirname(process.execPath)`）。
 
+**这条缺口只在 qoder 的 SDK 路径上**（已核对，不要顺手去"修" codex）：
+
+| 路径 | env 从哪来 | 有 PATH 吗 |
+|---|---|---|
+| qoder **SDK**（daemon） | `sdk-qoder.ts:242 daemonEnv()`：只拼 `envExtra` + `QODERCN_CONFIG_DIR` | ❌ 没有 |
+| qoder **exec** | `transport.ts:230` `{ ...(options.env ?? process.env), ...spawn.envExtra }` | ✅ 继承 |
+| codex **app-server / exec** | `transport.ts:212` / `:230` 同上 | ✅ 继承 |
+
+差异的根源是"谁起进程"：daemon 由 SDK 起（不继承我们），exec 由我们 spawn（继承）。
+所以修 P1 只需要动 `daemonEnv`，**不要把 `...process.env` 塞进 codex 的 launch.env**——那里已经是全量继承，
+再拼一次反而会把 profile 的 token 覆盖顺序搞乱。
+
 ### P2 / P3 · 权限档位与审批面
 
 **现状**：`full → bypassPermissions`；探针证明它**不够**（管道被拒）。SDK 类型里另有 `yolo`。

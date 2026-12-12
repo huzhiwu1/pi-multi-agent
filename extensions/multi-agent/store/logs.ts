@@ -17,3 +17,13 @@ export function appendRetryDetail(runDir: string, attempt: number, detail: strin
 		/* 日志不可写时静默跳过：重试能否进行与诊断落盘无关。 */
 	}
 }
+
+/** 续跑留痕：每条续跑一行。与 automatic retry 分开打 tag，回执上的两个计数才对得上日志。 */
+export function appendContinuationDetail(runDir: string, continuation: number, threadId: string): void {
+	try {
+		const time = new Date().toTimeString().slice(0, 8);
+		appendFileSync(join(runDir, "progress.log"), `[${time}] [continuation ${continuation}] 续跑同一 thread ${threadId.slice(0, 40)}\n`);
+	} catch {
+		/* 与 appendRetryDetail 同口径：诊断落盘失败不该挡住续跑。 */
+	}
+}

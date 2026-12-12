@@ -111,10 +111,16 @@ export const DEFAULT_TIMEOUT_SEC = num(process.env.PI_CODEX_TIMEOUT_SEC, 900);
 export const QODER_MAX_SEC = num(process.env.PI_QODER_MAX_SEC, 780);
 
 /** 允许的"续跑次数"上限：到上游上限就续一口气，但不能无限续（默认 6 = 约 78 分钟）。 */
-export const AGENT_MAX_CONTINUATIONS = (() => {
+export const AGENT_MAX_CONTINUATIONS = readAgentMaxContinuations();
+
+/**
+ * 实时读续跑上限。为什么与上面的 const 并存：上限是**每次续跑判定时**都要问的闸门，
+ * 测试要能用 env 压成 1 验证"到上限就停"；const 在模块加载时定格，env 后改就看不见了。
+ */
+export function readAgentMaxContinuations(): number {
 	const raw = Number(process.env.PI_AGENT_MAX_CONTINUATIONS ?? 6);
 	return Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : 6;
-})();
+}
 
 /**
  * 真·卡死判据：多久**没有任何事件**才算卡住（默认 30 分钟）。

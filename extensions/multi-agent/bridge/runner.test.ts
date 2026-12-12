@@ -12,9 +12,12 @@ import { runStatus } from "./termination.js";
 
 for (const status of ["stalled", "timeout", "failed", "completed", "aborted", "capped", "skipped"] as Status[]) {
 	test(`isTransportFailure classifies ${status} without a final answer`, () => {
-		assert.equal(isTransportFailure({ ...skipResult("run", ""), status }), ["stalled", "timeout", "failed"].includes(status));
+		assert.equal(isTransportFailure({ ...skipResult("run", ""), status }), ["stalled", "failed"].includes(status));
 	});
 }
+test("timeout 不再判传输失败：到上游上限走「续跑同一 thread」，重新派发等于重做一遍工作", () => {
+	assert.equal(isTransportFailure({ ...skipResult("run", ""), status: "timeout" }), false);
+});
 test("isTransportFailure retries transport errors even when a partial message exists", () => {
 	for (const error of ["spawn ENOENT", "EPIPE", "fetch failed", "ECONNRESET", "超时", "中止"]) {
 		assert.equal(isTransportFailure({ ...skipResult("run", error), status: "failed", lastMessage: "partial" }), true);

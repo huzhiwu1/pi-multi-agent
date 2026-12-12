@@ -37,7 +37,9 @@
 3. **空闲上限默认 30 分钟**（`PI_AGENT_IDLE_TIMEOUT_SEC=1800`）。没有任何事件、心跳也不动，才算卡死。
 4. **卡死后不重派，先续跑。** 用已有 `retry(threadId)` 路径：把本次拿到的 `threadId` 带过去，
    prompt 用"继续上一次未完成的同一任务，不要重读仓库/brief"（`recovery.ts` 已有这句话，缺的是超时路径也走它）。
-   **拿不到 `threadId` 才允许从头重派**，并在回执里写明是哪一种。
+   **拿不到 `threadId` 直接失败**（不许从头重派——重派等于把已完成的工作再跑一遍），
+   回执 `endReason: "upstream-ceiling"`。续跑次数受 `PI_AGENT_MAX_CONTINUATIONS` 限制（默认 6），
+   回执 `continuations` 计数与传输重试 `automaticRetries` 分开。（2026-12-12 落地，口径以本行为准）
 5. **中断必须留痕**：`progress.log` + 回执 `endReason`，`/codex follow` 顶部红字显示。
 
 ### 2.2 回执字段
@@ -55,7 +57,7 @@ resumed: boolean   // 这次是续跑还是重派
 |---|---|
 | 一直在出事件就永不超时 | 假 CLI 每 200ms 输出一行，跑到旧上限 780s 的 1% 也不 abort；`endReason: "completed"` |
 | 完全静默才判卡死 | 假 CLI 只说一句就挂着 → idle 阈值到时 abort 一次，`endReason: "idle-timeout"`，且 `resumed: true`（threadId 可续） |
-| 拿不到 threadId 时重派 | `resumed: false` 且回执写明原因 |
+| 拿不到 threadId | 不续跑、直接失败：`endReason: "upstream-ceiling"`，error 写明"上游上限到了但拿不到 threadId，无法续跑" |
 | 硬顶默认关 | 不设 `PI_AGENT_HARD_TIMEOUT_SEC` 时，`spec.timeoutSec` 不生效（旧行为只能靠显式配置复现） |
 
 ### 2.4 回滚

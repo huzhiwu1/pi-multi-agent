@@ -19,6 +19,7 @@ import type { AgentName, PrepOk, RunResult } from "../../core/types.js";
 import type { AttemptKind } from "../../bridge/termination.js";
 import { updateMeta } from "../../store/runs.js";
 import { accepted, verifyResult, writeValidation } from "../validation.js";
+import { continueAfterCeiling } from "./continuation.js";
 
 /** 交给本模块的那部分"派发相位"——只声明它真的用到的字段，避免整型耦合。 */
 export interface SpawnPhaseLike {
@@ -86,6 +87,18 @@ export async function retryAndValidatePhase(options: RetryPhaseOptions): Promise
 			signal,
 			useV2 ? undefined : 1,
 		);
+	// 上游上限（timeout）在传输重试里已不再处理：到这里才决定"续跑同一 thread 还是明确失败"。
+	// 放在返工之后、验收之前——续跑可能带回一份可验收的最终报告，验收必须看的是它。
+	current = (
+		await continueAfterCeiling(current, {
+			runDir: p.runDir,
+			resumeThread: p.resumeThread,
+			submittedReport: () => readSubmittedReport(p.runDir) !== undefined,
+			setPrompt,
+			continueAttempt: (threadId) => runOnce(threadId, undefined, "continuation"),
+			updateMeta: (patch) => updateMeta(p.runDir, patch as Parameters<typeof updateMeta>[1]),
+		})
+	).result;
 	if (phase.validationContext) {
 		/* Recovery may replace the initial attempt, so verify the selected result. */ await verifyResult(
 			current,

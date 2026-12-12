@@ -602,6 +602,14 @@ Codex app-server 派发按 CLI 路径、CODEX_HOME 和启动目录复用连接�
 </details>
 
 <details>
+<summary><b>任务到上游单次会话上限（约 13 分钟）后会发生什么</b></summary>
+
+自动**续跑同一 thread**（不从头重派）：`status: timeout` 且还没提交过报告时，用同一 `threadId` 继续，prompt 是"继续上一次未完成的同一任务"。续跑次数受 `PI_AGENT_MAX_CONTINUATIONS` 限制（默认 6，约 78 分钟），每次续跑在 `progress.log` 记一行 `[continuation N]`，回执 `continuations` 字段记次数（与传输层的 `automaticRetries` 分开）。
+
+拿不到 `threadId` 时不续跑、直接失败，回执 `endReason: "upstream-ceiling"`，错误写明"无法续跑"。
+</details>
+
+<details>
 <summary><b>为什么回执只有一行？我要看完整报告</b></summary>
 
 默认 `detail: "brief"`（≤1000 字符，必保状态/路径/原因/下一步）。

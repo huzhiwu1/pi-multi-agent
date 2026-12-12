@@ -398,6 +398,14 @@ export interface RunResult extends RunAudit {
 	structured?: AgentReport;
 	/** 跑了几次（传输层失败会自动重试一次） */
 	attempts?: number;
+	/**
+	 * 到上游单次会话上限后的「续跑同一 thread」次数。
+	 * 与传输层的 automaticRetries 分开记：后者是"传输挂了重新派发"，前者是"接上次进度继续"，
+	 * 混在一起会让回执无法回答"它到底重做了多少工作"。
+	 */
+	continuations?: number;
+	/** 非正常收尾的原因标签（目前只有：上游上限到了且拿不到 threadId，无法续跑）。 */
+	endReason?: "upstream-ceiling";
 	/** 审批判定留痕（仅非 off 档写）：每次 canUseTool / 服务端审批请求的 verdict 汇聚于此。 */
 	approvalDecisions?: import("./approval-policy.js").ApprovalDecisionEntry[];
 }
