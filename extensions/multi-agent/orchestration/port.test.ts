@@ -7,6 +7,7 @@
  *   （否则"对任何 run 都返回 settle-interrupted"也能全绿）。
  */
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -149,6 +150,54 @@ test("分页：两页按顺序衔接、不重不漏；二次 open 必须抛错",
 		);
 		await assert.rejects(() => port.open({ storageRoot: root }), /already open/, "二次 open 必须失败，否则旧 harness 泄漏");
 		await port.close();
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("真 SIGKILL：子进程被 kill -9 后重开，存储仍可打开且判 settle-interrupted", async () => {
+	const root = tempRoot();
+	try {
+		// 子进程：开端口 → 派发 → resume（任务卡在 launched，因为 spawnStub 永不返回）→ 等被杀
+		const child = spawn(
+			process.execPath,
+			[
+				"--input-type=module",
+				"-e",
+				`import { createOrchestrationPort } from ${JSON.stringify(new URL("./port.js", import.meta.url).href)};\n` +
+					`import { setSpawnStub } from ${JSON.stringify(new URL("./dispatch-task.js", import.meta.url).href)};\n` +
+					`setSpawnStub(() => new Promise(() => {}));\n` +
+					`const p = createOrchestrationPort();\n` +
+					`await p.open({ storageRoot: ${JSON.stringify(root)} });\n` +
+					`await p.dispatch({ runId: "killed", briefRef: "k.md", agent: "codex" });\n` +
+					`p.resume();\n` +
+					`for (let i = 0; i < 500; i++) { const r = await p.getRun("killed"); if (r?.phase === "launched") { console.log("READY"); break; } await new Promise((r) => setTimeout(r, 10)); }\n` +
+					`await new Promise(() => {});\n`,
+			],
+			{ stdio: ["ignore", "pipe", "pipe"] },
+		);
+		const ready = await new Promise<string>((resolve, reject) => {
+			const timer = setTimeout(() => reject(new Error("child did not reach launched in time")), 20_000);
+			child.stdout?.on("data", (chunk: Buffer) => {
+				if (chunk.toString().includes("READY")) {
+					clearTimeout(timer);
+					resolve("READY");
+				}
+			});
+			child.on("exit", (code) => reject(new Error(`child exited early: ${code}`)));
+		});
+		assert.equal(ready, "READY");
+		child.kill("SIGKILL"); // 真杀：不走 close()、不 flush 优雅收尾
+		await new Promise<void>((resolve) => child.on("exit", () => resolve()));
+
+		const reopened = createOrchestrationPort();
+		await reopened.open({ storageRoot: root }); // 若后端被 poison 或 EOF 半行导致打不开，这里就红
+		const run = await reopened.getRun("killed");
+		assert.equal(run?.phase, "launched", "kill -9 之后相位必须仍可读回（不丢终态前的事实）");
+		assert.equal(run?.displayStatus, "pending", "上游 openTasks 把幸存 running 改成 pending");
+		const decisions = await reopened.recover();
+		assert.equal(decisions.find((d) => d.runId === "killed")?.action, "settle-interrupted", "被杀的 launched 只能判中断");
+		await reopened.close();
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
