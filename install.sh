@@ -194,6 +194,14 @@ fi
 say "4) 功能开关"
 ensure_feature_defaults
 
+# pi-durable 是 Pi monorepo 的 workspace 包，未发布到 npm。
+# 远端 2b3d379+ 的 question-journal.ts 静态依赖它，需要 symlink。
+PI_DURABLE_SRC="${PI_WORKSPACE:-$HOME/workspace/pi}/node_modules/@earendil-works/pi-durable"
+if [ -d "$PI_DURABLE_SRC" ]; then
+	mkdir -p "$DIR/node_modules/@earendil-works"
+	ln -sf "$PI_DURABLE_SRC" "$DIR/node_modules/@earendil-works/pi-durable" 2>/dev/null || true
+fi
+
 say "完成"
 cat <<TIP
   下一步：新开会话或 /reload
