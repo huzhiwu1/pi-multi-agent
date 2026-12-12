@@ -1915,3 +1915,39 @@ orchestration 69 条用例（含真 SIGKILL、并发、端到端对账）。
 
 **下一步**：B3 拆 `spawnOne`（`retryAndValidatePhase` 现在 7 参数、74 行，抽出去可一次性
 解决 620 行上限，为后续 B4 腾空间）。
+
+---
+
+## 2026-12-12 晚：B3 拆解 + 三轮评审逼出的"进程内资源"教训
+
+**意图**：`orchestrator.ts` 660 行已顶到 620 行 lint 上限（既有超限文件只减不增），
+再往里加东西就会被迫内联变量、牺牲可读性。目标：**只做行为等价的重构**，把与"起进程"无关的
+决策逐块抽出去，每块都带用例。
+
+**改了什么**（顺序即提交顺序）：
+
+| 刀 | 抽出的模块 | 抽的理由 | 用例 |
+|---|---|---|---|
+| 第一刀 | `orchestrator/retry-phase.ts` | 传输重试/报告返工/验收校验与起进程无关；7 参改 options | 3 条（不返工/基线漂移不返工/写校验失败停调度） |
+| 第二刀·1 | `orchestrator/argv-args.ts` | sandbox 键、repair 只读、configDir 归属是纯布尔组合 | 3 条（repair 只读不 fork / 降级顺序 / configDir 只给 qoder） |
+| 第二刀·2 | `orchestrator/repair-guard.ts` | "repair 不许动工作区"是安全边界，不是流程细节 | 4 条（独立目录/只在 repair 取基线/坏基线不判死/只读放行） |
+
+`orchestrator.ts` 660 → 584 行。**刻意不动** `spawnOne` 里的 `runOnce` 闭包（~200 行，20+ 闭包
+变量）：盲拆只能靠"读 diff 觉得一致"，已先用假 CLI 给 attempt 预算分支建护栏，剩下的
+steering / repair 分支护栏到位后再拆。
+
+**三轮评审各自逼出的东西**（都不是我主动想到的）：
+
+1. 锁判据放宽后**三入口并发会真双开**（session_start / 命令 / 双写自愈），后果是
+   main.jsonl 交叉 append → seq 冲突 → 整份日志判 log-incomplete → 恢复与重派全停。
+   修法：`enableOrchestration` 加进程内 inflight 单例。
+2. `flushMirror` 一个微任务不够：自愈在飞时会把端口塞回已关闭的 state。
+   修法：`settleLazyOpen()`，关闭顺序「等自愈 → flush 写 → 关端口」。
+3. shutdown 不清 `orchestrationUnavailable` / `orchestrationCwd`：前者让一次瞬时失败永久卡死自愈，
+   后者让新会话用上一会话的根（两套根）。
+
+**现场问题（用户实测，三次）**：切会话编排死亡、`/reload` 忘开关、`只读（held by live pid 自己的 pid）`
+—— 已归纳成 I-059：**开关 / 锁 / 端口三者不同步，本质是"进程内资源没有自愈与接管路径"**。
+
+**下一步**：`runOnce` 闭包的拆解仍待做（先补 steering / repair 两条假 CLI 护栏）。判据不变：
+拆前拆后 `verify-by-name` 失败集合完全相同 + 假 CLI 调用序列一致。
