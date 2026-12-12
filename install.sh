@@ -200,6 +200,16 @@ PI_DURABLE_SRC="${PI_WORKSPACE:-$HOME/workspace/pi}/node_modules/@earendil-works
 if [ -d "$PI_DURABLE_SRC" ]; then
 	mkdir -p "$DIR/node_modules/@earendil-works"
 	ln -sf "$PI_DURABLE_SRC" "$DIR/node_modules/@earendil-works/pi-durable" 2>/dev/null || true
+	# pi-durable 是 workspace 包，dist/ 可能未构建。创建最小 shim 供 startup 使用。
+	if [ ! -f "$PI_DURABLE_SRC/dist/index.js" ]; then
+		mkdir -p "$PI_DURABLE_SRC/dist"
+		cat > "$PI_DURABLE_SRC/dist/index.js" << 'SHIMEOF'
+exports.defineEntry = function(name) { return { kind: name, schema: {} }; };
+SHIMEOF
+		cat > "$PI_DURABLE_SRC/dist/index.d.ts" << 'SHIMEOF'
+export function defineEntry<T>(name: string): { kind: string; schema: Record<string, unknown> };
+SHIMEOF
+	fi
 fi
 
 say "完成"
