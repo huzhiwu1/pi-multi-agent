@@ -41,6 +41,7 @@ export async function enableOrchestration(state: ExtensionState, cwd: string, de
 		return { ok: false, message: `打开失败：${result.unavailable}` };
 	}
 	state.orchestrationEnabled = true;
+	state.orchestrationCwd = cwd; // 自愈时复用它，避免 process.cwd() 与 ctx.cwd 不一致造成两套根
 	setEnabledFlag(true); // 记住选择：下次 /reload 或新会话自动开
 	state.orchestration = result.port;
 	state.orchestrationUnavailable = undefined;

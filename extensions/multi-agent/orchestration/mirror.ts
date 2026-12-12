@@ -70,7 +70,9 @@ async function ensurePort(state: ExtensionState): Promise<boolean> {
 	if (!state.orchestrationEnabled || state.orchestrationUnavailable) return false;
 	lazyOpen ??= (async () => {
 		const { enableOrchestration } = await import("./enable.js");
-		const result = await enableOrchestration(state, process.cwd());
+		// 用打开时记下的 cwd：mirror 在派发路径上跑，process.cwd() 未必等于会话 cwd
+		// （数据任务/临时目录场景实测会算出第二个存储根，于是"日志里查不到这条派发"）
+		const result = await enableOrchestration(state, state.orchestrationCwd ?? process.cwd());
 		if (!result.ok) state.orchestrationUnavailable = result.message;
 	})().finally(() => {
 		lazyOpen = undefined;

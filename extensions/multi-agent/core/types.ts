@@ -535,6 +535,8 @@ export interface ExtensionState extends BoardState {
 	orchestrationEnabled?: boolean;
 	/** 打开失败的原因（依赖缺失 / 存储不可用）。命令据此提示，而不是静默。 */
 	orchestrationUnavailable?: string;
+	/** 打开端口时用的 cwd（存储根由它算出来）。自愈必须复用它，否则会算出第二套日志根。 */
+	orchestrationCwd?: string;
 	/** 只读原因（存储被别的活进程占用 / 日志损坏）。只读时端口仍在，命令可展示。 */
 	orchestrationReadOnly?: string;
 	/** 双写失败计数（B1b）。失败必须可见：静默失败等于日志里悄悄少一条事实。 */

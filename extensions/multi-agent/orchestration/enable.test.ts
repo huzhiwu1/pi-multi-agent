@@ -67,3 +67,13 @@ test("disable：关闭端口并清空状态（否则再次 enable 会双开）",
 		assert.equal(shelf.orchestration, undefined);
 		assert.equal(shelf.orchestrationEnabled, false);
 	}));
+
+test("enable 记下 cwd：自愈必须复用同一个根，不许用 process.cwd() 另算一套", () =>
+	isolateAgentDir(async () => {
+		const shelf = state();
+		await enableOrchestration(shelf, "/repo/one", { init: async () => ({ port: { async close() {} } as never }) });
+		assert.equal(shelf.orchestrationCwd, "/repo/one");
+		await disableOrchestration(shelf);
+		// 关掉后仍保留最后使用的 cwd：下次自愈不该因为进程 cwd 变化而换根
+		assert.equal(shelf.orchestrationCwd, "/repo/one");
+	}));
