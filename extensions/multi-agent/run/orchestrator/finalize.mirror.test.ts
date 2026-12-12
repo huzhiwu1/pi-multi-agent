@@ -93,7 +93,7 @@ test("端到端：intent 与 settled 都落进日志，恢复据此判中断（B
 		await port.open({ storageRoot });
 		const shelf = { orchestration: port, orchestrationEnabled: true, orchestrationPending: new Set() };
 		// 模拟"进程拉起后崩掉"：只有 intent，没有 settled
-		void mirrorIntent(shelf as unknown as ExtensionState, { runId: "crashed", agent: "codex" });
+		await mirrorIntent(shelf as unknown as ExtensionState, { runId: "crashed", agent: "codex" });
 		await flushMirror(shelf as unknown as ExtensionState, 1000);
 		await port.close();
 

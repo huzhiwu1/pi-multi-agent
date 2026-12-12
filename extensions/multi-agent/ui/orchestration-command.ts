@@ -35,9 +35,20 @@ export function registerOrchestrationCommand(codex: CommandRegistrar, state: Ext
 				ctx.ui.notify(`编排真相层只读：${state.orchestrationReadOnly}\n（正在被另一个活进程占用，或日志损坏）`, "warning");
 				return;
 			}
+			// 惰性自愈：不假设 session_start 一定会再发一次（/reload 之后不一定重发），
+			// 开关开着却没端口时就地补一次打开。失败会写进 orchestrationUnavailable，
+			// 下次进来直接展示原因，不会反复重试。
+			if (!state.orchestration && !state.orchestrationUnavailable) {
+				const { enableOrchestration } = await import("../orchestration/enable.js");
+				const result = await enableOrchestration(state, ctx.cwd);
+				if (!result.ok) {
+					ctx.ui.notify(result.message, "error");
+					return;
+				}
+			}
 			const port = state.orchestration;
 			if (!port) {
-				ctx.ui.notify("编排真相层尚未打开（session_start 未完成或已关闭）。", "warning");
+				ctx.ui.notify(`编排真相层尚未打开：${state.orchestrationUnavailable ?? "未知原因"}`, "warning");
 				return;
 			}
 			try {

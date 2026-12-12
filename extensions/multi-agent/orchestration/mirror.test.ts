@@ -5,6 +5,9 @@
  * 3. 对账函数对"缺 run / 未终结 / 终态不符 / 日志损坏"四种都要给出可读原因。
  */
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import type { ExtensionState } from "../core/types.js";
 import { foldJournal } from "./journal.js";
@@ -62,8 +65,13 @@ test("对账：四种不一致都要给出可读原因", () => {
 	assert.match(broken.ok === false ? broken.reason : "", /日志不完整/);
 });
 
-test("开关开着但端口缺失：必须计为失败（不能静默 no-op）", async () => {
-	const state = { orchestrationEnabled: true, orchestrationPending: new Set() } as unknown as ExtensionState;
+test("开关开着但端口缺失、且已标记不可用：必须计为失败（不能静默 no-op）", async () => {
+	// 置 unavailable 是为了跳过自愈分支（否则会真的去打开一个端口，测试就写真实目录了）
+	const state = {
+		orchestrationEnabled: true,
+		orchestrationUnavailable: "依赖缺失",
+		orchestrationPending: new Set(),
+	} as unknown as ExtensionState;
 	await mirrorSettled(state, { runId: "r9", status: "done" });
 	assert.equal(state.orchestrationMirrorFailures, 1);
 	assert.match(String(state.orchestrationMirrorLastError), /port missing/);
@@ -96,7 +104,31 @@ test("在飞写会被登记，flushMirror 等它落定（shutdown 收口）", as
 		},
 	} as unknown as ExtensionState;
 	void mirrorSettled(state, { runId: "r1", status: "done" });
+	await Promise.resolve(); // 让 ensurePort 的 await 让出一次，登记才发生
 	assert.equal(state.orchestrationPending?.size, 1, "写操作必须登记，否则退出时无从等待");
 	await flushMirror(state, 500);
 	assert.equal(done, true);
+});
+
+test("开关开着但端口没有：双写自愈（尝试打开一次），失败也要可见", async () => {
+	const state = { orchestrationEnabled: true, orchestrationPending: new Set(), runsDir: "/tmp/runs" } as unknown as ExtensionState;
+	// 依赖真实 enable 路径：pi-durable 在本仓可用，但 cwd 指向临时目录会写临时存储根
+	const before = process.cwd();
+	const beforeAgentDir = process.env.PI_AGENT_DIR;
+	const tmp = mkdtempSync(join(tmpdir(), "mirror-heal-"));
+	try {
+		process.chdir(tmp);
+		// 自愈会打开真实端口并**持久化开关标记**：必须隔离 AGENT_DIR，否则污染同进程的其它用例
+		process.env.PI_AGENT_DIR = tmp;
+		await mirrorSettled(state, { runId: "heal-1", status: "done" });
+		// 要么真的开起来了并写入，要么留下可见原因；**不许**两者都没有（静默）
+		const healed = Boolean(state.orchestration) || Boolean(state.orchestrationUnavailable);
+		assert.equal(healed, true, "自愈失败也必须留下原因，不能静默");
+		if (state.orchestration) await state.orchestration.close();
+	} finally {
+		process.chdir(before);
+		if (beforeAgentDir === undefined) delete process.env.PI_AGENT_DIR;
+		else process.env.PI_AGENT_DIR = beforeAgentDir;
+		rmSync(tmp, { recursive: true, force: true });
+	}
 });

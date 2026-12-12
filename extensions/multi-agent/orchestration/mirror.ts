@@ -57,27 +57,52 @@ function track<T>(state: ExtensionState, runId: string, work: () => Promise<T>):
 	return promise;
 }
 
-export function mirrorIntent(state: ExtensionState, facts: MirrorIntentFacts): Promise<void | undefined> {
-	const port = state.orchestration;
-	// 开关开着却没有端口 = 装配漏了：必须让它可见，否则双写静默 no-op（评审 F4）
-	if (!port) {
-		if (state.orchestrationEnabled) noteFailure(state, facts.runId, new Error("orchestration enabled but port missing"));
-		return Promise.resolve(undefined);
-	}
-	return track(state, facts.runId, () => port.recordIntent(facts));
+/**
+ * 惰性自愈：开关开着却没有端口时，就地补一次打开。
+ *
+ * 为什么不假设入口一定开过：`/reload`、切会话、异常退出都可能让"开关=开"与"端口=有"不同步，
+ * 而双写是派发路径上的东西——它必须自己保证能工作，而不是依赖启动钩子的时序。
+ * 只尝试一次（成功或失败都写进 state），不做重试风暴。
+ */
+let lazyOpen: Promise<void> | undefined;
+async function ensurePort(state: ExtensionState): Promise<boolean> {
+	if (state.orchestration) return true;
+	if (!state.orchestrationEnabled || state.orchestrationUnavailable) return false;
+	lazyOpen ??= (async () => {
+		const { enableOrchestration } = await import("./enable.js");
+		const result = await enableOrchestration(state, process.cwd());
+		if (!result.ok) state.orchestrationUnavailable = result.message;
+	})().finally(() => {
+		lazyOpen = undefined;
+	});
+	await lazyOpen;
+	return Boolean(state.orchestration);
 }
 
-export function mirrorSettled(state: ExtensionState, facts: MirrorSettledFacts): Promise<void | undefined> {
-	const port = state.orchestration;
-	if (!port) {
+export async function mirrorIntent(state: ExtensionState, facts: MirrorIntentFacts): Promise<void | undefined> {
+	if (!(await ensurePort(state))) {
+		// 开关开着却没有端口 = 装配漏了：必须让它可见，否则双写静默 no-op（评审 F4）
 		if (state.orchestrationEnabled) noteFailure(state, facts.runId, new Error("orchestration enabled but port missing"));
-		return Promise.resolve(undefined);
+		return undefined;
 	}
-	return track(state, facts.runId, () => port.recordSettled(facts));
+	const port = state.orchestration;
+	return port ? track(state, facts.runId, () => port.recordIntent(facts)) : undefined;
+}
+
+export async function mirrorSettled(state: ExtensionState, facts: MirrorSettledFacts): Promise<void | undefined> {
+	if (!(await ensurePort(state))) {
+		if (state.orchestrationEnabled) noteFailure(state, facts.runId, new Error("orchestration enabled but port missing"));
+		return undefined;
+	}
+	const port = state.orchestration;
+	return port ? track(state, facts.runId, () => port.recordSettled(facts)) : undefined;
 }
 
 /** shutdown 用：等所有在飞的镜像写落定，最多 timeoutMs（超时不算失败，但会留一条记录）。 */
 export async function flushMirror(state: ExtensionState, timeoutMs = 800): Promise<void> {
+	// 先让出一个微任务：mirror* 是 async（前面有 ensurePort 的 await），登记可能还没发生。
+	// 少了这一下，shutdown 时会"看起来没有在飞的写"而直接返回——正好丢掉最后一条终态。
+	await Promise.resolve();
 	const pending = state.orchestrationPending;
 	if (!pending || pending.size === 0) return;
 	await Promise.race([Promise.allSettled([...pending]), new Promise<void>((resolve) => setTimeout(resolve, timeoutMs).unref?.())]);
