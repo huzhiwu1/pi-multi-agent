@@ -187,23 +187,42 @@ test("真 SIGKILL：子进程被 kill -9 后重开，存储仍可打开且判 se
 	}
 });
 
-test("同一存储根被活主占用：第二个 opener 只读，不双开（F2）", async () => {
+test("同一存储根被**另一个活进程**占用：第二个 opener 只读，不双开（F2）", async () => {
+	const root = tempRoot();
+	// 用一个真实存活的外部进程当"活主"：同 pid 的锁现在按"上一实例残留"接管（见下一个用例）
+	const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 10000)"], { stdio: "ignore" });
+	try {
+		mkdirSync(root, { recursive: true });
+		writeFileSync(
+			join(root, "owner.lock"),
+			JSON.stringify({ pid: child.pid, hostname: hostname(), startedAt: Date.now(), token: "other-process" }),
+			"utf8",
+		);
+		const port = createOrchestrationPort();
+		await port.open({ storageRoot: root });
+		assert.match(String(port.readOnly()), /held by live pid/, "别的活进程占着就必须只读，否则双写会重复派发");
+		await assert.rejects(() => port.dispatch({ runId: "x", briefRef: "x.md", agent: "codex" }), StorageReadOnlyError);
+		await port.close();
+	} finally {
+		child.kill("SIGKILL");
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("同进程残留的锁必须被接管（/reload 后旧实例来不及 close，实测把用户锁在只读里）", async () => {
 	const root = tempRoot();
 	try {
-		const first = createOrchestrationPort();
-		await first.open({ storageRoot: root });
-		assert.equal(first.readOnly(), undefined, "第一个 opener 应当拿到锁");
-
-		const second = createOrchestrationPort();
-		await second.open({ storageRoot: root });
-		assert.match(String(second.readOnly()), /held by live pid/, "第二个 opener 必须只读，否则 B1 双写会重复派发");
-		await assert.rejects(() => second.dispatch({ runId: "x", briefRef: "x.md", agent: "codex" }), StorageReadOnlyError);
-
-		await first.close();
-		const third = createOrchestrationPort();
-		await third.open({ storageRoot: root });
-		assert.equal(third.readOnly(), undefined, "前一个关闭后锁必须释放，新的 opener 可写");
-		await third.close();
+		mkdirSync(root, { recursive: true });
+		// 模拟"上一个扩展实例"留下的锁：pid 是当前进程、token 不同
+		writeFileSync(
+			join(root, "owner.lock"),
+			JSON.stringify({ pid: process.pid, hostname: hostname(), startedAt: Date.now(), token: "previous-instance" }),
+			"utf8",
+		);
+		const port = createOrchestrationPort();
+		await port.open({ storageRoot: root });
+		assert.equal(port.readOnly(), undefined, "同进程的旧锁只可能是上一实例残留，必须可写");
+		await port.close();
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}

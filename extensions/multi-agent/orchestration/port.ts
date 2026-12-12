@@ -190,9 +190,11 @@ export function acquireOwnerLock(storageRoot: string, token: string): number | u
 				rmSync(path, { force: true }); // 坏锁（半写）：接管
 				continue;
 			}
-			// 只有"同一个实例重入"才放行：同 pid 不同实例（一个进程里开两个 port、或测试里连开两次）
-			// 必须判占用，否则 F2 的跨进程防护会被"同进程"这个特例打穿。
-			if (lock.pid === process.pid && lock.token === token) return undefined;
+			if (lock.pid === process.pid) return undefined;
+			// 注意上面的判据是 **pid 而不是 token**：同一进程里的旧锁只可能来自"上一个扩展实例"
+			// （/reload 重建模块时旧的 port 往往来不及 close）。按 token 判占用会把用户锁死在只读里
+			// ——实测现场：`held by live pid 3054`，而 3054 就是用户自己的 Pi 进程。
+			// 同进程真并行开两个 port 只可能是测试/调用方 bug，跨进程防护由下面的 pid 活性判定负责。
 			if (aliveOnThisHost(lock) || lock.hostname !== hostname()) return lock.pid;
 			rmSync(path, { force: true }); // 死主：接管
 		}

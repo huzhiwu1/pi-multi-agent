@@ -33,10 +33,18 @@ test("owner 分根：不同目录得到不同根，同一目录稳定（重启�
 	}
 });
 
-test("开关只在显式 1 时为真（新行为默认关）", () => {
-	assert.equal(orchestrationEnabled({}), false);
-	assert.equal(orchestrationEnabled({ PI_MULTI_AGENT_ORCHESTRATION: "0" }), false);
-	assert.equal(orchestrationEnabled({ PI_MULTI_AGENT_ORCHESTRATION: "1" }), true);
+test("开关：env 显式 1 覆盖一切；没有 env 时看持久化标记（默认关）", () => {
+	// 必须给 PI_AGENT_DIR：否则会读真实的 ~/.pi/agent，用户点过 on 之后本用例就不再是"默认关"了
+	const isolate = { PI_AGENT_DIR: mkdtempSync(join(tmpdir(), "switch-")) };
+	try {
+		assert.equal(orchestrationEnabled(isolate), false, "没点过 on 就是关");
+		assert.equal(orchestrationEnabled({ ...isolate, PI_MULTI_AGENT_ORCHESTRATION: "0" }), false);
+		assert.equal(orchestrationEnabled({ ...isolate, PI_MULTI_AGENT_ORCHESTRATION: "1" }), true);
+		setEnabledFlag(true, isolate);
+		assert.equal(orchestrationEnabled({ ...isolate, PI_MULTI_AGENT_ORCHESTRATION: "0" }), true, "点过 on 就记住（env=0 不清除标记）");
+	} finally {
+		rmSync(isolate.PI_AGENT_DIR, { recursive: true, force: true });
+	}
 });
 
 test("迁移基线：只写一次，之后复用（否则每次启用都刷新，丢写判定会漏）", () => {
