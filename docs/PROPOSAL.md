@@ -1075,8 +1075,10 @@ flowchart TD
 |---|---|---|
 | 用什么工具、开多少、怎么组合 | **agent 自己** | 它自带 harness 比我们仿造得好；我们只记录事实 |
 | 用哪些 MCP / skills | **agent 自己**（我们只做冲突检测与审计） | 现状已部分保留（`mount.ts`） |
-| 会话怎么走、要不要 resume/fork | **agent 自己**（用它的原生 resume） | 我们只记 `threadId` 指针 |
-| 报告写成什么样 | **agent 自己**（散文也行） | 结构化只是加分项（§6.3） |
+| 会话怎么走、要不要 resume/fork | **agent 自己**（用它的原生 resume） | 我们只记指针（详见 §6.8.3） |
+| 报告写成什么样 | **agent 自己**（散文也行） | 结构化只是加分项（§6.4） |
+| **审批 / 沙箱升级** | **agent 提请求，策略引擎裁决** | 现状是硬拒（`-32601`），必须改成双向消息——详见 §6.8.1 |
+| **一次派发干几轮** | **agent 自己**（多轮） | 现状是 turn 完就卸载 thread，详见 §6.8.2 |
 | 进程/连接生命周期 | **程序** | 泄漏 3.7GB（I-005）、孤儿进程 |
 | 投递是否送达 | **程序**（ack/retry/dropped 全留痕） | 模型无法自证收到 |
 | 崩溃后到哪一步 | **程序**（日志 + 三明治） | 模型没有持久记忆 |
@@ -1168,6 +1170,119 @@ durable     deps: chord ^1.1, pi-ai ^1.1, photon 0.3.3, diff 8.0.4, typebox 1.3.
 
 ---
 
+### 6.8 能不能真发挥外部 agent 的 harness？逐项自评（含三处必须补的放开）
+
+先给结论：**现在这一版只能发挥一半。**方案里"放开"的部分是真的（报告格式、仿造工具、工具/MCP），
+但**最核心的三处仍是压着的**，而且其中两处是硬拒、不是折中。
+
+| harness 能力 | 我们的现状（证据） | 方案原本写到的 | 判定 |
+|---|---|---|---|
+| 交付形态（自由文本 / 它自己的模板） | 强制 10 字段 JSON schema + `submit_report` 唯一通道（`core/report.ts:29-50`、`run/brief.ts:224`） | 降为加分项（§6.4） | ✅ **真放开** |
+| 提问 / 澄清 | 我们**仿造**了 `pi_message` MCP 工具（`bridge/report-mcp.ts:79-104`） | 换成 Submission/Inbox（G10 前身） | ✅ **真放开**（且更强：`requestId` 去重） |
+| 工具 / MCP | 默认合并保留；`PI_MULTI_AGENT_STRICT_MCP=1` 才屏蔽 | 归它（§6.1） | ✅ 放开 |
+| resume / fork | 用它原生 RPC，但只当 token 存 | task 长驻 + 指针 | 🟡 **半**：没接它自己的 `session_index.jsonl` / `sessions/` |
+| 扩展生态（hooks / plugins / skills / rules / memories） | 隔离 `CODEX_HOME`，部分覆盖 `config.toml` | 一句话"归它" | 🟡 **半**：介于"没覆盖"和"没接管"之间，**从未验证真实生效** |
+| **审批与沙箱升级** | `approvalPolicy:"never"`（`app-server.ts:355`）；任何服务端请求一律回 `-32601 Unsupported server request`（`app-server.ts:177-180` 注释自认"no Pi approval handler"）；exec 侧 `-a never`（`argv.ts:49`） | §6.4 只说"声明式策略 + 审计事件" | ❌ **没放开（硬拒）** |
+| **多轮连续作业** | 一次派发只开一个 turn，`turn/completed` 后立刻 `thread/unsubscribe`（`app-server.ts:351,415,378`；注释说"codex 对同 thread 只允许一个 ad-store writer"） | 未涉及 | ❌ **没放开**：agent 不能自己连续干几轮 |
+| 它自己的会话事实 | 自建 `codex-runs/` + `threads` 注册表 | 指针 | 🟡 半：我们维护了"第二份会话目录" |
+
+它自己的 harness 资产在本机是实打实存在的：`~/.codex/` 下有 `hooks.json`、`plugins/`、`skills/`、`rules/`、
+`session_index.jsonl`、`sessions/`、`thread-writer-locks/`、`memories_*.sqlite`，`config.toml` 里有 **15 处
+`approval_mode`**（逐工具审批）。也就是说：**它的 harness 比我们现在放开的丰富得多。**
+
+#### 6.8.1 放开一：审批不再是"一律拒绝"，而是双向消息
+
+```mermaid
+flowchart LR
+  subgraph AG["外部 agent（它自己的 harness）"]
+    A1["要跑需批准的命令"]
+    A2["想澄清 / 提问"]
+  end
+  subgraph US["我们（程序守边界）"]
+    IB["Inbox（同一条通道）<br/>approval.request · question · steer"]
+    PE["策略引擎<br/>allowlist / denylist / 默认拒绝"]
+    AD["审计 entry<br/>谁批准了什么"]
+  end
+  H["人或 Pi 主 agent"]
+  A1 -->|"approval.request"| IB
+  A2 -->|"question"| IB
+  IB --> PE
+  PE -->|"allow / deny（自动）"| AD
+  PE -->|"ask-human"| H
+  H -->|"approval.response"| AD
+  AD -->|"写回 agent"| AG
+```
+
+现状的后果很具体：agent 想装依赖、想读仓外文件、想跑带副作用的命令时，它**询问的通道被我们回了一个
+JSON-RPC 错误**，于是只有两条路——失败，或者绕过（写脚本自己干）。它不是"没有审批能力"，是"问了没人接"。
+
+**改成（契约）**：
+
+```ts
+// approval 和 question 走同一条通道：Inbox
+await session.commit((tx) => tx.placeSubmission({
+	mode: "approval",
+	requestId: `approval:${threadId}:${reqId}`,
+	content: { command, paths, risk, sandboxEscalation?: "workspace-write" },
+}), ctx);
+
+// 策略引擎（程序侧，不在模型里）三档
+policy.decide(req) → "allow" | "deny" | "ask-human";
+```
+
+| 策略档 | 谁决定 | 什么时候用 |
+|---|---|---|
+| `allow` | 白名单（如只读命令、已验证的构建命令） | 高频、无副作用 |
+| `deny` | 黑名单（`rm -rf`、写保护区、`git push`） | 一律拒绝并留痕 |
+| `ask-human` | 人 / Pi 主 agent（经 `deliver` + `unanswered` 超时） | 其余 |
+
+**必须同时有的三件**：① 四种结果（`allow/deny/timeout/expired`）全部进日志；② `approval` 的默认值
+**不是全放**，而是 `deny-by-default + allowlist`；③ 回执里写 `effectiveApprovalPolicy`，让人知道这次是"谁批的"。
+
+#### 6.8.2 放开二：一个 run = 一个 thread 的多轮，退订只在终态
+
+现状：turn 一完成就卸载 thread，理由是"同 thread 只允许一个 ad-store writer"。这是**用降低能力来绕开锁**。
+正确做法：拿我们自己的 lease/fencing 保证"同一 thread 同一时刻只有一个 attempt"，跑完多轮再释放。
+
+| 改动 | 现状 | 改成 |
+|---|---|---|
+| turn 数 | 一次派发一个 turn | 一个 run 多轮（agent 自己决定要不要继续） |
+| steering | 多数情况下"排队到下一轮" | 真正的 `turn/steer`（本轮注入） |
+| 释放时机 | `turn/completed` 立即 `unsubscribe` | run 终态后释放（`releaseWriter` 只在终态调用） |
+| 冲突防护 | 靠退订 | 靠 lease + attemptId（`same thread ⇒ same attempt`） |
+
+**代价要写在方案里**：常驻 thread 会占 daemon 内存/连接，必须配"空闲回收"（现有 `app-server-pool` 的
+空闲关闭继续用），并接受"多轮 = 多花上下文"这个账。
+
+#### 6.8.3 放开三：引用它自己的会话，而不是复制一份
+
+现状：我们自建 `codex-runs/<run>`，再用 `threads.json` 存 `threadId`。
+改成：`threadId` / `sessionId` 只存**指针**，恢复时用它自己的 `sessions/` 与 `session_index.jsonl`；
+我们不再维护"第二份会话目录"，只记"这次 run 指向它的哪个会话"。
+
+**为什么这很重要**：它的 resume / compaction / 历史检索都是围绕自己的 session 做的。
+我们复制一份索引，就等于"用我们的记忆去猜它的记忆"——这也是 I-012/I-016（静默回退）难查的根因之一。
+
+#### 6.8.4 放开的边界（放开 ≠ 不设防）
+
+| 默认值 | 取值 | 为什么 |
+|---|---|---|
+| `approval.policy` | `deny-by-default + allowlist` | 放开审批后，安全边界从"沙箱"移到"策略"，**默认必须是拒绝** |
+| `multiTurn.maxTurns` / `maxTokens` | 有上限（默认如 8 轮 / 预算） | 多轮 = 多花上下文；没有上限就是无底洞 |
+| `home.mount` | `preserve`（保留用户 hooks/plugins/skills） | 只有显式 `strict` 才隔离；隔离要写明"会失去什么" |
+| 审计 | 每次 approval / escalation 一条 entry | 没有审计的放开等于没放开 |
+
+**风险**：放开审批后，"程序保证安全"这句话的含金量变了——它保证的是"**每条请求都有一次被拒绝的机会**"，
+而不是"**命令不会造成损害**"。这句话必须写进 README，不能含糊。
+
+#### 6.8.5 一句话回答"能不能发挥真实 harness"
+
+> 报告形态、提问、工具/MCP：**能**（方案已放开）。
+> 审批、多轮、会话事实：**现在不能，上面三处补上才能**——而这三处的零件方案里已经有了
+> （Inbox/Submission 天然承载审批、task 天然长驻、指针天然引用），缺的是把它们写成契约而不是"以后再说"。
+
+---
+
 ## 7 迁移路线
 
 ```mermaid
@@ -1191,7 +1306,7 @@ gantt
 | **B1 派发改为 task** | 一次派发 = 一个自定义 task；外部 agent 作为外部副作用（三明治） | ① 三传输同一输入 → 同一组 entry 形状；② **压测门**：3 并发 × 100 事件/秒，记录 entry/marker 字节、commit p50/p99、`kill -9` 丢失条数；p99 超窗口或已提交进度回退即不通过 | 旧派发保留一版 | 压测不过 → 停 |
 | **B2 通信改 Submission** | steer / ask / answer 全走 Inbox；`requestId` 去重 | 投递丢失用例：对方不消费 → `dropped` 进回执 | 双写一版 | 出现"投递成功但无记录" → 停 |
 | **B3 派生替换** | 回执/看板/footer/成本改 `fold()`；删 `meta/result/heartbeat/checkpoint/attempts/questions`；补 G13 跨进程协商、G14 保留期契约、G15 实际模型入回执 | ① 删文件后视图数值不变；② **两个 Pi 各派 1 写任务不再互踩**；③ 保留期到期后终态摘要仍在 | 快照对比不过则回滚 | 任一数值变化或保留期删掉终态 → 停 |
-| **B4 放开自由度 + 验证器自验** | 去掉硬 schema 门槛、`pi_message` 仿造工具；补 G16 验证器自验（无汇总/非零且无名/数量不符一律 exit 2） | ① 真机 3 任务：格式漂移不再返工、插话三条传输可送达；② 伪 runner 六种输出**全部 fail-closed** | 开关 | 任一种伪输出仍 exit 0 → 停 |
+| **B4 放开自由度 + 验证器自验** | ①去掉硬 schema 门槛与 `pi_message` 仿造工具；② **审批改双向消息**（§6.8.1）；③ **一 run 多轮**、退订只在终态（§6.8.2）；④ 会话只存指针（§6.8.3）；⑤ G16 验证器自验 | ① 真机 3 任务：格式漂移不再返工、插话三条传输可送达；② **agent 的 approval.request 能被允许/拒绝并留痕**；③ 一次派发内 agent 自己连做 ≥2 轮；④ 伪 runner 六种输出全部 fail-closed | 三个独立开关（`approvalPolicy` / `multiTurn` / `homeMount`） | ①种伪输出仍 exit 0；②审批默认变成"放行"；③任一条退化为"静默拒绝" → 停 |
 
 **批间硬规则**：每批一个提交；`pnpm run check:fast` → `verify-by-name`（新增失败 0）→ `smoke.sh` → CI 绿；
 `DEVLOG` 与 `TRACEABILITY` 同批更新；每批结束重跑 `arch-map.mjs` 确认 0 反向依赖。
@@ -1218,6 +1333,7 @@ gantt
 | 投递静默丢弃 | 不可观测 | 0（4 态全留痕） | 投递丢失用例 |
 | 崩溃后可答"走到哪一步" | 部分 | 100% | `kill -9` 注入用例 |
 | 加一个 agent / 传输的 diff | 18 文件 / 17 处 | ≤3 文件 | `git diff --stat` |
+| **harness 能力利用率**（8 项） | 3 项放开 / 2 项半 / 3 项压着 | 6 项放开 / 2 项半（审批、多轮、会话指针对齐） | §6.8 的判定表逐项核对 |
 | commit p99（3 并发 × 100 事件/s） | 未测 | ≤ 窗口（200ms） | 压测脚本 |
 
 ---
