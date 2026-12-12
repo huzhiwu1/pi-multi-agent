@@ -84,3 +84,18 @@ test("反例：日志损坏 / 读日志失败 → 留在文件源，绝不切成
 		rmSync(runsDir, { recursive: true, force: true });
 	}
 });
+
+test("反例：日志里多出文件没有的待答 → 不切换（切过去会多催）", async () => {
+	const runsDir = mkdtempSync(join(tmpdir(), "hyd-"));
+	try {
+		writeQuestions(runsDir, []); // 文件里没有
+		const result = await hydrateQuestions(
+			fakePort({ status: "ok", questions: [{ questionId: "ghost", runId: "run-1", askedAt: 1, state: "open" }] }),
+			runsDir,
+		);
+		assert.equal(result.source, "file");
+		assert.match(String(result.warnings[0]), /多出 1 条/);
+	} finally {
+		rmSync(runsDir, { recursive: true, force: true });
+	}
+});

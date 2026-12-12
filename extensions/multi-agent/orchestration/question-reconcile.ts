@@ -41,6 +41,11 @@ export interface QuestionReconcile {
 	 * 迁移后会永远催一个已经处理过的问题——所以它也必须回填（评审 Q4）。
 	 */
 	readonly staleOpen: readonly FileQuestion[];
+	/**
+	 * 日志里有 open、文件里根本没有：切到日志会**多催**（footer 显示一个用户看不到的问题）。
+	 * 与 missing 对称，同样阻断切换（评审阻断项 1）。
+	 */
+	readonly journalOnly: readonly { readonly runId: string; readonly questionId: string }[];
 	/** 两边结论冲突（都非 open 但不同）：终态不可改写，只报不改。 */
 	readonly mismatched: readonly { readonly questionId: string; readonly file: string; readonly journal: string }[];
 	readonly checked: number;
@@ -77,7 +82,7 @@ export function reconcileQuestions(
 	fold: QuestionFold,
 	errors: readonly string[] = [],
 ): QuestionReconcile {
-	if (fold.status !== "ok") return { missing: [], staleOpen: [], mismatched: [], checked: 0, errors: [...errors] };
+	if (fold.status !== "ok") return { missing: [], staleOpen: [], journalOnly: [], mismatched: [], checked: 0, errors: [...errors] };
 	// 键必须带 runId：questionId 是 run 域内唯一的（questions.ts 用 `${runId}:${revision}:${blocker}` 的哈希），
 	// 不同 run 可能撞同一个短 id（评审 Q2）
 	const byKey = new Map(fold.questions.map((question) => [`${question.runId}|${question.questionId}`, question] as const));
@@ -97,7 +102,12 @@ export function reconcileQuestions(
 		}
 		if (fileState !== known.state) mismatched.push({ questionId: question.questionId, file: fileState, journal: known.state });
 	}
-	return { missing, staleOpen, mismatched, checked: fileQuestions.length, errors: [...errors] };
+	// 反向：日志里 open 但文件里没有（文件被清过/双写多写）→ 切过去就会多催
+	const fileKeys = new Set(fileQuestions.map((question) => `${question.runId}|${question.questionId}`));
+	const journalOnly = fold.questions
+		.filter((question) => question.state === "open" && !fileKeys.has(`${question.runId}|${question.questionId}`))
+		.map((question) => ({ runId: question.runId, questionId: question.questionId }));
+	return { missing, staleOpen, journalOnly, mismatched, checked: fileQuestions.length, errors: [...errors] };
 }
 
 export interface QuestionBackfillResult {

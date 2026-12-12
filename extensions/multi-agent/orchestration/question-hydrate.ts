@@ -15,6 +15,9 @@
  */
 import type { OrchestrationPort } from "./port.js";
 import type { QuestionFold, QuestionState } from "./question-journal.js";
+import { statSync } from "node:fs";
+import { join } from "node:path";
+import { readdirSync } from "node:fs";
 import { readFileQuestions, reconcileQuestions, type FileQuestion } from "./question-reconcile.js";
 
 export interface HydrateResult {
@@ -25,7 +28,34 @@ export interface HydrateResult {
 	readonly warnings: readonly string[];
 }
 
+/**
+ * 文件"纪元"：所有 questions.json 的 (路径,mtime,size) 摘要。
+ *
+ * 为什么需要：hydrate 是**异步**读日志，期间用户可能刚提了一个新问题（文件已写、日志还没写）。
+ * 读前读后纪元不同就说明这份快照已经过期——必须留在文件源，否则新问题会消失（评审阻断项 2）。
+ */
+function fileEpoch(runsDir: string): string {
+	try {
+		return readdirSync(runsDir, { withFileTypes: true })
+			.filter((entry) => entry.isDirectory())
+			.map((entry) => {
+				const path = join(runsDir, entry.name, "questions.json");
+				try {
+					const stat = statSync(path);
+					return `${entry.name}:${stat.mtimeMs}:${stat.size}`;
+				} catch {
+					return `${entry.name}:-`;
+				}
+			})
+			.sort()
+			.join("|");
+	} catch {
+		return "";
+	}
+}
+
 export async function hydrateQuestions(port: Pick<OrchestrationPort, "journalQuestions">, runsDir: string): Promise<HydrateResult> {
+	const epochBefore = fileEpoch(runsDir);
 	const read = readFileQuestions(runsDir);
 	const warnings: string[] = [...read.errors];
 	let fold: QuestionFold;
@@ -43,10 +73,21 @@ export async function hydrateQuestions(port: Pick<OrchestrationPort, "journalQue
 	if (fold.status === "log-incomplete") {
 		return { source: "file", journal: [], file: read.questions, warnings: [...warnings, `日志不完整：${fold.reason}`] };
 	}
+	const epochAfter = fileEpoch(runsDir);
 	const recon = reconcileQuestions(read.questions, fold, []);
+	if (epochAfter !== epochBefore) {
+		// 读日志期间文件变了：这份快照必然缺新问题
+		return { source: "file", journal: fold.questions, file: read.questions, warnings: ["hydrate 期间提问文件发生变化，本轮不切换"] };
+	}
+	if (recon.journalOnly.length > 0) warnings.push(`日志里多出 ${recon.journalOnly.length} 条文件没有的待答（切过去会多催）`);
 	if (recon.missing.length > 0) warnings.push(`日志里缺 ${recon.missing.length} 条提问（先跑 backfill）`);
 	if (recon.staleOpen.length > 0) warnings.push(`${recon.staleOpen.length} 条日志说待答、文件说已处理（先跑 backfill）`);
 	if (recon.mismatched.length > 0) warnings.push(`${recon.mismatched.length} 条结论冲突（需人工确认）`);
-	const clean = recon.missing.length === 0 && recon.staleOpen.length === 0 && recon.mismatched.length === 0 && read.errors.length === 0;
+	const clean =
+		recon.missing.length === 0 &&
+		recon.staleOpen.length === 0 &&
+		recon.journalOnly.length === 0 &&
+		recon.mismatched.length === 0 &&
+		read.errors.length === 0;
 	return { source: clean ? "journal" : "file", journal: fold.questions, file: read.questions, warnings };
 }

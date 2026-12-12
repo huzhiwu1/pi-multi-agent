@@ -32,6 +32,7 @@ export type QuestionPayload =
 			readonly nextStep?: string;
 			readonly owner?: string;
 			readonly decisionKind?: string;
+			readonly discussionDir?: string;
 	  }
 	| {
 			readonly runId: string;
@@ -128,6 +129,7 @@ export interface QuestionState {
 	readonly nextStep?: string;
 	readonly owner?: string;
 	readonly decisionKind?: string;
+	readonly discussionDir?: string;
 	readonly answeredAt?: number;
 	/** 未答时缺省；答了空串也保留（区分"没答"与"答了空"）。 */
 	readonly answer?: string | null;
@@ -193,6 +195,7 @@ export function foldQuestions(entries: readonly { readonly kind?: unknown; reado
 				nextStep: previous?.nextStep ?? payload.nextStep,
 				owner: previous?.owner ?? payload.owner,
 				decisionKind: previous?.decisionKind ?? payload.decisionKind,
+				discussionDir: previous?.discussionDir ?? payload.discussionDir,
 				answeredAt: previous?.answeredAt,
 				answer: previous?.answer,
 				cancelledAt: previous?.cancelledAt,
@@ -256,6 +259,7 @@ export interface QuestionFacts {
 	readonly nextStep?: string;
 	readonly owner?: string;
 	readonly decisionKind?: string;
+	readonly discussionDir?: string;
 }
 
 /**
