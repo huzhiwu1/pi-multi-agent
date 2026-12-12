@@ -10,6 +10,17 @@ import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+
+/**
+ * Node 22 的坑（CI 就是 22）：继续/收工判据依赖的定时器是 unref'd（生产上不该拦进程退出），
+ * 而 await 那个 promise 时事件循环里只剩 unref'd 定时器 → Node 22 判
+ * 「Promise resolution is still pending but the event loop has already resolved」，Node 24 会兜住。
+ * 所以每个 await 续跑结果的用例都要自己拿一个 ref'd 定时器撑住事件循环。
+ */
+function holdEventLoop(): () => void {
+	const timer = setInterval(() => {}, 100);
+	return () => clearInterval(timer);
+}
 import { shutdownAll, type QoderSdkLike } from "../../bridge/sdk-qoder.js";
 import { buildReceipt } from "../../store/receipt.js";
 import type { PrepOk, RunResult } from "../../core/types.js";
@@ -37,6 +48,7 @@ function timeoutResult(runDir: string, patch: Partial<RunResult> = {}): RunResul
 }
 
 test("假 CLI 出事件后挂住超过上限 → 自动续跑同一 thread，continuations=1", { skip: process.platform === "win32" }, async (context) => {
+	context.after(holdEventLoop());
 	const cwd = mkdtempSync(join(tmpdir(), "continuation-"));
 	context.after(async () => {
 		await shutdownAll();
@@ -125,6 +137,7 @@ test("假 CLI 出事件后挂住超过上限 → 自动续跑同一 thread，con
 test("拿不到 threadId：不续跑、直接失败，endReason=upstream-ceiling", async (context) => {
 	const runDir = mkdtempSync(join(tmpdir(), "continuation-"));
 	context.after(() => rmSync(runDir, { recursive: true, force: true }));
+	context.after(holdEventLoop());
 	const outcome = await continueAfterCeiling(timeoutResult(runDir), {
 		runDir,
 		submittedReport: () => false,
@@ -151,6 +164,7 @@ test("达到 PI_AGENT_MAX_CONTINUATIONS 后停止（env 设成 1），error 写�
 	const runDir = mkdtempSync(join(tmpdir(), "continuation-"));
 	context.after(() => rmSync(runDir, { recursive: true, force: true }));
 	let calls = 0;
+	context.after(holdEventLoop());
 	const outcome = await continueAfterCeiling(timeoutResult(runDir, { threadId: "th-1" }), {
 		runDir,
 		submittedReport: () => false,
@@ -178,6 +192,7 @@ test("反向断言：报告已提交（终态）就不续跑——timeout 但有
 		continueAttempt: async () => assert.fail("已提交报告是终态，不许续跑"),
 		updateMeta: () => {},
 	};
+	context.after(holdEventLoop());
 	const outcome = await continueAfterCeiling(timeoutResult(runDir, { threadId: "th-1" }), ctx);
 	assert.equal(outcome.continuations, 0);
 	assert.equal(outcome.result.status, "timeout");

@@ -430,7 +430,7 @@ P1（PATH 没传）、P2（没有审批面）、P3（档位词表）。交互式
 
 | 项 | 落法 |
 |---|---|
-| `allow-all` 常开 | 代码里新增该档（恒 `allow`，仍逐条进 `approvalDecisions`）；**在本机 `agents.json` 的 defaults 里写死**（不改成产品默认值——默认值对没配置的人必须安全，见 AGENTS 产品守则） |
+| `allow-all` | 该档恒 `allow`（连黑名单也不看），仍逐条进 `approvalDecisions`；**2026-12-12 用户裁决：设为代码默认值**（不设 env 即 allow-all）。收回去用 `PI_MULTI_AGENT_APPROVAL=off`（全拒）或 `=allowlist`。代价写进 README：程序不再替你把关命令本身，但它跑过什么仍有 `result.commands` + `events.jsonl` 全量留痕 |
 | 最大 harness | `sandbox=full` 已是默认；补 `allowDangerouslySkipPermissions` 与 `canUseTool`（P2/P3） |
 | 删除拦截式校验 | 删掉"命令分类 → 拒绝"这条主路线的**默认阻断**：默认不再 deny，只记录。保留 `deny-blacklist` 仅作为**显式配置**（`PI_MULTI_AGENT_APPROVAL=allowlist`）下的行为 |
 

@@ -82,7 +82,8 @@ test("qoder SDK: file tools (Edit/Write/Read/Grep/Glob) always allowed under non
 });
 
 test("qoder SDK: off 档写模式也挂 canUseTool（P2：不挂=自动拒绝），文件放行、其余 deny(approval-off)", async () => {
-	delete process.env.PI_MULTI_AGENT_APPROVAL;
+	// 默认档已是 allow-all，这条用例验的是显式 off 的行为
+	process.env.PI_MULTI_AGENT_APPROVAL = "off";
 	const opts = buildQoderQueryOptions(baseSpec, baseOptions, {});
 	assert.ok(opts.canUseTool, "off 档写模式必须挂 canUseTool（不挂时 SDK 无人应答自动拒绝）");
 	assert.equal((await opts.canUseTool({ name: "Edit" })).behavior, "allow", "文件工具在写档直接放行");

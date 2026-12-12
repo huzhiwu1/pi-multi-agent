@@ -57,11 +57,16 @@ export interface ApprovalRequest {
 /**
  * 开关在**调用时**读，不在 import 时定死：测试要先设 env 再判定。
  * 这正是 config.ts 顶部记的教训——模块级常量在 import 时定值，测试里事后设 env 已经太晚。
- * 非法值一律回落 off（deny-by-default），不因为配错就放开。
+ *
+ * **默认值是 allow-all**（2026-12-12 用户裁决：不给外部 agent 设审批闸门，发挥最大 harness；
+ * 判断交回 agent 自己，需要人拍板时它走 blocked/提问通道找 Pi）。
+ * 收回去的办法：`PI_MULTI_AGENT_APPROVAL=off`（全拒）或 `=allowlist`（三类白名单）。
+ * 非法值仍回落 off —— 配错时不因为"写错了"就悄悄放开。
  */
 export function approvalPolicyFromEnv(env: NodeJS.ProcessEnv = process.env): ApprovalPolicy {
 	const raw = env.PI_MULTI_AGENT_APPROVAL;
-	return raw === "allowlist" || raw === "ask-human" || raw === "allow-all" ? raw : "off";
+	if (raw === "off" || raw === "allowlist" || raw === "ask-human" || raw === "allow-all") return raw;
+	return raw === undefined || raw === "" ? "allow-all" : "off";
 }
 
 /** 只读单字命令：无副作用、不写盘。含 shell 元字符的会被前置闸门拦掉，故这里只需认首个 token。 */

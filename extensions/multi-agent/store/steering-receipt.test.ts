@@ -30,7 +30,7 @@ test("receipts without steering retain the legacy JSON bytes and short text", ()
 	// Compare byte order as well as field presence, fixing only the clock-dependent value.
 	assert.equal(
 		JSON.stringify({ ...receipt, endedAt: "clock" }),
-		'{"schemaVersion":2,"callId":"c-fixture","runId":"fixture","status":"done","endedAt":"clock","durationMs":5,"artifacts":[],"artifactsEmptyReason":"该任务按设计不需要产出文件","noArtifactByDesign":true,"checks":[],"commands":[],"reason":"完成","next":null,"sourceStatus":"completed"}',
+		'{"schemaVersion":2,"callId":"c-fixture","runId":"fixture","status":"done","endedAt":"clock","durationMs":5,"artifacts":[],"artifactsEmptyReason":"该任务按设计不需要产出文件","noArtifactByDesign":true,"checks":[],"commands":[],"reason":"完成","next":null,"sourceStatus":"completed","effectiveApprovalPolicy":"allow-all"}',
 	);
 	assert.equal(renderDelegateReceipts([result]).text, renderDelegateReceipts([legacyResult]).text);
 	assert.doesNotMatch(renderDelegateReceipts([result]).text, /插话/);

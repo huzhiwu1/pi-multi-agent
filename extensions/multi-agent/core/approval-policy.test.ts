@@ -38,14 +38,24 @@ function tempProject(context: { after(cleanup: () => void): void }, scripts: Rec
 	return dir;
 }
 
-test("① 默认 off：未设开关时任何命令都 deny，reason 固定 approval-off", () => {
+test("① 默认 allow-all：不设开关时一律放行（用户裁决：不设审批闸门）", () => {
 	withPolicy(undefined, () => {
-		assert.equal(approvalPolicyFromEnv(), "off");
+		assert.equal(approvalPolicyFromEnv(), "allow-all");
 		for (const command of ["git status", "rm -rf /", "pnpm test", "curl https://x", "ls"]) {
 			const decision = decideApproval({ command });
-			assert.equal(decision.verdict, "deny", `off 档必须 deny：${command}`);
+			assert.equal(decision.verdict, "allow", `默认档必须放行：${command}`);
+			assert.equal(decision.category, "allow-all");
+		}
+	});
+});
+
+test("① 反向：显式 off 才全拒（收回去的那条路）", () => {
+	withPolicy("off", () => {
+		assert.equal(approvalPolicyFromEnv(), "off");
+		for (const command of ["git status", "rm -rf /"]) {
+			const decision = decideApproval({ command });
+			assert.equal(decision.verdict, "deny");
 			assert.equal(decision.reason, "approval-off");
-			assert.equal(decision.category, "approval-off");
 		}
 	});
 });
@@ -158,15 +168,18 @@ test("⑤ 反向：白名单内的普通命令不能被误判成 deny（否则�
 	});
 });
 
-test("off 档不改默认回执的字节（开关关着就必须与今天逐字节一致）", () => {
+test("回执归属：off 档不写字段，非 off 档必须写（默认 allow-all 也写）", () => {
 	// 有字节级用例（steering-receipt）锁着回执形状：默认档位写进回执等于改了默认输出。
 	const before = process.env.PI_MULTI_AGENT_APPROVAL;
 	try {
-		delete process.env.PI_MULTI_AGENT_APPROVAL;
+		process.env.PI_MULTI_AGENT_APPROVAL = "off";
 		assert.equal(approvalPolicyFromEnv(), "off");
 		const off = buildReceipt("c-fixture", { id: "fixture", status: "completed" } as never);
 		assert.ok(off, "completed 必须有回执");
 		assert.equal("effectiveApprovalPolicy" in off, false, "off 档不许往回执里加字段");
+		delete process.env.PI_MULTI_AGENT_APPROVAL;
+		const byDefault = buildReceipt("c-fixture", { id: "fixture", status: "completed" } as never);
+		assert.equal(byDefault?.effectiveApprovalPolicy, "allow-all", "默认档要能回答『这次是谁批的』");
 		process.env.PI_MULTI_AGENT_APPROVAL = "allowlist";
 		const on = buildReceipt("c-fixture", { id: "fixture", status: "completed" } as never);
 		assert.equal(on?.effectiveApprovalPolicy, "allowlist", "开了审批就要能回答『这次是谁批的』");

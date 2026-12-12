@@ -1,5 +1,21 @@
 # 开发日志（按批次倒序）
 
+## 2026-12-12 · 裁决：`allow-all` 设为**代码默认值**
+
+- **决定**（用户）：不给外部 agent 设审批闸门，发挥最大 harness；判断交回 agent 自己，
+  真需要人拍板时它走 `blocked`/提问通道找 Pi。
+- **改动**：`approvalPolicyFromEnv` 未设/空值 → `allow-all`（原来 → `off`）；显式 `off`/`allowlist`/
+  `ask-human` 仍可用；**非法值仍回落 off**（配错不因为写错就悄悄放开）。
+- **三处随之对齐**（不是放宽断言，是契约变了）：
+  1. `approval-policy.test.ts` 的"默认 off 全拒"改成"默认 allow-all 一律放行"，并新增"显式 off 才全拒"；
+  2. `approval-wiring.test.ts` 的 off 档用例显式设 `=off`（它验的是那一档，不是默认）；
+  3. `steering-receipt.test.ts` 的历史字节断言：默认档现在会写 `effectiveApprovalPolicy:"allow-all"`。
+- **同时修掉 CI 连红的真因**（Node 22 独有的坑）：`createAttemptWatch` 的定时器是 unref'd
+  （生产上不该拦进程退出），但测试 `await watch.promise` 时事件循环里只剩 unref'd 定时器 →
+  Node 22 判「Promise resolution is still pending but the event loop has already resolved」，
+  Node 24 会兜住（所以本地全绿、CI 红）。用例侧加 `holdEventLoop()` 撑住事件循环。
+
+
 > 每条：意图 → 改了什么 → 验证 → 偏离/裁决 → 下一步。
 > 判定标准只有一个：**说的和代码一致**。
 
