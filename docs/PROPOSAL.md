@@ -961,6 +961,112 @@ if (!probe.ok) {
 
 ---
 
+#### 5.13.9 派发/并发组 10 个场景（`sim-dispatch`）
+
+| # | 场景 | 新架构下 | 遗留 |
+|---|---|---|---|
+| 1 | 单任务三传输成功 | 同一 `spawn` 原语 + 能力位；终态唯一 terminal task | 能力位要逐传输 probe 填，B1 前是空白 |
+| 2 | 两个写任务并行 | `isolation=worktree-per-run` 显式落进 task 输入；`merge` 是原语 + 审计 entry | 冲突解决没有原语，交主 agent/人裁决 |
+| 3 | DAG 全写任务 | `waiting{on:[父id]}` 天然表达依赖；崩溃后从 waiting 续 | 跨节点基线漂移要统一用 `snapshot` 口径 |
+| 4 | chain（A 结论喂 B） | B 只拿指针；A 在 `awaiting` 时 B 保持 waiting，不判失败 | A 用散文报告时，B 能否消费取决于产物可读性 |
+| 5 | detach（owner 退出） | 记录连续：重开后 fold 续、终态可判定 | **执行不连续**：现状 detach 是 in-process promise（`detach-job.ts:104`），owner 死则编排死。见 G23 |
+| 6 | 两个 Pi 写同一 repo | `lockKey` 位给了，但**没有跨进程协商协议** | 见 G13：必须补"两实例怎么合出一个全局隔离决定" |
+| 7 | 租约槽满/排队 | 排队是 `pending` 相位，`fold()` 能显示"还要等多久" | 2 slot 固定上限是否可配 = 产品裁决；租约默认关闭需明确 |
+| 8 | `kill -9` 落在五相位 | 按 §5.6 的相位表逐条有恢复动作 | `admitted` 窄窗口（spawn 与"已 spawn"之间）无法消除，只能告警 |
+| 9 | flush 窗口内崩溃 | 丢 ≤1 个窗口的进度细节，终态/相位/投递结果不丢 | sidecar 偏移与 entry 的对应关系要定义（G17） |
+| 10 | worktree 残留 / creates 命中 | 残留检测进 `snapshot`，命中旧文件是"已存在"而非"残留" | 需要一条"旧进程仍在写盘"的判据——fencing 能判出，不能阻止 |
+
+**场景 6 展开：两个 Pi 实例各派 1 个写任务（新架构必须回答的跨进程问题）**
+
+```mermaid
+sequenceDiagram
+  participant A as Pi 实例 A
+  participant B as Pi 实例 B
+  participant L as 租约目录
+  participant G as git / cwd
+  A->>L: acquire(slot) —— scope=hash(host,repo,quotaGroup)
+  B->>L: acquire(slot) —— 两个 slot 都还空着
+  Note over A,B: 各自 writers=1 ⇒ 各自算出“不需要 worktree”<br/>两边都不知道对方要写同一个 cwd
+  A->>G: 直写
+  B->>G: 直写（互踩）
+  Note over A,G: 修法：decideConcurrency 读“同 repo+cwd 的活 lease + 写锁”，<br/>把 isolation 升级为 worktree-per-run 或串行
+```
+
+**场景 3 展开：DAG 里全是写任务（现状禁止，本方案允许）**
+
+```mermaid
+flowchart LR
+  T1["task A<br/>pending"] -->|terminal| T2["task B<br/>waiting{on:A}"]
+  T1 -->|terminal| T3["task C<br/>waiting{on:A}"]
+  T2 -->|terminal| T4["task D<br/>waiting{on:B,C}"]
+  T2 -.->|"各自 worktree"| W2["worktree B"]
+  T3 -.-> W3["worktree C"]
+  W2 --> M["merge 原语（串行，queue-lock）"]
+  W3 --> M
+```
+
+#### 5.13.10 环境/能力组 10 个场景（`sim-env`）
+
+| # | 场景 | 新架构可程序化的部分 | 仍是环境事实 |
+|---|---|---|---|
+| 1 | 首装未登录 | refusal 终态 + 0 spawn + 能力留痕 | 登录与模型权限不能由配置推断 |
+| 2 | 额度耗尽 | 原始分类、不重试、冷却持久化 | 余额/reset 查询能力因厂商而异 |
+| 3 | 模型被服务端拒（I-011/014） | 传输级分类 + **实际模型写进回执** | bin/缓存/网络/账号目录 |
+| 4 | 浏览器 E2E | 授权事件 + 动作/证据对账 | 登录态与平台行为；没有执行代理就只能审计 |
+| 5 | 部署/数据清理 | scoped 授权 + 结果绑定 | 上游权限、删除 API、发布延迟 |
+| 6 | 跨仓验证 | 每 root 证据 + 聚合对账 + 越界拒绝 | 工具链/分支/凭据；**没有全局原子性** |
+| 7 | 合并门 | verify/drift/protected 三门 + 冲突保留 | git 冲突与 verify 自身可信度 |
+| 8 | Windows / 非 git / 掉电 | 能力位拒绝 + durability 口径明示 | OS/FS/Git 能力；**跨平台承诺目前无证据** |
+| 9 | 长报告/预算 | 指针 + sha + 回执与日志有界 | 模型限额、磁盘满；brief 可达性（G17） |
+| 10 | 质量闸假绿 | 四闸（对账/跨传输/故障注入/原始分类） | 测试环境抖动 |
+
+**场景 10 展开：我们自己的质量闸有一条 fail-open 路径**
+
+```mermaid
+flowchart TD
+  R["跑测试 → 收集输出"] --> P{"找到用例汇总行？"}
+  P -->|否| E2["exit 2（已实现）"]
+  P -->|是| F{"解析到失败用例名？"}
+  F -->|是| CMP["比对 baseline → 新增失败 exit 1"]
+  F -->|**否**| N{"进程退出码 / signal 正常？"}
+  N -->|正常| OK["exit 0"]
+  N -->|**非零 / 被 signal**| BUG["❌ 仍 exit 0 —— 假绿灯（verify-by-name.mjs:43-51 不检查 run.status）"]
+```
+
+**结论**：B4 除四道新闸外，必须加一条"**验证器自验**"：无汇总 → exit 2；非零或 signal 且解析不到失败名 → exit 2；
+汇总失败数与解析数不一致 → exit 2。
+
+#### 5.13.11 推演挖出的缺口与补法（总表，全部并入本方案）
+
+| # | 缺口 | 补法（契约） | 落在 | 来源 |
+|---|---|---|---|---|
+| G1 | 重试定时器靠内存 → 崩溃期间静默 | delivery entry 带 `nextAttemptAt`；重开后扫"未终结且已过期"生成 `retried`。**定时器是日志的函数** | §5.8 | comms |
+| G2 | `queued` 无 TTL | 带 `expiresAt`（默认 4 轮或 10 分钟）→ 过期 `dropped(queued-expired)` | §5.8 | comms |
+| G3 | `unanswered` 无超时 | 带 `remindAt` → 写 `question.expired`，回执标"待答已过期"，仍不判 failed | §5.8 | comms |
+| G4 | awaiting + 进程已死 | 恢复表加一行；回答后若 `resume=false` 则**新建 attempt**并把回答作为首轮输入，回执记 `resumedAs` | §5.6 | comms |
+| G5 | steer 8 条/4 轮上限没位置 | `deliver` 的拒绝路径：`refusalStage:"steer-limit"` | §5.8 | comms |
+| G6 | 运行中能力位变化不留痕 | `capability.changed{before,after,reason}` entry + 回执 `effectiveCapabilities` | §5.11 | comms |
+| G7 | discuss"存活方不足"无分支 | 三档：≥2 → 第二轮；1 → 直接裁决标 `degraded`；0 → 重派一次，仍 0 则 `failed(no-participant)` | §5.4 | comms |
+| G8 | 裁决 entry 未定义 | `decision.recorded{decision,rationale[],disagreements[],flipConditions[]}`；未落盘＝讨论未结束 | §5.4 | comms |
+| G9 | 跨端中继不是组合 | 升为组合动作 `relay`：`ask(FE) → task(BE) → deliver(FE)`，两跳用 `relayId` 串联 | §5.4 | comms |
+| G10 | handoff 无设计小节 | 升为 entry：`handoff.created{claim,evidence[],doNot[],confidence}`；文件只是产物 | §5.4 | comms |
+| G11 | 唤醒补发未写 | 终态后单独记 `notify.pending`，重开补发，发出后记 `notify.sent` | §5.11 | comms |
+| G12 | 两套投递词汇 | 定死 `placed/queued/sent/acked/retried/dropped` 一套；Inbox `done`→`acked` | §5.8 | comms |
+| **G13** | 两个 Pi 实例各派 1 写任务 → 各自 writers=1 → 同 cwd 无锁互写 | `decideConcurrency` 必须读"同 repo+cwd 的活 lease + 写锁"，把 isolation 升级为 worktree 或串行；**跨进程协商协议**写进 §5.5 | §5.5 | dispatch |
+| **G14** | 日志即真相 vs 保留期/清理（I-009："历史变少"） | 必须定保留契约：`entries` 的保留期、归档（压缩为 snapshot entry）、"终态摘要永久保留"三档；**prune 不能删唯一真相** | §5.10 | bugmap |
+| **G15** | 实际用的模型/二进制版本不进回执（I-012/016 静默回退） | 终态记录必须带 `actual:{binVersion,model,effort}`；与实际不一致时回执标 `modelFallback` | §5.11 | bugmap |
+| **G16** | 质量闸 fail-open | 无汇总 / 非零或 signal 且解析不到失败名 / 数量不符 → 一律 exit 2；baseline 条目带 reason+owner+expires | §5.11 | env |
+| **G17** | sidecar 偏移与 entry 的对应未定义；brief 可达性 | entry 记 `{sidecar,offset,length}`；brief 必须落在目标 agent 实际可读的 root/挂载内（或 stdin 递送） | §5.2 / §5.10 | dispatch / env |
+| **G18** | 产物"完成协议"缺失 | 产物登记 `{bytes,sha256,complete}`；只对已截断文件重算 sha 不能算"完成" | §5.2 | env |
+| **G19** | 磁盘容量/保留上限 | 与 G14 同一契约；写侧要有"容量不足 → 拒绝派发（refusal）"而不是写到一半 | §5.10 | env |
+| **G20** | 混淆"授权事件"与"权限硬边界" | 回执与文档必须区分：`authorized`（记录谁批准）≠ `enforced`（程序能否真的挡住） | §6.1 | env |
+| **G21** | 合并原子性 | 同仓 drift-check + apply 锁；apply 前后崩溃要幂等恢复（现有 `queue-lock` 扩到这个范围） | §5.4 merge | env |
+| **G22** | 跨平台承诺无证据 | Windows / 非 git 写任务 / 掉电语义分别要有真机证据，否则 README 不许写"支持" | §8 | env |
+| **G23** | detach 的**执行连续性**≠记录连续性 | 现状 detach 是 in-process promise（`detach-job.ts:104`）。日志只保证"记录不丢、终态可判"；要"owner 死后任务继续跑"必须引入**独立 supervisor 进程**。本次**不作为目标**，在 README 与回执里写明边界；supervisor 列为 B5 候选 | §6.1 / §8 | dispatch |
+| **G24** | 能力位只给位不给驱动（浏览器/部署 14 条几乎没有改善） | 必须先裁决：`browser/deploy/db` 是否**必须经过编排代理**。若否，把"程序防越界"降级为"只审计"，不能两套口径并存 | §6.1 | bugmap |
+
+---
+
 ## 6 自由度契约与裁决
 
 ### 6.1 什么交给 agent，什么由程序守
@@ -1084,8 +1190,8 @@ gantt
 | **B0 接原语** | 引入 `pi-durable` + `orchestration/port.ts`；跑通"假 task 落盘 + 重开续跑" | `kill -9` 后重开：task 仍在 `running` 且相位正确 | 开关关掉即回旧路径 | 重开后相位错 → 停 |
 | **B1 派发改为 task** | 一次派发 = 一个自定义 task；外部 agent 作为外部副作用（三明治） | ① 三传输同一输入 → 同一组 entry 形状；② **压测门**：3 并发 × 100 事件/秒，记录 entry/marker 字节、commit p50/p99、`kill -9` 丢失条数；p99 超窗口或已提交进度回退即不通过 | 旧派发保留一版 | 压测不过 → 停 |
 | **B2 通信改 Submission** | steer / ask / answer 全走 Inbox；`requestId` 去重 | 投递丢失用例：对方不消费 → `dropped` 进回执 | 双写一版 | 出现"投递成功但无记录" → 停 |
-| **B3 派生替换** | 回执/看板/footer/成本改 `fold()`；删 `meta/result/heartbeat/checkpoint/attempts/questions` | 删文件后视图数值不变（用旧 run 回归） | 快照对比不过则回滚 | 任一数值变化 → 停 |
-| **B4 放开自由度** | 去掉硬 schema 门槛、`pi_message` 仿造工具、exec 无 steering 的限制 | 真机 3 个任务：格式漂移不再返工，插话三条传输都可送达 | 开关 | 出现回执不可读 → 停 |
+| **B3 派生替换** | 回执/看板/footer/成本改 `fold()`；删 `meta/result/heartbeat/checkpoint/attempts/questions`；补 G13 跨进程协商、G14 保留期契约、G15 实际模型入回执 | ① 删文件后视图数值不变；② **两个 Pi 各派 1 写任务不再互踩**；③ 保留期到期后终态摘要仍在 | 快照对比不过则回滚 | 任一数值变化或保留期删掉终态 → 停 |
+| **B4 放开自由度 + 验证器自验** | 去掉硬 schema 门槛、`pi_message` 仿造工具；补 G16 验证器自验（无汇总/非零且无名/数量不符一律 exit 2） | ① 真机 3 任务：格式漂移不再返工、插话三条传输可送达；② 伪 runner 六种输出**全部 fail-closed** | 开关 | 任一种伪输出仍 exit 0 → 停 |
 
 **批间硬规则**：每批一个提交；`pnpm run check:fast` → `verify-by-name`（新增失败 0）→ `smoke.sh` → CI 绿；
 `DEVLOG` 与 `TRACEABILITY` 同批更新；每批结束重跑 `arch-map.mjs` 确认 0 反向依赖。
@@ -1113,6 +1219,62 @@ gantt
 | 崩溃后可答"走到哪一步" | 部分 | 100% | `kill -9` 注入用例 |
 | 加一个 agent / 传输的 diff | 18 文件 / 17 处 | ≤3 文件 | `git diff --stat` |
 | commit p99（3 并发 × 100 事件/s） | 未测 | ≤ 窗口（200ms） | 压测脚本 |
+
+---
+
+## 8.1 历史 bug 回归矩阵（84 条实测条目 → 新架构下会不会再现）
+
+> 来源：`bug-regression-map` 对 `docs/ISSUES.md` 全部条目逐条映射。判定四档：
+> **消除**（结构上不可能再发生）/ **缓解**（仍可能但能自动检出或自动恢复）/ **仍在**（本方案没碰）/ **新契约**（要加约定才防得住）。
+
+### 8.1.1 分组统计
+
+| 主题 | 条数 | 消除 | 缓解 | 仍在 | 新契约 | 剩余风险一句话 |
+|---|---|---|---|---|---|---|
+| A 格式回传 / 报告契约 | 10 | 7 | 1 | 1 | 1 | 放弃格式门槛后，"产物即验收"要求足迹可信 |
+| B 进程 / 资源 / 宿主 | 7 | 1 | 4 | 2 | 0 | 宿主内存压力与 kill 语义完全在架构之外，只能检出 |
+| C 额度与模型 | 9 | 1 | 5 | 1 | 2 | **最大盲区**：实际模型/版本不进回执 ⇒ 静默回退永远看不见 |
+| D detach 与恢复 | 5 | 4 | 1 | 0 | 0 | 最完整；残留是 `admitted` 窄窗口只能告警 |
+| E worktree 与隔离 | 6 | 3 | 3 | 0 | 0 | "旧进程还在写盘"能判出、不能阻止 |
+| F 浏览器与平台 | 14 | 0 | 0 | 5 | 9 | 全是产品边界：只给能力位不给驱动 = 0 改善（G24） |
+| G 工具入参 / 键位 / 派单口径 | 22 | 9 | 2 | 11 | 0 | 消除集中在"口径同源"；入参体验类一条没碰 |
+| H 文档与闸门 / 测试基建 | 11 | 2 | 3 | 6 | 1 | **I-009 与真相层直接冲突**：日志即真相后 prune 会删唯一真相（G14） |
+| **合计** | **84** | **24** | **20** | **22** | **14** | — |
+
+### 8.1.2 关键条目（挑贵的）
+
+| 条目 | 现象 | 判定 | 依据 |
+|---|---|---|---|
+| I-024 / I-028 | detach 在 owner 退出后零产出（三次复现） | **消除（记录面）/ 明确边界（执行面）** | 相位与终态在存储里，与 owner 无关；但"执行继续跑"需要独立 supervisor（G23） |
+| job-running-658s | 状态骗人在跑，且无法取消 | **消除** | 相位由 entries 折叠，`abortRequested` 是 entry；不再有"另写的 status" |
+| I-025 | 单写任务不打 worktree 却报 patch 路径 | **消除** | `isolation` 落进 task 输入，回执由终态记录派生，不再手拼字段 |
+| partial 被判 failed | 人已回答却当失败，581 秒跑单作废 | **消除** | `awaiting` 是 task 非终态；对账判据改"有未答 submission 即在飞" |
+| I-012 / I-016 | 旧 CLI 静默回退模型，看起来"exec 能用" | **新契约（G15）** | 终态必须带 `actual:{binVersion,model,effort}` |
+| I-009 | run 只留 20 条/7 天，历史"变少" | **新契约（G14）** | 必须先定保留期/归档/终态摘要永久保留三档 |
+| I-003 | 散文重报 3 次仍失败 | **消除** | 结构化降为加分项，验收看产物+足迹（§6.4） |
+| I-007 | 格式修复动了工作区 | **消除** | 不再有 repair 轮次 |
+| I-005 | daemon 泄漏 15 个 ≈3.7GB | **缓解** | 进程生命周期归程序（spawn 原语 + 登记），但宿主行为仍在架构外 |
+| I-031 / I-033 | 残留污染 / 半成品无改动清单 | **缓解** | `snapshot` 足迹 + 终止时写 `changedFiles`；旧进程仍可能写盘 |
+| verify-tmp | verify 依赖 /tmp venv，用例数 549→480 静默塌陷 | **仍在** | 属验收语义；G16 只治"假绿"，不治"用例数塌陷" |
+| 沙箱 loopback | 沙箱禁 loopback，测试失败恒假阳性 | **仍在** | 外部 agent 自己的沙箱，我们只读不接管 |
+| I-036~I-052（浏览器/平台 14 条） | 只读沙箱点不了按钮、登录态过期、重复调用拦截… | **0 消除 / 9 新契约** | 方案只给能力位与审计；**不裁决执行点就无改善**（G24） |
+| I-055 | discuss 事实包 id 大小写 / 立场 JSON 格式失败 | **新契约** | 参与方失败要带格式纠正重试一次，不能整轮作废 |
+
+### 8.1.3 如果只允许再做一件事
+
+**先做 §7 的 B2「终态单写点 + journal」与 B3「fold 派生」**。
+
+依据（按覆盖面，不看别的）：
+1. 24 条"消除"里 **19 条**的机制都落在同一组：唯一 `commit` 写入口、`fold()` 派生、相位机 + 恢复表。跨 A/D/E/G/H 五个主题，没有别的单点改动能同时命中。
+2. 它命中的是最贵的一类 bug：一次宿主退出 = 三个任务零产出（重派要重付整段前缀）、状态骗人在跑、悬空 patch 路径导致白跑一轮。
+3. 它是其余改动的地基：能力位只有写进 entry 才有审计价值；"N 发起 ⇒ N 终态"只有单写点才可判定。
+
+**次优（B2/B3 太重时）**：§6.4"结构化报告降为加分项"——改动最小，单独消除 A 组 7 条，立刻停止"格式失误 = 重派一轮"的额度失血；但不解决恢复与对账。
+
+### 8.1.4 顺带发现的文档缺陷
+
+`docs/ISSUES.md` 里 **I-030 缺 `## I-030` 标题**（正文在 919-927 行），按标题 grep 会漏掉它；
+I-029 与 I-030 视觉相连。本轮已修正标题行。
 
 ---
 

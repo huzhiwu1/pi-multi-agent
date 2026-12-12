@@ -916,6 +916,8 @@ for f in $(find extensions -name '*.ts' ! -name '*.test.ts'); do [ -f "${f%.ts}.
     修好 <路径> 才能派发（/agent profile list 可看当前值）」。
   - 回归用例：同一文件「I-029」。
 
+## I-030 · 纯数据/报表任务因「brief §3 只列仓库内路径」被连续拒绝
+
 - **现象**：任务要求"输出到 /tmp/dm-qa-synonyms.csv"，agent 连续两轮停在
   「brief 第 1 节要求交付两个 /tmp 文件，第 3 节仅列出仓库内路径，按本次指令仅触碰第 3 节所列路径」。
   中间试过 `cwd` 指向仓库 + `roots:["/tmp"]`、也试过 `allowNonGit`，仍然拒绝。
