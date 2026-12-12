@@ -3,6 +3,24 @@
 > 每条：意图 → 改了什么 → 验证 → 偏离/裁决 → 下一步。
 > 判定标准只有一个：**说的和代码一致**。
 
+## 2026-12-12 · B4 第一件：审批策略层（开关 + deny-by-default + 回执归属）
+
+- **口径（用户已批）**：`PI_MULTI_AGENT_APPROVAL` = `off`（默认）/`allowlist`/`ask-human`；开了是
+  **deny-by-default + allowlist**，白名单只有三类（只读命令、`package.json` scripts、`--version` 探测）；
+  exec 没有中途通道 → `approvalResponse=false`，调用方必须记 `deny(no-backchannel)`，**不许假装问了**。
+- **改动**：新增 `core/approval-policy.ts`（纯判定，不碰任何握手）；`store/receipt.ts` 加
+  `effectiveApprovalPolicy`。
+- **复验时改掉交付里的两处（都属"我自己没写清"）**：
+  1. 模块头被放在 import 之后 → 注释守门判"缺模块头"（它要求第一块就是 `/** */`）；
+  2. 回执**在 off 档也写** `effectiveApprovalPolicy:"off"` → 直接破了我给的硬约束"默认关 = 与今天逐字节一致"
+     （`steering-receipt.test.ts:28` 是字节级断言，当场红）。改成只在非 off 档写：
+     off 是默认值，写它等于改默认输出，而 off 档也没有任何审批需要归属。
+  新增用例把这条钉住（off 档不许出现该字段；allowlist 档必须出现）。
+- **验证**：`quick-check` 绿、`verify-by-name` 新增失败 0、`smoke` = 10 tools + 26 commands。
+- **下一件**：三条传输接线（SDK `canUseTool`、app-server server-request handler、exec `deny(no-backchannel)` 留痕），
+  已定口径 B1（codex 无 `--mcp-config` → 只审计不投递）、B2（`configDir` 有 `auth.json` 才直通）、
+  B3（skills 只读根与其它根同等受 `sandbox=read` 闸门约束）。
+
 ## 2026-12-12 · 用户裁决：完全迁移，不再兼容旧版本 → 移除 result.json 回填模块
 
 - **指令**：不再为旧版本数据保留兼容路径。
