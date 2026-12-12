@@ -23,17 +23,17 @@ test("state machine collects a normal turn", async () => {
 			{ kind: "tool.result", id: "command", ok: true },
 			finished,
 		),
-		"sdk-codex",
+		"app-server",
 	);
 	assert.equal(result.status, "done");
 	assert.equal(result.threadId, "thread");
 	assert.deepEqual(result.usage, { input: 7, cached: 0, output: 0, reasoning: 0 });
-	assert.deepEqual(result.commands, [{ command: "sdk:command", exitCode: 0 }]);
+	assert.deepEqual(result.commands, [{ command: "app-server:command", exitCode: 0 }]);
 	assert.deepEqual(result.anomalies, []);
 });
 
 test("state machine flags a finish before a start and stalls without a valid finish", async () => {
-	const result = await consumeAgentEvents(stream(finished, started), "sdk-codex");
+	const result = await consumeAgentEvents(stream(finished, started), "app-server");
 	assert.equal(result.status, "stalled");
 	assert.deepEqual(result.anomalies, ["turn.finished before turn.started"]);
 });
@@ -42,7 +42,7 @@ test("state machine settles a repeated finish only once", async () => {
 	// An adapter replay may carry its own usage snapshot before the duplicate finish.
 	const result = await consumeAgentEvents(
 		stream(started, { kind: "usage", output: 3 }, finished, { kind: "usage", output: 30 }, { kind: "turn.finished", status: "failed" }),
-		"sdk-codex",
+		"app-server",
 	);
 	assert.equal(result.status, "done");
 	assert.equal(result.usage.output, 3);
@@ -50,7 +50,7 @@ test("state machine settles a repeated finish only once", async () => {
 });
 
 test("state machine records missing required fields and tolerates sparse usage", async () => {
-	const result = await consumeAgentEvents(stream(started, { kind: "usage" }, { kind: "turn.finished" } as AgentEvent), "sdk-codex");
+	const result = await consumeAgentEvents(stream(started, { kind: "usage" }, { kind: "turn.finished" } as AgentEvent), "app-server");
 	assert.equal(result.status, "stalled");
 	assert.equal(result.usage.input, 0);
 	assert.deepEqual(result.anomalies, ["turn.finished missing or invalid status"]);
@@ -61,9 +61,9 @@ test("state machine preserves an iterator failure as a bridge error", async () =
 		yield started;
 		throw new Error("fixture stream broke");
 	}
-	const result = await consumeAgentEvents(broken(), "sdk-codex");
+	const result = await consumeAgentEvents(broken(), "app-server");
 	assert.equal(result.status, "failed");
-	assert.equal(result.bridgeError, "sdk-codex: fixture stream broke");
+	assert.equal(result.bridgeError, "app-server: fixture stream broke");
 });
 
 test("state machine counts unknown events and keeps only the first sample", async () => {

@@ -4,3 +4,7 @@ node_modules/
 pnpm-workspace.yaml
 /report-attempt-*.md
 /validation.json
+
+# 测试产物目录（PI_TEST_OUT）：任何写进仓库的测试输出都不该进闸门/进 git
+.pi-test-*/
+.pi-test-out/

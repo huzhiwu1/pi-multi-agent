@@ -1,123 +1,74 @@
-# SPEC-012 传输层：exec 还是常驻会话（app-server）
+# SPEC-012 传输层：app-server 与 sdk-qoder
 
-状态：已采纳 · 实现期 M2.17 / M3.9 · 关联 ADR-020
+状态：已采纳 · 2026-12-13 删除 exec / sdk-codex · 关联 ADR-020
 
-## 问题
+## 决策
 
-`codex exec` 是一次性进程：prompt 从 stdin 读完即关闭，跑起来就插不进话。
-那"steer"到底该怎么做？是继续用 exec（turn 边界接力），还是改成常驻交互式进程用 stdin 通信？
+每端只有一条传输，不再自动换通道：
 
-## 取证（本机 codex 0.172，2026-12-08）
+| agent | 唯一传输 | 形态 | 会话能力 |
+|---|---|---|---|
+| Codex | `app-server` | 常驻子进程 + stdio JSON-RPC | thread/resume/fork、轮内 steer、审批请求、连接池 |
+| Qoder | `sdk-qoder` | 官方 SDK + 常驻 daemon | resume/fork、输入流 steer、审批回调、daemon 复用 |
 
-`codex app-server` 是 `[experimental]` 的 **JSON-RPC 服务**，协议可以直接导出：
+删除 exec 与 sdk-codex 的原因是能力不足：exec 没有 threadId、审批面和轮内插话；sdk-codex 有 thread，但没有审批回调与 steer。自动降级会把同一任务在另一条传输上重放，既降低 harness 能力，也可能重复写副作用。
 
-```bash
-codex app-server generate-json-schema -o /tmp/codex-schema   # 实测生成 331 个 schema
-codex app-server generate-ts                                 # 可生成 TS 绑定
-```
+## 选路与预检
 
-协议里有这些方法（从 `ClientRequest.json` 的 definitions 提取）：
+`bridge/transport.ts` 是唯一选路入口：
 
-| 方法 | 参数（关键字段） | 作用 |
-|---|---|---|
-| `turn/start` | `cwd?`、`approvalPolicy?`、`approvalsReviewer?`、`disabledPluginIds?` | 开一轮；**per-turn 改 cwd/审批策略** |
-| **`turn/steer`** | `threadId`、`expectedTurnId`、`input[]` | **本轮中途注入消息**（带"必须是当前活跃 turn"的前置条件） |
-| **`turn/interrupt`** | `threadId`、`turnId` | 中断当前轮 |
-| `thread/start` / `thread/resume` / `thread/fork` | — | 会话生命周期 |
-| `thread/injectItems` | — | 往线程注入条目 |
-| `thread/goal/set` / `goal/get` | — | 设定/读取目标（比"追加一段话"更结构化） |
-| `Command/exec/write` / `resize` / `terminate` | — | 对子命令的写 stdin / 改窗口 / 终止 |
+1. Codex 拒绝 `sdk-qoder`，Qoder 拒绝 `app-server`；错误文案给出应改的 transport 或 agent。
+2. Codex 对本次实际启动的二进制执行 `app-server --help`。ENOENT 与“不支持子命令”分别报错，不使用成功缓存掩盖后续失败。
+3. Codex 检查本次 `CODEX_HOME` 下的 `auth.json` 存在且非空。预检不读取 token。
+4. Qoder 要求 PAT，加载官方 SDK，并拒绝未被 daemon 生命周期支持的共享租约。
+5. 任一失败直接成为本次派发结果；`runSelectedAttempt` 不再持有 exec 回调，`runSdkAttempt` 的初始化或事件流错误保留原传输。
 
-结论：**我们想要的"真 steer"上游已经提供了**，名字就叫 `turn/steer`——但它只在 app-server 传输下可用，
-`exec` 没有这条路。
+三种 Codex 预检错误必须分别包含修复动作：配置 CLI 路径、升级 Codex CLI、运行 `codex login`。Qoder 错误包含设置 PAT、检查 SDK 或关闭 sharedLeases 的动作。
 
-## qoder 的验证结果（本机实测，2026-12-08）
+## app-server 协议契约
 
-| 项 | 实测结果 |
+握手顺序为 `initialize` → `initialized`。根据续接意图调用 `thread/start`、`thread/resume` 或 `thread/fork`，再用 `turn/start` 提交 prompt。
+
+已使用的上游方法：
+
+| 方法 | 用途 |
 |---|---|
-| 非交互 | `-p/--print`；prompt 是**位置参数**（管道给 stdin 无效） |
-| 输出格式 | `--output-format text|json|stream-json`（json 里带 `session_id`、`total_credits`、`modelUsage`） |
-| 会话续跑 | `-r/--resume <id>`、`-c/--continue`、`--fork-session`、`--session-id` |
-| 中途插话 | ❌ **没有**：`-i/--prompt-interactive` 明确禁止 stdin 管道（报错原文：`The --prompt-interactive flag cannot be used when input is piped from stdin.`） |
-| `--input-format stream-json` | ⚠️ 必须与 `--output-format stream-json` 配对；按 Claude 风格喂 JSON 行实测**无输出**（格式未确证，不猜） |
-| 常驻服务/RPC | ❌ 无 app-server；`--remote-session` / `--remote-control` 是**云端会话**，不是本地 steering 通道 |
-| 每轮注入面 | ✅ 很强：`--system-prompt`、`--append-system-prompt`、`--tools/--allowed-tools/--disallowed-tools`、`--mcp-config --strict-mcp-config`、`--agents <json>`、`--plugin-dir`、`--settings <json>`、`--setting-sources` |
-| 模型枚举 | ✅ `qoderclicn --list-models` 直接列真实名（DeepSeek-Flash / Qwen3.8-Flash / GLM-5.4 / Kimi-K3.1-Pro …） |
+| `turn/start` | 开一轮，携带 input、effort 与 outputSchema |
+| `turn/steer` | 向当前活跃 turn 注入消息，要求 expectedTurnId 匹配 |
+| `turn/interrupt` | 中断当前轮 |
+| `thread/start` / `thread/resume` / `thread/fork` | 新建、续接或分叉会话 |
+| `thread/unsubscribe` | 释放终态 thread writer |
 
-**结论**：qoder 没有本轮注入通道 → 与 codex `exec` 同档：**steering 只能 turn 边界接力（`-r` 续跑）**。
-代价是它拿不到"真实时 steer"，但换来了极强的"每轮注入"（系统提示/工具白名单/MCP/插件都能逐轮指定）。
+通知映射为统一 `AgentEvent`：`item/completed`、`thread/tokenUsage/updated`、`turn/completed` 分别形成消息/工具、usage 与终态。上层状态机与回执不随传输改变。
 
-## 结论：双传输，不是一个替另一个
+## 连接与取消
 
-| 传输 | 形态 | 优点 | 缺点 | 用在哪 |
-|---|---|---|---|---|
-| **exec** | 每轮一个进程 + `resume <threadId>` | 稳定、可解析、崩溃隔离、无需管理长连接 | 无中途注入；每轮一次启动开销 | Qoder 默认、显式选择、降级场景 |
-| **app-server（Codex 默认）** | 常驻子进程 + stdio JSON-RPC | `turn/steer`、`turn/interrupt`、审批请求、per-turn 改 cwd/策略 | `[experimental]`，协议会变；要管生命周期、断线重连、孤儿进程 | 需要边跑边纠正、需要人工审批、交互式编排 |
-| interactive TUI（不采用） | 伪终端 + 解析屏幕 | 表面上"什么都能做" | 输出是转义序列，脆弱且不可测 | ❌ |
+- 池键由 CLI 路径、CODEX_HOME 与启动目录决定；不同账户不能共享连接。
+- 空闲连接默认保留 10 分钟；会话退出与终态清理遵循 `app-server-pool.ts`。
+- 取消信号同时关闭未完成请求与子进程；已开始的事件流失败不得换传输重放。
+- 共享租约要求等待子进程退出，因此该模式不保留池化连接。
 
-自动模式下，Codex 登录后探测本次启动的二进制，`--help` 失败时尝试 SDK（SPEC-014）。
-显式 app-server 探测失败、或握手失败且任务确定尚未开始时，可以回退 exec。回退结果记录 `transportFallback`，并校验实际 exec argv。
+## 报告修复
 
-## 传输无关的契约（这是不被上游绑架的关键）
+`reportOnly` 不再是独立传输。报告修复在原 thread 上再发一轮只读 prompt：Codex 使用 `thread/resume` + `turn/start`，Qoder 使用 SDK resume 输入；两条路径都复用同一套 steering/会话生命周期。修复轮检测到工具结果仍按原契约失败，禁止借“修报告”继续改工作区。
 
-无论用哪种传输，**上层看到的必须一样**：
+## 已删除配置
 
-1. 同一套 `AgentEvent`（SPEC-010）：`turn.started / tool.call / tool.result / artifact / usage / turn.finished`
-2. 同一个五态状态机与 `receipt.json`（SPEC-001）
-3. `steer()` 的两种结局不变：`applied(deliveredAtTurn)` 或 `dropped(原因)`
-4. 同一条回执字段：`transport: "exec" | "app-server"`，事后能回答"这次为什么不能中途改"
+- `extraWriteRoots`：不再把 `permissions.roots` 转成 exec 参数；roots 仍用于 brief 与工作区审计。
+- `maxTools` / `PI_QODER_MAX_TOOLS`：没有统一协议实现。防跑飞由墙钟、no-progress 与 idle-stalled 三道闸负责。
+- `approvalCapability`、`noBackchannelDecisions`、`deny-no-backchannel`：两条保留传输都有审批面，请求固定 allow 并写入 `approvalDecisions`。
 
-## app-server 传输的实现要点
+## 不变量与验收
 
-- 每次派发启动一个 stdio 子进程，保持 stdin 开放，用数字 ID 匹配请求与响应。握手顺序为 `initialize` → `initialized`。
-- 根据续接意图使用 `thread/start`、`thread/resume` 或 `thread/fork`，显式传递 sandbox 和 `approvalPolicy: "never"`。
-- 用 `turn/start` 提交任务。缓冲早到的通知，按 thread ID 和 turn ID 匹配，映射为共用的 `AgentEvent`。
-- RPC 超时、取消、连接关闭和 turn 结束都清理进程及未完成请求。开始派发后的连接错误保留原传输，避免回退后重复执行。
-- 适配器提供 `turn/steer` 和 `turn/interrupt`。前者要求匹配 `expectedTurnId`。Pi 的命令层仍在轮次边界交付 steering，取消信号关闭连接。
-
-## 不变量
-
-1. **传输是实现细节**：换传输不改事件、状态机、回执字段
-2. **Codex 常驻优先**：自动模式要求已登录且探测通过；Qoder 默认 exec
-3. **降级必须可见**：回退 exec 时记录实际传输及原因。
-4. **一条会话一个传输**：同一 session 中途不换传输（会丢 thread 语义）
-
-## 验收
+1. `TransportName = "sdk-qoder" | "app-server"`。
+2. 默认 Codex 派发必须走 app-server；任何探测、登录、握手或事件流失败都不得产生 exec/sdk-codex 结果。
+3. 一条会话不中途换传输；报告修复必须保持 threadId。
+4. 回执、事件、审批与命令仍落盘，可回答每次调用对应哪个结果。
 
 ```bash
-node scripts/verify-by-name.mjs
-# 用例：
-#  - exec 传输：steer → 回执 deliveredAtTurn=下一轮（已由 run/session.ts 覆盖）
-#  - app-server 桩：匹配的 turn/steer 与 turn/interrupt 成功，expectedTurnId 不匹配时拒绝
-#  - 握手失败 → 自动回退 exec，回执 transport="exec" 且 reason 写明
-#  - 取消关闭连接并拒绝未完成请求
+PI_TEST_OUT=$HOME/.cache/pi-test-x node scripts/quick-check.mjs
+PI_TEST_OUT=$HOME/.cache/pi-test-x node scripts/verify-by-name.mjs
+bash scripts/smoke.sh
 ```
 
-## 未决
-
-- Pi 命令层的同轮 steering 和人工审批仍待接线。
-~~qoder 没有 app-server~~ → 已实测确认：`-i` 禁止管道输入、无本地 RPC；qoder 一律走 exec 档（`-p` + `-r`），steering 只在 turn 边界生效
-- `thread/goal/set` 是否比"追加一段话"更适合表达 steer → 待实测行为差异
-
-## 握手已实测成功（2026-12-09）
-
-之前判断"服务端起得来但没回 JSON"是**探针写法的问题**，不是协议问题。实测：
-
-```js
-spawn("codex", ["app-server"])          // stdio 常驻
-stdin.write(JSON.stringify({ id: 1, method: "initialize",
-  params: { clientInfo: { name, version }, capabilities: {} } }) + "\n")
-```
-
-立刻收到响应：
-
-```json
-{"id":1,"result":{"userAgent":"...","codexHome":"~/.codex","platformFamily":"unix","platformOs":"macos"}}
-```
-
-**结论**：
-- 信封就是 `{id, method, params}`（**没有 `jsonrpc` 字段**，与 `ClientRequest.json` 的 oneOf 变体一致）
-- 响应是 `{id, result}`；通知是 `{method, params}`（无 id，如 `configWarning`、`remoteControl/status/changed`）
-- 之前的失败原因是"用 `printf | codex app-server` 把 stdin 立刻关掉"，进程还没来得及回写
-
-所以 app-server 传输**可行**，之前记的"信封未对上"应更正。
+历史 run 的 `events.jsonl` 与回执可能仍含 exec/sdk-codex；日志查看器只读解析这些历史事实，不代表可以再次选择旧传输。

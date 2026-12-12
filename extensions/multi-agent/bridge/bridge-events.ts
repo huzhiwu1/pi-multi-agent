@@ -20,7 +20,7 @@ export interface BridgeEvent {
 		agent?: AgentName;
 		label?: string;
 		/** 实际生效的传输；页脚用它标“可插话/不可插话”，缺省则宁可不标也不猜。 */
-		transport?: "exec" | "sdk-codex" | "sdk-qoder" | "app-server";
+		transport?: "sdk-qoder" | "app-server";
 		/** 实际传给 CLI 的档位（没设就是 undefined，由 UI 标注「CLI 默认」） */
 		model?: string;
 		effort?: string;

@@ -9,6 +9,7 @@ import { createExtensionState } from "../app/state.js";
 import { createOrchestrator } from "./orchestrator.js";
 import { createWorktree } from "../bridge/git.js";
 import type { TaskSpec } from "../core/types.js";
+import { APP_SERVER_FIXTURE_PRELUDE } from "../../../test/helpers/app-server-fixture.js";
 
 /**
  * orchestrator 的行为不变量。
@@ -40,20 +41,23 @@ function setup(t: TestContext, opts: { git?: boolean } = {}) {
 	writeFileSync(
 		bin,
 		`#!${process.execPath}
+${APP_SERVER_FIXTURE_PRELUDE}
 const fs=require('node:fs'),path=require('node:path');
 const args=process.argv.slice(2),out=args[args.indexOf('-o')+1];
 fs.appendFileSync(${JSON.stringify(calls)},JSON.stringify({cwd:process.cwd(),out})+String.fromCharCode(10));
 fs.writeFileSync(out,JSON.stringify({status:'completed',summary:'ok',report:'evidence',changedFiles:[],tests:'',blocker:'',nextStep:''}));
 console.log(JSON.stringify({type:'turn.completed'}));
 process.exit(0);
+}
 `,
 		{ mode: 0o755 },
 	);
 	const state = createExtensionState();
+	t.after(() => state.appServerPool?.closeAll());
 	const orchestrator = createOrchestrator(state.board, state);
 	const base = (extra: Partial<TaskSpec> = {}) => ({
 		task: "do the thing",
-		transport: "exec" as const,
+		transport: "app-server" as const,
 		binPath: bin,
 		structured: false,
 		...extra,
@@ -122,6 +126,7 @@ test("state.runsDir 决定 run 产物根，questions 与 orchestrator 用同一�
 	const f = setup(t);
 	const runs = join(f.root, "custom-runs");
 	const state = createExtensionState(undefined, { runsDir: runs, questions: true });
+	t.after(() => state.appServerPool?.closeAll());
 	const orchestrator = createOrchestrator(state.board, state);
 	assert.equal(state.runsDir, runs, "装配根注入的根必须落进 state");
 	const result = await orchestrator.runBatch({ tasks: [f.base()], baseCwd: f.cwd });

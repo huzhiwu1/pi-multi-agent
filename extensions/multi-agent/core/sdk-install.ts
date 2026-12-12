@@ -1,5 +1,5 @@
 /**
- * 官方 SDK 的安装与解析：协议传输（sdk-codex / sdk-qoder）比 exec 快，但 SDK 是可选依赖。
+ * Qoder 官方 SDK 的安装与解析：sdk-qoder 是可选依赖，未安装时给出可操作错误。
  * 用户机器上没装时，我们不该只丢一句"SDK 不可加载"——扩展自己把它装上。
  *
  * 装到哪：`<PI_AGENT_DIR>/sdk`（默认 `~/.pi/agent/sdk`），**不改进用户的仓库**，

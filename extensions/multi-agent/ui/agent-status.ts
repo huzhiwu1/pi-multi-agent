@@ -122,12 +122,13 @@ export function attentionFooter(state: ExtensionState, _env: NodeJS.ProcessEnv =
 
 /** 命令展示配置意图，实际运行标签只从回执取值，以免把降级显示成常驻。 */
 export function resolveEffectiveTransport(profileTransport?: string, agent: AgentName = "codex"): string {
-	return profileTransport === "sdk" ? `sdk-${agent}` : (profileTransport ?? (agent === "codex" ? "app-server" : "exec"));
+	if (profileTransport === "app-server" || profileTransport === "sdk-qoder") return profileTransport;
+	return agent === "codex" ? "app-server" : "sdk-qoder";
 }
 
-/** Codex SDK 每次起一个子进程，只有 app-server 和 Qoder daemon 提供插话通道。 */
+/** 两条保留传输都有常驻会话、插话与连接复用能力。 */
 export function describeTransportCapability(transport: string): string {
-	return transport === "app-server" || transport === "sdk-qoder" ? "常驻 · 可插话 · 热启动" : "一次性 · 不可插话";
+	return transport === "app-server" || transport === "sdk-qoder" ? "常驻 · 可插话 · 热启动" : "未知传输";
 }
 
 /**

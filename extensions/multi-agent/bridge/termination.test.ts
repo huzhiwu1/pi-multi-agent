@@ -10,6 +10,7 @@ import { createExtensionState } from "../app/state.js";
 import { createScheduler } from "../run/scheduler.js";
 import { createOrchestrator } from "../run/orchestrator.js";
 import { createBridgeEvents } from "./bridge-events.js";
+import { APP_SERVER_FIXTURE_PRELUDE } from "../../../test/helpers/app-server-fixture.js";
 const report = { status: "completed", summary: "done", report: "evidence", changedFiles: [], tests: "", blocker: "", nextStep: "" };
 function fixture(t: TestContext, mode: string) {
 	const root = mkdtempSync(join(tmpdir(), "bridge-repair-")),
@@ -31,7 +32,7 @@ function fixture(t: TestContext, mode: string) {
 		bin = join(root, "fake.cjs");
 	writeFileSync(
 		bin,
-		`#!${process.execPath}\nconst fs = require('node:fs'); const log=${JSON.stringify(log)}; const mode=${JSON.stringify(mode)};
+		`#!${process.execPath}\n${APP_SERVER_FIXTURE_PRELUDE}\nconst fs = require('node:fs'); const log=${JSON.stringify(log)}; const mode=${JSON.stringify(mode)};
 const args=process.argv.slice(2); const count=fs.existsSync(log)?fs.readFileSync(log,'utf8').trim().split('\\n').length:0;
 fs.appendFileSync(log,JSON.stringify({args})+'\\n'); const output=args[args.indexOf('-o')+1];
 console.log(JSON.stringify({type:'thread.started',thread_id:'12345678-1234-1234-1234-123456789abc'}));
@@ -43,10 +44,12 @@ if(mode==='tools' && fixing) console.log(JSON.stringify({type:'item.started',ite
 const text=(fixing && mode!=='invalid')?${JSON.stringify(JSON.stringify(report))}:'not-json';
 fs.writeFileSync(output,text); console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text}}));
 console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:10,output_tokens:2}})); process.exit(0);
+}
 `,
 		{ mode: 0o755 },
 	);
 	const state = createExtensionState();
+	t.after(() => state.appServerPool?.closeAll());
 	state.scheduler = createScheduler();
 	state.bridgeEvents = createBridgeEvents(state.costs, state.scheduler.stop);
 	return {
@@ -55,7 +58,7 @@ console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:10,output_
 		state,
 		run: () =>
 			createOrchestrator(state.board, state).runBatch({
-				task: { task: "perform task", transport: "exec", sandbox: "workspace", maxTools: 20, binPath: bin, structured: false },
+				task: { task: "perform task", transport: "app-server", sandbox: "workspace", binPath: bin, structured: false },
 				baseCwd: cwd,
 			}),
 	};
@@ -86,7 +89,7 @@ test("transport failure then format repair yields exactly three receipts and all
 	assert.equal(calls.length, 3);
 	assert.ok(calls[1].args.includes("resume"));
 	const repair = calls[2].args as string[];
-	assert.equal(repair[repair.indexOf("resume") + 1], "12345678-1234-1234-1234-123456789abc");
+	assert.equal(repair[repair.indexOf("resume") + 1], result.threadId);
 	assert.ok(repair.includes("resume"));
 	assert.equal(repair.includes("fork"), false);
 	assert.equal(repair.includes("--add-dir"), false);
@@ -120,13 +123,15 @@ test("format repair cannot release dependencies after changing code", async (t) 
 test("format repair has zero tool permission even when the original task permits tools", async (t) => {
 	const f = fixture(t, "tools"),
 		[result] = await f.run();
-	assert.equal(result.status, "capped");
+	assert.equal(result.status, "failed");
 	assert.equal(result.attempts, 2);
+	assert.match(result.error ?? "", /report-not-completed.*报告修复派发调用了工具/s);
 });
 
 test("format repair rejects non-command tools as well", async (t) => {
 	const f = fixture(t, "webtools"),
 		[result] = await f.run();
-	assert.equal(result.status, "capped");
+	assert.equal(result.status, "failed");
 	assert.equal(result.attempts, 2);
+	assert.match(result.error ?? "", /report-not-completed.*报告修复派发调用了工具/s);
 });

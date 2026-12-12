@@ -45,7 +45,7 @@ export interface MergeReceipt {
  * 家机只有 codex 就只配一个 profile；公司机可以 codex + 多个 qoder 账户。
  */
 export interface AgentProfile {
-	/** Explicit onboarding bypass, so exec receipts can distinguish it from deliberate transport selection. */
+	/** 历史账户的登录跳过标记；新派发必须先完成登录预检。 */
 	loginSkipped?: boolean;
 	/** Same credentials share a group; unknown mappings default to one group. */
 	quotaGroup?: string;
@@ -286,8 +286,6 @@ export interface TaskSpec {
 	structured?: boolean;
 	/** 只出可执行计划、不改文件（两阶段派发的第一阶段；sandbox 强制 read） */
 	planOnly?: boolean;
-	/** 工具调用上限（不填则 qoder 用 QODER_MAX_TOOLS、codex 不限） */
-	maxTools?: number;
 	agent?: AgentName;
 	/** 合并前的验证命令（测试绿灯才允许并入主工作区） */
 	verify?: string;
@@ -340,7 +338,7 @@ export interface RunResult extends RunAudit {
 	handoffId?: string;
 	reportRepairs?: ReportRepairs;
 	injected?: ResolvedInjection;
-	transport?: "exec" | "sdk-codex" | "sdk-qoder" | "app-server";
+	transport?: "sdk-qoder" | "app-server";
 	transportFallback?: string;
 	/** 复用已存在的常驻连接（true=暖启动；false/缺省=本次新建连接或非池化传输） */
 	warm?: boolean;
@@ -461,7 +459,6 @@ export interface ArgvCfg {
 export interface SpawnArgs {
 	/** app-server 因模型目录不可见而退回默认模型时回调（用于回执留痕）。 */
 	onModelFallback?: (reason: string) => void;
-	extraWriteRoots?: string[];
 	lease?: Lease;
 	questionTask?: TaskSpec;
 	questionWorktree?: string;
@@ -496,8 +493,6 @@ export interface SpawnArgs {
 	jobId?: string;
 	/** 取消信号：外部 abort 后走 SIGTERM → 宽限 → SIGKILL（见 bridge/agent-spawn） */
 	signal?: AbortSignal;
-	/** 工具调用上限（0 = 不限） */
-	maxTools?: number;
 	/** codex --output-schema：结构化最终答复的 JSON Schema 文件 */
 	outputSchema?: string;
 	onProgress?: (text: string) => void;

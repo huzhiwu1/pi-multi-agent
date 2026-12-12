@@ -1,9 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
-import { runCodexSdk, type CodexLike, type ThreadLike } from "./sdk-codex.js";
 import { buildQoderQueryOptions, runQoderSdk, shutdownAll, type QoderSdkLike } from "./sdk-qoder.js";
 import { rememberProbe, selectTransport, type SdkRunSpec } from "./transport.js";
 
@@ -15,134 +14,67 @@ async function collectEvents<Event>(events: AsyncIterable<Event>): Promise<Event
 
 const spec: SdkRunSpec = { prompt: "first", cwd: "/project", sandbox: "workspace" };
 
-test("explicit SDK selects the adapter and explains import failures", async () => {
-	const loadCodex = async (): Promise<CodexLike> => ({
-		startThread() {
-			throw new Error("selection must not start a thread");
-		},
-		resumeThread() {
-			throw new Error("selection must not resume a thread");
-		},
-	});
-	const { sdk } = createQoderFixture();
-	const loadQoder = async () => sdk;
-	assert.deepEqual(await selectTransport({ agent: "codex", transport: "sdk", loadCodex }), { name: "sdk-codex" });
-	assert.deepEqual(await selectTransport({ agent: "qoder", transport: "sdk", sharedLeases: false, loadQoder }), { name: "sdk-qoder" });
-	// 显式要求 SDK 时，加载失败要带真实原因回退（而不是笼统的"不可用"）
-	const boom = await selectTransport({
-		agent: "codex",
-		transport: "sdk-codex",
-		loadCodex: async () => {
-			throw new Error("module missing");
-		},
-	});
-	assert.equal(boom.name, "exec");
-	assert.match(boom.reason ?? "", /module missing/);
-});
-
-test("explicit exec never probes app-server or loads SDK", async (context) => {
-	const cwd = mkdtempSync(join(tmpdir(), "transport-exec-"));
+test("Codex 预检分别报告 CLI 缺失、app-server 不可用和未登录", async (context) => {
+	const cwd = mkdtempSync(join(tmpdir(), "transport-preflight-"));
 	context.after(() => rmSync(cwd, { recursive: true, force: true }));
-	const bin = join(cwd, "codex");
-	const probeMarker = join(cwd, "probed");
-	writeFileSync(bin, "#!/bin/sh\ntouch probed\n", { mode: 0o755 });
+	await assert.rejects(
+		selectTransport({
+			agent: "codex",
+			transport: "app-server",
+			appServer: { bin: join(cwd, "missing"), cwd, env: { CODEX_HOME: cwd } },
+		}),
+		/Codex CLI 不存在或不可执行.*\/agent bin codex/s,
+	);
+	const unsupported = join(cwd, "unsupported");
+	writeFileSync(unsupported, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+	await assert.rejects(
+		selectTransport({ agent: "codex", transport: "app-server", appServer: { bin: unsupported, cwd, env: { CODEX_HOME: cwd } } }),
+		/不支持 app-server.*升级 Codex CLI.*qoder/s,
+	);
+	const available = join(cwd, "available");
+	writeFileSync(available, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+	const loggedOut = join(cwd, "logged-out");
+	await assert.rejects(
+		selectTransport({ agent: "codex", appServer: { bin: available, cwd, env: { CODEX_HOME: loggedOut } } }),
+		/Codex 未登录.*codex login/s,
+	);
 	writeFileSync(join(cwd, "auth.json"), "{}");
-	let sdkLoads = 0;
-	const selected = await selectTransport({
-		agent: "codex",
-		transport: "exec",
-		appServer: { bin, cwd, env: { CODEX_HOME: cwd } },
-		loadCodex: async () => {
-			sdkLoads++;
-			throw new Error("unexpected SDK load");
+	assert.deepEqual(
+		await selectTransport({ agent: "codex", transport: "sdk", appServer: { bin: available, cwd, env: { CODEX_HOME: cwd } } }),
+		{
+			name: "app-server",
 		},
-	});
-	assert.deepEqual(selected, { name: "exec" });
-	assert.equal(existsSync(probeMarker), false);
-	assert.equal(sdkLoads, 0);
+	);
 });
 
-test("automatic Codex leaves a login reason for missing or empty auth", async (context) => {
-	const cwd = mkdtempSync(join(tmpdir(), "transport-auth-"));
-	context.after(() => rmSync(cwd, { recursive: true, force: true }));
-	const options = { agent: "codex" as const, env: { CODEX_HOME: cwd } };
-	const expected = { name: "exec", reason: "Codex 未登录（auth.json 缺失或为空）" };
-	assert.deepEqual(await selectTransport(options), expected);
-	writeFileSync(join(cwd, "auth.json"), "");
-	assert.deepEqual(await selectTransport(options), expected);
+test("传输与 agent 不匹配时硬失败并给出改派方式", async () => {
+	await assert.rejects(selectTransport({ agent: "codex", transport: "sdk-qoder" }), /sdk-qoder 不能运行 codex.*app-server/s);
+	await assert.rejects(selectTransport({ agent: "qoder", transport: "app-server" }), /app-server 不能运行 qoder.*sdk-qoder/s);
 });
 
-test("Qoder 默认常驻；没凭据/租约冲突/SDK 不可用时才退 exec 并说明原因", async () => {
+test("Qoder 默认 sdk-qoder；凭据、租约或 SDK 不可用都硬失败", async () => {
 	const env = { QODERCN_PERSONAL_ACCESS_TOKEN: "fixture" };
 	const { sdk } = createQoderFixture();
 	const loadQoder = async () => sdk;
-	// 有 PAT 且 SDK 可用 → 与 codex 同口径：走常驻（sdk-qoder），不再无条件退 exec
-	assert.equal((await selectTransport({ agent: "qoder", env, loadQoder, sharedLeases: false })).name, "sdk-qoder");
-	// SDK 起不来 → exec，但原因里必须带 SDK 两个字，不能静默
-	const failing = await selectTransport({
-		agent: "qoder",
-		env,
-		loadQoder: async () => {
-			throw new Error("sdk missing");
-		},
-		sharedLeases: false,
+	assert.deepEqual(await selectTransport({ agent: "qoder", transport: "sdk", env, loadQoder, sharedLeases: false }), {
+		name: "sdk-qoder",
 	});
-	assert.equal(failing.name, "exec");
-	assert.match((failing as { reason?: string }).reason ?? "", /sdk/i);
-	assert.deepEqual(await selectTransport({ agent: "qoder", env: {}, sharedLeases: false }), {
-		name: "exec",
-		reason: "Qoder 缺少 PAT 凭据",
-	});
-	assert.deepEqual(await selectTransport({ agent: "qoder", transport: "sdk", env, loadQoder, sharedLeases: true }), {
-		name: "exec",
-		reason: "Qoder daemon 未绑定共享租约",
-	});
-});
-
-test("Codex maps session, completed items, usage, and failed resumed turns", async () => {
-	const codex: CodexLike = {
-		startThread(options): ThreadLike {
-			assert.equal(options.sandboxMode, "workspace-write");
-			return {
-				async runStreamed() {
-					return {
-						events: (async function* () {
-							yield { type: "thread.started", thread_id: "thread" };
-							yield { type: "item.completed", item: { id: "command", type: "command_execution", exit_code: 2 } };
-							yield { type: "item.completed", item: { id: "answer", type: "agent_message", text: "answer" } };
-							yield {
-								type: "turn.completed",
-								usage: { input_tokens: 4, cached_input_tokens: 2, output_tokens: 3, reasoning_output_tokens: 1 },
-							};
-						})(),
-					};
-				},
-			};
-		},
-		resumeThread(id, options): ThreadLike {
-			assert.equal(id, "thread");
-			assert.equal(options.sandboxMode, "read-only");
-			return {
-				async runStreamed() {
-					return {
-						events: (async function* () {
-							yield { type: "turn.failed", error: { message: "failed turn" } };
-						})(),
-					};
-				},
-			};
-		},
-	};
-	assert.deepEqual(await collectEvents(runCodexSdk(codex, spec)), [
-		{ kind: "session.started", id: "thread" },
-		{ kind: "tool.result", id: "command", ok: false },
-		{ kind: "message.completed", text: "answer" },
-		{ kind: "usage", input: 4, cached: 2, output: 3, reasoning: 1 },
-		{ kind: "turn.finished", status: "done" },
-	]);
-	assert.deepEqual(await collectEvents(runCodexSdk(codex, { ...spec, sandbox: "read", resume: "thread" })), [
-		{ kind: "turn.finished", status: "failed", reason: "failed turn" },
-	]);
+	await assert.rejects(
+		selectTransport({
+			agent: "qoder",
+			env,
+			loadQoder: async () => {
+				throw new Error("sdk missing");
+			},
+			sharedLeases: false,
+		}),
+		/sdk-qoder 加载失败：sdk missing.*检查 Qoder SDK/s,
+	);
+	await assert.rejects(
+		selectTransport({ agent: "qoder", env: {}, sharedLeases: false }),
+		/Qoder 缺少 PAT 凭据.*QODERCN_PERSONAL_ACCESS_TOKEN/s,
+	);
+	await assert.rejects(selectTransport({ agent: "qoder", transport: "sdk", env, loadQoder, sharedLeases: true }), /关闭 sharedLeases/);
 });
 
 function createQoderFixture() {

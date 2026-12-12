@@ -22,6 +22,7 @@ import { spawnSync } from "node:child_process";
 import { createExtensionState } from "../app/state.js";
 import { createOrchestrator } from "./orchestrator.js";
 import type { TaskSpec } from "../core/types.js";
+import { APP_SERVER_FIXTURE_PRELUDE } from "../../../test/helpers/app-server-fixture.js";
 
 interface CapturedCall {
 	args: string[];
@@ -44,6 +45,7 @@ function setupResumeHarness(t: TestContext) {
 	writeFileSync(
 		bin,
 		`#!${process.execPath}
+${APP_SERVER_FIXTURE_PRELUDE}
 const fs=require('node:fs');
 const args=process.argv.slice(2),out=args[args.indexOf('-o')+1];
 let prompt='';
@@ -55,15 +57,17 @@ process.stdin.on('end',()=>{
 	console.log(JSON.stringify({type:'turn.completed'}));
 	process.exit(0);
 });
+}
 `,
 		{ mode: 0o755 },
 	);
 	const runsDir = join(root, "runs");
 	const state = createExtensionState(undefined, { runsDir, questions: true });
+	t.after(() => state.appServerPool?.closeAll());
 	const orchestrator = createOrchestrator(state.board, state);
 	const base = (extra: Partial<TaskSpec> = {}) => ({
 		task: "do the thing",
-		transport: "exec" as const,
+		transport: "app-server" as const,
 		binPath: bin,
 		structured: false,
 		...extra,

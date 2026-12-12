@@ -1,9 +1,9 @@
 /**
  * 链路贯通：一次解析出来的 model/effort 必须**真的**出现在每种传输的启动参数里。
  *
- * 为什么单独立一文件：档位解析（agents-config）与传输（exec / app-server / codex-sdk / qoder-sdk）
+ * 为什么单独立一文件：档位解析（agents-config）与传输（app-server / qoder-sdk）
  * 分属不同层，各自都有测试，但"改了解析层却没接上某个传输"这种断链只有把它们串起来断言才抓得到。
- * 本文件不启动真实 agent、不花钱：exec 只看 argv，SDK 看传给 SDK 的 options，app-server 用假子进程回放协议。
+ * 本文件不启动真实 agent、不花钱：argv 只看构造结果，SDK 看 options，app-server 用假子进程回放协议。
  */
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -12,7 +12,6 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { buildArgv } from "./argv.js";
 import { resolveModelSpec } from "./agents-config.js";
-import { runCodexSdk, type CodexLike } from "../bridge/sdk-codex.js";
 import { buildQoderQueryOptions } from "../bridge/sdk-qoder.js";
 import { runAppServerTurn, startAppServer } from "../bridge/app-server.js";
 
@@ -30,7 +29,7 @@ test("解析层：profile 级档位被认出来且标注来源", () => {
 	}
 });
 
-test("exec：qoder 与 codex 的 argv 都带上模型与强度", () => {
+test("argv 构造：qoder 与 codex 都带上模型与强度", () => {
 	// 与 argv.test.ts 同一套最小配置，只关心 model/effort 两个字段的去向
 	const base = { cwd: "/repo", sandboxKey: "read", sandboxMode: "read-only", runDir: "/tmp/run", prompt: "p", worktree: false };
 	const qoder = buildArgv("qoder", { ...base, model, effort, contextWindow: 1_000_000 });
@@ -48,28 +47,6 @@ test("exec：qoder 与 codex 的 argv 都带上模型与强度", () => {
 	assert.ok(codexArgv.includes("-m") && codexArgv[codexArgv.indexOf("-m") + 1] === model);
 	// codex 的强度走 -c 覆盖，不是独立旗标
 	assert.ok(codexArgv.includes(`model_reasoning_effort="${effort}"`));
-});
-
-test("codex-sdk：模型与 modelReasoningEffort 都进了 thread options", async () => {
-	let seen: Record<string, unknown> | undefined;
-	const fake: CodexLike = {
-		startThread(options) {
-			seen = options as unknown as Record<string, unknown>;
-			return {
-				async runStreamed() {
-					return { events: (async function* () {})() };
-				},
-			} as never;
-		},
-		resumeThread() {
-			throw new Error("unexpected resume");
-		},
-	};
-	for await (const _ of runCodexSdk(fake, { prompt: "p", cwd: "/repo", sandbox: "read", model, effort } as never)) {
-		assert.fail("没有任何事件");
-	}
-	assert.equal(seen?.model, model);
-	assert.equal(seen?.modelReasoningEffort, effort);
 });
 
 test("qoder-sdk：强度走 extraArgs 的 reasoning-effort，模型进 model 字段", () => {

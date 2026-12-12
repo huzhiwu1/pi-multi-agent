@@ -38,7 +38,6 @@ export const BATCH_DEFAULT_KEYS = [
 	"inlineBriefing",
 	"worktree",
 	"structured",
-	"maxTools",
 	"agent",
 	"binPath",
 	"profile",
@@ -71,7 +70,6 @@ export type BatchDefaults = {
 	inlineBriefing?: boolean;
 	worktree?: boolean;
 	structured?: boolean;
-	maxTools?: number;
 	agent?: AgentName;
 	binPath?: string;
 	profile?: string;
@@ -81,7 +79,7 @@ export type BatchDefaults = {
 	handoff?: HandoffInput;
 	inject?: InjectionPolicy;
 	allowNonGit?: boolean;
-	transport?: "exec" | "app-server";
+	transport?: "app-server" | "sdk-qoder";
 	skills?: string[];
 	mcp?: string[];
 	withMcp?: string[];

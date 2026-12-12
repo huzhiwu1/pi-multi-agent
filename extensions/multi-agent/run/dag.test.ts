@@ -11,6 +11,7 @@ import { createScheduler } from "./scheduler.js";
 import { createOrchestrator } from "./orchestrator.js";
 import { buildBriefing } from "../ui/brief.js";
 import type { TaskSpec } from "../core/types.js";
+import { APP_SERVER_FIXTURE_PRELUDE } from "../../../test/helpers/app-server-fixture.js";
 const task = (id: string, needs?: string[]): TaskSpec => ({ id, needs, name: id, task: `read ${id}`, sandbox: "read" });
 function setup(t: TestContext, fail = "", verify = "printf verified") {
 	const root = mkdtempSync(join(tmpdir(), "bridge-dag-")),
@@ -35,21 +36,23 @@ function setup(t: TestContext, fail = "", verify = "printf verified") {
 		log = join(root, "activity.jsonl");
 	writeFileSync(
 		bin,
-		`#!${process.execPath}\nconst fs = require('node:fs'), path=require('node:path'); const args=process.argv.slice(2), output=args[args.indexOf('-o')+1];
+		`#!${process.execPath}\n${APP_SERVER_FIXTURE_PRELUDE}\nconst fs = require('node:fs'), path=require('node:path'); const args=process.argv.slice(2), output=args[args.indexOf('-o')+1];
 const name=path.basename(path.dirname(output)).match(/-(a|b|c|d|x)-/)[1]; const brief=fs.readFileSync(path.join(path.dirname(output),'briefing.md'),'utf8');
 const upstream=brief.split('\\n').filter(line=>line.startsWith('{"taskId"')).map(line=>JSON.parse(line));
 const log=${JSON.stringify(log)}; fs.appendFileSync(log,JSON.stringify({name,phase:'start',upstream,verified:upstream.every(p=>JSON.parse(fs.readFileSync(p.validationRef,'utf8')).final.validation.verify.ok)})+'\\n');
 process.stdin.resume(); setTimeout(()=>{const report={status:name===${JSON.stringify(fail)}?'blocked':'completed',summary:'summary '+name,report:'evidence',changedFiles:[],tests:'',blocker:'',nextStep:''};
 const text=JSON.stringify(report); fs.writeFileSync(output,text); console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text}})); console.log(JSON.stringify({type:'turn.completed'})); fs.appendFileSync(log,JSON.stringify({name,phase:'end'})+'\\n'); process.exit(0);},100);
+}
 `,
 		{ mode: 0o755 },
 	);
 	const state = createExtensionState();
+	t.after(() => state.appServerPool?.closeAll());
 	state.scheduler = createScheduler();
 	const specs = [task("c", ["a", "b"]), { ...task("b"), verify }, task("a"), task("x")].map((sp) => ({
 		...sp,
 		binPath: bin,
-		transport: "exec" as const,
+		transport: "app-server" as const,
 		structured: false,
 	}));
 	return { cwd, log, specs, state, orchestrator: createOrchestrator(state.board, state) };

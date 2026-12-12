@@ -18,7 +18,6 @@ test("buildBriefing includes all seven sections, machine contract, file range an
 				acceptance: ["跑通测试"],
 				constraints: ["保留行为"],
 				context: "已知证据",
-				maxTools: 5,
 			},
 			cwd,
 			"thread",
@@ -31,7 +30,6 @@ test("buildBriefing includes all seven sections, machine contract, file range an
 		assert.match(brief, /工作副本：`\/worktree`/);
 		assert.match(brief, /本任务重点涉及.*input\.ts/);
 		assert.match(brief, /second\nthird/);
-		assert.match(brief, /工具调用超过 5 次/);
 		assert.match(brief, /不要派生子 agent/);
 		assert.match(brief, /已知证据/);
 		assert.match(brief, /既有会话 `thread` 的后续/);

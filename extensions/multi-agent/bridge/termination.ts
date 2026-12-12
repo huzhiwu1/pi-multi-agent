@@ -1,5 +1,4 @@
-import type { AgentName, RunResult, SpawnArgs, Status } from "../core/types.js";
-import type { AgentExit } from "./agent-spawn.js";
+import type { RunResult, Status } from "../core/types.js";
 import { REPORT_INDEX_INSTRUCTIONS } from "../core/report-repair.js";
 import { IDLE_STALL_SEC, readAgentMaxContinuations } from "../core/config.js";
 import type { RunHeartbeat } from "../store/heartbeat.js";
@@ -131,32 +130,6 @@ export function cancellationReason(status: Status, signal?: AbortSignal): string
 	if (status === "timeout") return "timeout";
 	if (status !== "aborted") return undefined;
 	return typeof signal?.reason === "string" && signal.reason ? signal.reason : "abort";
-}
-
-/** Keep the original precedence, including Codex's required turn.completed receipt. */
-export function runStatus(exit: AgentExit & { capped: boolean; stalled: boolean; turnDone: boolean; agent: AgentName }): Status {
-	if (exit.aborted) return "aborted";
-	if (exit.capped) return "capped";
-	if (exit.stalled) return "stalled";
-	if (exit.timedOut) return "timeout";
-	if (exit.code !== 0) return "failed";
-	return exit.turnDone || exit.agent !== "codex" ? "completed" : "stalled";
-}
-
-export function runError(status: Status, args: SpawnArgs, exit: AgentExit): string {
-	switch (status) {
-		case "capped":
-			// 说清"东西还在、怎么接着干"，否则用户只会看到"失败"两个字的等价物。
-			return `工具调用超过上限 ${args.maxTools} 次（你显式设的），已中止；半成品在 last.md / progress.log 里，可 resume 继续或用 resumeRun 续跑同一会话`;
-		case "stalled":
-			return `静默超过 ${IDLE_STALL_SEC}s（上游卡住/网络断），已中止并保留半成品`;
-		case "timeout":
-			return `超时（>${Math.round(args.timeoutMs / 1000)}s）后中止`;
-		case "aborted":
-			return "被调用方中止（Ctrl+C）";
-		default:
-			return `${args.agent} 退出码 ${exit.code}${exit.stderrTail ? `：${exit.stderrTail.slice(-400)}` : ""}`;
-	}
 }
 
 /** 传输层崩了（而不是 agent 给了明确结论）才值得重试；capped/aborted 重试没有意义 */

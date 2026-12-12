@@ -1,12 +1,11 @@
 /**
  * 审批请求接入传输的集成用例：权限控制已删除，重点是固定 allow、原始命令留痕、
- * 文件工具不伪造审批条目，以及 exec 没有 backchannel 的结构事实。
+ * 文件工具不伪造审批条目。
  */
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildQoderQueryOptions, type QoderRunOptions } from "./sdk-qoder.js";
-import { approvalCapability, createApprovalCollector } from "../core/approval-policy.js";
-import { noBackchannelDecisions } from "./approval-wiring.js";
+import { createApprovalCollector } from "../core/approval-policy.js";
 import type { SdkRunSpec } from "./transport.js";
 
 const baseSpec: SdkRunSpec = { prompt: "test", cwd: "/repo", sandbox: "workspace" };
@@ -58,21 +57,4 @@ test("qoder SDK: 只读沙箱仍只拒写工具，不属于审批开关", async 
 	assert.deepEqual(await opts.canUseTool({ name: "Write" }), { behavior: "deny", message: "Write 在只读派发中不可用" });
 	assert.deepEqual(await opts.canUseTool({ name: "Read" }), { behavior: "allow" });
 	assert.deepEqual(await opts.canUseTool({ name: "Bash" }), { behavior: "deny", message: "Bash 在只读派发中不可用" });
-});
-
-test("exec: approvalResponse=false 且记 no-backchannel 结构事实", () => {
-	assert.equal(approvalCapability("exec").approvalResponse, false);
-	for (const transport of ["sdk-qoder", "sdk-codex", "app-server"] as const) {
-		assert.equal(approvalCapability(transport).approvalResponse, true, `${transport} 应有审批通道`);
-	}
-	const decisions = noBackchannelDecisions();
-	assert.equal(decisions.length, 1);
-	assert.deepEqual(decisions[0], {
-		tool: "exec",
-		command: "*",
-		verdict: "deny",
-		reason: "no-backchannel",
-		category: "deny-no-backchannel",
-		transport: "exec",
-	});
 });

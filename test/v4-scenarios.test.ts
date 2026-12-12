@@ -13,6 +13,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { createExtensionState } from "../extensions/multi-agent/app/state.js";
 import { createOrchestrator } from "../extensions/multi-agent/run/orchestrator.js";
+import { APP_SERVER_FIXTURE_PRELUDE } from "./helpers/app-server-fixture.js";
 import { pushMessage, readMessages, unansweredMessages } from "../extensions/multi-agent/core/message-channel.js";
 import { connectHook, readBoundaryLog } from "../extensions/multi-agent/core/boundary-evidence.js";
 import { readIdentity } from "../extensions/multi-agent/core/run-identity.js";
@@ -40,15 +41,17 @@ function root(t: TestContext) {
 	return dir;
 }
 
-/** fake codex：把 app-server 事件打出来（exec 传输的最小可用形状）。 */
+/** fake codex：通过测试协议包装器提供 app-server，同时保留场景报告生成器。 */
 function fakeBin(dir: string, name = "fake-codex"): string {
 	const bin = join(dir, name);
 	writeFileSync(
 		bin,
 		`#!${process.execPath}
+${APP_SERVER_FIXTURE_PRELUDE}
 const report = ${JSON.stringify(JSON.stringify(REPORT))};
 console.log(JSON.stringify({type:'item.completed', item:{type:'message', role:'assistant', content:[{type:'text', text: report}]}}));
 console.log(JSON.stringify({type:'turn.completed'}));
+}
 `,
 		{ mode: 0o755 },
 	);
@@ -62,7 +65,7 @@ async function spawn(scenarioRoot: string, options: { task?: string; bin: string
 	const [result] = await orchestrator.runBatch({
 		task: {
 			task: "scenario task",
-			transport: "exec",
+			transport: "app-server",
 			sandbox: "read",
 			binPath: options.bin,
 			structured: false,
@@ -70,6 +73,7 @@ async function spawn(scenarioRoot: string, options: { task?: string; bin: string
 		},
 		baseCwd: scenarioRoot,
 	});
+	state.appServerPool?.closeAll();
 	return { result, state };
 }
 

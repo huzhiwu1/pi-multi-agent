@@ -10,6 +10,7 @@ import { createCostMetrics, formatCostMetrics, rebuildCostMetrics } from "./metr
 import { createExtensionState } from "../app/state.js";
 import { registerCommands } from "../ui/commands.js";
 import { createOrchestrator } from "../run/orchestrator.js";
+import { APP_SERVER_FIXTURE_PRELUDE } from "../../../test/helpers/app-server-fixture.js";
 import { makePatch } from "../bridge/git.js";
 import { readMergeReceipt, writeMergeReceipt } from "./runs.js";
 import { RUNS_DIR } from "../core/config.js";
@@ -297,18 +298,19 @@ test("COST alone records retry usage and keeps board delivery without enabling o
 		marker = join(root, "marker");
 	writeFileSync(
 		bin,
-		`#!${process.execPath}\nconst fs=require('node:fs');const first=!fs.existsSync(${JSON.stringify(marker)});fs.writeFileSync(${JSON.stringify(marker)},'1');console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:10,cached_input_tokens:2,output_tokens:3}}));if(first)console.error('ECONNRESET fetch failed');process.exit(first?1:0);\n`,
+		`#!${process.execPath}\n${APP_SERVER_FIXTURE_PRELUDE}\nconst fs=require('node:fs');const first=!fs.existsSync(${JSON.stringify(marker)});fs.writeFileSync(${JSON.stringify(marker)},'1');console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:10,cached_input_tokens:2,output_tokens:3}}));if(first)console.error('ECONNRESET fetch failed');process.exit(first?1:0);\n}\n`,
 		{ mode: 0o755 },
 	);
 	const state = createExtensionState();
+	t.after(() => state.appServerPool?.closeAll());
 	const [result] = await createOrchestrator(state.board, state).runBatch({
-		task: { task: "cost retry", transport: "exec", sandbox: "read", binPath: bin, structured: false },
+		task: { task: "cost retry", transport: "app-server", sandbox: "read", binPath: bin, structured: false },
 		baseCwd: root,
 	});
 	t.after(() => rmSync(result.runDir, { recursive: true, force: true }));
 	assert.equal(result.status, "completed");
 	await new Promise<void>((resolve) => setImmediate(resolve));
-	assert.equal(state.boardRows.get(result.id)?.done?.status, "completed");
+	assert.equal(state.boardRows.get(`protocol:${result.id}`)?.done?.status, "completed");
 	cpSync(result.runDir, join(root, "disk", result.id), { recursive: true });
 	const snapshot = rebuildCostMetrics(join(root, "disk"));
 	assert.equal(snapshot.tokens.input, 20);

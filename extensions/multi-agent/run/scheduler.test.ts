@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AdmissionError, createScheduler, failureFeedback, retryAfterMs } from "./scheduler.js";
 import { createExtensionState } from "../app/state.js";
 import { createOrchestrator } from "./orchestrator.js";
+import { APP_SERVER_FIXTURE_PRELUDE } from "../../../test/helpers/app-server-fixture.js";
 const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
 function gate() {
 	let release!: () => void;
@@ -161,23 +162,30 @@ test("two orchestrators share admission for detached batches, command-like task 
 		bin = join(dir, "fake-codex");
 	writeFileSync(
 		bin,
-		`#!${process.execPath}\nimport { appendFileSync } from 'node:fs';\nconst log = ${JSON.stringify(log)};\nappendFileSync(log, JSON.stringify({pid:process.pid,delta:1})+'\\n');\nprocess.stdin.resume();\nsetTimeout(() => { appendFileSync(log, JSON.stringify({pid:process.pid,delta:-1})+'\\n'); console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:10,output_tokens:2}})); process.exit(0); }, 50);\n`,
+		`#!${process.execPath}\n${APP_SERVER_FIXTURE_PRELUDE}\nconst { appendFileSync } = require('node:fs');\nconst log = ${JSON.stringify(log)};\nappendFileSync(log, JSON.stringify({pid:process.pid,delta:1})+'\\n');\nprocess.stdin.resume();\nsetTimeout(() => { appendFileSync(log, JSON.stringify({pid:process.pid,delta:-1})+'\\n'); console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:10,output_tokens:2}})); process.exit(0); }, 50);\n}
+`,
 		{ mode: 0o755 },
 	);
 	// .mjs shebang wrapper keeps the fake CLI independent of package boundaries.
-	writeFileSync(join(dir, "package.json"), '{"type":"module"}');
+	writeFileSync(join(dir, "package.json"), "{}");
 	const state = createExtensionState();
+	t.after(() => state.appServerPool?.closeAll());
 	state.scheduler = createScheduler();
 	const a = createOrchestrator(state.board, state),
 		b = createOrchestrator(state.board, state);
-	const spec = (name: string) => ({
-		task: "read task",
-		transport: "exec" as const,
-		name,
-		sandbox: "read",
-		structured: false,
-		binPath: bin,
-	});
+	const spec = (name: string) => {
+		const taskCwd = join(dir, `cwd-${name}`);
+		mkdirSync(taskCwd, { recursive: true });
+		return {
+			task: "read task",
+			transport: "app-server" as const,
+			name,
+			cwd: taskCwd,
+			sandbox: "read",
+			structured: false,
+			binPath: bin,
+		};
+	};
 	const results = await Promise.all([
 		a.runBatch({ tasks: [spec("detach-a1"), spec("detach-a2")], jobId: "detach-a", baseCwd: dir }),
 		a.runBatch({ tasks: [spec("detach-b1"), spec("detach-b2")], jobId: "detach-b", baseCwd: dir }),

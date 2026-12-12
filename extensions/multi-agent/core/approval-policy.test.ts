@@ -1,15 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { APPROVAL_DECISIONS_LIMIT, approvalCapability, createApprovalCollector } from "../core/approval-policy.js";
+import { APPROVAL_DECISIONS_LIMIT, createApprovalCollector } from "../core/approval-policy.js";
 import { buildReceipt } from "../store/receipt.js";
-
-/** 本文件只锁审计与传输能力契约；任何命令都放行由 qoder/app-server 的真实入口用例覆盖。 */
-test("能力位：exec 没有中途通道 approvalResponse=false，三条协议传输为 true", () => {
-	assert.equal(approvalCapability("exec").approvalResponse, false);
-	assert.equal(approvalCapability("sdk-codex").approvalResponse, true);
-	assert.equal(approvalCapability("sdk-qoder").approvalResponse, true);
-	assert.equal(approvalCapability("app-server").approvalResponse, true);
-});
 
 test("collector 保留最近 20 条审批留痕，上限常量与行为一致", () => {
 	const decisions = createApprovalCollector("sdk-qoder");

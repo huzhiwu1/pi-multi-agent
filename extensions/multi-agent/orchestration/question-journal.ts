@@ -8,7 +8,7 @@
  * `asked` / `answered` / `cancelled` / `notified` 共用一条 run 级 seq 链。
  * 与 dispatch 分开一个 kind：提问不是"派发"，混进同一条 seq 链会让派发 fold 读到别人的条目。
  */
-import { defineEntry } from "@earendil-works/pi-durable";
+import { defineEntry } from "./entry.js";
 import { checkSeqChain, type SeqEnvelope } from "./seq.js";
 
 export type QuestionPayload =

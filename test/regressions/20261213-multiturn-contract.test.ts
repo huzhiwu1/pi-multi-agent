@@ -101,6 +101,7 @@ function appServerFixture(context: TestContext) {
 	const { cwd } = fixture(context);
 	const bin = join(cwd, "codex");
 	const unsubscribeLog = join(cwd, "unsubscribe.jsonl");
+	writeFileSync(join(cwd, "auth.json"), "{}");
 	writeFileSync(
 		bin,
 		`#!${process.execPath}
@@ -132,17 +133,17 @@ async function dispatchAppServer(
 		{
 			agent: "codex",
 			binPath: bin,
+			configDir: cwd,
 			cwd,
 			runDir,
 			label: "multiturn",
-			argv: ["exec", "-"],
+			argv: ["app-server"],
 			prompt: "Reply OK",
 			promptViaStdin: true,
 			timeoutMs: 5000,
 			sandboxLabel: "read-only",
 		},
 		{ spec: { task: "Reply OK", transport: "app-server" }, appServerPool: pool, holdThread },
-		async () => assert.fail("不应回退 exec"),
 	);
 }
 

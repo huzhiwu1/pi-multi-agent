@@ -11,14 +11,19 @@ import { cancellationReason } from "../../bridge/termination.js";
 import { writeRunEvent } from "../../bridge/event-log.js";
 import { beatEnded, refreshRunHeartbeat, type RunPhase } from "../../store/heartbeat.js";
 import { noteRunEnded, noteRunResumeId, noteRunStarted } from "../../core/active-runs.js";
-import { loadCodexSdk, runCodexSdk } from "../../bridge/sdk-codex.js";
 import { loadQoderSdk, runQoderSdk } from "../../bridge/sdk-qoder.js";
 import { AppServerExitError, releaseThread, runAppServerTurn, startAppServer, steerTurn } from "../../bridge/app-server.js";
 import { appServerConnectionKey, type AppServerPool } from "../../bridge/app-server-pool.js";
 import { eventToolCommand } from "../../bridge/state-machine.js";
-import { appServerLaunch, selectTransport, type Sandbox, type SdkRunSpec, type TransportOptions } from "../../bridge/transport.js";
-import { approvalCollectorFor, noBackchannelDecisions } from "../../bridge/approval-wiring.js";
-import { fallbackReason, turnStatuses, type EventTransport } from "./attempt-fallback.js";
+import {
+	appServerLaunch,
+	selectTransport,
+	type Sandbox,
+	type SdkRunSpec,
+	type TransportName,
+	type TransportOptions,
+} from "../../bridge/transport.js";
+import { approvalCollectorFor } from "../../bridge/approval-wiring.js";
 import { loadThreads, saveThreads, updateMeta, writeReportArtifact, writeRunningMeta } from "../../store/runs.js";
 import { parseAgentReport } from "../../core/report.js";
 import { skipResult } from "../report.js";
@@ -26,8 +31,10 @@ import { readFinalMessage } from "../validation.js";
 import type { LiveSession } from "../../bridge/live-sessions.js";
 import { readSubmittedReport } from "../../core/report-tool.js";
 import { threadLeaseHolder } from "../thread-lease.js";
+import { failureFeedback } from "../scheduler.js";
 
-type SdkLoaders = Pick<TransportOptions, "loadCodex" | "loadQoder">;
+type SdkLoaders = Pick<TransportOptions, "loadQoder">;
+const turnStatuses = { done: "completed", failed: "failed", blocked: "skipped" } as const;
 type AttemptContext = {
 	spec: TaskSpec & DelegationPreflightOptions;
 	resume?: string;
@@ -43,112 +50,56 @@ type MountedAttempt = SpawnArgs & { mountedMcp?: PreparedQoderMcp };
 type SdkAttemptOptions = MountedAttempt &
 	AttemptContext &
 	SdkLoaders & {
-		transport: EventTransport;
+		transport: TransportName;
 		sandbox: Sandbox;
 		appServer?: TransportOptions["appServer"];
 	};
 export async function runSelectedAttempt(
 	spawn: MountedAttempt,
 	context: AttemptContext,
-	runCodex: (spawn: SpawnArgs) => Promise<RunResult>,
-	options: Omit<TransportOptions, "agent"> & { loginSkipped?: boolean } = {},
+	options: Omit<TransportOptions, "agent"> = {},
 ): Promise<RunResult> {
 	const env = options.env ?? process.env;
 	const transport = context.spec.transport ?? options.transport;
-	const exec = async (reason?: string): Promise<RunResult> => {
-		const result = await runCodex(spawn);
-		// Exec exposes no input acknowledgement. A successful result or actual response
-		// establishes delivery, while a bare failed launch cannot establish it.
-		if (result.status === "completed" || result.status === "awaiting" || result.messages.length || result.commands.length)
-			context.onPromptAccepted?.();
-		const reasonForCancellation = cancellationReason(result.status, spawn.signal);
-		if (reasonForCancellation !== undefined) result.cancelReason ??= reasonForCancellation;
-		// Selection owns the actual transport even when the exec adapter returns no metadata.
-		result.transport = "exec";
-		if (options.loginSkipped === true) result.loginSkipped = true;
-		if (reason !== undefined) result.transportFallback = reason;
-		// exec 无中途通道：策略非 off 时记一条 deny(no-backchannel)，证明"不是我们放行的，是没法问"
-		result.approvalDecisions = noBackchannelDecisions();
-		return result;
-	};
-	let codex: ReturnType<typeof loadCodexSdk> | undefined;
 	let qoder: ReturnType<typeof loadQoderSdk> | undefined;
-	const loadCodex = () =>
-		(codex ??= (options.loadCodex ?? loadCodexSdk)({
-			...(spawn.configDir || spawn.envExtra
-				? {
-						env: {
-							...Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
-							...spawn.envExtra,
-							...(spawn.configDir ? { CODEX_HOME: spawn.configDir } : {}),
-						},
-					}
-				: {}),
-		}));
 	const loadQoder = () => (qoder ??= (options.loadQoder ?? loadQoderSdk)());
 	// Reuse the launch that passed the probe because the mounted home selects the account.
-	const appServer =
-		spawn.agent === "codex" && (!transport || transport === "app-server")
-			? (options.appServer ?? appServerLaunch(spawn, env))
-			: undefined;
-	const selected = await selectTransport({
-		...options,
-		agent: spawn.agent,
-		env: { ...env, ...spawn.envExtra },
-		transport,
-		loadCodex,
-		loadQoder,
-		appServer,
-		extraWriteRoots: spawn.extraWriteRoots,
-		sharedLeases: spawn.lease ? true : options.sharedLeases,
-	});
-	if (selected.name === "exec") return exec(selected.reason);
-	// The exec runner owns BLOCKED registration, so automatic selection preserves /codex answer.
-	// 之前这里一律降级 exec（当时认为 SDK 无法把答复插回原会话）。exec 是一次性进程，
-	// 丢掉常驻的热启动与插话能力；qoder SDK 的 options.resume 与 codex app-server 同理，
-	// 允许它保留常驻，只有真正不支持 resume 的传输才降级。
-	// 只有真正不支持 resume 的传输才降级：app-server 与 sdk-qoder 都能把答复插回原会话
-	// （编排行也补了 questions.finish，blocked 不会直接变 failed）。
-	if (!transport && spawn.questionTask && selected.name !== "sdk-qoder" && selected.name !== "app-server")
-		return exec("互动问答需要 exec");
+	const appServer = spawn.agent === "codex" ? (options.appServer ?? appServerLaunch(spawn, env)) : undefined;
+	let selected;
+	try {
+		selected = await selectTransport({
+			...options,
+			agent: spawn.agent,
+			env: { ...env, ...spawn.envExtra },
+			transport,
+			loadQoder,
+			appServer,
+			sharedLeases: spawn.lease ? true : options.sharedLeases,
+		});
+	} catch (error) {
+		return skipResult(spawn.label, error instanceof Error ? error.message : String(error));
+	}
 	const sandbox =
 		spawn.planOnly || spawn.sandboxLabel === "read-only" ? "read" : spawn.sandboxLabel === "danger-full-access" ? "full" : "workspace";
-	const reason = fallbackReason(spawn, context, env, selected.name);
-	if (reason) return exec(reason);
 	const { skills, mcp, requiredFlags } = context.spec;
 	const unsupported = [...(skills?.length ? ["skills 注入"] : []), ...(mcp?.length ? ["MCP 注入"] : []), ...(requiredFlags ?? [])];
-	if (unsupported.length) {
-		if (!transport && !skills?.length && !mcp?.length) return exec(`${selected.name} 不支持要求的 CLI 参数：${unsupported.join("、")}`);
-		return skipResult(spawn.label, `${selected.name} 不支持派发要求 ${unsupported.join("、")}，请调整要求或显式选择 exec。`);
-	}
+	if (unsupported.length)
+		return skipResult(spawn.label, `${selected.name} 不支持派发要求 ${unsupported.join("、")}，请移除这些 CLI 专属要求后重试。`);
 
-	const { result, initializationFailed, mayHaveRun } = await runSdkAttempt({
+	const { result } = await runSdkAttempt({
 		...spawn,
 		...context,
 		sandbox,
 		transport: selected.name,
-		loadCodex,
 		loadQoder,
 		appServer,
 	});
-	// Limit retry to bridge failures so task failures and cancellations keep their outcome.
-	// 且**只在"确定没跑到"时才允许回退**：SDK/app-server 已经开了会话再回退 exec，
-	// 等于把同一个任务（可能已产生写副作用）再跑一遍——RFC 9110 对非幂等请求的自动重试也是这个口径。
-	if (
-		result.status === "failed" &&
-		result.bridgeError &&
-		!spawn.reportOnly &&
-		!spawn.signal?.aborted &&
-		!mayHaveRun &&
-		(selected.name !== "app-server" || initializationFailed)
-	)
-		return exec(result.bridgeError);
+	// scheduler 的重试闸门在通用 post-process 之前执行，必须先分类原始传输错误。
+	if (result.status === "failed" || result.status === "stalled") result.feedback = failureFeedback(result.error);
 	return result;
 }
 
-export async function runSdkAttempt(
-	options: SdkAttemptOptions,
-): Promise<{ result: RunResult; transport: EventTransport; initializationFailed?: boolean; mayHaveRun?: boolean }> {
+export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ result: RunResult; transport: TransportName }> {
 	const { agent, cwd, runDir, label, signal, transport } = options;
 	const started = Date.now();
 	let appServerConnection: Awaited<ReturnType<typeof startAppServer>> | undefined;
@@ -185,8 +136,6 @@ export async function runSdkAttempt(
 	let detachSteering: (() => void) | undefined;
 	let timedOut = false;
 	let initializationFailed = false;
-	// 上游是否可能已经开始执行任务（拿到 session 后即为真）
-	let mayHaveRun = false;
 	const cancelSession = () => {
 		detachSteering?.();
 		// Open and abort can race. Both paths share the interrupt so the query sees it once.
@@ -305,11 +254,6 @@ export async function runSdkAttempt(
 					},
 				});
 			}
-			if (transport === "sdk-codex") {
-				const sdk = await (options.loadCodex ?? loadCodexSdk)();
-				stop.signal.throwIfAborted();
-				return runCodexSdk(sdk, { ...sdkSpec, resume: options.resume });
-			}
 			const sdk = await (options.loadQoder ?? loadQoderSdk)();
 			stop.signal.throwIfAborted();
 			const executable = resolveBin(agent, options.binPath);
@@ -359,8 +303,6 @@ export async function runSdkAttempt(
 			}
 			switch (event.kind) {
 				case "session.started":
-					// 一旦拿到 session，上游就可能已经开始干活：此后再回退 exec = 重复执行副作用
-					mayHaveRun = true;
 					result.threadId = event.id;
 					updateMeta(runDir, { threadId: event.id });
 					// 有了 threadId 就更新登记：Pi 退出时才能写出"续跑用哪个 id"
@@ -400,6 +342,7 @@ export async function runSdkAttempt(
 						result.lastMessage = delta;
 					}
 					result.status = turnStatuses[event.status];
+					if (event.status === "done") result.exitCode = 0;
 					result.error = event.status === "done" ? undefined : (event.reason ?? `${transportLabel} turn ${event.status}`);
 					return;
 			}
@@ -409,7 +352,7 @@ export async function runSdkAttempt(
 
 	// 在 try 之前声明：finally 要能清理定时器（声明在 try 里就出了作用域）
 	let watch: AttemptWatch | undefined;
-	// A protocol attempt gets its own row so exec fallback cannot inherit its capability label.
+	// A protocol attempt owns a separate capability-labelled board row.
 	try {
 		options.board?.boardAdd(
 			boardId,
@@ -498,5 +441,5 @@ export async function runSdkAttempt(
 	// 单独记录目录回退，因为请求的模型名可能未被服务端接受。
 	if (appServerConnection) result.modelCatalog = appServerConnection.sawFallbackMetadata() ? "fallback" : "ok";
 	noteRunEnded(runDir);
-	return { result, transport, mayHaveRun, ...(initializationFailed ? { initializationFailed } : {}) };
+	return { result, transport };
 }

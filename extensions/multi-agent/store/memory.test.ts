@@ -13,6 +13,7 @@ import { makePatch, readRepositoryFacts } from "../bridge/git.js";
 import { buildBriefing } from "../ui/brief.js";
 import { createExtensionState } from "../app/state.js";
 import { createOrchestrator } from "../run/orchestrator.js";
+import { APP_SERVER_FIXTURE_PRELUDE } from "../../../test/helpers/app-server-fixture.js";
 import { registerCommands } from "../ui/commands.js";
 import { RUNS_DIR } from "../core/config.js";
 import { skipResult } from "../ui/report.js";
@@ -399,26 +400,38 @@ test("orchestrator records final run evidence and injects memory only when state
 	const f = fixture(t);
 	flags(t, "1");
 	const state = createExtensionState();
+	t.after(() => state.appServerPool?.closeAll());
 	assert.ok(state.memory);
 	const memory = createMemory(readRepositoryFacts, { root: f.memoryRoot, runsRoot: RUNS_DIR });
 	state.memory = memory;
 	const bin = join(f.root, "fake-codex"),
-		report = { status: "completed", summary: "CLI conclusion", report: "done", changedFiles: [], tests: "", blocker: "", nextStep: "" };
+		report = {
+			status: "completed",
+			summary: "CLI conclusion",
+			report: "done",
+			changedFiles: [],
+			tests: "",
+			blocker: "",
+			nextStep: "",
+			firstError: null,
+			evidence: [],
+			commands: [],
+		};
 	writeFileSync(
 		bin,
-		`#!${process.execPath}\nconsole.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:${JSON.stringify(JSON.stringify(report))}}}));console.log(JSON.stringify({type:'turn.completed'}));\n`,
+		`#!${process.execPath}\n${APP_SERVER_FIXTURE_PRELUDE}\nconsole.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:${JSON.stringify(JSON.stringify(report))}}}));console.log(JSON.stringify({type:'turn.completed'}));\n}\n`,
 		{ mode: 0o755 },
 	);
 	const orchestrator = createOrchestrator(state.board, state);
 	const [a] = await orchestrator.runBatch({
-		task: { task: "read", transport: "exec", name: `memory-a-${randomUUID()}`, sandbox: "read", binPath: bin },
+		task: { task: "read", transport: "app-server", name: `memory-a-${randomUUID()}`, sandbox: "read", binPath: bin },
 		baseCwd: f.repo,
 	});
 	t.after(() => rmSync(a.runDir, { recursive: true, force: true }));
 	assert.equal(a.status, "completed", a.error);
 	assert.ok(existsSync(join(a.runDir, "memory.json")));
 	const [b] = await orchestrator.runBatch({
-		task: { task: "read again", transport: "exec", name: `memory-b-${randomUUID()}`, sandbox: "read", binPath: bin },
+		task: { task: "read again", transport: "app-server", name: `memory-b-${randomUUID()}`, sandbox: "read", binPath: bin },
 		baseCwd: f.repo,
 	});
 	t.after(() => rmSync(b.runDir, { recursive: true, force: true }));

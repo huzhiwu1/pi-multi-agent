@@ -40,12 +40,12 @@ test("待回答 / 未登录 / 冷却 三类需要注意的状态都会被显示"
 
 test("运行中标签带传输（决定能不能本轮插话）", () => {
 	assert.equal(resolveEffectiveTransport("app-server"), "app-server");
-	assert.equal(resolveEffectiveTransport("sdk"), "sdk-codex");
+	assert.equal(resolveEffectiveTransport("sdk"), "app-server");
 	assert.equal(resolveEffectiveTransport(undefined), "app-server");
-	assert.equal(resolveEffectiveTransport(undefined, "qoder"), "exec");
+	assert.equal(resolveEffectiveTransport(undefined, "qoder"), "sdk-qoder");
+	assert.equal(resolveEffectiveTransport("sdk", "qoder"), "sdk-qoder");
 	assert.equal(describeTransportCapability(resolveEffectiveTransport()), "常驻 · 可插话 · 热启动");
-	assert.equal(describeTransportCapability("exec"), "一次性 · 不可插话");
-	assert.equal(describeTransportCapability("sdk-codex"), "一次性 · 不可插话");
+	assert.equal(describeTransportCapability("sdk-qoder"), "常驻 · 可插话 · 热启动");
 });
 
 test("刷新入口把 ctx 交给已注册的渲染：启动/作业终态靠它重画", async () => {

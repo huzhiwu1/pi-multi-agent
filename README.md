@@ -20,7 +20,7 @@
 - [五分钟上手](#五分钟上手)
 - [配置](#配置)
 - [命令速查](#命令速查)
-- [传输：exec / SDK / app-server](#传输exec--sdk--app-server)
+- [传输：app-server / sdk-qoder](#传输appserver--sdk-qoder)
 - [安全模型](#安全模型)
 - [常见问题](#常见问题)
 - [开发](#开发)
@@ -47,7 +47,7 @@ Pi 是主控台，`codex` / `qoder` 是干活的手。框架负责三件事：
 | **run** | 一次派发（一个任务 = 一个 run 目录） |
 | **回执 `receipt.json`** | 唯一结论：五态 + 产物（含 sha256）+ 命令 + 原因 + 下一步 |
 | **worktree** | 写任务在独立检出里做，补丁落盘，不直接动你的工作区 |
-| **transport** | 任务怎么交给外部 agent：`exec`（命令行）/ `sdk`（官方 SDK）/ `app-server`（常驻 JSON-RPC） |
+| **transport** | 每端一条协议：Codex 用 `app-server`（常驻 JSON-RPC），Qoder 用 `sdk-qoder`（常驻 SDK daemon） |
 | **steering** | 给同一个会话追加指示，实时送达或在下一轮投递 |
 | **handoff** | 跨 agent 交接：`claim` + 证据指针 + 复现步骤 + 禁区，**禁止转贴全文** |
 
@@ -92,17 +92,11 @@ bash scripts/smoke.sh      # 真实加载扩展：2 tools + 3 commands
 
 ### 1. 让 Pi 认识你的 agent
 
-用法：`/agent setup [codex|qoder-cn] [--check | --pat <token> | --profile <名> | --exec-fallback]`
+用法：`/agent setup [codex|qoder-cn] [--check | --pat <token> | --profile <名>]`
 
 ```bash
 /agent setup              # 四列状态：安装 / 登录 / 模型数 / 健康
 /agent setup qoder-cn        # 未登录会打印具体步骤（PAT 页 + 环境变量名）
-```
-
-不想登录也可以，但能力受限——这时用降级路径，回执会长期标记：
-
-```bash
-/agent setup qoder-cn --exec-fallback   # 写 loginSkipped:true + transport:exec
 ```
 
 ### 2. 派第一个任务
@@ -134,7 +128,7 @@ delegate({
 这两句话会在**每轮结束的边界**投递给同一个会话（最多 4 轮、8 条），没送到的会记 `dropped` + 原因。
 
 后台派发进行中，在同一个 Pi 会话输入 `/codex steer <run-id|latest> <text>`。`latest` 选最近开始且仍在运行的派发。
-Codex app-server 的当前轮或 Qoder SDK 的输入流可接收实时指示。exec、Codex SDK 或连接尚未就绪时，指示排到下一轮，页脚显示 `↳N 待投递`。
+Codex app-server 的当前轮或 Qoder SDK 的输入流可接收实时指示；连接尚未就绪时，指示排到下一轮，页脚显示 `↳N 待投递`。
 最终回执记录实际投递轮次 `applied`，或者未投递的 `dropped` 和原因。已结束的 run 可用 `/codex log` 查看后决定是否续跑。
 
 需要 agent 在正常结束一轮但未提交报告时自动继续，可在启动 Pi 前设置 `PI_AGENT_MAX_TURNS=N`（默认 `1`，即不自动续轮）。开启后，每轮 `completed` 且没有 `report.json` 就 resume 同一 thread；提交报告立即收尾，达到 N 轮仍未提交则以 `endReason: "turn-limit"` 收尾。上游超时仍先走 `PI_AGENT_MAX_CONTINUATIONS` 控制的 continuation，回执的 `continuations` 与 `turns` 分开计数。
@@ -256,7 +250,6 @@ codex 一侧直接读 app-server 的 `account/rateLimits/read`（与交互式 `/
 审批已没有策略档位或环境开关：qoder / app-server 收到审批请求就放行，并逐条写入回执 `approvalDecisions`
 （`verdict="allow"`、`reason="no-permission-control"`、`category="allow-all"`）；文件工具直接放行，不伪造审批条目。
 回执恒写 `effectiveApprovalPolicy="allow-all"`；实际执行的命令另有 `result.commands` 与 `events.jsonl` 全量留痕。
-`exec` 没有中途审批通道，`approvalCapability("exec").approvalResponse=false`，另记 `deny(no-backchannel)` 结构事实。
 
 `install.sh` 会在安装时把 `questions` 补成 `true`（只补缺失键，不覆盖你已有的选择）。
 
@@ -290,7 +283,7 @@ codex 一侧直接读 app-server 的 `account/rateLimits/read`（与交互式 `/
 
 ## 配置
 
-配置在 `~/.pi/agent/agents.json`。用 `permissions.roots` 声明额外可写根，每项须为绝对路径。有额外根的写任务走 exec，回执记录 `transportFallback`。用 `permissions.protected` 添加受保护模式，用 `permissions.protectedAllow` 为结构化写入审计配置逐路径例外。配置细节见 [SPEC-007](docs/specs/SPEC-007-permissions.md)。
+配置在 `~/.pi/agent/agents.json`。用 `permissions.roots` 声明报告与工作区审计允许的额外根，每项须为绝对路径；它不再改变传输。用 `permissions.protected` 添加受保护模式，用 `permissions.protectedAllow` 为结构化写入审计配置逐路径例外。配置细节见 [SPEC-007](docs/specs/SPEC-007-permissions.md)。
 
 配置示例：
 
@@ -302,7 +295,7 @@ codex 一侧直接读 app-server 的 `account/rateLimits/read`（与交互式 `/
       "bin": "/usr/local/bin/codex",
       "model": "gpt-6.2-sol",
       "effort": "low",
-      "transport": "sdk",              // exec | sdk | app-server（不写=auto）
+      "transport": "app-server",       // app-server（不写也是它）
       "models": {                       // 账户 × 模型：一个账户挂多个模型
         "sol":  { "model": "gpt-6.2-sol",  "effort": "low",  "label": "写码/重活" },
         "luna": { "model": "gpt-6-luna",   "effort": "high", "label": "轻活/长文" }
@@ -320,19 +313,17 @@ codex 一侧直接读 app-server 的 `account/rateLimits/read`（与交互式 `/
 
 传输的进程模型（决定"常驻还是每次新起"）：
 
-| 传输 | 何时用 | 进程 |
+| 传输 | 对应 agent | 进程 |
 |---|---|---|
-| `app-server` | Codex 默认（已登录且探测通过），也可显式选择 | **常驻**，可插话、可热启动。同一仓库共享连接时串行，跨仓库可并行 |
-| `sdk-codex` | 显式 `sdk`，或 Codex 自动模式探测 app-server 失败 | **一次性**，每次启动一个子进程，不可插话 |
-| `sdk-qoder` | 显式 `sdk` 且未启用共享租约 | **常驻**，可插话、可热启动 |
-| `exec` | Qoder 默认、显式 `exec`，或所需的登录态和协议传输不可用 | **一次性**，每次派发一个 `codex exec` 或 `qoderclicn -p`，不可插话 |
+| `app-server` | Codex 唯一传输，默认且可显式选择 | **常驻**，可插话、可热启动。同一仓库共享连接时串行，跨仓库可并行 |
+| `sdk-qoder` | Qoder 唯一传输，默认且可显式选择；`sdk` 是兼容别名 | **常驻**，可插话、可热启动 |
+
+派发前会预检 Codex CLI、app-server 子命令与登录态。任一失败都直接返回错误和修复动作，不改走其他传输；Qoder 缺 PAT、SDK 加载失败或共享租约冲突也同样硬失败。
 
 并行会先过内存闸门：每次派发前读 `MemAvailable`，按每个 agent 约 1.8GB（CLI + 它的 MCP 子进程）算这次最多并行几个；
 不够就自动分批串行并提示（有依赖的批次不拆，直接让你降 `/agent parallel`）。WSL2 上 4 个 agent 同时起会把整机压进 swap，
 最坏的结果是会话被回收、终端直接退出——这个闸门就是为它设的。
 
-用 `/agent setup` 的「安装 SDK」选项把 SDK 安装到 `~/.pi/agent/sdk`，再用 `/agent transport <profile> sdk` 选择。
-自动模式下，启用 `/codex answer` 互动问答的派发使用 exec。派发实际采用的传输与回退原因可在回执的 `transport`、`transportFallback` 查看。
 跨进程共享租约由 `agents.json` 的 `sharedLeases` 控制。实时看板固定显示 5 行。
 
 传输不用手改文件：
@@ -355,7 +346,7 @@ codex 一侧直接读 app-server 的 `account/rateLimits/read`（与交互式 `/
 添加账户（手动填目录）
 切换默认账户
 改模型 / 思考强度（四步：账户 → 模型 → 强度 → 上下文窗口）
-改传输（exec / sdk / auto）
+改传输（app-server / sdk-qoder / auto）
 删除账户
 ```
 
@@ -416,13 +407,13 @@ qoder 一个账户 = 一个 profile：**独立 configDir + 独立 PAT**，互不
 }
 ```
 
-| 凭据 | 来源 | 能跑 exec | 能跑 SDK |
-|---|---|---|---|
-| PAT | `profile.env.QODERCN_PERSONAL_ACCESS_TOKEN`（`/agent setup` 写入） | ✅ | ✅ |
-| 本地登录 | `qoderclicn login` → `<configDir>/.auth/user` | ✅ | ❌ |
+| 凭据 | 来源 | 能跑 sdk-qoder |
+|---|---|---|
+| PAT | `profile.env.QODERCN_PERSONAL_ACCESS_TOKEN`（`/agent setup` 写入） | ✅ |
+| 本地登录 | `qoderclicn login` → `<configDir>/.auth/user` | ❌（仍需 PAT） |
 
 PAT 明文存在 `agents.json`（默认 600），仓库里永不出现；泄露了就去 integrations 页吊销重发。
-`/agent setup --check` 的「认证来源」列会显示 `PAT` / `本地登录（仅 exec）`，据此判断能不能上 SDK。
+`/agent setup --check` 的「认证来源」列会显示 `PAT` / 本地登录；sdk-qoder 派发要求 PAT，缺失时会直接报错并给出设置入口。
 
 其他公司机设置：
 
@@ -438,7 +429,7 @@ export PI_AGENT_FORBID_FULL=1
 **默认 mount=none**：启动 Pi 与派发都不会再修改外部 CLI 的配置根。共享能力改为两条显式路径：
 
 - **skills 给只读根**：派发时把 `~/.pi/agent/skills` 追加进 `--add-dir`（目录存在才加；`sandbox=read` 时与其它根一样一律不加）。
-- **MCP 显式 opt-in**：任务字段 `withMcp: ["<server 名>"]`，名字必须存在于 `~/.pi/agent/mcp.json` 的已审核 `mcpServers`（未知名字派发前报错）。qoder 按名单过滤后写 per-attempt 快照（exec `--mcp-config` / SDK `mcpServers`）；codex 没有 `--mcp-config`——只审计不投递，回执记 `capability.granted`。
+- **MCP 显式 opt-in**：任务字段 `withMcp: ["<server 名>"]`，名字必须存在于 `~/.pi/agent/mcp.json` 的已审核 `mcpServers`（未知名字派发前报错）。qoder 按名单过滤后写 per-attempt 快照，经 sdk-qoder 的 `mcpServers` 投递；codex 没有 `--mcp-config`——只审计不投递，回执记 `capability.granted`。
 
 `/agent mount` 现在只做**存量清理**（`--prune` 收悬空 / `--unmount` 全收 Pi 标记过的），清理幂等（跑两遍第二遍「无变更」）、apply 前强制备份；旧/未知 marker 一律视为用户所有，只报 conflict 绝不删。**本扩展不带任何 skill**：派单判据、工具指南与运行期事实全部由 `before_agent_start` 注入 system prompt，装完即生效。
 
@@ -546,8 +537,8 @@ node scripts/diagnose-codex-model.mjs --model gpt-6.2-sol
 | 命令 | 作用 |
 |---|---|
 | `/agent` | 列出配置和管理子命令 |
-| `/agent setup [provider] [--check\|--exec-fallback]` | 注册/登录引导、能力状态 |
-| `/agent transport [profile] [sdk\|app-server\|exec\|auto] [--dry-run]` | 查看/切换传输 |
+| `/agent setup [provider] [--check\|--pat <token>\|--profile <名>]` | 注册/登录引导、能力状态 |
+| `/agent transport [profile] [sdk\|sdk-qoder\|app-server\|auto] [--dry-run]` | 查看/切换传输 |
 | `/agent parallel [n]` | **本会话**最多同时调用几个外部 agent（默认 4，范围 1-16）；实际并行数还会被内存闸门压到更小 |
 | `/codex resume <run-id\|latest>` | 续跑上次被中止的派发（**不从头开始**）；主 agent 也可用 `delegate({resumeRun:"latest"})` |
 | `/agent cleanup [--yes]` | 回收孤儿 qoder daemon（Pi 被强杀后留下的，默认只报告） |
@@ -572,17 +563,16 @@ node scripts/diagnose-codex-model.mjs --model gpt-6.2-sol
 | `/codex budget [n\|reset]` | 本会话派发上限 |
 | `/codex cost` | 成本统计；需 `PI_CODEX_COST=1` |
 
-## 传输：exec / SDK / app-server
+## 传输：app-server / sdk-qoder
 
-| 传输 | 形态 | 能做什么 | 状态 |
+| 传输 | 形态 | 能做什么 | 失败语义 |
 |---|---|---|---|
-| `exec` | 每次派发一个子进程 | 最兼容；参数我们拼 | 默认，永远兜底 |
-| `sdk` | codex-sdk 每次一个子进程；qoder-sdk 常驻 daemon | 类型化事件、参数映射、qoder 可**会话内**插话 | 可用 |
-| `app-server` | Codex 子进程，每轮保持 stdin 连接 | 类型化事件与会话续接 | 显式启用 |
+| `app-server` | Codex 常驻子进程 + stdio JSON-RPC | 会话续接、轮内插话、审批留痕、连接复用 | CLI/子命令/登录预检或握手失败即失败，不换通道 |
+| `sdk-qoder` | Qoder 常驻 SDK daemon | 类型化事件、会话续接、输入流插话、审批留痕 | 缺 PAT、SDK 加载失败或租约冲突即失败，不换通道 |
 
-默认使用 `exec`。在 Codex profile 设置 `"transport": "app-server"` 即可启用，也可以在单次 `delegate` 请求中传入 `transport: "app-server"`。CLI 探测或握手失败时会回退到 `exec`，并在回执的 `transportFallback` 写明原因。Pi 的 steering 命令仍在轮次边界交付。实现细节见 [SPEC-012](docs/specs/SPEC-012-transport-exec-vs-app-server.md)。
+Codex 默认并只能使用 `app-server`，Qoder 默认并只能使用 `sdk-qoder`；单次 `delegate` 可显式传对应值。Codex 预检依次执行 `app-server --help` 与 `auth.json` 检查：CLI 缺失时提示用 `/agent bin codex <路径>` 配置，子命令缺失时提示升级 CLI，未登录时提示运行 `codex login`。实现细节见 [SPEC-012](docs/specs/SPEC-012-transport-exec-vs-app-server.md)。
 
-已选择传输并执行的派发在 `receipt.json` 的 `transport` 中记录实际传输（`exec`、`sdk-codex`、`sdk-qoder` 或 `app-server`）。借到池化 app-server 连接后，`warm` 标记是否复用，`handshakeMs` 始终记录该连接首次建立的耗时（毫秒）。复用时可以用 `warm: true` 判断本次无需重新握手。
+已执行的派发在 `receipt.json` 的 `transport` 中记录 `sdk-qoder` 或 `app-server`。借到池化 app-server 连接后，`warm` 标记是否复用，`handshakeMs` 记录该连接首次建立的耗时（毫秒）。
 
 Codex app-server 派发按 CLI 路径、CODEX_HOME 和启动目录复用连接。空闲默认保留 10 分钟，可用 `PI_MULTI_AGENT_APPSERVER_IDLE_MS` 按毫秒调整。切换或结束 Pi 会话时关闭空闲连接，正在运行的 turn 完成后关闭。共享租约模式下，每次派发结束后等待其子进程退出。
 

@@ -17,7 +17,7 @@ import type { TaskSpec } from "./types.js";
 
 export interface DelegationPreflightOptions {
 	allowNonGit?: boolean;
-	transport?: "exec" | "app-server";
+	transport?: "app-server" | "sdk-qoder";
 	skills?: string[];
 	mcp?: string[];
 	requiredFlags?: string[];

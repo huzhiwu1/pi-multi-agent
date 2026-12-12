@@ -13,6 +13,7 @@ import { loadAgentsConfig, saveAgentsConfig } from "../core/agents-config.js";
 import { AGENTS_FILE } from "../core/config.js";
 import { createExtensionState } from "../app/state.js";
 import { createOrchestrator } from "./orchestrator.js";
+import { APP_SERVER_FIXTURE_PRELUDE } from "../../../test/helpers/app-server-fixture.js";
 import { registerCommands } from "../ui/commands.js";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { Job, SpawnArgs } from "../core/types.js";
@@ -315,14 +316,19 @@ test("shared config alone installs scheduler, records metadata and reloads /code
 	const config = loadAgentsConfig();
 	saveAgentsConfig({ ...config, sharedLeases: true });
 	const state = createExtensionState(createSharedLeases(f.leases, testStart));
+	t.after(() => state.appServerPool?.closeAll());
 	assert.ok(state.scheduler && state.leases && state.runRecovery);
 	t.after(() => state.scheduler?.stop());
 	const bin = join(f.root, "fake-codex");
-	writeFileSync(bin, `#!${process.execPath}\nsetTimeout(()=>{console.log(JSON.stringify({type:'turn.completed'}));},30);\n`, {
-		mode: 0o755,
-	});
+	writeFileSync(
+		bin,
+		`#!${process.execPath}\n${APP_SERVER_FIXTURE_PRELUDE}\nsetTimeout(()=>{console.log(JSON.stringify({type:'turn.completed'}));},30);\n}\n`,
+		{
+			mode: 0o755,
+		},
+	);
 	const [result] = await createOrchestrator(state.board, state).runBatch({
-		task: { task: "read", transport: "exec", sandbox: "read", binPath: bin, structured: false },
+		task: { task: "read", transport: "app-server", sandbox: "read", binPath: bin, structured: false },
 		baseCwd: f.root,
 		jobId: "reloaded-job",
 	});

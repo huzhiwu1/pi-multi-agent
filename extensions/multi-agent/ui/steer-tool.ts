@@ -21,7 +21,7 @@ export function registerSteerTool(pi: ExtensionAPI, state: ExtensionState): void
 		promptSnippet: "Steer a running external agent mid-flight (no restart)",
 		promptGuidelines: [
 			"Use codex_steer to correct a running delegation instead of cancelling and re-dispatching.",
-			"Only the app-server / qoder SDK transports support steering; exec runs report that delivery is unavailable.",
+			"Both supported transports (app-server and sdk-qoder) accept steering on their live sessions.",
 		],
 		parameters: Type.Object({
 			run: Type.String({ description: "run id、job id，或 latest（最近一个仍在跑的）" }),
@@ -34,7 +34,7 @@ export function registerSteerTool(pi: ExtensionAPI, state: ExtensionState): void
 					content: [
 						{
 							type: "text" as const,
-							text: "没有可投递的会话：插话只对 app-server / qoder SDK 传输有效（exec 传输没有输入通道）。要改方向请等它收工后用 resumeRun 续跑。",
+							text: "没有可投递的会话：插话只对仍在运行的 app-server / sdk-qoder 会话有效。要改方向请在收工后用 resumeRun 续跑。",
 						},
 					],
 					details: { status: "unsupported" },

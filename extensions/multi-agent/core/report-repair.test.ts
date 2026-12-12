@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { RunResult } from "./types.js";
 import { repairReport, shouldRepair } from "./report-repair.js";
 import { parseAgentReport, reportContractViolations, skipResult } from "../ui/report.js";
+import { APP_SERVER_FIXTURE_PRELUDE } from "../../../test/helpers/app-server-fixture.js";
 
 const invalid = { ...skipResult("report", ""), status: "completed" as const, threadId: "original-thread", lastMessage: "not JSON" };
 const fixed = JSON.stringify({
@@ -95,20 +96,32 @@ test("orchestrator events show one task turn, read-only resume, and one host ver
 	writeFileSync(
 		fake,
 		`#!${process.execPath}
+${APP_SERVER_FIXTURE_PRELUDE}
 const {appendFileSync,writeFileSync}=require("node:fs");
 const args=process.argv.slice(2);
 const resumed=args.includes("resume");
 const thread="56a2713d-2f04-4e60-8c22-59e97b961804";
 appendFileSync(${JSON.stringify(calls)},JSON.stringify(args)+"\\n");
-writeFileSync(args[args.indexOf("-o")+1],resumed?${JSON.stringify(fixed)}:"invalid JSON");
+const text=resumed?${JSON.stringify(fixed)}:"invalid JSON";
+writeFileSync(args[args.indexOf("-o")+1],text);
+console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text}}));
 console.log(JSON.stringify({type:"thread.started",thread_id:thread}));
 console.log(JSON.stringify({type:"turn.completed"}));
+}
 `,
 		{ mode: 0o755 },
 	);
-	const { runBatch } = createOrchestrator(createExtensionState().board);
+	const state = createExtensionState();
+	context.after(() => state.appServerPool?.closeAll());
+	const { runBatch } = createOrchestrator(state.board);
 	const [result] = await runBatch({
-		task: { task: "Inspect report", transport: "exec", binPath: fake, sandbox: "workspace", verify: `echo verify >> "${verifies}"` },
+		task: {
+			task: "Inspect report",
+			transport: "app-server",
+			binPath: fake,
+			sandbox: "workspace",
+			verify: `echo verify >> "${verifies}"`,
+		},
 		baseCwd: cwd,
 	});
 	context.after(() => {
@@ -131,8 +144,8 @@ console.log(JSON.stringify({type:"turn.completed"}));
 	}
 	assert.equal(invocations[1][invocations[1].indexOf("resume") + 1], result.threadId);
 	assert.equal(invocations[1][invocations[1].indexOf("-s") + 1], "read-only");
-	assert.match(readFileSync(join(result.runDir, "events.jsonl"), "utf8"), /turn.completed/);
-	assert.match(readFileSync(join(result.runDir, "report-repair-1", "events.jsonl"), "utf8"), /turn.completed/);
+	assert.match(readFileSync(join(result.runDir, "events.jsonl"), "utf8"), /turn.finished/);
+	assert.match(readFileSync(join(result.runDir, "report-repair-1", "events.jsonl"), "utf8"), /turn.finished/);
 	assert.equal(readFileSync(join(result.runDir, "last.md"), "utf8"), "invalid JSON");
 	assert.equal(readFileSync(verifies, "utf8"), "verify\n");
 	const receipt = JSON.parse(readFileSync(join(result.runDir, "receipt.json"), "utf8"));

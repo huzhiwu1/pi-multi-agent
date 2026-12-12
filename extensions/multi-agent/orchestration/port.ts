@@ -23,6 +23,12 @@ import { DispatchTask, type DispatchInput, type DispatchResult } from "./dispatc
 import { readReceiptStatus } from "./reconcile-scan.js";
 import { QuestionEntry, foldQuestions, type QuestionFacts, type QuestionPayload, type QuestionFold } from "./question-journal.js";
 import { createQuestionLedger } from "./question-ledger.js";
+
+/**
+ * 交给 harness 的 entry 必须满足上游 `Entry<D>`（payload 标了 `JsonValue` 约束），
+ * 而我们的 payload 是"纯 JSON 结构但没标该类型"，TS 无法直接通过。结构等价、只在这一处断言。
+ * 这样"记账"部分（journal/question-journal/entry.ts）才能不依赖 Pi 源码树。
+ */
 import { DispatchEntry, foldJournal, type DispatchPayload, type FoldResult, type JournalEntry } from "./journal.js";
 import { createSeqStamper } from "./seq.js";
 
@@ -383,7 +389,7 @@ export function createOrchestrationPort(): OrchestrationPort {
 			const payload = { ...input, seq: envelope.seq, prevSeq: envelope.prevSeq, at: Date.now() } as DispatchPayload;
 			const conversationId = await ensureConversation();
 			await h.commit(async (tx) => {
-				await tx.appendEntry(DispatchEntry, conversationId as never, { data: payload });
+				await tx.appendEntry(DispatchEntry as never, conversationId as never, { data: payload });
 			}, portContext);
 		});
 
@@ -401,7 +407,7 @@ export function createOrchestrationPort(): OrchestrationPort {
 			const handler = requireWritable();
 			const conversationId = await ensureConversation();
 			await handler.commit(async (tx) => {
-				for (const payload of payloads) await tx.appendEntry(QuestionEntry, conversationId as never, { data: payload });
+				for (const payload of payloads) await tx.appendEntry(QuestionEntry as never, conversationId as never, { data: payload });
 			}, portContext);
 		},
 	});

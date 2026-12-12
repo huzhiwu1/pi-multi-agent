@@ -12,7 +12,7 @@ import { Type } from "typebox";
 import { formatProfileHint, loadAgentsConfig } from "../core/agents-config.js";
 import { resolveAgent } from "../core/routing.js";
 import { MAX_STEERING_MESSAGES } from "../run/session-loop.js";
-import { DEFAULT_TIMEOUT_SEC, MAX_CONTEXT_CHARS, MAX_TASK_CHARS, OUTPUT_CHARS, QODER_MAX_TOOLS } from "../core/config.js";
+import { DEFAULT_TIMEOUT_SEC, MAX_CONTEXT_CHARS, MAX_TASK_CHARS, OUTPUT_CHARS } from "../core/config.js";
 import type { DelegationPreflightOptions } from "../core/brief-lint.js";
 import type { TaskSpec } from "../core/types.js";
 
@@ -80,7 +80,7 @@ export const preflightParameters = {
 		]),
 	),
 	allowNonGit: Type.Optional(Type.Boolean()),
-	transport: Type.Optional(Type.Unsafe({ type: "string", enum: ["exec", "app-server"] })),
+	transport: Type.Optional(Type.Unsafe({ type: "string", enum: ["app-server", "sdk-qoder"] })),
 	// 续跑：用上次那个 run 的会话标识重新派发（不要从 0 开始）。
 	// 与 task/tasks/chain 互斥，由 ui/tools.ts 统一校验。
 	resumeRun: Type.Optional(Type.String()),
@@ -264,11 +264,6 @@ export function delegateDefinition() {
 				Type.Boolean({
 					description:
 						"只出可执行计划、不改文件（sandbox 自动降为 read）。两阶段：先 plan 拿文件级步骤与风险，再用 resume:<name> 让它照着实现——省掉“没证据就改代码”的返工",
-				}),
-			),
-			maxTools: Type.Optional(
-				Type.Number({
-					description: `工具调用上限（默认不限：防跑飞靠墙钟超时 timeoutSec）。只有明确需要"抓包/多文件重构"这类长任务时才不用管它；设了就超限即中止并保留半成品${QODER_MAX_TOOLS ? `（本机默认 ${QODER_MAX_TOOLS}）` : ""}`,
 				}),
 			),
 			force: Type.Optional(Type.Boolean({ description: "Bypass the small-task guard and the per-session delegation cap" })),

@@ -14,7 +14,7 @@ import { resolveSdkFromRoot } from "../core/sdk-install.js";
 import { runSetupMenu } from "./setup-menu.js";
 import type { CheckedAgentProfile } from "../core/agents-config.js";
 
-const usage = "/agent setup [codex|qoder-cn] [--check | --pat <token> | --profile <名> | --exec-fallback]";
+const usage = "/agent setup [codex|qoder-cn] [--check | --pat <token> | --profile <名>]";
 
 /**
  * 探测上下文：profile 解析 + 合并 profile.env 后探测。
@@ -71,7 +71,7 @@ function persistPat(config: CheckedAgentsConfig, provider: ProviderDescriptor, n
 	}
 }
 
-type SetupMode = "check" | "prompt" | "pat" | "exec-fallback";
+type SetupMode = "check" | "prompt" | "pat";
 type ParsedArgs = { provider?: ProviderDescriptor; mode: SetupMode; patToken?: string; profileName?: string; error?: string };
 
 /** 参数不合法时只回 usage：把判断集中在这里，避免 handler 里堆满 if */
@@ -89,7 +89,6 @@ function parseArgs(args: string): ParsedArgs {
 		const token = rest[index];
 		const value = rest[index + 1];
 		if (token === "--check") mode = "check";
-		else if (token === "--exec-fallback") mode = "exec-fallback";
 		else if (token === "--pat" && value) {
 			mode = "pat";
 			patToken = value;
@@ -137,7 +136,7 @@ function registerProfile(
 	provider: ProviderDescriptor,
 	name: string,
 	previous: CheckedAgentProfile | undefined,
-	{ bin, models, fallback }: { bin: string; models: string[]; fallback: boolean },
+	{ bin, models }: { bin: string; models: string[] },
 ): { message: string; level: "info" | "warning" | "error" } {
 	const profile: CheckedAgentProfile = {
 		agent: provider.agent,
@@ -150,14 +149,6 @@ function registerProfile(
 				}
 			: {}),
 	};
-	// Re-registration clears only the exec preference imposed by the explicit fallback.
-	if (fallback) {
-		profile.transport = "exec";
-		profile.loginSkipped = true;
-	} else if (profile.loginSkipped === true) {
-		delete profile.loginSkipped;
-		if (profile.transport === "exec") delete profile.transport;
-	}
 	try {
 		saveAgentsConfig({
 			...config,
@@ -168,15 +159,13 @@ function registerProfile(
 		return { message: "写入 agents.json 失败，请检查 Pi 配置目录权限。", level: "error" };
 	}
 	return {
-		message: fallback
-			? `${provider.id} 已保存 exec。能力受限：未登录（/agent setup 可修复）`
-			: `${provider.id} 已保存，默认模型：${profile.model ?? "CLI 默认"}。下一步运行 /agent transport 或直接派发。`,
-		level: fallback ? "warning" : "info",
+		message: `${provider.id} 已保存，默认模型：${profile.model ?? "CLI 默认"}。下一步运行 /agent transport 或直接派发。`,
+		level: "info",
 	};
 }
 
 function loginHintText(provider: ProviderDescriptor): string {
-	return [...provider.loginHint, `如需跳过登录：/agent setup ${provider.id} --exec-fallback`].join("\n");
+	return provider.loginHint.join("\n");
 }
 
 export function registerSetupCommand(router: CommandRegistrar): void {
@@ -239,26 +228,24 @@ export function registerSetupCommand(router: CommandRegistrar): void {
 				commitPat(profileNameFor(provider), patToken);
 				return;
 			}
-			const fallback = mode === "exec-fallback";
 			const { options, healthy, loggedIn } = probe(provider);
 			// 显式指了账户时即使它已认证也允许重贴：换 PAT（吊销重发）不用先清空配置
-			if (!fallback && (!loggedIn || Boolean(profileName)) && ctx.hasUI && provider.loginKind === "pat") {
+			if ((!loggedIn || Boolean(profileName)) && ctx.hasUI && provider.loginKind === "pat") {
 				// 没有登录态时先弹框：只留长串说明的话，用户很难照做
 				const picked = await promptPat(ctx, provider, config, profileNameFor(provider), Boolean(profileName));
 				if (!picked || !commitPat(picked.name, picked.token)) ctx.ui.notify(loginHintText(provider), "warning");
 				return;
 			}
-			if (!fallback && !loggedIn) {
+			if (!loggedIn) {
 				return ctx.ui.notify(loginHintText(provider), "warning");
 			}
-			if (!fallback && !healthy) {
+			if (!healthy) {
 				return ctx.ui.notify(`请安装或修复 ${options.bin}，确认 --version 成功后重试。`, "warning");
 			}
-			const models = fallback ? [] : provider.discoverModels(options);
+			const models = provider.discoverModels(options);
 			const saved = registerProfile(config, provider, profileNameFor(provider), previous, {
 				bin: options.bin,
 				models,
-				fallback,
 			});
 			ctx.ui.notify(saved.message, saved.level);
 		},

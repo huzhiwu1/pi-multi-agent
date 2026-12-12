@@ -209,3 +209,21 @@ TransportName 联合变为 `"sdk-codex" | "sdk-qoder" | "app-server"`。
 1. **reportOnly（报告修复）目前只走 exec**：attempt-fallback.ts:41 把所有 reportOnly 任务退回 exec。删 exec 后报告修复无传输可走。需决定：(A) 给 app-server 补 reportOnly 语义（tool.call 检测→中断）；(B) 砍掉 reportOnly 功能。
 2. **extraWriteRoots（permissions.roots）只有 exec 能传递**：transport.ts:62 注释明确写了。删 exec 后该功能失效。需决定：(A) app-server 侧补 --writable-root 参数传递；(B) 砍掉 roots 配置。
 3. **maxTools 只有 exec 能强制**：attempt-fallback.ts:43,52。app-server/sdk 没有工具调用上限协议。删 exec 后 maxTools 字段变成死配置。需决定：(A) 在事件流层面自己计数+中断；(B) 砍掉 maxTools。
+---
+
+## 附加：`sdk-codex` 也一起删（2026-12-12 同一裁决）
+
+判据同 exec——看**能力**而不是看偏好：
+
+| 能力 | sdk-codex | 要求 |
+|---|---|---|
+| thread 可续（换气/多轮） | ✅ 有 `startThread`/`resumeThread` | — |
+| 审批面 | ❌ 只传 `sandboxMode`，没有中途审批回调 | **不合格** |
+| 插话（steer） | ❌ | **不合格** |
+
+删完后每端**只有一条路**：codex → `app-server`；qoder → `sdk-qoder`。
+需要一并处理：
+- 删 `bridge/sdk-codex.ts` 与其用例；`TransportName` 联合去掉 `"sdk-codex"`。
+- `resolveCodexTransport` 删 sdk-codex 分支（含"app-server 失败再试 sdk-codex"的两级回退）。
+- README 的传输章节与 `/agent transport` 选项同步；`dispatch-defaults`/`brief-lint`/`bridge-events` 类型跟着收。
+- **预检**：派发前确认「CLI 存在 / 有 app-server 子命令 / 已登录」，三种失败给三条可执行提示。

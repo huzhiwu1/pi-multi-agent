@@ -2425,3 +2425,20 @@ app-server 固定协商 `on-request`；qoder SDK 总是创建收集器。`approv
 影响面是所有传输；固定放行；没有关闭入口；审计字段保持不变。跨环境不依赖账户、路径或 CLI 数量。
 
 **下一步**：两条 PAT 失败继续由 Pi 单独处理；审批侧无遗留计划。
+
+---
+
+## 2026-12-13 删除 exec 与 sdk-codex，两条保留传输硬失败
+
+**意图**：Codex 只走 app-server，Qoder 只走 sdk-qoder；不可用就给出修复动作，不在另一条传输重放任务。
+
+**改了什么**：`TransportName` 与工具/schema/回执事件联合收敛为 `app-server | sdk-qoder`；删除 runner、runner-settlement、attempt-fallback、sdk-codex、exec adapter 及专属用例。transport 预检区分 CLI 缺失、无 app-server 子命令、未登录，Qoder 的 PAT/SDK/租约失败同样硬失败。删除 extraWriteRoots、maxTools、QODER_MAX_TOOLS、no-backchannel 审批语义与 `--exec-fallback`。报告修复复用原 thread 的只读下一轮。协议 attempt 补写 bridge-events 与 failureFeedback，成功 turn 的 exitCode=0。README、SPEC-012、TECHNICAL-DESIGN、TRACEABILITY 同步。
+
+**验证**：
+- `PI_TEST_OUT=$HOME/.cache/pi-test-x node scripts/quick-check.mjs`：实现迁移阶段全绿；最后复核时类型仍绿，lint/格式被本任务外的 `orchestration/port.ts` 与 `tsconfig.json` 状态阻塞。
+- `PI_TEST_OUT=$HOME/.cache/pi-test-x node scripts/verify-by-name.mjs`：从 33 个失败收敛到 9 个；其中两条为此前 DEVLOG 已登记的 PAT 用例。随后补了 protocol failureFeedback、bridge-events、exitCode 和修复轮断言，最终全套未获再次执行许可。
+- `bash scripts/smoke.sh`：通过，`ok: 10 tools + 28 commands`，typecheck/build 均 ok。
+
+**偏离与裁决**：旧场景用例不删除，新增仅测试用的 app-server 协议包装器保留 DAG、报告修复、问答、成本与完整性断言；生产扩展不导入它。exec argv 构造、capabilities、codex-stream/qoder-stream 保留给 argv 审计和历史日志读取，不是可派发传输。影响面是所有派发；默认无降级；恢复可用性的动作写在各错误原文。
+
+**下一步**：复跑 quick-check 与 verify-by-name；预期剩余只需区分两条历史 PAT 失败。若仍有新增失败，先检查报告修复工具事件和成本重试，不恢复 exec fallback。

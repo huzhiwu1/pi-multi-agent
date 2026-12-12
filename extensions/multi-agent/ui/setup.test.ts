@@ -16,10 +16,6 @@ const configPath = join(directory, "agents.json");
 
 const { createCommandRouter } = await import("./command-router.js");
 const { registerSetupCommand } = await import("./setup.js");
-const { runSelectedAttempt } = await import("../run/orchestrator/sdk-attempt.js");
-const { buildReceipt } = await import("../store/receipt.js");
-const { skipResult } = await import("../run/report.js");
-const { renderDelegateReceipts } = await import("./receipt-view.js");
 
 async function invoke(
 	args: string,
@@ -58,39 +54,6 @@ test("agent-setup --check on an unauthenticated provider only reports and does n
 	assert.equal(existsSync(configPath), false);
 	assert.match(await invoke("codex"), /codex login/);
 	assert.equal(existsSync(configPath), false);
-});
-
-test("agent-setup --exec-fallback saves loginSkipped and exec and carries the marker into the brief receipt", async () => {
-	assert.match(await invoke("codex --exec-fallback"), /能力受限：未登录/);
-	const { profiles } = JSON.parse(readFileSync(configPath, "utf8"));
-	assert.equal(profiles.codex.loginSkipped, true);
-	assert.equal(profiles.codex.transport, "exec");
-	assert.match(await invoke("--check"), /能力受限：未登录/);
-	const result = await runSelectedAttempt(
-		{
-			agent: "codex",
-			argv: ["exec"],
-			cwd: directory,
-			runDir: directory,
-			label: "fixture",
-			prompt: "",
-			timeoutMs: 1000,
-			sandboxLabel: "read-only",
-			promptViaStdin: true,
-		},
-		{ spec: { task: "fixture" } },
-		async () => skipResult("fixture", "fake exec"),
-		{
-			transport: profiles.codex.transport,
-			loginSkipped: profiles.codex.loginSkipped,
-			env: {},
-			loadCodex: async () => assert.fail("SDK loaded"),
-		},
-	);
-	assert.equal(result.loginSkipped, true);
-	assert.equal(result.transport, "exec");
-	assert.equal(buildReceipt(result.id, result)?.loginSkipped, true);
-	assert.match(renderDelegateReceipts([result]).text, /⚠ 未登录，能力受限（\/agent setup 可修复）/);
 });
 
 test("agent-setup --pat 把 PAT 持久写进 profile.env，回显只给掩码", async () => {

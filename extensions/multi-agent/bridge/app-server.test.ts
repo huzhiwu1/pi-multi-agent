@@ -20,27 +20,16 @@ import { createOrchestrator } from "../run/orchestrator.js";
 import { runSelectedAttempt } from "../run/orchestrator/sdk-attempt.js";
 import { finalizeSpawnPhase } from "../run/orchestrator/finalize.js";
 import { readReceipt } from "../store/receipt.js";
-import { skipResult } from "../run/report.js";
 
 function fixture(context: TestContext, mode = "normal") {
 	const cwd = mkdtempSync(join(tmpdir(), "pma-app-server-"));
 	context.after(() => rmSync(cwd, { force: true, recursive: true }));
 	const bin = join(cwd, "codex");
+	writeFileSync(join(cwd, "auth.json"), "{}");
 	writeFileSync(
 		bin,
 		`#!${process.execPath}
 if (process.argv.includes("--help")) process.exit(${mode === "no-help" ? 1 : 0});
-// 全局参数（如 -a never）现在出现在 exec 之前，不能再假设 argv[2] 是 exec
-if (process.argv.includes("exec")) {
-	// Exec writes the prompt to the pipe before consuming its JSONL response.
-	process.stdin.resume();
-	process.stdin.once("end", () => {
-		const output = process.argv[process.argv.indexOf("-o") + 1];
-		require("node:fs").writeFileSync(output, "OK");
-		console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "OK" } }));
-		console.log(JSON.stringify({ type: "turn.completed" }));
-	});
-} else {
 const readline = require("node:readline");
 const write = (message) => console.log(JSON.stringify(message));
 let initialized = false;
@@ -101,7 +90,6 @@ readline.createInterface({ input: process.stdin }).on("line", line => {
 			break;
 	}
 });
-}
 `,
 		{ mode: 0o700 },
 	);
@@ -187,19 +175,19 @@ test("pooled app-server receipts distinguish a cold connection from a reused con
 			{
 				agent: "codex",
 				binPath: bin,
+				configDir: cwd,
 				cwd,
 				runDir,
 				label: runId,
-				argv: ["exec", "-"],
+				argv: ["app-server"],
 				prompt: spec.task,
 				promptViaStdin: true,
 				timeoutMs: 5_000,
 				sandboxLabel: "read-only",
 			},
 			{ spec, appServerPool: pool },
-			async () => skipResult(runId, "unexpected exec dispatch"),
 		);
-		assert.equal(result.transport, "app-server", result.transportFallback);
+		assert.equal(result.transport, "app-server");
 		assert.equal(result.status, "completed", result.error);
 		await finalizeSpawnPhase(
 			spec,
@@ -222,43 +210,15 @@ test("pooled app-server receipts distinguish a cold connection from a reused con
 	assert.deepEqual(pool.reuseStats(), { hits: 1, spawns: 1 });
 });
 
-test("app-server falls back to exec when the availability probe or handshake fails", async (context) => {
+test("app-server 探测或握手失败都硬失败且不换传输", async (context) => {
 	for (const mode of ["no-help", "bad-initialize"]) {
 		const { bin, cwd } = fixture(context, mode);
-		const appServer = { bin, cwd };
-		const selected = await selectTransport({ agent: "codex", transport: "app-server", appServer });
-		assert.equal(selected.name, mode === "no-help" ? "exec" : "app-server");
-		let execCalls = 0;
-		const result = await runSelectedAttempt(
-			{
-				agent: "codex",
-				binPath: bin,
-				cwd,
-				runDir: cwd,
-				label: mode,
-				argv: ["exec", "-"],
-				prompt: "Reply OK",
-				promptViaStdin: true,
-				timeoutMs: 5_000,
-				sandboxLabel: "read-only",
-			},
-			{ spec: { task: "Reply OK", transport: "app-server" } },
-			async () => {
-				execCalls++;
-				return { ...skipResult(mode, ""), status: "completed" };
-			},
-		);
-		assert.equal(execCalls, 1);
-		assert.equal(result.status, "completed");
-		assert.equal(result.transport, "exec");
-		assert.match(result.transportFallback ?? "", mode === "no-help" ? /--help failed/ : /fixture handshake rejected/);
-	}
-});
-
-test("automatic Codex uses the mounted launch for app-server and audits both unavailable adapters", async (context) => {
-	for (const mode of ["normal", "no-help"]) {
-		const { bin, cwd } = fixture(context, mode);
-		writeFileSync(join(cwd, "auth.json"), "{}");
+		const appServer = { bin, cwd, env: { CODEX_HOME: cwd } };
+		if (mode === "no-help") {
+			await assert.rejects(selectTransport({ agent: "codex", transport: "app-server", appServer }), /不支持 app-server/);
+		} else {
+			assert.deepEqual(await selectTransport({ agent: "codex", transport: "app-server", appServer }), { name: "app-server" });
+		}
 		const result = await runSelectedAttempt(
 			{
 				agent: "codex",
@@ -267,32 +227,45 @@ test("automatic Codex uses the mounted launch for app-server and audits both una
 				cwd,
 				runDir: cwd,
 				label: mode,
-				argv: ["exec", "-"],
+				argv: ["app-server"],
+				prompt: "Reply OK",
+				promptViaStdin: true,
+				timeoutMs: 5_000,
+				sandboxLabel: "read-only",
+			},
+			{ spec: { task: "Reply OK", transport: "app-server" } },
+		);
+		assert.equal(result.status, mode === "no-help" ? "skipped" : "failed");
+		assert.equal(result.transport, mode === "no-help" ? undefined : "app-server");
+		assert.match(result.error ?? "", mode === "no-help" ? /不支持 app-server/ : /fixture handshake rejected/);
+		assert.equal(result.transportFallback, undefined);
+	}
+});
+
+test("automatic Codex uses the mounted launch and reports app-server probe failure", async (context) => {
+	for (const mode of ["normal", "no-help"]) {
+		const { bin, cwd } = fixture(context, mode);
+		const result = await runSelectedAttempt(
+			{
+				agent: "codex",
+				binPath: bin,
+				configDir: cwd,
+				cwd,
+				runDir: cwd,
+				label: mode,
+				argv: ["app-server"],
 				prompt: "Reply OK",
 				promptViaStdin: true,
 				timeoutMs: 5000,
 				sandboxLabel: "read-only",
 			},
 			{ spec: { task: "Reply OK" } },
-			async () => {
-				assert.equal(mode, "no-help");
-				return { ...skipResult(mode, ""), status: "completed" };
-			},
-			{
-				env: { CODEX_HOME: join(cwd, "logged-out") },
-				loadCodex: async () => {
-					assert.equal(mode, "no-help");
-					throw new Error("fixture SDK missing");
-				},
-			},
 		);
-		assert.equal(result.status, "completed", result.error);
-		assert.equal(result.transport, mode === "normal" ? "app-server" : "exec");
-		assert.equal(
-			result.transportFallback,
-			mode === "normal" ? undefined : "Codex app-server --help failed，sdk-codex 加载失败: fixture SDK missing",
-		);
+		assert.equal(result.status, mode === "normal" ? "completed" : "skipped", result.error);
+		assert.equal(result.transport, mode === "normal" ? "app-server" : undefined);
+		assert.equal(result.transportFallback, undefined);
 		if (mode === "normal") assert.equal(result.lastMessage, "OK");
+		else assert.match(result.error ?? "", /不支持 app-server/);
 	}
 });
 
@@ -307,7 +280,7 @@ test("automatic Codex keeps interactive questions on app-server (它自己会 th
 			cwd,
 			runDir: cwd,
 			label: "questions",
-			argv: ["exec", "-"],
+			argv: ["app-server"],
 			prompt: "Reply OK",
 			promptViaStdin: true,
 			timeoutMs: 5000,
@@ -315,23 +288,14 @@ test("automatic Codex keeps interactive questions on app-server (它自己会 th
 			questionTask: { task: "Reply OK" },
 		},
 		{ spec: { task: "Reply OK" } },
-		async () => ({ ...skipResult("questions", ""), status: "completed" }),
 	);
 	assert.equal(result.status, "completed");
-	// 交互问答不再降级 exec：app-server 会先 thread/unsubscribe 释放 writer 再 resume，
-	// 而 exec 去 resume 反而会撞常驻 daemon 持有的 ad-store writer（实测）。
+	// app-server 自己持有会话，可在后续 turn 插回原会话。
 	assert.equal(result.transport, "app-server");
 	assert.equal(result.transportFallback, undefined);
 });
 
-test("delegation preflights the exec argv after an explicit app-server request falls back", async (context) => {
-	// The fixture uses a plain reply and no Git repository. Report and diff validation have their own tests.
-	const previousValidation = process.env.PI_CODEX_VALIDATE;
-	context.after(() => {
-		if (previousValidation === undefined) delete process.env.PI_CODEX_VALIDATE;
-		else process.env.PI_CODEX_VALIDATE = previousValidation;
-	});
-	process.env.PI_CODEX_VALIDATE = "0";
+test("orchestrator returns an actionable preflight failure without executing another transport", async (context) => {
 	const { bin, cwd } = fixture(context, "no-help");
 	const state = createExtensionState();
 	const task: TaskSpec & DelegationPreflightOptions = {
@@ -343,11 +307,11 @@ test("delegation preflights the exec argv after an explicit app-server request f
 		transport: "app-server",
 	};
 	const [result] = await createOrchestrator(state.board).runBatch({ tasks: [task], baseCwd: cwd });
-	assert.equal(result.status, "completed", result.error);
-	assert.equal(result.transport, "exec");
-	assert.match(result.transportFallback ?? "", /app-server --help failed/);
-	assert.ok("argvPreflight" in result);
-	assert.equal(result.lastMessage.trim(), "OK");
+	assert.equal(result.status, "skipped");
+	assert.equal(result.transport, undefined);
+	assert.match(result.error ?? "", /不支持 app-server/);
+	assert.match(result.error ?? "", /升级 Codex CLI/);
+	assert.equal(result.lastMessage, "");
 });
 
 test("turn 阶段因模型目录拒绝时，退回不带 model 的会话并上报原因", async (context) => {

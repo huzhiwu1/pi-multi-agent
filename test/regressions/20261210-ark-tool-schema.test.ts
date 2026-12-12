@@ -42,7 +42,7 @@ test("枚举字段用 enum 表达（已被实测接受；anyOf 在 Ark 上也 OK
 		properties: Record<string, { anyOf?: unknown; enum?: unknown[]; properties?: Record<string, { enum?: unknown[] }> }>;
 	};
 	assert.deepEqual(parameters.properties.handoff?.properties?.kind?.enum, ["bug", "contract", "decision", "repro"]);
-	assert.deepEqual(parameters.properties.transport?.enum, ["exec", "app-server"]);
+	assert.deepEqual(parameters.properties.transport?.enum, ["app-server", "sdk-qoder"]);
 	// inject 是字符串或对象，无法用 enum 表达；它已被实测为可接受（Ark 返回 200）。
 	assert.ok(Array.isArray(parameters.properties.inject?.anyOf), "inject 仍应是 anyOf（保持现状）");
 });

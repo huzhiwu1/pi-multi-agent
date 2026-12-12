@@ -1,7 +1,6 @@
 import { resolveInjection, unsupportedInjection } from "../prompt/injection.js";
-import { REPORT_INDEX_INSTRUCTIONS, reportRepairBridgeEvents } from "../core/report-repair.js";
+import { REPORT_INDEX_INSTRUCTIONS } from "../core/report-repair.js";
 import { resolveControlLevel } from "../core/control.js";
-import { validateSpawnArgv } from "../core/argv-guard.js";
 import { cachedCliVersion } from "../core/model-catalog.js";
 import { mirrorIntent } from "../orchestration/mirror.js";
 import { argvArgsFor } from "./orchestrator/argv-args.js";
@@ -12,8 +11,13 @@ import { randomUUID } from "node:crypto";
 import type { Lease } from "./leases.js";
 import type { AgentName, Board, ExtensionState, PrepOk, RunResult, TaskSpec } from "../core/types.js";
 import { AdmissionError } from "./scheduler.js";
-import { createSettledRunner } from "./runner-settlement.js";
-import { applyResultPostProcess, attemptContext, settleAwaiting, writeSettledMeta } from "./orchestrator/result-post.js";
+import {
+	applyResultPostProcess,
+	attemptContext,
+	persistProtocolReportArtifacts,
+	settleAwaiting,
+	writeSettledMeta,
+} from "./orchestrator/result-post.js";
 import { loadThreads, saveThreads } from "../store/runs.js";
 import {
 	AGENT_DIR,
@@ -24,7 +28,6 @@ import {
 	MAX_PARALLEL,
 	QODER_EFFORT,
 	QODER_MAX_SEC,
-	QODER_MAX_TOOLS,
 	QODER_MODEL,
 	RUNS_DIR,
 	SANDBOX,
@@ -91,16 +94,13 @@ export function createOrchestrator(
 		| "refreshAgentStatus"
 		| "lastCtx"
 		| "lifecycle"
-	> & {
-		runnerHooks?: import("../bridge/runner-hooks.js").RunnerHooks;
-	},
+	>,
 ) {
 	const { scheduler, bridgeEvents, questions, memory, liveSessions, refreshAgentStatus, lastCtx } = services ?? {};
 	const runsDir = services?.runsDir ?? RUNS_DIR; // 装配根注入优先；老测试退回模块常量
 	const validationEnabled = process.env.PI_CODEX_VALIDATE === "1";
 
 	const dagEnabled = process.env.PI_CODEX_DAG === "1";
-	const { runCodex } = createSettledRunner(board, bridgeEvents, questions, services?.runnerHooks);
 	const prepareSpec = (spec: TaskSpec, baseCwd: string): PrepOk | { error: string } =>
 		prepareSpecFor(spec, baseCwd, {
 			runsDir,
@@ -125,7 +125,6 @@ export function createOrchestrator(
 		contextWindow: number | undefined;
 		configDir: string | undefined;
 		sandboxMode: string;
-		maxTools: number;
 		outputSchema: string | undefined;
 	};
 	const preparePrompts = (
@@ -209,11 +208,10 @@ export function createOrchestrator(
 					? "workspace-write"
 					: SANDBOX[p.sandboxKey];
 		const structured = spec.structured === false ? false : STRUCTURED && agent === "codex";
-		const maxTools = spec.maxTools ?? (agent === "qoder" ? QODER_MAX_TOOLS : 0);
 		const output = structured ? prepareOutputSchema(join(p.runDir, "result.schema.json"), RESULT_SCHEMA) : { outputSchema: undefined };
 		return "error" in output
 			? { error: output.error }
-			: { model: chosen.model, effort: chosen.effort, contextWindow, configDir, sandboxMode, maxTools, ...output };
+			: { model: chosen.model, effort: chosen.effort, contextWindow, configDir, sandboxMode, ...output };
 	};
 	const prepareSpawnPhase = (
 		spec: TaskSpec,
@@ -286,8 +284,7 @@ export function createOrchestrator(
 				? skipped
 				: recordSkippedReceipt(skipped, runsDir, spec);
 		}
-		const { wt, runCwd, validationContext, prof, agent, configDir, sandboxMode, maxTools, outputSchema, model, effort, contextWindow } =
-			phase;
+		const { wt, runCwd, validationContext, prof, agent, configDir, sandboxMode, outputSchema, model, effort, contextWindow } = phase;
 		let budget = phase.budget;
 		let prompt = phase.prompt,
 			didStart = false,
@@ -360,7 +357,7 @@ export function createOrchestrator(
 					...attemptContext({
 						lease, questions: !!questions, repairing, worktree: wt, spec, runCwd, agent,
 						profileName: prof.name, binPath: prof.profile.bin, validation: validationContext,
-						roots: spec.roots, sandboxMode, reportOnly: repairing,
+						reportOnly: repairing,
 						onModelFallback: (reason: string) => { modelFallback = reason; },
 					}),
 					trackAdmission: !!scheduler,
@@ -377,7 +374,6 @@ export function createOrchestrator(
 					profileName: prof.name,
 					modelSpec: { model, effort, contextWindow },
 					jobId: spec.jobId,
-					maxTools,
 					outputSchema,
 					cwd: runCwd,
 					runDir: attemptDir,
@@ -391,6 +387,16 @@ export function createOrchestrator(
 					signal,
 					onProgress,
 				};
+				const bridgeAttempt = bridgeEvents?.start({
+					runId: p.runId,
+					runDir: p.runDir,
+					batchId,
+					agent,
+					label: p.name,
+					transport: agent === "codex" ? "app-server" : "sdk-qoder",
+					modelSpec: { model, effort, contextWindow },
+					profileName: prof.name,
+				});
 				const result = await runSelectedAttempt(
 					attemptArgs,
 					{
@@ -402,20 +408,10 @@ export function createOrchestrator(
 						holdThread,
 						...steering,
 					},
-					async (spawn) => {
-						/* This callback only launches exec, including after a transport fallback. */ const preflightSpec: TaskSpec &
-							DelegationPreflightOptions = { ...spec, transport: "exec" };
-						const argvPreflight = await validateSpawnArgv(spawn.argv, spawn.agent, spawn.binPath, preflightSpec);
-						if (!argvPreflight.ok) return skipResult(p.name, argvPreflight.errors.join("\n"));
-						const runner = repairing
-							? createSettledRunner(board, reportRepairBridgeEvents(bridgeEvents, p), undefined, services?.runnerHooks)
-									.runCodex
-							: runCodex;
-						return { ...(await runner(spawn)), argvPreflight };
-					},
-					{ transport: prof.profile.transport as TransportName | undefined, loginSkipped: prof.profile.loginSkipped },
+					{ transport: prof.profile.transport as TransportName | "sdk" | undefined },
 				);
-				// app-server/sdk 不走 exec 的 runner settle：awaiting 判定必须在这里补（实测 app-server 里 blocked 会直接变 failed）。
+				if (bridgeAttempt) result.attemptId ??= bridgeAttempt.attemptId;
+				// app-server/sdk 的 awaiting 判定必须在这里补（blocked 不会直接变 failed）。
 				if (!repairing) await settleAwaiting(result, () => questions?.finish(result, attemptArgs), refreshAgentStatus, lastCtx);
 				result.controlLevel = resolveControlLevel({ agent, configDir: launchConfigDir });
 				// 模型被服务端拒绝时把"下一步该敲什么"写进回执（不做自动换模型）
@@ -432,6 +428,7 @@ export function createOrchestrator(
 					nativeInventory,
 					promptHash: phase.promptHash,
 				});
+				if (result.runDir) result.integrity = persistProtocolReportArtifacts(result);
 				enforceRepairWorkspace({
 					baseline: repairBaseline,
 					result,
@@ -441,6 +438,7 @@ export function createOrchestrator(
 				if (validationContext && !writeValidation({ ...result, runDir: p.runDir }, attemptCount, kind)) scheduler?.stop();
 				scheduler?.observe(quotaGroup, result, result.feedback);
 				markReport(attemptDir, result.status === "completed" ? undefined : (result.error ?? result.status)); // 边界取证第三点
+				bridgeAttempt?.end(result);
 				return result;
 			};
 			try {

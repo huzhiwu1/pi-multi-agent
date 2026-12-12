@@ -16,7 +16,7 @@
  * 3. **两种失败必须可区分**：`log-incomplete`（自家条目坏了/链断了）与"空日志"（合法的没有记录）
  *    用可辨识联合表示，调用方必须 narrow —— 少看一眼就会把"没派过"当成"日志坏了"（或反之）。
  */
-import { defineEntry } from "@earendil-works/pi-durable";
+import { defineEntry } from "./entry.js";
 import { checkSeqChain, type SeqEnvelope } from "./seq.js";
 
 export type DispatchPayload =

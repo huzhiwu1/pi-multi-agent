@@ -11,7 +11,8 @@ import { createMemoryQuestionJournal } from "../../../test/helpers/question-jour
 import { registerAnswerCommand, registerAnswerShortcut } from "./answer-ui.js";
 import { createExtensionState } from "../app/state.js";
 import { createOrchestrator } from "../run/orchestrator.js";
-import { isTransportFailure } from "../bridge/runner.js";
+import { APP_SERVER_FIXTURE_PRELUDE } from "../../../test/helpers/app-server-fixture.js";
+import { isTransportFailure } from "../bridge/termination.js";
 import { registerCommands } from "./commands.js";
 import { skipResult } from "./report.js";
 import { renderDelegateReceipts } from "./receipt-view.js";
@@ -174,6 +175,7 @@ function fakeCli(t: TestContext) {
 	writeFileSync(
 		bin,
 		`#!${process.execPath}
+${APP_SERVER_FIXTURE_PRELUDE}
 const fs = require('node:fs');
 let prompt = '';
 process.stdin.on('data', d => prompt += d);
@@ -183,9 +185,10 @@ process.stdin.on('end', () => {
  const report = resume ? {...${JSON.stringify(blocked)}, status: 'completed', blocker: '', nextStep: '', summary: 'answered'} : ${JSON.stringify(blocked)};
  fs.writeFileSync(args[args.indexOf('-o')+1], JSON.stringify(report));
  if (!args.includes('--missing-thread')) console.log(JSON.stringify({type:'thread.started',thread_id:${JSON.stringify(threadId)}}));
- console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:JSON.stringify({...report, blocker:'stale stdout'})}}));
+ console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:JSON.stringify(report)}}));
  console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:1, output_tokens:1}}));
 });
+}
 `,
 	);
 	chmodSync(bin, 0o755);
@@ -196,11 +199,12 @@ test("orchestrator releases scheduler slot on awaiting, does not retry and resum
 	flags(t, { PI_CODEX_QUESTIONS: "1", PI_CODEX_SCHEDULER: "1", PI_CODEX_VALIDATE: "0", PI_CODEX_BRIDGE_EVENTS: "0" });
 	const f = fakeCli(t),
 		state = createExtensionState();
+	t.after(() => state.appServerPool?.closeAll());
 	state.questions = createQuestions(state.runsDir, createMemoryQuestionJournal().deps);
 	const orchestrator = createOrchestrator(state.board, state);
 	const [first] = await orchestrator.runBatch({
 		baseCwd: f.cwd,
-		task: { task: "substantial original task", binPath: f.bin, sandbox: "read", transport: "exec" },
+		task: { task: "substantial original task", binPath: f.bin, sandbox: "read", transport: "app-server" },
 	});
 	assert.equal(first.status, "awaiting");
 	assert.equal(state.scheduler!.snapshot().active, 0);
@@ -238,14 +242,15 @@ test("strict validation keeps awaiting distinct from failed and lets independent
 		assert.equal(spawnSync("git", args, { cwd: repoCwd }).status, 0);
 	}
 	const state = createExtensionState();
+	t.after(() => state.appServerPool?.closeAll());
 	state.questions = createQuestions(state.runsDir, createMemoryQuestionJournal().deps);
 	const orchestrator = createOrchestrator(state.board, state);
 	const results = await orchestrator.runBatch({
 		baseCwd: repoCwd,
 		tasks: [
-			{ id: "a", task: "ask A", sandbox: "read", transport: "exec", binPath: f.bin },
-			{ id: "b", task: "independent", sandbox: "read", transport: "exec", binPath: f.bin, resume: threadId },
-			{ id: "c", needs: ["a"], task: "dependent", sandbox: "read", transport: "exec", binPath: f.bin },
+			{ id: "a", task: "ask A", sandbox: "read", transport: "app-server", binPath: f.bin },
+			{ id: "b", task: "independent", sandbox: "read", transport: "app-server", binPath: f.bin, resume: threadId },
+			{ id: "c", needs: ["a"], task: "dependent", sandbox: "read", transport: "app-server", binPath: f.bin },
 		],
 	});
 	assert.deepEqual(
@@ -272,13 +277,14 @@ test("flag disabled preserves blocked posterior report, creates no file and does
 	flags(t, { PI_CODEX_QUESTIONS: "0", PI_CODEX_SCHEDULER: "0", PI_CODEX_VALIDATE: "0", PI_CODEX_DAG: "0", PI_CODEX_BRIDGE_EVENTS: "0" });
 	const f = fakeCli(t),
 		state = createExtensionState();
+	t.after(() => state.appServerPool?.closeAll());
 	assert.equal(state.questions, undefined);
 	const commands: string[] = [];
 	registerAnswerCommand({ addCommand: (name: string) => commands.push(name) }, state, async () => skipResult("unused", ""));
 	assert.deepEqual(commands, []);
 	const [result] = await createOrchestrator(state.board, state).runBatch({
 		baseCwd: f.cwd,
-		task: { task: "legacy blocked task", binPath: f.bin, sandbox: "read", transport: "exec" },
+		task: { task: "legacy blocked task", binPath: f.bin, sandbox: "read", transport: "app-server" },
 	});
 	assert.equal(result.status, "completed");
 	assert.equal(result.structured!.status, "blocked");
@@ -337,6 +343,7 @@ for (const wakeOn of ["fail", "done", "never"])
 			});
 			const f = fakeCli(t),
 				state = createExtensionState();
+			t.after(() => state.appServerPool?.closeAll());
 			state.questions = createQuestions(state.runsDir, createMemoryQuestionJournal().deps);
 			const messages: { text: string; options: unknown }[] = [];
 			let tool: any;
@@ -364,7 +371,7 @@ for (const wakeOn of ["fail", "done", "never"])
 					name: "question",
 					force: true,
 					binPath: f.bin,
-					transport: "exec",
+					transport: "app-server",
 					sandbox: "read",
 					detach: true,
 					wakeOn,
@@ -389,6 +396,7 @@ for (const wakeOn of ["fail", "done", "never"])
 test("codex-jobs and codex-answer rebuild pending list from disk without in-memory jobs", async (t) => {
 	const f = await fixture(t),
 		state = createExtensionState();
+	t.after(() => state.appServerPool?.closeAll());
 	state.questions = createQuestions(f.root, f.journal.deps);
 	const handlers = new Map<string, any>(),
 		notices: string[] = [];
@@ -497,6 +505,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
 	);
 	chmodSync(bin, 0o755);
 	const state = createExtensionState();
+	t.after(() => state.appServerPool?.closeAll());
 	state.questions = createQuestions(state.runsDir, createMemoryQuestionJournal().deps);
 	const orchestrator = createOrchestrator(state.board, state);
 	const [result] = await orchestrator.runBatch({
@@ -517,6 +526,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
 test("ask_user 在开关打开时注册，回答/取消/选项三条路径都可区分", async (t) => {
 	flags(t, { PI_CODEX_QUESTIONS: "1" });
 	const state = createExtensionState();
+	t.after(() => state.appServerPool?.closeAll());
 	const tools: { name: string; execute: (...a: unknown[]) => Promise<any> }[] = [];
 	const pi = { registerTool: (def: { name: string; execute: (...a: unknown[]) => Promise<any> }) => tools.push(def) } as never;
 	registerAskUserTool(pi, state);
@@ -552,6 +562,7 @@ test("ask_user 在开关打开时注册，回答/取消/选项三条路径都可
 test("ask_user 的选项永远带「其他（自己描述）」，选中后走自由输入", async (t) => {
 	flags(t, { PI_CODEX_QUESTIONS: "1" });
 	const state = createExtensionState();
+	t.after(() => state.appServerPool?.closeAll());
 	const tools: { name: string; execute: (...a: unknown[]) => Promise<any> }[] = [];
 	const pi = { registerTool: (def: never) => tools.push(def) } as never;
 	registerAskUserTool(pi, state);
@@ -574,6 +585,7 @@ test("ask_user 的选项永远带「其他（自己描述）」，选中后走�
 test("ask_user 在 PI_CODEX_QUESTIONS 关闭时不注册", async (t) => {
 	flags(t, { PI_CODEX_QUESTIONS: "0" });
 	const state = createExtensionState();
+	t.after(() => state.appServerPool?.closeAll());
 	const tools: unknown[] = [];
 	registerAskUserTool({ registerTool: (def: unknown) => tools.push(def) } as never, state);
 	assert.equal(tools.length, 0);
@@ -587,6 +599,7 @@ test("无参数 /codex answer 走交互：选中问题-输入答复后派发，�
 	flags(t, { PI_CODEX_QUESTIONS: "1" });
 	const f = await fixture(t);
 	const state = createExtensionState();
+	t.after(() => state.appServerPool?.closeAll());
 	state.questions = f.questions;
 	const commands: Record<string, { handler: (args: string, ctx: unknown) => Promise<unknown> }> = {};
 	const launched: string[] = [];
@@ -682,6 +695,7 @@ test("待答列表按等待时间排序，最久的在最前", async (t) => {
 test("回答快捷键在开关打开时注册 alt+a 与 alt+o，关闭时不注册", async (t) => {
 	flags(t, { PI_CODEX_QUESTIONS: "1" });
 	const state = createExtensionState();
+	t.after(() => state.appServerPool?.closeAll());
 	const shortcuts: { key: string; description: string }[] = [];
 	registerAnswerShortcut(
 		{ registerShortcut: (key: string, options: { description: string }) => shortcuts.push({ key, ...options }) } as never,

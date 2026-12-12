@@ -5,9 +5,12 @@
  * 两个纯函数，搬出来不改变调用顺序——收尾必须在写 meta 之前，否则回执拿不到这些字段。
  */
 import { randomUUID } from "node:crypto";
-import type { RunResult, TaskSpec } from "../../core/types.js";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import type { ReportEnvelope, RunResult, TaskSpec } from "../../core/types.js";
+import { parseAgentReport } from "../../core/report.js";
 import { collectFacts } from "../../core/facts.js";
-import { updateMeta } from "../../store/runs.js";
+import { readReportArtifact, updateMeta, writeReportArtifact } from "../../store/runs.js";
 import { ensureSessionMetadata } from "../../store/receipt.js";
 
 export interface ResultPostProcessInput {
@@ -42,6 +45,59 @@ export function applyResultPostProcess(input: ResultPostProcessInput): void {
 	if (promptHash) updateMeta(runDir, { promptHash });
 	// attemptId 只在开了验收时分配：它标识"这次尝试的校验产物"，没有校验就没有身份。
 	if (validation) result.attemptId ??= randomUUID();
+}
+
+/** 协议传输复用原 runner 的产物契约：原始答复、权威报告与命令必须分别可核验。 */
+export function persistProtocolReportArtifacts(result: RunResult): ReportEnvelope {
+	const report = parseAgentReport(result.lastMessage) ?? {};
+	const proseAnswer = result.lastMessage.trimStart() && !result.lastMessage.trimStart().startsWith("{");
+	const body = proseAnswer ? result.lastMessage : typeof report.report === "string" ? report.report : result.lastMessage;
+	const envelope: ReportEnvelope = {
+		schemaVersion: 1,
+		status: result.status,
+		summary: typeof report.summary === "string" ? report.summary : result.error || `${result.name}: ${result.status}`,
+		reportChars: [...body].length,
+		artifacts: [],
+		truncatedFields: result.truncated ? ["diagnostics.events"] : [],
+		partial: true,
+		complete: false,
+	};
+	try {
+		let raw = readReportArtifact({ ...result, reportRef: undefined, integrity: undefined });
+		if (raw === undefined && existsSync(join(result.runDir, "last.md"))) throw new Error("Cannot verify last.md");
+		const mismatch = raw !== undefined && Boolean(result.lastMessage) && raw.trim() !== result.lastMessage.trim();
+		const complete =
+			["completed", "awaiting"].includes(result.status) &&
+			result.exitCode === 0 &&
+			Boolean(result.lastMessage.trim()) &&
+			report.status !== "partial" &&
+			!mismatch &&
+			!result.bridgeError;
+		if (raw === undefined) {
+			envelope.artifacts.push(writeReportArtifact(result.runDir, "raw-response", "last.md", result.lastMessage, complete));
+			raw = result.lastMessage;
+		} else {
+			// 不覆盖事件流已经写下的原始字节，只核验并登记。
+			envelope.artifacts.push(writeReportArtifact(result.runDir, "raw-response", "last.md", raw, complete, true));
+		}
+		if (mismatch)
+			envelope.artifacts.push(writeReportArtifact(result.runDir, "raw-response", "response.md", result.lastMessage, complete));
+		envelope.artifacts.push(writeReportArtifact(result.runDir, "report", "report.md", body, complete));
+		envelope.artifacts.push(
+			writeReportArtifact(result.runDir, "commands", "commands.json", JSON.stringify(result.commands, null, 2), complete),
+		);
+		envelope.complete = complete;
+		envelope.partial = !complete;
+	} catch (error) {
+		for (const artifact of envelope.artifacts) artifact.complete = false;
+		result.bridgeError = [
+			result.bridgeError,
+			`report artifact persistence failed: ${error instanceof Error ? error.message : String(error)}`,
+		]
+			.filter(Boolean)
+			.join("; ");
+	}
+	return envelope;
 }
 
 /** 终态 meta 的单一写入点：回执/看板都读它，散在调用点会出现"结果有、磁盘没有"的窗口。 */
@@ -101,8 +157,6 @@ export function attemptContext(args: {
 	profileName: string;
 	binPath?: string;
 	validation?: unknown;
-	roots?: string[];
-	sandboxMode: string;
 	onModelFallback: (reason: string) => void;
 	reportOnly: boolean;
 }): Record<string, unknown> {
@@ -121,7 +175,6 @@ export function attemptContext(args: {
 				}
 			: {}),
 		validation: args.validation,
-		extraWriteRoots: !args.repairing && args.sandboxMode !== "read-only" ? args.roots : undefined,
 		onModelFallback: args.onModelFallback,
 		reportOnly: args.reportOnly,
 	};

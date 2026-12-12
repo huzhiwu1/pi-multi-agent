@@ -22,8 +22,6 @@ import { installSdk, resolveSdkFromRoot, SDK_PACKAGES, type SdkAgent } from "../
 import { runModelFlow } from "./model-flow.js";
 import { BACK_TO_MENU, selectStep } from "./step-nav.js";
 
-const TRANSPORTS = ["exec（命令行，最稳）", "sdk（走 SDK，需要 PAT）", "app-server（codex 专用）", "auto（不写偏好）"] as const;
-
 export type SetupMenuDeps = {
 	ctx: PromptCtx;
 	provider: ProviderDescriptor;
@@ -172,7 +170,11 @@ async function setupTransport({ ctx }: SetupMenuDeps): Promise<string | MenuResu
 		const picked = await selectStep(ctx, "改哪个账户的传输？", labels);
 		if (picked.kind === "back") return BACK_TO_MENU;
 		const name = names[labels.indexOf(picked.value)];
-		const mode = await selectStep(ctx, `把 ${name} 的传输设为：`, [...TRANSPORTS]);
+		const transports =
+			config.profiles?.[name]?.agent === "qoder"
+				? ["sdk-qoder（Qoder 常驻 SDK）", "auto（不写偏好）"]
+				: ["app-server（Codex 常驻协议）", "auto（不写偏好）"];
+		const mode = await selectStep(ctx, `把 ${name} 的传输设为：`, transports);
 		if (mode.kind === "back") continue;
 		const value = mode.value.split("（")[0];
 		const profile = config.profiles?.[name] as { transport?: string } | undefined;

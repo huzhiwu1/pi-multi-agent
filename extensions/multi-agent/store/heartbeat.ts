@@ -48,8 +48,8 @@ export function readHeartbeat(runDir: string): RunHeartbeat | undefined {
 /**
  * 从一条已落盘的事件推出相位。**两种事件形状都要认**（实测）：
  *
- * - SDK 传输（qoder / sdk-codex）：写的是我们的 AgentEvent，字段是 `kind`
- * - exec 传输：写的是 codex CLI 的**原始 stdout JSON**，字段是 `type`（thread.started / item.started …）
+ * - 当前协议传输与历史 SDK run：写的是我们的 AgentEvent，字段是 `kind`
+ * - 历史 exec run：写的是 codex CLI 原始 stdout JSON，字段是 `type`（thread.started / item.started …）
  *
  * 旧实现只认 `type`，所以 SDK 路径永远落到兜底 `thinking`；反过来只认 `kind` 又会把
  * exec 路径的相位判定弄坏（`runner-heartbeat.test.ts` 当场抓到：observed phases 只剩 spawn、tool）。

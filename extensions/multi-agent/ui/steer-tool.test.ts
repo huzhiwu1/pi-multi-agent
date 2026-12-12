@@ -47,9 +47,9 @@ test("已收工时说清'怎么接着干'（不自动重启）", async () => {
 	assert.match(out, /resumeRun/, "要指向显式续跑，而不是假装投递成功");
 });
 
-test("没有可插话的传输时，解释清楚而不是静默失败", async () => {
+test("没有活跃会话时，解释清楚而不是静默失败", async () => {
 	const unsupported = tool(undefined);
 	const out = (await unsupported.execute("4", { run: "latest", message: "x" })).content[0].text;
-	assert.match(out, /exec 传输没有输入通道/);
+	assert.match(out, /仍在运行的 app-server \/ sdk-qoder 会话/);
 	assert.equal((await unsupported.execute("4", { run: "latest", message: "x" })).details.status, "unsupported");
 });

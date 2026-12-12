@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, test, type TestContext } from "node:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { APP_SERVER_FIXTURE_PRELUDE } from "../../../test/helpers/app-server-fixture.js";
 
 const agentDirectory = mkdtempSync(join(tmpdir(), "tools-integrity-agent-"));
 process.env.PI_AGENT_DIR = agentDirectory;
@@ -72,6 +73,7 @@ async function delegateFixture(context: TestContext, body: string, commandCount 
 	writeFileSync(
 		bin,
 		`#!${process.execPath}
+${APP_SERVER_FIXTURE_PRELUDE}
 const fs = require('node:fs');
 process.stdin.resume();
 process.stdin.on('end', () => {
@@ -85,10 +87,12 @@ process.stdin.on('end', () => {
  console.log(JSON.stringify({type: 'item.completed', item: {type: 'agent_message', text: JSON.stringify(report)}}));
  console.log(JSON.stringify({type: 'turn.completed', usage: {input_tokens: 1, output_tokens: 1}}));
 });
+}
 `,
 	);
 	chmodSync(bin, 0o755);
 	const state = createExtensionState();
+	context.after(() => state.appServerPool?.closeAll());
 	let delegate: any;
 	const pi = {
 		registerTool: (entry: any) => {
@@ -111,7 +115,7 @@ process.stdin.on('end', () => {
 				name: "integrity",
 				sandbox: "read",
 				binPath: bin,
-				transport: "exec",
+				transport: "app-server",
 				maxOutputChars,
 				// 前台通道 2026-12-10 起只对自动化测试开放（生产一律后台，见 ISSUES 同日条目）
 				detach: false,
@@ -133,7 +137,17 @@ test("delegate preserves a Chinese evidence report through tiny inner and outer 
 	assert.equal(text.split(body).length, 2);
 	const detail = returned.details.results[0];
 	assert.equal(detail.status, "completed");
-	assert.equal(detail.integrity.complete, true);
+	assert.equal(
+		detail.integrity.complete,
+		true,
+		JSON.stringify({
+			status: detail.status,
+			exitCode: detail.exitCode,
+			reportRef: detail.reportRef,
+			structuredStatus: detail.structured?.status,
+			integrity: detail.integrity,
+		}),
+	);
 	assert.equal(detail.integrity.partial, false);
 	assert.ok(!detail.integrity.truncatedFields.includes("presentation.report"));
 	assert.ok(detail.integrity.truncatedFields.includes("presentation.commands"));

@@ -82,7 +82,7 @@
 						}
 					},
 					"transport": {
-						"enum": ["exec", "sdk", "sdk-codex", "sdk-qoder", "app-server"]
+						"enum": ["sdk", "sdk-qoder", "app-server"]
 					},
 					"sandbox": {
 						"enum": ["read", "workspace", "full"]

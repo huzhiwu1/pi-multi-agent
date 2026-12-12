@@ -251,8 +251,8 @@ export function createFollowTracker(runDir: string): FollowTracker {
 			const failed = event.ok === false;
 			return pushRow(event.id ?? "", `${failed ? "→ 失败" : "→ ok"} ${event.summary ?? ""}`, failed);
 		}
-		// thinking.delta **不带正文**（bridge/transport.ts 的契约），所以思考片段只能来自 exec 的
-		// reasoning item；SDK 路径退化成 message.delta 的最近增量，实在没有就如实说不投递正文。
+		// thinking.delta 不带正文：历史 exec events.jsonl 的 reasoning item 与当前协议事件都只提供相位。
+		// 当前路径用 message.delta 的最近增量展示，没有正文就如实留空。
 		if (event.kind === "thinking.delta") {
 			thinkingWithoutText = true;
 			return;

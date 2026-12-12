@@ -128,7 +128,7 @@ export interface QoderRunOptions {
 	effort?: string;
 	/** 上下文窗口：同样走官方 CLI flag --context-window（正整数） */
 	contextWindow?: number;
-	/** 工具轮数上限（SDK maxTurns；注意与 exec 的 maxTools 语义不同） */
+	/** 工具轮数上限（SDK maxTurns；由专用调用方显式设置） */
 	maxTurns?: number;
 	/** 只读：靠 allowedTools 白名单 + 写类工具禁用 + canUseTool 兜底 */
 	readOnly?: boolean;
@@ -533,7 +533,6 @@ export function qoderAttemptOptions(
 		configDir?: string;
 		envExtra?: Record<string, string>;
 		modelSpec?: { effort?: string; contextWindow?: number; model?: string };
-		maxTools?: number;
 		sandbox?: string;
 		runDir?: string;
 		mountedMcp?: { servers?: MountedMcpServers };
@@ -572,7 +571,6 @@ export function qoderAttemptOptions(
 		...(options.stderr ? { stderr: options.stderr } : {}),
 		...(options.modelSpec?.effort ? { effort: options.modelSpec.effort } : {}),
 		...(options.modelSpec?.contextWindow ? { contextWindow: options.modelSpec.contextWindow } : {}),
-		...(options.maxTools ? { maxTurns: options.maxTools } : {}),
 		...(options.sandbox === "read" ? { readOnly: true } : {}),
 	};
 }

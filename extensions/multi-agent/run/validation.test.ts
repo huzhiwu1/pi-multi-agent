@@ -1,15 +1,12 @@
-import { createRunnerSettlement } from "./runner-settlement.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { accepted, captureWorkspace, readFinalMessage, validateReport, verifyResult, writeValidation } from "./validation.js";
 import { skipResult } from "../ui/report.js";
-import { createRunner } from "../bridge/runner.js";
-import { createExtensionState } from "../app/state.js";
 import type { RunResult, TaskSpec } from "../core/types.js";
 
 const report = {
@@ -136,40 +133,6 @@ test("traversal, absolute paths, symlink escape, read-only mutations and unverif
 	);
 	const invalid = { ...context, baseline: { ...baseline, error: "cannot audit" } };
 	assert.ok(validateReport(JSON.stringify(report), invalid).validation.errors.some((e) => e.code === "diff-unavailable"));
-});
-
-test("runner validates authoritative last.md after stdout; legacy keeps its prior parsed report", async (t) => {
-	const { cwd } = repo(t),
-		baseline = captureWorkspace(cwd);
-	const dir = mkdtempSync(join(tmpdir(), "bridge-last-"));
-	t.after(() => rmSync(dir, { recursive: true, force: true }));
-	const runner = createRunner(createExtensionState().board, undefined, undefined, createRunnerSettlement());
-	const make = async (strict: boolean) => {
-		const runDir = join(dir, strict ? "strict" : "legacy");
-		mkdirSync(runDir);
-		const invalid = { ...report, status: "blocked", blocker: "needs human" };
-		const code = `require('node:fs').writeFileSync(${JSON.stringify(join(runDir, "last.md"))},${JSON.stringify(JSON.stringify(invalid))}); console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:${JSON.stringify(JSON.stringify(report))}}})); console.log(JSON.stringify({type:'turn.completed'}));`;
-		return runner.runCodex({
-			argv: ["-e", code],
-			prompt: "",
-			promptViaStdin: false,
-			cwd,
-			runDir,
-			timeoutMs: 1000,
-			label: "authority",
-			sandboxLabel: "read-only",
-			agent: "codex",
-			binPath: process.execPath,
-			validation: strict ? { cwd, baseline, spec: { task: "read", sandbox: "read" } } : undefined,
-		});
-	};
-	const strict = await make(true);
-	assert.equal(strict.structured?.status, "blocked");
-	assert.equal(strict.validation?.ok, false);
-	const legacy = await make(false);
-	assert.equal(legacy.structured?.status, "completed");
-	assert.equal(legacy.validation, undefined);
-	assert.match(legacy.lastMessage, /blocked/);
 });
 
 test("strict Codex cannot use a stale or missing authoritative file; qoder validates stdout", (t) => {

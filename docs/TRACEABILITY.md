@@ -11,9 +11,9 @@
 | G2 | **可会话化**：取消 / steering / 多轮 | SPEC-002 | M3.1/M3.3/M3.4 | `run/session-loop.ts`、`run/session.ts`、`run/thread-lease.ts`、`bridge/agent-spawn.ts` | ✅ 文本 steering（≤8 条/≤4 轮）+ opt-in 自动多轮（默认 1）；`mutate(策略)` 仍属计划 | `run/session-loop.test.ts`；`test/regressions/20261213-multiturn-contract.test.ts`；`sdk-cancellation.test.ts`；`process-group.test.ts` |
 | G3 | **账户 × 模型二维解耦**（单账户多模型、多账户各持目录） | SPEC-011 | M2.19 前置 | `core/agents-config.ts` `resolveModelSpec` | ✅ | `core/agents-config` 单测；本机 `agents.json` 别名实跑 |
 | G4 | **skills/MCP 单一真源（2026-12-12 修订：mount=none，给只读根 + `withMcp` opt-in + 存量清理）** | SPEC-015 | M2.20/B4 | `core/mount.ts`、`ui/mount-command.ts`、`core/argv.ts`、`run/orchestrator.ts`、`bridge/sdk-qoder.ts` | ✅ | `core/mount.test.ts`（清理幂等/备份/conflict/withMcp 过滤）、`test/regressions/20261212-mount-cleanup-idempotent.test.ts`、`core/argv.test.ts`（skills 只读根闸门） |
-| G5 | **传输：Codex 常驻优先，Qoder 一次性默认** | SPEC-012/014 | M2.18/M3.9 | `bridge/{transport,sdk-codex,sdk-qoder,app-server}.ts` | ✅ 默认选路与降级矩阵已验证，失败集合较基线缩小 | `bridge/app-server.test.ts`；真实只读 turn 事件序列；`transport.test.ts` |
+| G5 | **传输：Codex=app-server，Qoder=sdk-qoder；每端一条路** | SPEC-012 | PLAN-DROP-EXEC | `bridge/{transport,sdk-qoder,app-server}.ts` | ✅ exec/sdk-codex 与降级路径删除；CLI/子命令/登录预检硬失败 | `bridge/transport.test.ts` 三种预检与 Qoder 失败；`bridge/app-server.test.ts` 默认派发、握手失败与池化 |
 | G5.1 | **app-server 会话内复用**：三元键、空闲关闭、故障重连、会话退出清理 | SPEC-012 | M3.9 | `bridge/app-server-pool.ts`、`run/orchestrator/sdk-attempt.ts`、`ui/events.ts` | 🔨 普通派发已接入，共享租约仍等待子进程退出 | `bridge/app-server-pool.test.ts` 五项真实子进程用例 |
-| G5.2 | **实际传输回执**：传输、降级原因与池化连接证据 | SPEC-001/012/014 | M2.18/M3.9 | `run/orchestrator/sdk-attempt.ts`、`bridge/app-server-pool.ts`、`store/receipt.ts` | 🔨 已接线。启动前阻塞的回执口径待裁决 | `run/orchestrator/sdk-attempt.test.ts` 未登录降级回执；`bridge/app-server.test.ts` 自动选路、冷暖池化与探测失败 |
+| G5.2 | **实际传输回执**：只记两条保留传输与池化连接证据 | SPEC-001/012 | PLAN-DROP-EXEC | `run/orchestrator/sdk-attempt.ts`、`bridge/app-server-pool.ts`、`store/receipt.ts` | ✅ 不再写 transportFallback；预检失败为 skipped，握手/事件流失败保留 app-server | `run/orchestrator/sdk-attempt.test.ts` 预检硬失败；`bridge/app-server.test.ts` 冷暖池化与失败不换通道 |
 | G6 | **登录必经**：注册 provider 引导登录，拒绝才降级并留痕 | SPEC-013 | M2.19 | `core/providers.ts`、`ui/setup.ts` | ✅ `/agent setup` 四种用法；不读 auth 内容、不存 token | `providers.test.ts`、`setup.test.ts` 3/3；smoke 15 命令 |
 | G7 | 回执/报告要**可机器判读**：结构化 schema + 稳定字段 | SPEC-001/010 | M2.13b/M2.13c | `ui/report.ts`（v2）、`core/report-repair.ts` | ✅ | `report.schema-v2.test.ts`、`report-repair.test.ts` |
 | G8 | **跨 agent 只传结论 + 证据指针** | SPEC-016 | M2.21 | `core/handoff.ts`、`delegate.handoff` | ✅ | `core/handoff.test.ts`；实测 verified 无证据被拒、超 2000 token 被拒、不传时 brief 字节不变 |
@@ -59,7 +59,7 @@
 
 | 目标 | SPEC | PLAN | 代码与验证证据 |
 |---|---|---|---|
-| 额外可写根与权限审计 | SPEC-007 | M2.10 | `core/argv.ts` 支持 exec 额外根，`core/argv.test.ts` 覆盖参数位置和只读行为。`core/permissions.test.ts` 覆盖配置和守卫，`run/orchestrator/sdk-attempt.test.ts` 覆盖 exec 回退回执。跨根报告的校验契约待对齐。 |
+| 额外根与权限审计 | SPEC-007 | PLAN-DROP-EXEC | `permissions.roots` 只用于 brief 与工作区审计，不再生成 exec 的 extraWriteRoots。`core/permissions.test.ts` 覆盖配置和守卫；跨根报告的校验契约待对齐。 |
 | 实际接管等级与原生去重 | SPEC-009 | M2.11 | `core/mount.ts` 的 `resolveCodexLaunchHome`：configDir 有 `auth.json`（登录态）才直通 CODEX_HOME，否则退回默认 home（2026-12-12 起，替代已退役的 `resolveMountedCodexHome`）。`core/control.test.ts` 覆盖 L1/L2，`run/orchestrator/sdk-attempt.test.ts` 覆盖回执字段。原生清单枚举与 brief 去重待接入。 |
 
 ## qoder 登录引导（2026-12-09）

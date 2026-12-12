@@ -3,7 +3,6 @@
  * 编排负责同线程只读派发、跳过重报的 verify，并保留首次派发的产物。
  * 这里只决定是否续报，以及如何将新报告和审计信息归回原 run。
  */
-import type { BridgeEvents } from "../bridge/bridge-events.js";
 import type { AgentReport, RunResult } from "./types.js";
 
 export const MAX_REPORT_REPAIRS = 3;
@@ -35,14 +34,6 @@ export function repairPrompt(lastError: string): string {
 		REPORT_INDEX_INSTRUCTIONS,
 		`上一份报告的问题：${lastError}`,
 	].join("\n");
-}
-
-/** Keep isolated repair output while settling bridge events and costs under the original run ID. */
-export function reportRepairBridgeEvents(
-	events: BridgeEvents | undefined,
-	parent: { runId: string; runDir: string },
-): BridgeEvents | undefined {
-	return events && { ...events, start: (attempt) => events.start({ ...attempt, runId: parent.runId, runDir: parent.runDir }) };
 }
 
 /** Update the report only. The task's execution, artifacts and workspace remain authoritative. */

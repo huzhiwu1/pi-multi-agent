@@ -252,55 +252,39 @@ argv  exec -C ~/workspace/pi-multi-agent -s read-only --json …
 全部判"文件不存在"；chain 的 step schema 当时也没有 `files`/`cwd` 字段。回归用例：
 `test/regressions/20261210-dispatch-defaults.test.ts`。
 
-### 4.4 换了传输，流程就不一样（exec / codex-sdk / qoder-sdk）
+### 4.4 两条协议传输，同一编排契约
 
-§4.1 那张十步表描述的是**当前命令行传输（exec）**。一旦走官方 SDK，第 4–7 步的形状就变了：
-不再"拼 argv + spawn"，而是"创建线程对象 + 订阅事件"。
-
-**共通八步**（三条传输都一样）：
+**共通八步**（app-server 与 sdk-qoder 都一样）：
 
 ```text
 1 收参数 + 预检 → 2 定位会话 → 3 建 worktree → 4 执行（唯一分叉点）
 → 5 事件归一化 → 6 校验三门 → 7 写回执 → 8 推进终态
 ```
 
-| 环节 | exec | codex-sdk | qoder-sdk |
-|---|---|---|---|
-| 启动 | `spawn(codex exec … -)`，prompt 走 stdin | `startThread()` → `runStreamed()`；**SDK 内部仍是每次 run 起一个 `codex exec --experimental-json` 子进程** | `query({ prompt })` 复用**常驻 daemon**（双向 JSONL） |
-| 续跑 | `codex exec resume <threadId> -` | `codex.resumeThread(id).runStreamed()` | 同 daemon 会话内继续喂消息 |
-| 事件 | 解析 `--json` 文本 | **类型化** `ThreadEvent`（`item.started/updated/completed`、`turn.completed`） | 类型化消息 + 控制响应 |
-| 参数 | 我们拼 argv（踩过丢 `-s`） | `ThreadOptions`（`sandboxMode/workingDirectory/model/modelReasoningEffort/additionalDirectories`） | `options`（`model/cwd/permissionMode`，枚举 `default|acceptEdits|auto|bypassPermissions`） |
-| 中途插话 | ❌ 只能 turn 边界 | 待确证（app-server 有 `turn/steer`） | prompt 可为 async iterable（需 PAT 才能跑通） |
-| 取消 | SIGTERM 进程组 → SIGKILL | abort 事件流 / 关进程 | 控制面 `interrupt` / `abortController` |
-| 心跳 | 子进程存活 + 文件心跳 | 事件流间隔（SDK 无 heartbeat，需自造） | 同左，且 daemon 可能比 run 活得久 |
+| 环节 | Codex app-server | Qoder sdk-qoder |
+|---|---|---|
+| 启动 | 预检 CLI / app-server / auth，建立或复用 JSON-RPC 连接 | 检查 PAT 与租约，加载 SDK 并复用常驻 daemon |
+| 续跑 | `thread/resume` / `thread/fork` + `turn/start` | SDK `resume` / `forkSession` |
+| 事件 | JSON-RPC 通知映射成 `AgentEvent` | SDK 类型化消息映射成同一 `AgentEvent` |
+| 参数 | cwd、sandbox、model、effort、outputSchema | model、cwd、permissionMode、MCP、contextWindow |
+| 中途插话 | `turn/steer`，校验 expectedTurnId | prompt async iterable 的输入流 |
+| 取消 | 关闭连接与子进程，必要时 `turn/interrupt` | 控制面 interrupt / cancel |
+| 心跳 | 每个统一事件刷新 heartbeat；连接池有独立生命周期 | 每个统一事件刷新 heartbeat；daemon 可跨 run 存活 |
 
 ```mermaid
 sequenceDiagram
   participant O as 编排层
-  participant SDK as codex-sdk
-  participant CLI as codex CLI
-  O->>SDK: startThread({sandboxMode, workingDirectory, model})
-  O->>SDK: thread.runStreamed(input)
-  SDK->>CLI: 启动（SDK 负责参数映射）
-  CLI-->>SDK: 事件流
-  SDK-->>O: thread.started / item.completed / turn.completed（类型化）
-  O->>O: 事件归一化 → 校验三门 → 写回执（transport="sdk"）
-```
-
-```mermaid
-sequenceDiagram
-  participant O as 编排层
-  participant Q as qoder daemon
-  O->>Q: query({prompt, auth: PAT})
-  Q-->>O: 消息流（system / assistant / result）
-  O->>Q: 控制面：interrupt / setPermissionMode / setModel
-  Note over O,Q: prompt 是 async iterable 时可以边跑边喂（未验证）
-  Q-->>O: result（含 total_credits）
-  O->>O: 写回执（transport="sdk-daemon" 或 "exec"）
+  participant C as Codex app-server
+  participant Q as Qoder daemon
+  O->>C: initialize → thread/start|resume → turn/start
+  C-->>O: item/completed / tokenUsage / turn/completed
+  O->>Q: query({prompt, auth: PAT, resume?})
+  Q-->>O: system / assistant / result
+  O->>O: 统一事件 → 校验三门 → 写回执
 ```
 
 **不管走哪条，回执必须一样**：同一份 `receipt.json`（五态 + artifacts + checks + commands + reason + next），
-多一个 `transport` 字段说明用的哪条路。上层判读逻辑不许因传输而变——否则"换个传输就换套行为"，等于没有契约。
+`transport` 只会是 `app-server` 或 `sdk-qoder`。预检、握手和事件流失败都保留原通道事实，不换传输重放。
 
 
 ## 5. 会话与中途纠偏

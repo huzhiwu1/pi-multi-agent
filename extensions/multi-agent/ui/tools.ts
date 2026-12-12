@@ -452,7 +452,6 @@ function delegateTaskDefaults(p: any, agent: ReturnType<typeof resolveAgent>) {
 		inlineBriefing: p.inlineBriefing,
 		worktree: p.worktree,
 		structured: p.structured,
-		maxTools: p.maxTools,
 		agent,
 		verify: p.verify,
 		binPath: p.binPath,

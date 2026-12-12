@@ -15,7 +15,7 @@ import { renderHandoff } from "../core/handoff.js";
 import { sh } from "../core/shell.js";
 import { resolve } from "node:path";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { MAX_EXCERPT_FILES, MAX_EXCERPT_LINES, QODER_MAX_TOOLS, STRUCTURED, DEFAULT_TIMEOUT_SEC } from "../core/config.js";
+import { MAX_EXCERPT_FILES, MAX_EXCERPT_LINES, STRUCTURED, DEFAULT_TIMEOUT_SEC } from "../core/config.js";
 import type { TaskSpec } from "../core/types.js";
 import { MEMORY_CONTEXT_CHARS } from "../store/memory.js";
 
@@ -122,15 +122,7 @@ export function buildBriefing(
 			"- 命名必须自解释：禁止无意义缩写/占位名（a、b、c、x1、abc、foo、bar、tmp、asdf、doSth、test2 之类），禁止拼音。函数/类型/字段/文件名都要能读出用途（`loadJobSnapshots` 而不是 `ldJS`）；先看同目录既有命名风格再起名",
 			"- 不认识的缩写不要自创：领域缩写（如 RPT、DAG）要么沿用仓库既有的，要么写全称",
 			"- 注释与报告里同样不许用占位词与代号：写清楚「哪个文件哪个函数做了什么」，不要用「模块 A/B、方案 1/2」来指代你自己改的东西",
-			...(spec.agent === "qoder"
-				? [
-						"- 不要派生子 agent",
-						// 只在真有上限时才写这句：默认不限，写出来会让模型自我限速（实测它会提前收工）。
-						...(spec.maxTools || QODER_MAX_TOOLS
-							? [`- 工具调用超过 ${spec.maxTools ?? QODER_MAX_TOOLS} 次就停下来，写下「未确证」并回报（超了会被硬性中止）`]
-							: []),
-					]
-				: []),
+			...(spec.agent === "qoder" ? ["- 不要派生子 agent"] : []),
 		])
 		.join("\n");
 	const files = (spec.files ?? []).slice(0, MAX_EXCERPT_FILES).map((f) => {
@@ -307,33 +299,5 @@ export function compileBriefing(
 		brief: role ? compileDelegationPrompt(layers, { preserveText: true }).text : legacyBrief,
 		promptHash: snapshotCompiledPrompt(canonical).hash,
 		...(native?.enumerated && role ? { droppedSkills: role.allowedSkills.filter((skill) => !skillsToInject.includes(skill)) } : {}),
-	};
-}
-
-/**
- * exec 传输时把完整 brief 外置到 temp 文件。
- *
- * delegate 工具的 task 参数在模型上下文中（每轮重读），2000 字符的 brief 直接
- * 作为 task 传进去 = 每轮多 ~2000 个 token。外置后 task 只保留目标描述（≤300
- * 字符），完整 brief 落盘到 temp 文件，子进程通过命令行参数读取。
- *
- * app-server / sdk-qoder 不执行此外置：它们的协议携带任意长度的 prompt。
- */
-export function briefToTempFile(content: string, label?: string): { filePath: string; clean: () => void } {
-	const { mkdtempSync, writeFileSync, rmSync } = require("node:fs") as typeof import("node:fs");
-	const { tmpdir } = require("node:os") as typeof import("node:os");
-	const { join } = require("node:path") as typeof import("node:path");
-	const { createHash } = require("node:crypto") as typeof import("node:crypto");
-	const dir = mkdtempSync(join(tmpdir(), "pi-brief-"));
-	const hash = label ? createHash("sha256").update(label).digest("hex").slice(0, 8) : "brief";
-	const filePath = join(dir, `${hash}.md`);
-	writeFileSync(filePath, content, "utf-8");
-	return {
-		filePath,
-		clean: () => {
-			try {
-				rmSync(dir, { recursive: true, force: true });
-			} catch {}
-		},
 	};
 }

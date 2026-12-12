@@ -1,0 +1,100 @@
+/**
+ * 测试 fixture 的协议桥：保留各场景已有 exec JSONL 生成器，同时让编排真正经过 app-server 选路。
+ * 仅编译进测试，不被生产扩展导入；真实 app-server 的握手、thread/resume 与事件解析仍全部执行。
+ */
+export const APP_SERVER_FIXTURE_PRELUDE = String.raw`
+if (process.argv.includes("app-server")) {
+	if (process.argv.includes("--help")) process.exit(0);
+	let inactivityWatchdog;
+	const armInactivityWatchdog = () => {
+		if (inactivityWatchdog) clearTimeout(inactivityWatchdog);
+		inactivityWatchdog = setTimeout(() => {
+			console.error("app-server fixture received no request for 30s");
+			process.exit(1);
+		}, 30000);
+		inactivityWatchdog.unref();
+	};
+	armInactivityWatchdog();
+	const readline = require("node:readline");
+	const fs = require("node:fs");
+	const os = require("node:os");
+	const path = require("node:path");
+	const { spawnSync } = require("node:child_process");
+	let threadId = "11111111-1111-4111-8111-111111111111";
+	let cwd = process.cwd();
+	let sandbox = "read-only";
+	let resumed = false;
+	let turnNumber = 0;
+	let exitTimer;
+	const write = (message) => console.log(JSON.stringify(message));
+	readline.createInterface({ input: process.stdin }).on("line", (line) => {
+		armInactivityWatchdog();
+		if (exitTimer) clearTimeout(exitTimer);
+		const { id, method, params } = JSON.parse(line);
+		const reply = (result) => write({ id, result });
+		if (method === "initialize") return reply({});
+		if (method === "initialized") return;
+		if (["thread/start", "thread/resume", "thread/fork"].includes(method)) {
+			resumed = method !== "thread/start";
+			cwd = params.cwd;
+			sandbox = params.sandbox;
+			if (params.threadId) threadId = params.threadId;
+			return reply({ thread: { id: threadId } });
+		}
+		if (method === "thread/unsubscribe") return reply({});
+		if (method !== "turn/start") return reply({});
+		const turnId = "fixture-turn-" + ++turnNumber;
+		const prompt = (params.input ?? []).map((entry) => entry.text ?? "").join("\n");
+		const taskMatch = prompt.match(/read (a|b|c|d|x)/);
+		const outputDir = fs.mkdtempSync(path.join(os.tmpdir(), taskMatch ? "fixture-" + taskMatch[1] + "-" : "app-server-fixture-"));
+		fs.writeFileSync(path.join(outputDir, "briefing.md"), prompt);
+		const output = path.join(outputDir, "last.md");
+		const args = ["exec", "-C", cwd, "-s", sandbox, "-o", output];
+		if (resumed) args.push("resume", threadId);
+		if (params.outputSchema) {
+			const schema = path.join(outputDir, "result.schema.json");
+			fs.writeFileSync(schema, JSON.stringify(params.outputSchema));
+			args.push("--output-schema", schema);
+		}
+		args.push("-");
+		const executed = spawnSync(process.execPath, [process.argv[1], ...args], {
+			cwd,
+			env: process.env,
+			input: prompt,
+			encoding: "utf8",
+			timeout: 10000,
+		});
+		let finished = false;
+		for (const outputLine of (executed.stdout ?? "").split("\n").filter(Boolean)) {
+			let event;
+			try { event = JSON.parse(outputLine); } catch { continue; }
+			const item = event.item ?? {};
+			if (event.type === "item.completed" && ["agent_message", "message"].includes(item.type)) {
+				const text = item.text ?? (item.content ?? []).map((part) => part.text ?? "").join("");
+				write({ method: "item/completed", params: { threadId, turnId, item: { type: "agentMessage", text } } });
+			}
+			if (["item.started", "item.completed"].includes(event.type) && ["command_execution", "web_search"].includes(item.type)) {
+				write({ method: "item/completed", params: { threadId, turnId, item: { id: item.id ?? "fixture-tool-" + turnNumber, type: item.type === "web_search" ? "webSearch" : "commandExecution", status: "completed", command: item.command ?? item.type } } });
+			}
+			if (event.type === "turn.completed") {
+				finished = true;
+				const usage = event.usage ?? {};
+				write({ method: "thread/tokenUsage/updated", params: { threadId, turnId, tokenUsage: { last: {
+					inputTokens: usage.input_tokens ?? 0, cachedInputTokens: usage.cached_input_tokens ?? 0,
+					outputTokens: usage.output_tokens ?? 0, reasoningOutputTokens: usage.reasoning_output_tokens ?? 0,
+				} } } });
+				write({ method: "turn/completed", params: { threadId, turn: { id: turnId, status: executed.status === 0 ? "completed" : "failed", error: { message: executed.stderr ?? "fixture exited" } } } });
+			}
+			if (event.type === "turn.failed") {
+				finished = true;
+				write({ method: "turn/completed", params: { threadId, turn: { id: turnId, status: "failed", error: event.error ?? { message: "fixture failed" } } } });
+			}
+		}
+		if (!finished) write({ method: "turn/completed", params: { threadId, turn: { id: turnId, status: executed.status === 0 ? "completed" : "failed", error: { message: executed.stderr ?? "fixture exited" } } } });
+		reply({ turn: { id: turnId } });
+		// 等消费方处理完通知再退出；后续 resume 会取消计时，兼顾报告修复与测试进程退出。
+		exitTimer = setTimeout(() => process.exit(0), 5000);
+		exitTimer.unref();
+	});
+} else {
+`;

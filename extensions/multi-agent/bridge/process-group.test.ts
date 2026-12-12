@@ -7,7 +7,6 @@ import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 import { createAgentSpawn, type AgentExit } from "./agent-spawn.js";
-import { runStatus } from "./termination.js";
 
 test(
 	"exec cancellation removes the sleeping grandchild from the process group",
@@ -50,7 +49,7 @@ test(
 		try {
 			const exit = await exited;
 			assert.ok(grandchildPid, "fixture did not report the sleeping grandchild PID");
-			assert.equal(runStatus({ ...exit, capped: false, stalled: false, turnDone: false, agent: "codex" }), "aborted");
+			assert.equal(exit.aborted, true);
 			const deadline = Date.now() + 1500;
 			while (true) {
 				try {

@@ -178,7 +178,7 @@ test("formatAgentTarget：显式档位优先，否则回落到 CLI 自己配置"
  * 定下的分工是：**能力/传输归面板，页脚只回答"要不要你出手"**。
  * 符号化是为了不把任务名挤出可视区（一行里已经有账户、模型、任务、时长、工具数）。
  */
-test("面板行用符号表示能力：⌁常驻 ⇄可插话 ⚡热启动 ○一次性", () => {
+test("面板行用符号表示能力：⌁常驻 ⇄可插话 ⚡热启动", () => {
 	const calls: any[][] = [];
 	let ctx: ExtensionContext | undefined;
 	const store: BoardState = { boardRows: new Map() };
@@ -194,15 +194,15 @@ test("面板行用符号表示能力：⌁常驻 ⇄可插话 ⚡热启动 ○�
 	assert.match(row, /⚡/u, "热启动命中要有符号");
 	// 图例行已按用户反馈删掉（"显示太拥挤"）：符号本身够了，图例不进面板
 	assert.ok(!lines.some((line: string) => line.includes("⌁常驻")), "不要再渲染图例行");
-	// 一次性传输不能写 ⇄（会骗人）
-	board.boardAdd("b", "codex", "exec 任务", "codex · gpt-6.2-sol", "exec");
+	// 两条保留传输都必须显示常驻与可插话。
+	board.boardAdd("b", "codex", "第二个协议任务", "codex · gpt-6.2-sol", "app-server");
 	board.boardDraw();
-	const execRow = calls
+	const protocolRow = calls
 		.pop()![1]
 		.map(stripAnsi)
-		.find((line: string) => line.includes("exec 任务"))!;
-	assert.match(execRow, /○/u);
-	assert.doesNotMatch(execRow, /⇄/u, "exec 不能插话，不许标 ⇄");
+		.find((line: string) => line.includes("第二个协议任务"))!;
+	assert.match(protocolRow, /⌁/u);
+	assert.match(protocolRow, /⇄/u);
 });
 
 test("讨论块进同一面板：待裁决用 ⚖ + 未决行，裁决后收成一行", () => {
