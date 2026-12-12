@@ -223,3 +223,50 @@ test("死主的锁必须能被接管（否则崩溃后永远开不了）", async
 		rmSync(root, { recursive: true, force: true });
 	}
 });
+
+test("B1a 写入面：recordIntent → 日志 fold 出 launched；再 recordSettled → settled（同 run 续号）", async () => {
+	const root = tempRoot();
+	try {
+		const port = createOrchestrationPort();
+		await port.open({ storageRoot: root });
+		await port.recordIntent({ runId: "real-1", agent: "codex", briefRef: "b.md", pid: 4242, attemptId: "a1" });
+		const afterIntent = await port.journalRuns();
+		assert.equal(afterIntent.status, "ok");
+		assert.equal(afterIntent.status === "ok" ? afterIntent.runs[0].phase : "", "launched", "intent 之后应能 fold 出 launched");
+
+		await port.recordSettled({ runId: "real-1", status: "done", receiptRef: "receipt.json" });
+		const afterSettle = await port.journalRuns();
+		assert.equal(afterSettle.status, "ok");
+		const run = afterSettle.status === "ok" ? afterSettle.runs[0] : undefined;
+		assert.equal(run?.phase, "settled");
+		assert.equal(run?.status, "done");
+		assert.equal(run?.receiptRef, "receipt.json");
+		await port.close();
+
+		// 重新打开后仍能读回（真落盘，不是内存）
+		const reopened = createOrchestrationPort();
+		await reopened.open({ storageRoot: root });
+		const again = await reopened.journalRuns();
+		assert.equal(again.status === "ok" ? again.runs[0].status : "", "done", "重开必须读回同一份日志");
+		await reopened.close();
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("B1a 写入面：两个 run 各自从 1 起号，互不判损坏（F1 回归）", async () => {
+	const root = tempRoot();
+	try {
+		const port = createOrchestrationPort();
+		await port.open({ storageRoot: root });
+		await port.recordIntent({ runId: "a", agent: "codex" });
+		await port.recordSettled({ runId: "a", status: "done" });
+		await port.recordIntent({ runId: "b", agent: "qoder" });
+		const result = await port.journalRuns();
+		assert.equal(result.status, "ok", "两条独立链不许被判成 duplicate");
+		assert.equal(result.status === "ok" ? result.runs.length : 0, 2);
+		await port.close();
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});

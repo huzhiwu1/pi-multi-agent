@@ -1602,7 +1602,7 @@ gantt
 
 | 步骤 | 改哪个文件 | 做什么 | 为什么是这个顺序 |
 |---|---|---|---|
-| **B1a 端口支持外部驱动** | `orchestration/port.ts`、`orchestration/dispatch-task.ts` | 新增第二种任务：`ExternalDispatch`。`prepared` 只落 intent；`launched` **不 spawn**，而是 `waiting` 在一个「结算信号」上；由编排层显式 `settle(runId, status)` 推进到终态 | 现在的假任务是"自己跑完"，直接拿来双写会造出与真实派发不一致的影子状态 |
+| **B1a 日志层（已落地，原计划写的是「ExternalDispatch 任务」，实现改为 journal）** | `orchestration/journal.ts`、`port.ts` | `orchestration.dispatch` entry 写 `intent`/`settled` 两条事实；`foldJournal()` 折回相位。**每个 run 一条 seq 链**（全量单链会让第二次派发被判 duplicate）；终态用类型强制必带 status，后到条目只留 anomaly 不改写 | 用任务承载"外部驱动"要另造一套等待语义（评审警告的两套状态）；日志层只追加事实，相位推进仍由既有编排决定 |
 | **B1b 编排侧打点** | `run/orchestrator.ts`（只加调用，不改既有逻辑）、`orchestration/mirror.ts`（新） | `prepareSpawnPhase` 成功后调 `port.intent(...)`；`finalizeSpawnPhase` 里 `writeReceipt` 之后调 `port.settle(...)`。两个调用都 **best-effort**：端口不存在/只读/抛错 → 记一条失败计数，不影响主流程 | 现有 `receipt` 仍是唯一对外的终态来源；B1 只做"同一事实写第二处" |
 | **B1c 对账用例（B1 的验收门）** | `orchestration/mirror.test.ts`（新） | 同一输入跑一次派发 → 断言 `receipt.status` 与端口里该 run 的终态**一致**；不一致即失败 | 没有这条用例，"双写"就是两套状态各说各话 |
 | **B1d 失败可见** | `ui/orchestration-command.ts`、`core/types.ts` | 新增 `orchestrationMirrorFailures` 计数与最后一条错误；命令里显示"镜像失败 N 次（最后：…）" | 双写失败若静默，等于日志里悄悄少了一条事实 |

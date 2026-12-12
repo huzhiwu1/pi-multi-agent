@@ -20,6 +20,8 @@ import { join } from "node:path";
 import { Harness, createRegistry, defineExtension } from "@earendil-works/pi-durable";
 import { openNodeJsonlStorage } from "@earendil-works/pi-durable/storage/jsonl/node";
 import { DispatchTask, type DispatchInput, type DispatchResult } from "./dispatch-task.js";
+import { DispatchEntry, foldJournal, type DispatchPayload, type FoldResult, type JournalEntry } from "./journal.js";
+import { createSeqStamper } from "./seq.js";
 
 export type RunId = string;
 
@@ -39,6 +41,21 @@ export interface RunProjection {
 export interface Page<T> {
 	readonly items: readonly T[];
 	readonly next?: string;
+}
+
+export interface IntentFacts {
+	readonly runId: string;
+	readonly agent?: string;
+	readonly briefRef?: string;
+	readonly pid?: number;
+	readonly attemptId?: string;
+}
+
+export interface SettledFacts {
+	readonly runId: string;
+	readonly status: string;
+	readonly reason?: string;
+	readonly receiptRef?: string;
 }
 
 export interface RecoveryDecision {
@@ -83,6 +100,12 @@ export interface OrchestrationPort {
 	scanRuns(limit: number, cursor?: string): Promise<Page<RunProjection>>;
 	/** 只读原因（undefined = 可写）。 */
 	readOnly(): string | undefined;
+	/** 真实派发开始时追加 intent（B1b 在 prepareSpawnPhase 之后调用）。 */
+	recordIntent(input: IntentFacts): Promise<void>;
+	/** 派发结束时追加 settled（B1b 在写完 receipt 之后调用）。 */
+	recordSettled(input: SettledFacts): Promise<void>;
+	/** 读回日志并 fold（**恢复决策的唯一输入**；B0 的 task 投影只做演示，不参与判定）。 */
+	journalRuns(): Promise<FoldResult>;
 }
 
 // `@earendil-works/chord` 的 Context 与 `pi-ai` 的 Models 是 pi-durable 的**传递**依赖，顶层解析不到，
@@ -233,6 +256,7 @@ function decideRecovery(run: RunProjection, state: { outcome?: { status?: string
 export function createOrchestrationPort(): OrchestrationPort {
 	const instanceToken = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 	let harness: Harness | undefined;
+	let storage: Awaited<ReturnType<typeof openNodeJsonlStorage>> | undefined;
 	let scheduling: "paused" | "running" | "closing" = "paused";
 	let readOnlyReason: string | undefined;
 	let storageRoot: string | undefined;
@@ -242,6 +266,78 @@ export function createOrchestrationPort(): OrchestrationPort {
 		if (readOnlyReason !== undefined) throw new StorageReadOnlyError(readOnlyReason);
 		if (!harness) throw new Error("port not open");
 		return harness;
+	};
+
+	/** 编排日志的会话 id 是 number（String() 之后 scanEntries 会报 Unknown conversation），落在 sidecar 里。 */
+	const conversationFile = (): string => join(storageRoot ?? "", "orchestration.json");
+
+	const readConversationId = (): number | undefined => {
+		try {
+			const parsed = JSON.parse(readFileSync(conversationFile(), "utf8")) as { conversationId?: unknown };
+			// 落盘的是 JSON number（上游 id 的运行时形态），读回来按 branded 类型还原
+			return typeof parsed.conversationId === "number" ? parsed.conversationId : undefined;
+		} catch {
+			return undefined;
+		}
+	};
+
+	const ensureConversation = async (): Promise<number> => {
+		const existing = readConversationId();
+		if (existing !== undefined) return existing;
+		const h = requireWritable();
+		const created = await h.commit(async (tx) => {
+			const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
+			// 上游 id 是 branded（编译期区分用途），运行时就是 number；在这里还原成 number 存 sidecar
+			return { id: conversation.id as unknown as number };
+		}, portContext);
+		try {
+			writeFileSync(conversationFile(), `${JSON.stringify({ conversationId: created.id })}\n`);
+		} catch {
+			/* sidecar 写不进去不该让派发失败：下次会新建一个会话，日志按会话隔离仍可读 */
+		}
+		return created.id;
+	};
+
+	const readJournalEntries = async (): Promise<JournalEntry[]> => {
+		const h = requireWritable();
+		const conversationId = readConversationId();
+		if (conversationId === undefined || !storage) return [];
+		// branded id 只在编译期存在：从 sidecar 读回的是 number，这里还原一次
+		// 必须显式 ascending：上游 EntryQuery 默认是 **descending**（最新在前），
+		// 反过来喂给 fold 会让每个 run 的链从 seq=2 开始 → 被判"链头缺失/缺口"（实测踩过）。
+		const page = await storage.scanEntries(
+			{ conversationId: conversationId as never, order: "ascending" },
+			1000,
+			undefined,
+			portContext,
+		);
+		void h;
+		return page.items.map((item) => ({ kind: item.kind, data: item.data }));
+	};
+
+	/** 追加一条派发事实：先 fold 出"该 run 的最后一条信封"，再续盖（每个 run 一条链）。 */
+	const appendDispatch = async (
+		input: Omit<DispatchPayload, "seq" | "prevSeq" | "at"> & { kind: "intent" | "settled" },
+	): Promise<void> => {
+		const h = requireWritable();
+		const before = foldJournal(await readJournalEntries());
+		if (before.status !== "ok") {
+			// 日志已经坏了：继续写只会扩大损坏面，交给对账（§5.14 禁止在这种情况下推进相位）
+			throw new Error(`refused: log-incomplete (${before.reason})`);
+		}
+		const chain = await readJournalEntries();
+		const sameRun = chain
+			.filter((item): item is { kind: unknown; data: DispatchPayload } => item.kind === DispatchEntry.kind)
+			.map((item) => item.data)
+			.filter((payload) => payload.runId === input.runId);
+		const last = sameRun.at(-1);
+		const stamper = createSeqStamper(last ? { seq: last.seq, prevSeq: last.prevSeq } : undefined);
+		const envelope = stamper.stamp();
+		const payload = { ...input, seq: envelope.seq, prevSeq: envelope.prevSeq, at: Date.now() } as DispatchPayload;
+		const conversationId = await ensureConversation();
+		await h.commit(async (tx) => {
+			await tx.appendEntry(DispatchEntry, conversationId as never, { data: payload });
+		}, portContext);
 	};
 
 	return {
@@ -256,7 +352,6 @@ export function createOrchestrationPort(): OrchestrationPort {
 				scheduling = "paused";
 				return;
 			}
-			let storage;
 			try {
 				storage = await openNodeJsonlStorage(options.storageRoot, portContext);
 			} catch (error) {
@@ -343,6 +438,19 @@ export function createOrchestrationPort(): OrchestrationPort {
 
 		readOnly() {
 			return readOnlyReason;
+		},
+
+		// —— B1a 写入面：真实派发在里程碑上追加两条事实（intent / settled） ——
+		async recordIntent(input) {
+			await appendDispatch({ ...input, kind: "intent" });
+		},
+
+		async recordSettled(input) {
+			await appendDispatch({ ...input, kind: "settled" });
+		},
+
+		async journalRuns() {
+			return foldJournal(await readJournalEntries());
 		},
 	};
 }

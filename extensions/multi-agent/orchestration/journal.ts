@@ -1,31 +1,47 @@
 /**
  * 派发生命周期的日志层（B1a）。
  *
- * 为什么用 entry 而不是新任务类型：一次真实派发的相位推进由**既有编排**决定（它知道什么时候
- * 真的起了进程、什么时候真拿到回执）。若把它硬塞进上游 task 的相位机，就得再实现一套
- * "外部驱动"的等待语义——那正是评审警告的"两套状态各说各话"。
- * 这里只做一件事：**把 intent 与 settled 两条事实追加进日志，再 fold 回来**。
+ * 为什么用 entry 而不是新的任务类型：一次真实派发的相位推进由既有编排决定（它知道何时真的起了
+ * 进程、何时真拿到回执）。硬塞进上游 task 的相位机就得再实现一套"外部驱动"的等待语义，
+ * 那正是评审警告的「两套状态各说各话」。本模块只做两件事：追加事实、fold 回来。
  *
- * 边界：本模块不碰存储路径、不发送、不起进程；追加与读取由 port 负责（它持有 storage/conversation）。
- * 契约：每条 `orchestration.dispatch` 的 data 里带 `{seq, prevSeq}` 信封，复用 seq.ts 的链校验；
- * 链坏即 `log-incomplete`，调用方必须按 §5.14 禁止重派。
+ * 边界：不碰存储路径、不发消息、不起进程；追加与读取由 port 负责（它持有 storage/conversation）。
+ *
+ * 三条被评审钉过的契约（改之前先读）：
+ * 1. **seq 链按 runId 独立**：早期版本把所有条目拼成一条全局链，于是「第二次派发」必然撞 duplicate，
+ *    并被 fold 误诊为日志损坏 → 恢复通道整体停摆。现在每个 run 一条链（互不影响），
+ *    发号器按 run 续盖（createSeqStamper(resumeAfter)）。
+ * 2. **终态写一次就不再变**：settled 的类型里 status 是**必填**（把洞从运行时搬到编译期）；
+ *    后到的 settled 只增加 settlings 计数，结论不同则写 anomaly，绝不改写 status/reason。
+ * 3. **两种失败必须可区分**：`log-incomplete`（自家条目坏了/链断了）与"空日志"（合法的没有记录）
+ *    用可辨识联合表示，调用方必须 narrow —— 少看一眼就会把"没派过"当成"日志坏了"（或反之）。
  */
 import { defineEntry } from "@earendil-works/pi-durable";
 import { checkSeqChain, type SeqEnvelope } from "./seq.js";
 
-/** 必须是 JSON 对象（上游 `defineEntry<D>` 要求 `D extends JsonValue`），所以用 type 而不是 interface。 */
-export type DispatchPayload = {
-	readonly runId: string;
-	readonly kind: "intent" | "settled";
-	readonly seq: number;
-	readonly prevSeq: number | null;
-	readonly at: number;
-	readonly agent?: string;
-	readonly briefRef?: string;
-	/** settled 才有：与 receipt 的终态词表一致 */
-	readonly status?: string;
-	readonly reason?: string;
-};
+export type DispatchPayload =
+	| {
+			readonly runId: string;
+			readonly kind: "intent";
+			readonly seq: number;
+			readonly prevSeq: number | null;
+			readonly at: number;
+			readonly agent?: string;
+			readonly briefRef?: string;
+			readonly pid?: number;
+			readonly attemptId?: string;
+	  }
+	| {
+			readonly runId: string;
+			readonly kind: "settled";
+			readonly seq: number;
+			readonly prevSeq: number | null;
+			readonly at: number;
+			/** 与 receipt 的终态词表一致；**必填**——没有结论的 settled 是无意义的 */
+			readonly status: string;
+			readonly reason?: string;
+			readonly receiptRef?: string;
+	  };
 
 export const DispatchEntry = defineEntry<DispatchPayload>("orchestration.dispatch");
 
@@ -36,63 +52,108 @@ export interface JournalRun {
 	readonly briefRef?: string;
 	readonly status?: string;
 	readonly reason?: string;
+	readonly receiptRef?: string;
 	readonly intents: number;
 	readonly settlings: number;
+	/** 后到的 settled 与第一条结论不同：留痕但**不改写**终态。 */
+	readonly anomaly?: string;
 }
 
-export interface FoldResult {
-	readonly runs: readonly JournalRun[];
-	/** 非空 = 日志不完整（seq 链坏），调用方必须禁止重派。 */
-	readonly logIncomplete?: string;
+export type FoldResult =
+	{ readonly status: "ok"; readonly runs: readonly JournalRun[] } | { readonly status: "log-incomplete"; readonly reason: string };
+
+/** 入参保留 `kind`：才能区分"别人的条目（忽略）"与"自家条目但 data 坏（必须报损坏）"。 */
+export interface JournalEntry {
+	readonly kind?: unknown;
+	readonly data?: unknown;
 }
 
-const isPayload = (value: unknown): value is DispatchPayload => {
+const KIND = DispatchEntry.kind;
+
+function isPayload(value: unknown): value is DispatchPayload {
 	if (value === null || typeof value !== "object") return false;
-	const data = value as Partial<DispatchPayload>;
-	return typeof data.runId === "string" && (data.kind === "intent" || data.kind === "settled") && typeof data.seq === "number";
-};
+	const data = value as Record<string, unknown>;
+	if (typeof data.runId !== "string" || data.runId.length === 0) return false;
+	if (typeof data.seq !== "number" || !Number.isInteger(data.seq) || data.seq < 1) return false;
+	if (data.prevSeq !== null && (typeof data.prevSeq !== "number" || !Number.isInteger(data.prevSeq))) return false;
+	if (data.kind === "intent") return true;
+	return data.kind === "settled" && typeof data.status === "string" && data.status.length > 0;
+}
 
 /**
  * 把条目折成每个 run 的当前状态。
  *
- * 规则（与 §5.6 对齐）：intent → launched；settled → settled（终态）。**重复 settled 不算错**
- * （上报一次即可），但两个不同终态算异常：以第一条为准并在 reason 里标出来——
- * 终态一旦写下就不该被改写，这与"日志只追加"的原则一致。
+ * 校验顺序：先按 kind 认出自家条目 → 形状坏即 log-incomplete（不静默丢）→ 再按 runId 分组，
+ * 每组独立做 seq 链校验（F1）→ 最后逐组合并状态。
  */
-export function foldJournal(entries: readonly { readonly data?: unknown }[]): FoldResult {
-	const payloads: DispatchPayload[] = [];
-	for (const entry of entries) if (isPayload(entry.data)) payloads.push(entry.data);
-	const chain = checkSeqChain(payloads.map((p): SeqEnvelope => ({ seq: p.seq, prevSeq: p.prevSeq })));
-	if (chain.status !== "ok") {
-		return { runs: [], logIncomplete: `${chain.failure.reason} at #${chain.failure.at}: ${chain.failure.detail}` };
-	}
-	const runs = new Map<string, JournalRun>();
-	for (const payload of payloads) {
-		const previous = runs.get(payload.runId);
-		if (payload.kind === "intent") {
-			runs.set(payload.runId, {
-				runId: payload.runId,
-				phase: previous?.phase === "settled" ? "settled" : "launched",
-				agent: previous?.agent ?? payload.agent,
-				briefRef: previous?.briefRef ?? payload.briefRef,
-				status: previous?.status,
-				reason: previous?.reason,
-				intents: (previous?.intents ?? 0) + 1,
-				settlings: previous?.settlings ?? 0,
-			});
-			continue;
+export function foldJournal(entries: readonly JournalEntry[]): FoldResult {
+	const ours: DispatchPayload[] = [];
+	for (const entry of entries) {
+		if (entry.kind !== KIND) continue; // 别人的条目：忽略（同一会话里还有别的 entry）
+		if (!isPayload(entry.data)) {
+			// 自家条目但形状坏：不能当成"没有记录"——那会让恢复方以为无事可做
+			return { status: "log-incomplete", reason: `malformed dispatch entry: ${JSON.stringify(entry.data)?.slice(0, 200)}` };
 		}
-		const conflict = previous?.status !== undefined && previous.status !== payload.status;
-		runs.set(payload.runId, {
-			runId: payload.runId,
-			phase: "settled",
-			agent: previous?.agent,
-			briefRef: previous?.briefRef,
-			status: previous?.status ?? payload.status,
-			reason: conflict ? `${previous?.reason ?? ""} (later settled as ${payload.status}, ignored)`.trim() : payload.reason,
-			intents: previous?.intents ?? 0,
-			settlings: (previous?.settlings ?? 0) + 1,
-		});
+		ours.push(entry.data);
 	}
-	return { runs: [...runs.values()] };
+
+	const chains = new Map<string, DispatchPayload[]>();
+	for (const payload of ours) {
+		const chain = chains.get(payload.runId);
+		if (chain) chain.push(payload);
+		else chains.set(payload.runId, [payload]);
+	}
+	for (const [runId, chain] of chains) {
+		const result = checkSeqChain(chain.map((p): SeqEnvelope => ({ seq: p.seq, prevSeq: p.prevSeq })));
+		if (result.status !== "ok") {
+			// 每个 run 一条链：一个 run 坏了不该毒化其它 run，但必须报出是哪一个
+			return {
+				status: "log-incomplete",
+				reason: `${runId}: ${result.failure.reason} at #${result.failure.at} — ${result.failure.detail}`,
+			};
+		}
+	}
+
+	const runs: JournalRun[] = [];
+	for (const [runId, chain] of chains) {
+		let current: JournalRun | undefined;
+		for (const payload of chain) {
+			current = applyPayload(runId, current, payload);
+		}
+		if (current) runs.push(current);
+	}
+	return { status: "ok", runs };
+}
+
+/** 单条事实的状态转移。终态之后的任何事实都只做"留痕"，不改结论。 */
+function applyPayload(runId: string, previous: JournalRun | undefined, payload: DispatchPayload): JournalRun {
+	if (payload.kind === "intent") {
+		return {
+			runId,
+			phase: previous?.phase === "settled" ? "settled" : "launched",
+			agent: previous?.agent ?? payload.agent,
+			briefRef: previous?.briefRef ?? payload.briefRef,
+			status: previous?.status,
+			reason: previous?.reason,
+			receiptRef: previous?.receiptRef,
+			intents: (previous?.intents ?? 0) + 1,
+			settlings: previous?.settlings ?? 0,
+			anomaly: previous?.anomaly,
+		};
+	}
+	const settledAlready = previous?.phase === "settled";
+	const conflict = settledAlready && previous?.status !== payload.status;
+	return {
+		runId,
+		phase: "settled",
+		agent: previous?.agent,
+		briefRef: previous?.briefRef,
+		// 第一条结论优先：settledAlready 时绝不覆盖 status/reason/receiptRef
+		status: settledAlready ? previous?.status : payload.status,
+		reason: settledAlready ? previous?.reason : payload.reason,
+		receiptRef: settledAlready ? previous?.receiptRef : payload.receiptRef,
+		intents: previous?.intents ?? 0,
+		settlings: (previous?.settlings ?? 0) + 1,
+		anomaly: conflict ? `later settled as ${payload.status}, ignored` : previous?.anomaly,
+	};
 }
