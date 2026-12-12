@@ -55,6 +55,8 @@ export interface JournalRun {
 	readonly receiptRef?: string;
 	readonly intents: number;
 	readonly settlings: number;
+	/** 该 run 最近一条事实的时间。用来判断"某个缺口是不是早于日志真正开始记录之后"。 */
+	readonly lastAt: number;
 	/** 后到的 settled 与第一条结论不同：留痕但**不改写**终态。 */
 	readonly anomaly?: string;
 }
@@ -138,6 +140,7 @@ function applyPayload(runId: string, previous: JournalRun | undefined, payload: 
 			receiptRef: previous?.receiptRef,
 			intents: (previous?.intents ?? 0) + 1,
 			settlings: previous?.settlings ?? 0,
+			lastAt: payload.at,
 			anomaly: previous?.anomaly,
 		};
 	}
@@ -154,6 +157,7 @@ function applyPayload(runId: string, previous: JournalRun | undefined, payload: 
 		receiptRef: settledAlready ? previous?.receiptRef : payload.receiptRef,
 		intents: previous?.intents ?? 0,
 		settlings: (previous?.settlings ?? 0) + 1,
+		lastAt: payload.at,
 		anomaly: conflict ? `later settled as ${payload.status}, ignored` : previous?.anomaly,
 	};
 }

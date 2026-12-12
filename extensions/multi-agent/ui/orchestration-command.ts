@@ -63,7 +63,11 @@ export function registerOrchestrationCommand(codex: CommandRegistrar, state: Ext
 				const scan = scanReceipts(state.runsDir, journal);
 				const { ensureBaseline: baselineOf, orchestrationRoot } = await import("../orchestration/paths.js");
 				const untracked = scanUntracked(state.runsDir, journal, { since: baselineOf(orchestrationRoot(ctx.cwd)) });
-				const problems = scan.mismatches.length + untracked.untracked.length + (state.orchestrationMirrorFailures ?? 0);
+				// 判据：晚于"最近一次成功记录"的缺口 = 真丢写；更早的 = 日志开始记录之前的历史 run
+				const newest = journal.status === "ok" ? Math.max(0, ...journal.runs.map((run) => run.lastAt)) : 0;
+				const stale = { untracked: untracked.untracked.filter((item) => item.mtime > newest) };
+				const historic = { untracked: untracked.untracked.filter((item) => item.mtime <= newest) };
+				const problems = scan.mismatches.length + stale.untracked.length + (state.orchestrationMirrorFailures ?? 0);
 
 				// 第一段：一句人话结论。体检全绿时不该让人读五行技术字段。
 				const head =
@@ -82,10 +86,14 @@ export function registerOrchestrationCommand(codex: CommandRegistrar, state: Ext
 						: undefined,
 					scan.mismatches.length > 0 ? `✖ ${scan.mismatches.length} 条「回执与日志结论不一致」` : undefined,
 					...scan.mismatches.slice(0, 5).map((item) => `    ${item.runId}：${item.reason}`),
-					untracked.untracked.length > 0
-						? `✖ ${untracked.untracked.length} 条「磁盘有回执、日志里没有」：多为开关开启之前/关闭期间派发的 run（那份日志本来就没记）；若都发生在开启之后，才说明双写丢了`
+					// 只有"晚于最近一次成功记录"的缺口才算真丢写；更早的是日志开始记录之前的历史 run
+					stale.untracked.length > 0
+						? `✖ ${stale.untracked.length} 条「磁盘有回执、日志里没有」——发生在日志开始记录之后，说明双写丢了`
 						: undefined,
-					...untracked.untracked.slice(0, 3).map((name) => `    ${name}`),
+					...stale.untracked.slice(0, 3).map((item) => `    ${item.name}`),
+					historic.untracked.length > 0
+						? `ℹ ${historic.untracked.length} 条历史缺口（早于最近一次记录，属迁移期，忽略即可）`
+						: undefined,
 				].filter((line): line is string => line !== undefined);
 				ctx.ui.notify(lines.join("\n"), problems === 0 && !readOnly ? "info" : "warning");
 			} catch (error) {

@@ -66,7 +66,7 @@ test("丢写检测：磁盘有回执但日志没有 → 必须报出来（否则
 		const scan = scanUntracked(runsDir, fold);
 		assert.equal(scan.scanned, 2, "两条都在时间窗内");
 		assert.deepEqual(scan.untracked.length, 1);
-		assert.match(scan.untracked[0], /run-lost/);
+		assert.match(scan.untracked[0].name, /run-lost/);
 	} finally {
 		rmSync(runsDir, { recursive: true, force: true });
 	}
@@ -110,10 +110,37 @@ test("迁移基线：基线之前的历史回执不算丢写（修 180 条误报
 		const baseline = Date.now() - 30_000; // 基线在 legacy 之后、new 之前
 		const scan = scanUntracked(runsDir, fold, { since: baseline });
 		assert.deepEqual(
-			scan.untracked.map((name) => (name.includes("legacy") ? "legacy" : "new")),
+			scan.untracked.map((item) => (item.name.includes("legacy") ? "legacy" : "new")),
 			["new"],
 			"只有基线之后的回执才参与丢写判定",
 		);
+	} finally {
+		rmSync(runsDir, { recursive: true, force: true });
+	}
+});
+
+test("lastAt 让调用方能区分「历史缺口」与「真丢写」：早于最近一次记录的不算丢写", () => {
+	const runsDir = mkdtempSync(join(tmpdir(), "untracked-"));
+	try {
+		runDirWithReceipt(runsDir, "before", "done");
+		runDirWithReceipt(runsDir, "after", "done");
+		const dirBefore = join(runsDir, readdirSync(runsDir).find((name) => name.includes("before")) ?? "");
+		const past = new Date(Date.now() - 60_000);
+		utimesSync(dirBefore, past, past);
+
+		const fold = foldJournal([
+			{
+				kind: "orchestration.dispatch",
+				data: { runId: "known", kind: "settled", seq: 1, prevSeq: null, at: Date.now() - 30_000, status: "done" },
+			},
+		]);
+		const scan = scanUntracked(runsDir, fold);
+		assert.equal(scan.untracked.length, 2);
+		const newest = Math.max(0, ...(fold.status === "ok" ? fold.runs.map((run) => run.lastAt) : []));
+		const stale = scan.untracked
+			.filter((item) => item.mtime > newest)
+			.map((item) => (item.name.includes("after") ? "after" : "before"));
+		assert.deepEqual(stale, ["after"], "只有晚于最近一次记录的那条才算真丢写");
 	} finally {
 		rmSync(runsDir, { recursive: true, force: true });
 	}

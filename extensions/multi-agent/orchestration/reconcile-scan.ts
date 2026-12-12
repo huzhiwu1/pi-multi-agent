@@ -71,7 +71,7 @@ export function scanReceipts(runsDir: string, fold: FoldResult): ReconcileScan {
 }
 
 export interface UntrackedScan {
-	readonly untracked: readonly string[];
+	readonly untracked: readonly { readonly name: string; readonly mtime: number }[];
 	readonly scanned: number;
 }
 
@@ -101,7 +101,7 @@ export function scanUntracked(
 		return { untracked: [], scanned: 0 };
 	}
 	let scanned = 0;
-	const untracked: string[] = [];
+	const untracked: { name: string; mtime: number }[] = [];
 	for (const entry of entries) {
 		if (!entry.isDirectory()) continue;
 		const dir = join(runsDir, entry.name);
@@ -116,7 +116,7 @@ export function scanUntracked(
 		scanned += 1;
 		// run 目录名形如 <时间戳>-<slug>-<hash>，只要日志里有任何 runId 被目录名包含就算已跟踪
 		if ([...known].some((runId) => entry.name.includes(runId))) continue;
-		untracked.push(entry.name);
+		untracked.push({ name: entry.name, mtime });
 	}
 	return { untracked, scanned };
 }
