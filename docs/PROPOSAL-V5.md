@@ -76,6 +76,7 @@
 | 怎么证明改对了 | §9 度量与验收 |
 | **看不懂术语（相位 / DAG / 回执 / 幂等…）** | **§0.1 人话版 + §0.2 术语表** |
 | 现在到底长什么样 | §5.0 现状三张对照图 |
+| **想自己核对数字（不信表格）** | §4.4：9 条断言 → 命令 → 本仓实测输出 |
 
 ---
 
@@ -210,18 +211,36 @@
 | D3 | 只有"主 agent 裁判"一种仲裁 | 单写者（Cognition）/ 共享板（Claude teams，实验且默认关闭）/ reducer（LangGraph） | 我们的选择是**可辩护的**（符合"主 agent 是裁判"），但缺"共享板"这条低成本协作路径（`three-way` 中继仍是 3-4 轮） |
 | D4 | 相位/事件自研词表 | OTel GenAI `invoke_agent`/`execute_tool`/`plan` | 以后接任何观测后端都要再翻译一次；现在对齐成本最低（还没人依赖我们的字段名） |
 
-### 4.4 复核方式（谁都能重跑）
+### 4.4 怎么自己复核（断言 ↔ 命令 ↔ 实测输出）
+
+> **这一节故意不是图。** 它是"证据复现清单"：给要核对的人**粘贴即跑**。图的职责在 §5.0（现在长什么样）。
+> 每条都能在 10 秒内跑完，最后一列是 2026-12-12 在本仓的**实测输出**——不是"我认为应该是"。
+
+| # | 断言（人话） | 命令 | 实测输出（本仓） | 对应 |
+|---|---|---|---|---|
+| 1 | 那套写好的"传输适配器"没有任何地方调用 | `grep -rn "bridge/adapters" extensions --include=*.ts \| grep -v "^extensions/multi-agent/bridge/adapters/" \| wc -l` | `0`（零引用） | S1 |
+| 2 | 另一个"统一入口"函数也没人调 | `grep -rn "runTransport" extensions --include=*.ts \| wc -l` | `1`（只有定义行） | S1 |
+| 3 | 结局是**直接覆盖写**，不是原子写 | `sed -n '216,222p' extensions/multi-agent/run/runner-settlement.ts` | `function writeRunReceipts(...)`，随后 `writeFileSync` 直写 `meta.json` + `result.json` | S2 |
+| 4 | 对账逻辑里**根本不认**"在等你回答" | `grep -c "awaiting\|questions" extensions/multi-agent/store/reconcile-runs.ts` | `0` | S2 / J3 |
+| 5 | 拒绝类派发**不落回执**，直接返回 | `sed -n '341,344p' extensions/multi-agent/run/orchestrator.ts` | `return skipResult(...)`（steer 超限 / bridge 不健康两条） | S2 |
+| 6 | "不是 qoder 就当 codex"这种写法有多少处 | `grep -rn '=== *"qoder" *? *"qoder" *: *"codex"' extensions --include=*.ts \| wc -l` | `9` | S3 / J2 |
+| 7 | 跨进程只允许 **2 个**同时跑 | `sed -n '135,137p' extensions/multi-agent/run/leases.ts` | 注释 `Fixed shared ceiling of two` + `for (let slot = 0; slot < 2; slot++)` | S6 |
+| 8 | 有依赖的任务图**只能只读**，不能并行写 | `sed -n '49,51p' extensions/multi-agent/run/dag.ts` | `P0 DAG requires all tasks sandbox=read without worktree` | C1 |
+| 9 | agent 名字被写死多少处（加人的成本） | `grep -rn '"codex"' extensions --include=*.ts \| grep -v '\.test\.ts' \| wc -l`（qoder 同理） | `codex=109` / `qoder=77` | S3 / J2 |
+
+**一次跑完**（把 9 条拼成一段，输出应与上表数字一致）：
 
 ```bash
-grep -rn "bridge/adapters" extensions --include=*.ts | grep -v "^extensions/multi-agent/bridge/adapters/"  # 空 = 零引用
-grep -rn "runTransport" extensions --include=*.ts | wc -l                                                # 1 = 只有定义
-sed -n '216,262p' extensions/multi-agent/run/runner-settlement.ts                                        # 终态直写 meta+result
-grep -n "awaiting\|questions" extensions/multi-agent/store/reconcile-runs.ts                              # 空 = 不认 awaiting
-sed -n '341,369p' extensions/multi-agent/run/orchestrator.ts                                             # 四条早退不落回执
-grep -rn '=== *"qoder" *? *"qoder" *: *"codex"' extensions --include=*.ts | wc -l                         # 9 处二值归一
-sed -n '130,140p' extensions/multi-agent/run/leases.ts                                                   # 固定 2 slot
-sed -n '44,52p' extensions/multi-agent/run/dag.ts                                                        # DAG 强制只读
-```---
+grep -rn "bridge/adapters" extensions --include=*.ts | grep -v "^extensions/multi-agent/bridge/adapters/" | wc -l   # 0
+grep -rn "runTransport" extensions --include=*.ts | wc -l                                                          # 1
+grep -c "awaiting\|questions" extensions/multi-agent/store/reconcile-runs.ts                                       # 0
+grep -rn '=== *"qoder" *? *"qoder" *: *"codex"' extensions --include=*.ts | wc -l                                   # 9
+grep -rn '"codex"' extensions --include=*.ts | grep -v '\.test\.ts' | wc -l                                        # 109
+```
+
+任何一行给你不同的数字，说明**这条断言已经过期**——先按 `docs/ISSUE-WORKFLOW.md` 复核代码，再改本文，别直接相信表格。
+
+---
 
 ## 5 目标架构
 
