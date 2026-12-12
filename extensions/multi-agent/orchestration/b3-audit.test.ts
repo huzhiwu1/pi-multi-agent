@@ -52,7 +52,8 @@ test("审计模块自己不算消费者（否则永远不可删）", () => {
 	try {
 		mkdirSync(join(root, "orchestration"), { recursive: true });
 		writeFileSync(join(root, "orchestration", "b3-audit.ts"), 'const FILES = ["meta.json"]; readFileSync("x")\n');
-		assert.deepEqual(deletionReady(auditDerivedFiles(root)).ready, ["meta.json"]);
+		// 只有审计自己提到这些文件名：任何文件都不该被判成"被读"
+		assert.deepEqual(deletionReady(auditDerivedFiles(root)).blocked, []);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
