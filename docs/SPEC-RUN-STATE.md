@@ -143,7 +143,10 @@
 
 - **A**：`attempt.json` 增 `jobId`（写端 + 读端类型）＋ `readLiveness` 适配层补字段 ＋ 一条对应用例。
 - **B**：`runs.ts` 判据换 `readLiveness` ＋ orphaned 读时投影 ＋ 清理三重 OR/隔离区/`cleanup.jsonl` 判据快照/rm 前二次判活 ＋ 四条恢复用例 old→new（同一提交）。
-- **C**：执行证据迁 `receipt.json`，删 `store/run-meta.ts`、清 `b3-audit.ts` 的 `DERIVED_FILES`、改 `ui/commands.ts` 等派生读端。
+- **C1**（已落地 `a535b96`）：执行证据迁 `receipt.json`（`evidence` 块），**读端归零**；
+  `threadId`/`configDir` 进 `attempt.json`（续跑靠它，被打断的 run 没有回执）；
+  `DERIVED_FILES` 清空，审计判据参数化以保留覆盖；8 组测试契约迁移（old→new 见提交信息）。
+- **C2**（未做）：19 处 `updateMeta(` 写端收进单写者 + 删 `store/run-meta.ts`。
 
 ## 6 不做
 

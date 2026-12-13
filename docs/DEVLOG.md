@@ -2566,3 +2566,21 @@ CI `9b04825`/`193e585` 绿。
 旧会话内存里的 `protocol:` 行会随 `/reload` 消失，不做迁移（原则 2）。
 
 **下一步**：等 `plan-meta-retire-3` 的计划回来后审 §5.3 三条前置。
+
+## 2026-12-13 meta.json 读端归零（C1，`a535b96`）
+
+**意图**：把"执行证据"从 `meta.json` 搬到回执，让 meta 只剩写端——否则它永远删不掉。
+
+**做法**：`receipt.evidence` 承载 name/error/usage/credits/turns/truncated/lastMessage/patch/worktree/
+verify/integrity；`reportIndex` 补 agent 自报的 status/blocker（合并门禁判的就是自报）。
+`threadId`/`configDir` 进 `attempt.json`（续跑靠它：被打断的 run 没有回执）。
+`refresh()`、`/codex log`、`resume`、`merge`、`merge-gate`、`b3-audit` 全部改读新源。
+
+**验证**：quick-check 全绿；verify-by-name 0 新增失败；smoke 10 tools + 29 commands；
+新增 `test/regressions/20261213-receipt-evidence.test.ts`（有回执还原 / 无回执不编造且不回读 meta）。
+
+**偏离与裁决**：`readIdentity()` 的白名单收窄把新加的 `threadId` 吃掉了——续跑因此静默变成
+"没有可续的会话"（用例抓出来的）。教训：**白名单读取器每加一个字段都要有对应用例**，否则新增字段等于没写。
+`structured` 报告不再随证据块恢复（回执只存 reportIndex），已改注释说明。
+
+**下一步**：C2（19 处写端 + 删 `run-meta.ts`）；I-079 剩余那处（`respondWith` 任务不跑 AgentReport 校验）。
