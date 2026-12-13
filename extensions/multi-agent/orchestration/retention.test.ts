@@ -12,14 +12,14 @@ import { isDayDir, pruneOrchestrationRoots, retentionDays } from "./retention.js
 
 const NOW = Date.parse("2026-12-12T10:00:00Z");
 
-test("删过期日期根；当天与未来天必须保留", () => {
+test("删过期日期根；当天与未来天必须保留", async () => {
 	const root = mkdtempSync(join(tmpdir(), "b0-ret-"));
 	try {
 		for (const day of ["2026-12-01", "2026-12-04", "2026-12-11", "2026-12-13"]) {
 			mkdirSync(join(root, day), { recursive: true });
-			writeFileSync(join(root, day, "main.jsonl"), "{}\n");
+			writeFileSync(join(root, day, "notes.txt"), "x".repeat(64)); // 空目录也可回收，这里只为断言释放字节数
 		}
-		const result = pruneOrchestrationRoots(root, { days: 7, now: NOW });
+		const result = await pruneOrchestrationRoots(root, { days: 7, now: NOW });
 		assert.deepEqual(result.removed.sort(), ["2026-12-01", "2026-12-04"], "只删早于 cutoff 的（12-05 之前）");
 		assert.equal(result.kept, 2, "当天之前的 12-11 与未来 12-13 都在保留期");
 		assert.ok(result.bytes > 0, "要报告释放了多少字节");
@@ -28,12 +28,12 @@ test("删过期日期根；当天与未来天必须保留", () => {
 	}
 });
 
-test("不删非日期目录（同根下的其它数据不能被保留期误伤）", () => {
+test("不删非日期目录（同根下的其它数据不能被保留期误伤）", async () => {
 	const root = mkdtempSync(join(tmpdir(), "b0-ret-"));
 	try {
 		mkdirSync(join(root, "archive"), { recursive: true });
 		mkdirSync(join(root, "2026-01-01"), { recursive: true });
-		const result = pruneOrchestrationRoots(root, { days: 7, now: NOW });
+		const result = await pruneOrchestrationRoots(root, { days: 7, now: NOW });
 		assert.deepEqual(result.removed, ["2026-01-01"]);
 		assert.equal(isDayDir("archive"), false);
 		assert.equal(isDayDir("2026-12-12"), true);

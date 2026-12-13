@@ -72,6 +72,14 @@ function toolResultEvent(block: QoderBlock): AgentEvent {
 
 interface QoderQuery extends AsyncIterable<QoderMessage> {
 	interrupt(): Promise<unknown>;
+	/**
+	 * 关掉这次 query 并释放 daemon 侧会话。
+	 *
+	 * 为什么必须有：上游到点（约 800s）或被取消时只调 `interrupt()`，daemon 里的 session
+	 * 会停在 `state=open`；紧接着的续跑用同一 sessionId resume 就拿到
+	 * `session ... is already open (state=open)`——长任务永远续不上（实测 2026-12-13）。
+	 */
+	close?: () => Promise<unknown>;
 }
 
 export interface QoderSdkLike {
@@ -458,7 +466,12 @@ export async function runQoderSdk(sdk: QoderSdkLike, spec: SdkRunSpec, options: 
 		try {
 			await query.interrupt();
 		} finally {
-			prompt.close();
+			// 关键：先关会话再返回，否则续跑 resume 同一 thread 会被 daemon 拒绝（already open）。
+			try {
+				await query.close?.();
+			} finally {
+				prompt.close();
+			}
 		}
 	};
 	return {

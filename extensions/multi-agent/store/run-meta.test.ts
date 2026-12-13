@@ -23,12 +23,11 @@ const args = (overrides: Record<string, unknown> = {}) =>
 		planOnly: false,
 		configDir: "/cfg",
 		cwd: "/repo",
-		argv: ["codex", "exec", "x".repeat(500)],
 		runDir: "/tmp/unused",
 		...overrides,
 	}) as never;
 
-test("writeRunningMeta 写出 id/name/agent/profile/status=running 并截断超长 argv", (t) => {
+test("writeRunningMeta 写出 id/name/agent/profile/status=running（不再抄 argv）", (t) => {
 	const dir = runDir(t);
 	writeRunningMeta(args({ runDir: dir }), "run-1", false);
 	const meta = JSON.parse(readFileSync(join(dir, "meta.json"), "utf8"));
@@ -36,7 +35,8 @@ test("writeRunningMeta 写出 id/name/agent/profile/status=running 并截断超�
 	assert.equal(meta.name, "dm-fe-impl");
 	assert.equal(meta.status, "running");
 	assert.equal(meta.profile, "codex");
-	assert.ok(meta.argv[2].length <= 201, "超长 argv 必须截断，否则 meta 会被一条命令撑爆");
+	// argv 管线已删除：meta 不再抄命令行（无消费方，且长参数会撑大 meta）
+	assert.equal("argv" in meta, false, "meta 不该再有 argv");
 	assert.ok(!("ownerPid" in meta), "没开问答就不要写 ownerPid");
 });
 

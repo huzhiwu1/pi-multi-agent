@@ -3,7 +3,6 @@ import { REPORT_INDEX_INSTRUCTIONS } from "../core/report-repair.js";
 import { resolveControlLevel } from "../core/control.js";
 import { cachedCliVersion } from "../core/model-catalog.js";
 import { mirrorIntent } from "../orchestration/mirror.js";
-import { argvArgsFor } from "./orchestrator/argv-args.js";
 import { attemptDirFor, captureRepairBaseline, enforceRepairWorkspace } from "./orchestrator/repair-guard.js";
 import { prepareOutputSchema, type DelegationPreflightOptions } from "../core/brief-lint.js";
 import type { TransportName } from "../bridge/transport.js";
@@ -48,7 +47,6 @@ import { withModelFixHint } from "../core/model-guard.js";
 import { readNativeInventory } from "../core/native-inventory.js";
 import { homedir } from "node:os";
 import { checkMcpRequest, prepareQoderMcp, resolveCodexLaunchHome } from "../core/mount.js";
-import { buildArgv } from "../core/argv.js";
 import { prepareWorkspace, type ValidationContext, resetFinalMessage, writeValidation } from "./validation.js";
 import { createAttemptBudget, type AttemptKind } from "../bridge/termination.js";
 import { planDag, runDag } from "./dag.js";
@@ -320,30 +318,6 @@ export function createOrchestrator(
 				}
 				const _spawnStarted = Date.now();
 				// 边界取证第三点：report 阶段——记录 report.json 是否真的到了（对账依据）
-				const built = buildArgv(
-					agent,
-					argvArgsFor({
-						agent,
-						repairing,
-						mcpConfigPath: mountedMcp?.path,
-						roots: spec.roots,
-						runCwd,
-						sandboxMode,
-						hasWorktree: !!wt,
-						preparedSandboxKey: p.sandboxKey,
-						resumeThread,
-						forkFrom,
-						planOnly: p.planOnly,
-						model,
-						effort,
-						contextWindow,
-						attemptDir,
-						attemptPrompt,
-						configDir,
-						outputSchema,
-						readSandbox: SANDBOX.read,
-					}),
-				);
 				/* A fresh baseline attributes workspace changes specifically to the report rewrite. */
 				const repairBaseline = captureRepairBaseline(repairing, runCwd);
 				if (validationContext || (questions && spec.answer)) resetFinalMessage(attemptDir);
@@ -362,9 +336,7 @@ export function createOrchestrator(
 					}),
 					trackAdmission: !!scheduler,
 					batchId,
-					argv: built.argv,
 					prompt: attemptPrompt,
-					promptViaStdin: built.promptViaStdin,
 					agent,
 					verify: repairing ? undefined : spec.verify,
 					binPath: spec.binPath ?? prof.profile.bin,

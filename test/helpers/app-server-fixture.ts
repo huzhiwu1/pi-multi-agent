@@ -76,6 +76,7 @@ if (process.argv.includes("app-server")) {
 			timeout: 10000,
 		});
 		let finished = false;
+		let emittedMessage = false;
 		for (const outputLine of (executed.stdout ?? "").split("\n").filter(Boolean)) {
 			let event;
 			try { event = JSON.parse(outputLine); } catch { continue; }
@@ -86,6 +87,7 @@ if (process.argv.includes("app-server")) {
 			}
 			if (event.type === "item.completed" && ["agent_message", "message"].includes(item.type)) {
 				const text = item.text ?? (item.content ?? []).map((part) => part.text ?? "").join("");
+				emittedMessage = true;
 				write({ method: "item/completed", params: { threadId, turnId, item: { type: "agentMessage", text } } });
 			}
 			if (["item.started", "item.completed"].includes(event.type) && ["command_execution", "web_search"].includes(item.type)) {
@@ -93,6 +95,20 @@ if (process.argv.includes("app-server")) {
 			}
 			if (event.type === "turn.completed") {
 				finished = true;
+				// 真 codex 在收尾时既写 -o 文件、也会给出最终消息。旧夹具只在假 CLI 主动打印
+				// agent_message 时才转发，于是"只写报告文件"的夹具拿到空 lastMessage，
+				// 报告验证一开（现在恒开）就被判 invalid-json。这里补上这一步。
+				if (!emittedMessage) {
+					try {
+						const text = fs.readFileSync(output, "utf8").trim();
+						if (text) {
+							emittedMessage = true;
+							write({ method: "item/completed", params: { threadId, turnId, item: { type: "agentMessage", text } } });
+						}
+					} catch {
+						// 没有输出文件就不补：让验证按"缺最终答复"报错，而不是伪造内容
+					}
+				}
 				const usage = event.usage ?? {};
 				write({ method: "thread/tokenUsage/updated", params: { threadId, turnId, tokenUsage: { last: {
 					inputTokens: usage.input_tokens ?? 0, cachedInputTokens: usage.cached_input_tokens ?? 0,

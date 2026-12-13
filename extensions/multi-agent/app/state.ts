@@ -46,8 +46,8 @@ export function createExtensionState(leaseService?: SharedLeases, options: { run
 		runsDir,
 		liveSessions: createLiveSessions({ runsDir }),
 		appServerPool: createAppServerPool(),
-		...(process.env.PI_CODEX_COST === "1" ? { metrics: createCostMetrics() } : {}),
-		...(process.env.PI_CODEX_MEMORY_V2 === "1" ? { memory: createMemory(readRepositoryFacts) } : {}),
+		metrics: createCostMetrics(),
+		memory: createMemory(readRepositoryFacts),
 		...(leases ? { leases, runRecovery: createRunRecovery(undefined, undefined, leases, process.cwd()) } : {}),
 		delegations: 0,
 		// 日志是提问的唯一真源；端口不可用时写端显式失败，不退回内存或文件。
@@ -74,8 +74,8 @@ export function createExtensionState(leaseService?: SharedLeases, options: { run
 				})
 			: undefined,
 		costs: createCostLedger(),
-		scheduler:
-			process.env.PI_CODEX_SCHEDULER === "1" || leases ? createScheduler({ maxParallel: getMaxParallel(), leases }) : undefined,
+		// 调度器永远开：它决定"能不能并行派发"，关掉等于把并发能力锁死。
+		scheduler: createScheduler({ maxParallel: getMaxParallel(), leases }),
 		lastCtx: undefined,
 		uiCtx: undefined,
 		jobs: new Map(),
@@ -87,10 +87,11 @@ export function createExtensionState(leaseService?: SharedLeases, options: { run
 		},
 	};
 	state.runRecovery?.refresh(state.jobs);
-	state.board = createBoard(() => state.uiCtx, state, process.env.PI_CODEX_BRIDGE_EVENTS === "1" || !!state.metrics);
-	if (process.env.PI_CODEX_BRIDGE_EVENTS === "1" || state.metrics) {
-		state.bridgeEvents = createBridgeEvents(state.costs, () => state.scheduler?.stop());
-		subscribeBoard(state.board, state.bridgeEvents);
-	}
+	state.board = createBoard(() => state.uiCtx, state, true);
+	// bridge-events **永远开**（不再有开关）：它是 steer 留痕、成本归属、attempt 审计的唯一来源。
+	// 曾经默认关，于是回执里的 steerEffect 永远缺失——"我插话有没有生效"查不到。
+	// 关掉它没有收益，只有一种后果：观测面失明。
+	state.bridgeEvents = createBridgeEvents(state.costs, () => state.scheduler?.stop());
+	subscribeBoard(state.board, state.bridgeEvents);
 	return state;
 }

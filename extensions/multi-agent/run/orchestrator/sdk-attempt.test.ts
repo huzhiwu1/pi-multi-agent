@@ -13,13 +13,11 @@ function fixture(testContext: TestContext): SpawnArgs {
 	testContext.after(() => rmSync(cwd, { force: true, recursive: true }));
 	return {
 		agent: "codex",
-		argv: ["app-server"],
 		cwd,
 		runDir: join(cwd, "run-id"),
 		label: "protocol-test",
 		sandboxLabel: "workspace-write",
 		prompt: "Return a report",
-		promptViaStdin: true,
 		timeoutMs: 5000,
 	};
 }

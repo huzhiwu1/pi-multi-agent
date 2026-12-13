@@ -482,7 +482,6 @@ export interface SpawnArgs {
 	reportOnly?: boolean;
 	trackAdmission?: boolean;
 	batchId?: string;
-	argv: string[];
 	prompt: string;
 	cwd: string;
 	runDir: string;
@@ -491,8 +490,6 @@ export interface SpawnArgs {
 	sandboxLabel: string;
 	planOnly?: boolean;
 	agent: AgentName;
-	/** codex 走 stdin（`-` 占位）；qoder 的 prompt 是位置参数 */
-	promptViaStdin: boolean;
 	/** 合并前要跑的验证命令（写进 meta.json） */
 	verify?: string;
 	/** 调用方显式指定二进制（Pi 自己探测后传进来） */

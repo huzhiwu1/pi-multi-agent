@@ -201,22 +201,15 @@ test("partial attempt history and absent qoder credits remain incomplete even wi
 	assert.equal(m.diagnostics.missingCredits, 1);
 });
 
-test("cost switch must be exactly 1; off registers no command and budget output stays unchanged", async (t) => {
+test("成本统计恒开（无开关）：cost/budget 始终可用", async (t) => {
 	flags(t, "true");
-	delete process.env.PI_CODEX_COST;
-	const defaults = commands();
-	await defaults.registered.get("codex")!.handler("cost", defaults.ctx);
-	assert.match(defaults.notices[0], /^未知子命令 cost，可用：/);
-	process.env.PI_CODEX_COST = "true";
+	// 2026-12-13：PI_CODEX_COST 已删除。成本与 bridge-events 都是审计的一部分，不再可关。
 	const off = createExtensionState(),
 		api = commands(off);
-	assert.equal(off.metrics, undefined);
-	assert.equal(off.bridgeEvents, undefined);
-	await api.registered.get("codex")!.handler("cost", api.ctx);
-	assert.match(api.notices.shift()!, /^未知子命令 cost，可用：/);
+	assert.notEqual(off.metrics, undefined);
+	assert.notEqual(off.bridgeEvents, undefined);
 	await api.registered.get("codex")!.handler("budget", api.ctx);
 	assert.match(api.notices[0], /^本会话已派发 0 次，上限 \d+$/);
-	process.env.PI_CODEX_COST = "1";
 	const on = createExtensionState();
 	assert.ok(on.metrics);
 	assert.ok(on.bridgeEvents); // COST alone retains failed/retried attempts.
@@ -235,9 +228,10 @@ function git(cwd: string, ...args: string[]) {
 	assert.equal(r.status, 0, `${args.join(" ")}: ${r.stderr}`);
 	return r.stdout.trim();
 }
-for (const mode of ["green", "red", "apply-failed", "no-verify", "off", "write-failed"] as const) {
+// 成本开关已删除（2026-12-13）：原来的 "off" 模式测的就是"关掉后 merge 不记账"，随开关一起退役
+for (const mode of ["green", "red", "apply-failed", "no-verify", "write-failed"] as const) {
 	test(`codex-merge receipt integration: ${mode}`, async (t) => {
-		flags(t, mode === "off" ? "0" : "1");
+		flags(t, "1");
 		const root = temp(t),
 			repo = join(root, "repo"),
 			wt = join(root, "writer");

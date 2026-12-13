@@ -371,12 +371,13 @@ test("unaccepted reports and missing/failed verification never promote; unsafe f
 	assert.equal(index(f.memoryRoot).data.version, 1);
 });
 
-test("disabled state and legacy bytes stay unchanged; explicit context wins and memory section is bounded", async (t) => {
+test("记忆恒开（无开关）；台账字节不变、显式 context 优先、记忆段有上界", async (t) => {
 	const f = fixture(t),
 		r = result(f.runs, "legacy-only");
+	// 记忆能力不再有开关：删掉 PI_CODEX_MEMORY_V2 的判断后它永远存在
 	flags(t, "0");
 	const state = createExtensionState();
-	assert.equal(state.memory, undefined);
+	assert.notEqual(state.memory, undefined);
 	appendLedger(f.repo, r);
 	const raw = readFileSync(ledgerPath(f.repo), "utf8");
 	assert.match(

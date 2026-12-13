@@ -371,7 +371,7 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 			transport,
 		);
 		mkdirSync(runDir, { recursive: true });
-		writeRunningMeta({ ...options, argv: [transport === "app-server" ? "app-server" : `sdk:${transport}`] }, result.id, false);
+		writeRunningMeta(options, result.id, false);
 		log.eventBytes = statSync(join(runDir, "events.jsonl"), { throwIfNoEntry: false })?.size ?? 0;
 		if (signal?.aborted) abort();
 		stop.signal.throwIfAborted();

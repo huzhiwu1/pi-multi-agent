@@ -115,25 +115,22 @@ test("steer persists text and tool baseline only while its attempt is active", (
 	assert.deepEqual(steers[0].payload, { steerText: "补一条用例", tools: 3 });
 });
 
-test("feature switches default off and state factories never share accounting", () => {
-	const before = [process.env.PI_CODEX_SCHEDULER, process.env.PI_CODEX_BRIDGE_EVENTS];
+test("能力开关已删除：调度器与事件总线恒在，state 工厂之间不共享账本", () => {
+	const before = process.env.PI_CODEX_SCHEDULER;
 	try {
 		delete process.env.PI_CODEX_SCHEDULER;
-		delete process.env.PI_CODEX_BRIDGE_EVENTS;
-		const off = createExtensionState();
-		assert.equal(off.scheduler, undefined);
-		assert.equal(off.bridgeEvents, undefined);
-		process.env.PI_CODEX_SCHEDULER = "1";
-		process.env.PI_CODEX_BRIDGE_EVENTS = "1";
+		// 2026-12-13：开关矩阵整体删除。调度器（并行派发）与 bridge-events（steer 留痕/审计）
+		// 都是能力本身，关掉只会让能力或观测失明，所以不再提供开关。
+		const on = createExtensionState();
+		assert.notEqual(on.scheduler, undefined);
+		assert.notEqual(on.bridgeEvents, undefined);
 		const a = createExtensionState(),
 			b = createExtensionState();
 		assert.notEqual(a.scheduler, b.scheduler);
 		assert.notEqual(a.bridgeEvents, b.bridgeEvents);
 		assert.notEqual(a.costs, b.costs);
 	} finally {
-		for (const [i, key] of ["PI_CODEX_SCHEDULER", "PI_CODEX_BRIDGE_EVENTS"].entries()) {
-			if (before[i] === undefined) delete process.env[key];
-			else process.env[key] = before[i];
-		}
+		if (before === undefined) delete process.env.PI_CODEX_SCHEDULER;
+		else process.env.PI_CODEX_SCHEDULER = before;
 	}
 });

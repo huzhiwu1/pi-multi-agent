@@ -76,7 +76,8 @@ const expected = [
 	"codex", "codex-answer", "codex-budget", "codex-discuss", "codex-follow", "codex-jobs", "codex-log", "codex-merge", "codex-messages", "codex-open", "codex-orchestration", "codex-resume", "codex-runs", "codex-steer", "codex-tasks",
 	"qoder",
 ];
-if (process.env.PI_CODEX_COST === "1") expected.push("codex-cost");
+// 成本开关已删除（2026-12-13）：codex-cost 恒存在，不再由 PI_CODEX_COST 控制
+expected.push("codex-cost");
 // 提问通道现在**默认开**（2026-12-10），所以 codex-answer 在默认配置下就存在；
 // 只有显式 PI_CODEX_QUESTIONS=0 时才不该出现。
 assert.deepEqual(names, expected.sort(), "命令集合应包含 3 个命名空间入口与全部扁平别名");

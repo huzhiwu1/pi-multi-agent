@@ -10,7 +10,7 @@
  * 5. codex 的 configDir 直通 CODEX_HOME 前必须确认 auth.json 存在。
  */
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import {} from "node:child_process";
 import {
 	existsSync,
 	lstatSync,
@@ -28,8 +28,7 @@ import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { createCommandRouter } from "../ui/command-router.js";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { buildArgv } from "./argv.js";
-import { buildQoderQueryOptions } from "../bridge/sdk-qoder.js";
+import {} from "../bridge/sdk-qoder.js";
 import { registerMountCommand } from "../ui/mount-command.js";
 import {
 	applyMcpBlocks,
@@ -38,7 +37,6 @@ import {
 	checkMcpRequest,
 	planMcpBlocks,
 	planSkillMounts,
-	prepareQoderMcp,
 	qoderMountPath,
 	resolveCodexLaunchHome,
 	type MountMode,
@@ -240,51 +238,6 @@ test("withMcp 校验：未知名字报错、未审核不候选、明文秘密被
 	const refused = checkMcpRequest(setup.agentDir, ["leaky"]);
 	assert.ok(refused?.includes("${ENV}"), "拒绝原因要指向 ${ENV} 引用写法");
 	assert.ok(!String(refused).includes(token), "错误信息不许回显明文秘密");
-});
-
-test("Qoder exec 与 SDK 消费同一份按名单过滤的 per-attempt 快照；未声明不投递", (context) => {
-	const setup = fixture(context, "qoder");
-	const script = join(setup.root, "server.cjs");
-	write(script, "process.stdout.write(process.env.API_TOKEN ?? '');");
-	const files = { command: process.execPath, args: [script], env: { API_TOKEN: "${ACCESS_TOKEN}" } };
-	setup.setMcp({ files, other: { command: "node" }, skipped: { command: "node", trust: "unreviewed" } });
-	const runDir = join(setup.root, "run");
-	// 反向断言：不声明 withMcp 就一个 MCP 都不投递（mount=none 默认）
-	assert.equal(prepareQoderMcp(setup.agentDir, runDir, []), undefined);
-	const snapshot = prepareQoderMcp(setup.agentDir, runDir, ["files"]);
-	assert.ok(snapshot);
-	assert.deepEqual(Object.keys(snapshot.servers), ["files"], "名单外的 server 不许混进快照");
-	const { argv } = buildArgv("qoder", {
-		cwd: setup.root,
-		runDir,
-		prompt: "test",
-		sandboxKey: "workspace",
-		sandboxMode: "workspace-write",
-		worktree: false,
-		mountedMcpConfig: snapshot.path,
-	});
-	const index = argv.indexOf("--mcp-config");
-	// 默认不 strict：strict 会屏蔽用户自己的 MCP（browser/搜索），研究类任务直接不可用
-	assert.deepEqual(argv.slice(index, index + 2), ["--mcp-config", snapshot.path]);
-	assert.equal(argv.includes("--strict-mcp-config"), false);
-	const options = buildQoderQueryOptions(
-		{ cwd: setup.root, prompt: "test", sandbox: "workspace" },
-		{ profile: "review", pathToQoderCLIExecutable: "/test/qoderclicn", mcpServers: snapshot.servers },
-		{},
-	);
-	const snapshotJson = JSON.parse(readFileSync(snapshot.path, "utf8"));
-	assert.deepEqual(options.mcpServers, snapshotJson.mcpServers);
-	assert.ok(snapshot.servers.files.args?.includes(JSON.stringify(files.env)));
-	const probe = spawnSync(snapshot.servers.files.command, snapshot.servers.files.args, {
-		env: { ACCESS_TOKEN: "fixture-credential" },
-		encoding: "utf8",
-	});
-	assert.equal(probe.status, 0);
-	assert.equal(probe.stdout, "fixture-credential");
-	assert.equal(options.strictMcpConfig, false);
-	// 幂等：同一 attemptDir 重复 prepare，快照字节不变
-	prepareQoderMcp(setup.agentDir, runDir, ["files"]);
-	assert.deepEqual(JSON.parse(readFileSync(snapshot.path, "utf8")), snapshotJson);
 });
 
 test("resolveCodexLaunchHome：configDir 有 auth.json 才直通，否则退回默认 home", (context) => {

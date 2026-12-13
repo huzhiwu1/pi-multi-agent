@@ -5,11 +5,12 @@
  * 删过期根"。这也解释了为什么存储根长成 `<owner>/<YYYY-MM-DD>`。
  *
  * 边界：只删**看起来像日期**的子目录，且要求名字能解析成合法日期——防止 `PI_MULTI_AGENT_ORCHESTRATION_DIR`
- * 指到一个混着别的数据的目录时误删。删之前不改名、不备份（过期数据按定义就是可丢的），
- * 但**保留当天与未来天**（时钟回拨时不至于把正在用的根删掉）。
+ * 指到一个混着别的数据的目录时误删。过程事实过期可丢，但终态先由 archiveDay 永久归档；
+ * **保留当天与未来天**（时钟回拨时不至于把正在用的根删掉）。
  */
 import { readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { archiveDay } from "./archive.js";
 
 const DAY_MS = 86_400_000;
 
@@ -40,7 +41,11 @@ export function isDayDir(name: string): boolean {
 	return Number.isFinite(parsed);
 }
 
-export function pruneOrchestrationRoots(root: string, options: { days: number; now?: number }): PruneResult {
+/**
+ * 先归档再删日目录。归档读取、追加或 fsync 任一失败都走 catch 保留源目录：
+ * 占盘可以下次再清，没持久化的终态随 rmSync 删掉就无法恢复。
+ */
+export async function pruneOrchestrationRoots(root: string, options: { days: number; now?: number }): Promise<PruneResult> {
 	const now = options.now ?? Date.now();
 	const cutoff = now - options.days * DAY_MS;
 	const removed: string[] = [];
@@ -63,6 +68,7 @@ export function pruneOrchestrationRoots(root: string, options: { days: number; n
 		}
 		const size = sizeOf(path);
 		try {
+			await archiveDay(root, path);
 			rmSync(path, { recursive: true, force: true });
 			removed.push(entry.name);
 			bytes += size;

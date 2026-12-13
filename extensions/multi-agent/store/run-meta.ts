@@ -28,7 +28,6 @@ export function writeRunningMeta(a: SpawnArgs, id: string, questions: boolean): 
 		...leaseMeta(a.lease),
 		startedAt: Date.now(),
 		cwd: a.cwd,
-		argv: a.argv.map((x: string) => (x.length > 200 ? `${x.slice(0, 200)}…` : x)),
 	};
 	// Shared-lease readers need atomic publication while older sessions keep their existing write path.
 	if (a.lease) atomicJson(path, meta);

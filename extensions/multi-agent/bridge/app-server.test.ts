@@ -179,9 +179,7 @@ test("pooled app-server receipts distinguish a cold connection from a reused con
 				cwd,
 				runDir,
 				label: runId,
-				argv: ["app-server"],
 				prompt: spec.task,
-				promptViaStdin: true,
 				timeoutMs: 5_000,
 				sandboxLabel: "read-only",
 			},
@@ -227,9 +225,7 @@ test("app-server 探测或握手失败都硬失败且不换传输", async (conte
 				cwd,
 				runDir: cwd,
 				label: mode,
-				argv: ["app-server"],
 				prompt: "Reply OK",
-				promptViaStdin: true,
 				timeoutMs: 5_000,
 				sandboxLabel: "read-only",
 			},
@@ -253,9 +249,7 @@ test("automatic Codex uses the mounted launch and reports app-server probe failu
 				cwd,
 				runDir: cwd,
 				label: mode,
-				argv: ["app-server"],
 				prompt: "Reply OK",
-				promptViaStdin: true,
 				timeoutMs: 5000,
 				sandboxLabel: "read-only",
 			},
@@ -280,9 +274,7 @@ test("automatic Codex keeps interactive questions on app-server (它自己会 th
 			cwd,
 			runDir: cwd,
 			label: "questions",
-			argv: ["app-server"],
 			prompt: "Reply OK",
-			promptViaStdin: true,
 			timeoutMs: 5000,
 			sandboxLabel: "read-only",
 			questionTask: { task: "Reply OK" },
@@ -315,12 +307,6 @@ test("orchestrator returns an actionable preflight failure without executing ano
 });
 
 test("turn 阶段因模型目录拒绝时，退回不带 model 的会话并上报原因", async (context) => {
-	const previousValidation = process.env.PI_CODEX_VALIDATE;
-	process.env.PI_CODEX_VALIDATE = "0";
-	context.after(() => {
-		if (previousValidation === undefined) delete process.env.PI_CODEX_VALIDATE;
-		else process.env.PI_CODEX_VALIDATE = previousValidation;
-	});
 	const { cwd } = fixture(context, "model-rejected-in-turn");
 	const server = await startAppServer({ bin: join(cwd, "codex"), cwd });
 	context.after(() => server.close());
@@ -341,12 +327,6 @@ test("turn 阶段因模型目录拒绝时，退回不带 model 的会话并上�
 });
 
 test("模型不可用由 turn/completed 通知带回时也要重开（公司机 400 走这条路）", async (context) => {
-	const previousValidation = process.env.PI_CODEX_VALIDATE;
-	process.env.PI_CODEX_VALIDATE = "0";
-	context.after(() => {
-		if (previousValidation === undefined) delete process.env.PI_CODEX_VALIDATE;
-		else process.env.PI_CODEX_VALIDATE = previousValidation;
-	});
 	const { cwd } = fixture(context, "model-rejected-via-notification");
 	const server = await startAppServer({ bin: join(cwd, "codex"), cwd });
 	context.after(() => server.close());

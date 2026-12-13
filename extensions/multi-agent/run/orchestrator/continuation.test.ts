@@ -85,14 +85,12 @@ test("假 CLI 出事件后挂住超过上限 → 自动续跑同一 thread，con
 	// ceiling 设 150ms：第一次轮询（≈5s）必然触发，用例总时长保持秒级。
 	const first = await runSdkAttempt({
 		agent: "qoder",
-		argv: [],
 		cwd,
 		binPath,
 		runDir,
 		label: "fixture",
 		sandboxLabel: "workspace-write",
 		prompt: "report",
-		promptViaStdin: true,
 		timeoutMs: 150,
 		spec: { task: "report" },
 		sandbox: "workspace",

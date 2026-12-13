@@ -3,14 +3,13 @@
  *
  * 为什么单独立一文件：档位解析（agents-config）与传输（app-server / qoder-sdk）
  * 分属不同层，各自都有测试，但"改了解析层却没接上某个传输"这种断链只有把它们串起来断言才抓得到。
- * 本文件不启动真实 agent、不花钱：argv 只看构造结果，SDK 看 options，app-server 用假子进程回放协议。
+ * 本文件不启动真实 agent、不花钱：SDK 看 options，app-server 用假子进程回放协议。
  */
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { buildArgv } from "./argv.js";
 import { resolveModelSpec } from "./agents-config.js";
 import { buildQoderQueryOptions } from "../bridge/sdk-qoder.js";
 import { runAppServerTurn, startAppServer } from "../bridge/app-server.js";
@@ -27,26 +26,6 @@ test("解析层：profile 级档位被认出来且标注来源", () => {
 	for (const agent of ["codex", "qoder"] as const) {
 		assert.deepEqual(resolved(agent), { model, effort, source: "profile" });
 	}
-});
-
-test("argv 构造：qoder 与 codex 都带上模型与强度", () => {
-	// 与 argv.test.ts 同一套最小配置，只关心 model/effort 两个字段的去向
-	const base = { cwd: "/repo", sandboxKey: "read", sandboxMode: "read-only", runDir: "/tmp/run", prompt: "p", worktree: false };
-	const qoder = buildArgv("qoder", { ...base, model, effort, contextWindow: 1_000_000 });
-	const qoderArgv = qoder.argv;
-	assert.deepEqual(qoderArgv.slice(qoderArgv.indexOf("-m"), qoderArgv.indexOf("-m") + 4), ["-m", model, "--reasoning-effort", effort]);
-	// 上下文窗口只在显式配置时出现（不传 = 沿用 CLI/模型默认，日志里是 context_window=none）
-	assert.deepEqual(qoderArgv.slice(qoderArgv.indexOf("--context-window"), qoderArgv.indexOf("--context-window") + 2), [
-		"--context-window",
-		"1000000",
-	]);
-	assert.equal(buildArgv("qoder", { ...base, model, effort }).argv.includes("--context-window"), false);
-
-	const codex = buildArgv("codex", { ...base, model, effort, outputSchema: "/tmp/s.json" });
-	const codexArgv = codex.argv;
-	assert.ok(codexArgv.includes("-m") && codexArgv[codexArgv.indexOf("-m") + 1] === model);
-	// codex 的强度走 -c 覆盖，不是独立旗标
-	assert.ok(codexArgv.includes(`model_reasoning_effort="${effort}"`));
 });
 
 test("qoder-sdk：强度走 extraArgs 的 reasoning-effort，模型进 model 字段", () => {

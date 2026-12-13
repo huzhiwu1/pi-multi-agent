@@ -54,6 +54,7 @@ process.stdin.on('data',(chunk)=>{prompt+=chunk;});
 process.stdin.on('end',()=>{
 	fs.appendFileSync(${JSON.stringify(calls)},JSON.stringify({args,prompt})+String.fromCharCode(10));
 	fs.writeFileSync(out,JSON.stringify({status:'completed',summary:'ok',report:'evidence',changedFiles:[],tests:'',blocker:'',nextStep:''}));
+	console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:JSON.stringify({status:'completed',summary:'ok',report:'evidence',changedFiles:[],tests:'',blocker:'',nextStep:''})}}));
 	console.log(JSON.stringify({type:'turn.completed'}));
 	process.exit(0);
 });

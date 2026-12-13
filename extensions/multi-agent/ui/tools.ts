@@ -189,11 +189,7 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 			if (target.agent === undefined) target.agent = agent;
 			if (!target.profile) target.profile = takeProfile() ?? target.profile;
 		}
-		const graph = planDag(
-			normalizedTasks ?? [],
-			process.env.PI_CODEX_DAG === "1",
-			!!state.scheduler && process.env.PI_CODEX_VALIDATE === "1",
-		);
+		const graph = planDag(normalizedTasks ?? [], true, !!state.scheduler);
 		if (graph.error) return { ...refuse(graph.error), isError: true };
 		// Chain defaults determine the effective cwd for relative evidence pointers.
 		// Validate the entire batch now so one invalid handoff cannot start partial work.

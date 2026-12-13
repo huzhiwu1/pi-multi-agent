@@ -305,7 +305,7 @@ test("startup reconciles only proven dead runs and rebuilds completed, awaiting,
 	assert.equal(jobs.get(local.id), local);
 });
 
-test("shared config alone installs scheduler, records metadata and reloads /codex-jobs; disabled output stays legacy", async (t) => {
+test("shared config records metadata and reloads /codex-jobs；无租约实例仍能列任务", async (t) => {
 	const f = fixture(t);
 	flags(t);
 	const previousConfig = existsSync(AGENTS_FILE) ? readFileSync(AGENTS_FILE, "utf8") : undefined;
@@ -371,7 +371,8 @@ test("shared config alone installs scheduler, records metadata and reloads /code
 	const legacy = createExtensionState();
 	assert.equal(legacy.leases, undefined);
 	assert.equal(legacy.runRecovery, undefined);
-	assert.equal(legacy.scheduler, undefined);
+	// 调度器不再有开关（恒在）：sharing 关掉只是少了跨进程租约，不影响并行能力
+	assert.notEqual(legacy.scheduler, undefined);
 	registerCommands(api, legacy);
 	await commands.get("codex").handler("jobs", ctx);
 	assert.equal(notices.pop(), "（没有后台任务）");

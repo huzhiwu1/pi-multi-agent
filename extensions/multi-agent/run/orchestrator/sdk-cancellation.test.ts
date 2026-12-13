@@ -57,14 +57,12 @@ test(
 		const runDir = join(cwd, "run-id");
 		const { result } = await runSdkAttempt({
 			agent: "qoder",
-			argv: [],
 			cwd,
 			binPath,
 			runDir,
 			label: "fixture",
 			sandboxLabel: "workspace-write",
 			prompt: "report",
-			promptViaStdin: true,
 			timeoutMs: 3000,
 			signal: controller.signal,
 			spec: { task: "report" },
