@@ -74,12 +74,12 @@ export function spawnFailure(error: string, agent: string, profile: string, sand
  * 返回错误字符串表示**拒绝派发**（§3.4：旧写者存活且 attemptId 不同）。
  * 放行时顺便登记本次身份，供下一轮 discover 判断。
  */
-export function fenceRun(runDir: string, attemptId: string): string | undefined {
+export function fenceRun(runDir: string, attemptId: string, jobId?: string): string | undefined {
 	const result = discover(runDir, attemptId);
 	if (!result.reusable) return result.reason ?? "run 目录被另一个仍在运行的 attempt 占用";
 	// 身份登记失败 → **拒绝派发**：写不进身份就无法保证单一写者，
 	// 下一轮 discover 会当成"无身份"放行，fencing 直接失明（评审 P1）。
-	const identity = newIdentity(attemptId, process.pid);
+	const identity = newIdentity(attemptId, process.pid, undefined, jobId);
 	const written = writeIdentity(runDir, identity);
 	if (!written) {
 		spawnHook(runDir, `identity-write-failed: attempt=${attemptId}`, null, 0);
@@ -97,7 +97,7 @@ export function fenceRun(runDir: string, attemptId: string): string | undefined 
  */
 export function prepareRunDir(spec: TaskSpec, runDir: string, runId: string, worktree: string | undefined): string | undefined {
 	const attemptId = prepareAttemptId(runId);
-	const fenced = fenceRun(runDir, attemptId);
+	const fenced = fenceRun(runDir, attemptId, spec.jobId);
 	if (fenced) return fenced;
 	markSpawn(runDir); // 边界取证三钩子之一：派发起点（fencing 通过之后才算真的开始了）
 	applyResumeNotes(spec, worktree, runDir);

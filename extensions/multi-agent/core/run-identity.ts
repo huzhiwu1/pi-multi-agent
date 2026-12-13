@@ -24,6 +24,11 @@ export interface RunIdentity {
 	startedAt: number;
 	/** running = 这次 attempt 还在写；done = 已结算。只有 running 的 identity 才构成 fencing 障碍。 */
 	status: "running" | "done";
+	/**
+	 * 所属后台任务（detach）。判活要按 jobId 问作业快照，而归属真源（settled 日志）
+	 * 在派发期还不存在——所以身份文件必须自己带一份（SPEC-RUN-STATE §5.3 前置①）。
+	 */
+	jobId?: string;
 }
 
 export interface DiscoverResult {
@@ -91,6 +96,7 @@ export function readIdentity(runDir: string): RunIdentity | undefined {
 				attemptId: attempt.attemptId,
 				startedAt: attempt.startedAt,
 				status: attempt.status === "running" ? "running" : "done",
+				jobId: typeof attempt.jobId === "string" ? attempt.jobId : undefined,
 			};
 		return undefined;
 	} catch {
@@ -144,8 +150,8 @@ export function discover(
  * PID 复用判定拿它和 /proc 里的真实启动时间比对；记成派发时刻会让长跑进程
  * 永远"对不上"，fencing 直接失效（场景测试抓到的第二个真 bug）。
  */
-export function newIdentity(attemptId: string, pid = process.pid, now = Date.now()): RunIdentity {
-	return { ownerPid: pid, attemptId, startedAt: processStartTime(pid) ?? now, status: "running" };
+export function newIdentity(attemptId: string, pid = process.pid, now = Date.now(), jobId?: string): RunIdentity {
+	return { ownerPid: pid, attemptId, startedAt: processStartTime(pid) ?? now, status: "running", ...(jobId ? { jobId } : {}) };
 }
 
 /** 写身份（独立文件，原子替换）。 */

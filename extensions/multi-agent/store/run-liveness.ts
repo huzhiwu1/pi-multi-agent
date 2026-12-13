@@ -128,26 +128,32 @@ export function brokenJournalRunIds(): string[] {
  *
  * 为什么不能只按 cwd 查：未结算的 run 在日志里没有 cwd（cwd 只在 settled payload 里），
  * 而"判活"恰恰要在它还没结算时判断。所以退一步按 runId 匹配——标记文件名里就带 runId。
+ * 返回未过期的标记文件相对路径（供 cleanup.jsonl 的 presenceKeys 快照留痕）。
  */
-function hasPresenceFor(runId: string): boolean {
+export function presenceKeysFor(runId: string): string[] {
 	try {
 		const root = join(agentDir(), "active-writers");
+		const keys: string[] = [];
 		for (const scope of readdirSync(root)) {
 			for (const name of readdirSync(join(root, scope))) {
 				if (!name.endsWith(`-${runId}.json`)) continue;
 				try {
 					const record = JSON.parse(readFileSync(join(root, scope, name), "utf8")) as { at?: number };
 					// 过期标记不算：进程被 kill -9 后不会留尸体
-					if (typeof record.at === "number" && Date.now() - record.at <= 600_000) return true;
+					if (typeof record.at === "number" && Date.now() - record.at <= 600_000) keys.push(`${scope}/${name}`);
 				} catch {
 					continue;
 				}
 			}
 		}
+		return keys;
 	} catch {
-		return false;
+		return [];
 	}
-	return false;
+}
+
+function hasPresenceFor(runId: string): boolean {
+	return presenceKeysFor(runId).length > 0;
 }
 
 export function readLiveness(
@@ -182,7 +188,11 @@ export function readLiveness(
 		hostname: journal?.hostname,
 		host: hostname(),
 		attempt,
-		journal: journal ? { phase: journal.phase } : undefined,
+		// 必须全量传：只传 phase 会丢掉 intents/settlings（settled 粘性判据 F1）
+		// 与 launchedPid（子 CLI 存活判据 F2），等于把两条判据静默关掉。
+		journal: journal
+			? { phase: journal.phase, intents: journal.intents, settlings: journal.settlings, launchedPid: journal.launchedPid }
+			: undefined,
 		job: job ? { status: job.status, ownerPid: job.ownerPid } : undefined,
 		presence: hasPresenceFor(id) || (!!repoRoot && existsSync(repoRoot) && foreignWriters(repoRoot) > 0),
 	});

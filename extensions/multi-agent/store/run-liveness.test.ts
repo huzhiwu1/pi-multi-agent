@@ -108,3 +108,31 @@ test("一条坏链不许抹掉全部历史（部分折叠）", async () => {
 	assert.deepEqual(clean.brokenRunIds, []);
 	assert.equal(clean.runs.length, 1);
 });
+
+test("IO 适配层把 journal 的 intents/settlings/launchedPid 全量传给判据（F1/F2 数据源不许丢）", async (t) => {
+	const { readLiveness } = await import("./run-liveness.js");
+	const { mkdtempSync, mkdirSync, rmSync } = await import("node:fs");
+	const { tmpdir } = await import("node:os");
+	const { join } = await import("node:path");
+	const root = mkdtempSync(join(tmpdir(), "liveness-adapter-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const runDir = join(root, "run-adapter");
+	mkdirSync(runDir); // 不写 attempt.json：让结论只能来自 journal 字段
+
+	// F1：settled 但 intents>settlings（结算后又重派）→ 不许判 terminal。
+	// 若适配层丢计数，phase 单看就是 terminal，活 run 会被清理删掉。
+	const journalRuns = new Map([
+		["run-adapter", { runId: "run-adapter", phase: "settled" as const, intents: 2, settlings: 1, lastAt: 1 }],
+	]);
+	const resettled = readLiveness(runDir, new Map(), journalRuns, () => undefined);
+	assert.notEqual(resettled.state, "terminal", "intents/settlings 必须传进判据");
+
+	// F2：launchedPid 指向活进程（这里用本进程）→ 判 alive。
+	// 若适配层丢 launchedPid，Pi 死后子 CLI 还活着的 run 会被判死。
+	const journalRunsWithChild = new Map([
+		["run-adapter", { runId: "run-adapter", phase: "settled" as const, intents: 1, settlings: 1, lastAt: 1, launchedPid: process.pid }],
+	]);
+	const childAlive = readLiveness(runDir, new Map(), journalRunsWithChild, () => undefined);
+	assert.equal(childAlive.state, "alive", "launchedPid 必须传进判据");
+	assert.match(childAlive.reason, /child/);
+});
