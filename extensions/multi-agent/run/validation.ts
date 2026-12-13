@@ -131,7 +131,15 @@ function validateReportFields(parsed: Record<string, any>, error: (code: string,
 	for (const key of Object.keys(parsed)) if (!fields.includes(key)) error("unexpected-field", key);
 	if (!["completed", "partial", "blocked"].includes(parsed.status)) error("invalid-field", "status");
 }
-function validateChangedFiles(
+/**
+ * 写作用域与只读边界（**安全**判据，任何契约都必须跑）。
+ *
+ * 为什么从原来的 `validateChangedFiles` 里拆出来：那个函数被 `customContract` 整段跳过，
+ * 于是"自定义答复契约"的任务连 `read-only-changed` / `escape-repo` 都不校验了——
+ * 而注释一直写着"只读与越界校验照旧"。I-080 要求评审/侦察这类只读任务不再被**形状**判死，
+ * 那条路必须只放宽形状、不能顺手放宽安全。
+ */
+function validateWriteSafety(
 	report: AgentReport | undefined,
 	context: ValidationContext,
 	validation: ValidationResult,
@@ -210,9 +218,19 @@ function validateChangedFiles(
 		if (!normalized(path, context.cwd) || !permitted(path)) error("outside-whitelist", path);
 	}
 	if ((context.spec.sandbox ?? "workspace") === "read" && declaredSet.size) error("read-only-changed", [...declaredSet].join(", "));
+	// 自报里重复的路径是**声明**问题，属于形状，留在下面的 mismatch 判据里一起看
+	return { declaredSet, safe, readOnlyRun };
+}
+
+/** 报告的 changedFiles 与盘上实际改动是否对得上（**形状**判据，仅完整契约）。 */
+function validateChangedFilesMatch(
+	{ declaredSet, safe, readOnlyRun }: { declaredSet: Set<string>; safe: (string | undefined)[]; readOnlyRun: boolean },
+	validation: ValidationResult,
+	error: (code: string, message: string) => void,
+) {
 	// 写 run 必须报全（own = 全部实际改动）；只读 run 只和自己的自报比（外来改动已豁免）
 	const own = readOnlyRun ? validation.actualFiles.filter((p) => declaredSet.has(p)) : validation.actualFiles;
-	if (new Set(safe).size !== safe.length || JSON.stringify([...safe].sort()) !== JSON.stringify(own))
+	if (new Set(safe).size !== safe.length || JSON.stringify([...safe].sort()) !== JSON.stringify([...own].sort()))
 		error("changed-files-mismatch", "报告里的 changedFiles 与基线以来的实际改动对不上：漏报或多报了文件。重派时让它按实际改动重填即可");
 }
 export function validateReport(
@@ -236,6 +254,16 @@ export function validateReport(
 	 * 只读与越界校验照旧——那些是安全边界，和答复形状无关。
 	 */
 	const customContract = Boolean(context.spec.respondWith);
+	/**
+	 * 「只回答，不交结构化报告」的契约（I-080）。
+	 *
+	 * 两类任务天然没有 status/blocker/nextStep 这套字段：① 调用方给了自己的答复契约（`respondWith`，
+	 * 讨论立场就是）；② **只读 + 指定了角色**的评审/侦察（`role: reviewer|recon|qa-browser…`）——
+	 * 它们的交付物是结论本身。对它们跑通用形状校验 = 用错标尺，实测连续两轮评审都因此判 failed，
+	 * 报告正文却完整（I-080）。
+	 * 放宽的**只有形状**：写作用域、只读边界、验收命令照旧（见 validateWriteSafety 的注释）。
+	 */
+	const answerOnly = customContract || ((context.spec.sandbox ?? "workspace") === "read" && Boolean(context.spec.role?.trim()));
 	let report: AgentReport | undefined;
 	const start = text.indexOf("{");
 	const end = text.lastIndexOf("}");
@@ -246,7 +274,7 @@ export function validateReport(
 		report = parseAgentReport(candidate);
 		const fields = { ...(parsed as Record<string, unknown>) };
 		if (!Object.hasOwn(fields, "tests")) fields.tests = "";
-		if (!customContract) validateReportFields(fields, error);
+		if (!answerOnly) validateReportFields(fields, error);
 	} catch (e) {
 		if (!(e instanceof SyntaxError)) {
 			error("invalid-json", "最终答复须为一个合法 JSON 对象");
@@ -254,7 +282,8 @@ export function validateReport(
 			// 散文容忍**只对有散文倾向、且没有 provider 级 schema 强制的一方**开（qoder 系）。
 			// codex 有 `--output-schema`：它回散文就说明契约真的破了，必须保留 invalid-json 这个信号，
 			// 否则"形状由接口强制"这条设计前提会被悄悄抹掉，出问题也查不出来。
-			const tolerateProse = (context.spec.agent ?? "codex") !== "codex";
+			// 只读 + 角色的任务连 agent 都不必限定：评审/侦察本来就可以回散文（I-080）。
+			const tolerateProse = answerOnly || (context.spec.agent ?? "codex") !== "codex";
 			const salvaged = tolerateProse ? parseAgentReport(candidate) : undefined;
 			if (!salvaged) {
 				error("invalid-json", "最终答复须为一个合法 JSON 对象");
@@ -263,7 +292,7 @@ export function validateReport(
 				const fields = { ...(salvaged as Record<string, unknown>) };
 				// 只补 `tests`：blocker/nextStep 缺省会影响 DAG 的父失败传播判定
 				// （实测补全部默认值让 4 条 dag/validation 用例红）。**不要顺手补别的**。
-				if (!customContract) {
+				if (!answerOnly) {
 					if (!Object.hasOwn(fields, "tests")) fields.tests = "";
 					validateReportFields(fields, error);
 				}
@@ -284,10 +313,10 @@ export function validateReport(
 			"base-drift",
 			"执行期间 git HEAD 或仓库根变了（多半是别的任务/你自己刚提交）。本次结论作废，但产物通常仍有效：检查改动后重新派发即可，不需要改代码",
 		);
-	// 自定义契约的答复里没有 changedFiles 字段，也不带 status/partial 语义（那是通用契约的概念）：
-	// 对它跑这两项等于用错标尺量长度。
-	if (!customContract) {
-		validateChangedFiles(report, context, validation, error);
+	// 安全边界对**所有**契约都跑（只读/越界/保护路径/基线漂移）；形状判据只对完整契约跑。
+	const writeScope = validateWriteSafety(report, context, validation, error);
+	if (!answerOnly) {
+		validateChangedFilesMatch(writeScope, validation, error);
 		if (report?.status === "partial" || report?.status === "blocked") error("report-not-completed", report.status);
 	}
 	// concurrent-change* 是「留痕不判死」的观察项（见 validateChangedFiles 的归因说明），

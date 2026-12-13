@@ -2443,7 +2443,16 @@ run `mxlq00o0-只评审-docs-decision-i-078--a9394d76`。`report.json` 里 `stat
 **影响**：评审/侦察类派发每次都"看起来失败"，人得去翻 `report.json` 才知道结果其实完整；
 `/codex jobs` 与看板还会给这些 run 打红。**不是数据丢失**（正文在 `report.json`/`report.md` 里）。
 
-**修法（待做，与 I-079 第 3 处同一手法）**：`role=reviewer/recon` 或 `respondWith` 任务不套通用
+**已修（2026-12-13）**：`run/validation.ts` 引入 `answerOnly` 契约——`respondWith` 或
+「只读 + 指定了角色（reviewer/recon/qa-browser…）」的任务**不再套通用报告形状**（缺 blocker/nextStep、
+散文结论都算合法交付）；同时把原来的 `validateChangedFiles` 拆成 `validateWriteSafety`（安全，任何契约都跑）
+与 `validateChangedFilesMatch`（形状，仅完整契约）——拆之前的 `customContract` 直接整段跳过，
+连 `read-only-changed`/`escape-rope` 都没校验（注释却写着"照旧"）。
+**回归用例**：`test/regressions/20261213-reviewer-report-contract.test.ts`（评审缺字段/散文合法 +
+两条反向：写任务缺字段仍失败、只读任务自报改文件仍 read-only-changed 硬失败）。
+**顺带把安全边界补回来了**：`respondWith`（讨论立场）任务现在也跑只读/越界校验。
+
+**修法（原始记录，保留作为现场，与 I-079 第 3 处同一手法）**：`role=reviewer/recon` 或 `respondWith` 任务不套通用
 AgentReport 必填校验，只做安全边界校验（越界/只读）；同时给这类 run 一条独立终态词
 （例如 `completed` + `reportOnly`），不要用 `failed` 冒充。
 **回归用例**：`test/regressions/<date>-reviewer-report-contract.test.ts` —— 输入真实评审报告信封
