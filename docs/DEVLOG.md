@@ -2977,3 +2977,17 @@ schema 补字段 + 自动隔离补集成用例 + "声明 worktree 却没开"直�
 **为什么这比认错有用**：我今晚第三次在派发期间提交，前两次靠"记住别提交"失败；
 这一次根因是**隔离没生效而没有任何一处报错**。闸门装上去之后，同样的派单形态要么真的隔离，
 要么当场失败——不再依赖谁记得住。
+
+## 2026-12-13 三个 worker 的回执核对：两个已落地（被 -A 卷进主干）、一个 0.5s 夭折
+
+| 任务 | 结果 | 核对结论 |
+|---|---|---|
+`state-machine-three-state` | 自报 completed，回执判 base-drift | **代码已在主干**（`bridge/state-machine.ts:38` 单一相变 `idle\|turned\|finished`），7 条用例（含反向：倒序事件落回原终态）全绿；CI 双平台绿 → 视为已验收 |
+`config-lazy-budget` | 自报 partial | **代码已在主干**（`core/config.ts:116` 预算改为调用时读盘），专项用例绿；它报的 11 条失败**是因为我同时在改 `ui/`（`registerEntryRenderer` 桩没齐）**，不是它的改动 |
+`orchestrator-split` | 0.5s 失败（`Daemon connection is not ready`） | 未产生任何改动，账本里仍 `pending`；要做得重派 |
+
+**为什么前两个的改动"自己出现在主干"**：我在它们运行期间 `git add -A` 提交（I-084 记录的第三次同类事故），
+把它们写下的文件一起卷进去了。**闸门已经装上**（提交前逐个看 `git status`；I-084 三闸；不再用 `-A`），
+但这两处代码本身是好的——用**当前 CI（ubuntu + macOS 双平台）**作为验收依据，而不是它们自报。
+
+**账本**：`state-machine` / `config` 两条标 `fixed` 并写入修法；pending 降到 **68（high = 0）**。

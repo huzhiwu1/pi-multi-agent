@@ -70,7 +70,8 @@
 					"severity": "medium",
 					"line": 28,
 					"issue": "用 started/finished 两个布尔表达三态，可拼出非法组合",
-					"status": "pending"
+					"status": "fixed",
+					"resolution": "双布尔改单一相变（idle|turned|finished），非法组合不可表达；用例含反向（倒序事件落回原终态）"
 				}
 			]
 		},
@@ -225,7 +226,8 @@
 					"severity": "medium",
 					"line": 63,
 					"issue": "模块导入即读本机预算文件并导出可变状态",
-					"status": "pending"
+					"status": "fixed",
+					"resolution": "预算改为调用时读盘（getMaxDelegations 内惰性），导入期不再有副作用"
 				},
 				{
 					"severity": "low",
