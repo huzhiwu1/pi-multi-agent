@@ -497,23 +497,39 @@ export function describeJobLoad(job: Job, runsRoot = RUNS_DIR, now = Date.now())
  * 也不该靠"往对话里追加卡片"（条目是静态的，追加就是刷屏）。唯一能就地更新的表面是底部 widget，
  * 所以入口应当是一枚**按键**：按一下换一个 agent，再按一下换下一个，看完按 `alt+w`（只剩一个时）收起。
  */
-export function registerWatchFocus(pi: ExtensionAPI, controller: FollowController, state: ExtensionState): void {
+export function registerWatchFocus(
+	pi: ExtensionAPI,
+	controller: FollowController,
+	state: ExtensionState,
+	notify: (text: string) => void = () => {},
+): void {
 	let cursor = 0;
-	pi.registerShortcut("alt+w", {
-		description: "在正在跑的 agent 之间切换实时视图（再按一次换下一个）",
-		handler: async () => {
-			// 候选 = 内存里在跑的 run（看板数据的同一来源），按启动时间排序，聚焦顺序稳定。
-			const live = [...state.boardRows.values()].filter((row) => !row.done).sort((left, right) => left.startedAt - right.startedAt);
-			if (!live.length) {
-				controller.stop();
-				return;
-			}
-			const pick = live[cursor % live.length];
-			cursor = (cursor + 1) % live.length;
-			state.following = pick.id;
-			controller.follow(join(state.runsDir, pick.id));
-		},
-	});
+	const cycle = async () => {
+		// 候选 = 内存里在跑的 run（看板数据的同一来源），按启动时间排序，聚焦顺序稳定。
+		const live = [...state.boardRows.values()].filter((row) => !row.done).sort((left, right) => left.startedAt - right.startedAt);
+		if (!live.length) {
+			// 静默收起会让人以为"按键坏了"（2026-12-13 用户实测反馈）：必须始终给一句回话。
+			controller.stop();
+			state.following = undefined;
+			notify("现在没有在跑的 agent。派发后底部会自动出现；再按一次切换焦点。");
+			return;
+		}
+		const pick = live[cursor % live.length];
+		cursor = (cursor + 1) % live.length;
+		state.following = pick.id;
+		controller.follow(join(state.runsDir, pick.id));
+		// 序号报"当前焦点是第几个"：cursor 已经前进过一格，所以用 (cursor-1) 回到刚选中的位置。
+		const position = ((cursor - 1 + live.length) % live.length) + 1;
+		const more = live.length > 1 ? `（${position}/${live.length}，再按一次换下一个）` : "（只剩这一个）";
+		notify(`聚焦 ${pick.label || pick.id}${more}`);
+	};
+	// 两个绑定：`alt+w` 在部分终端/复用器里会被吞掉（与 alt+q 同一类问题），`ctrl+shift+w` 是兜底。
+	for (const key of ["alt+w", "ctrl+shift+w"] as const) {
+		pi.registerShortcut(key, {
+			description: "在正在跑的 agent 之间切换实时视图（再按一次换下一个）",
+			handler: cycle,
+		});
+	}
 }
 
 export function registerFollowCommand(pi: ExtensionAPI, router: CommandRegistrar, state: ExtensionState): void {
@@ -573,5 +589,11 @@ export function registerFollowCommand(pi: ExtensionAPI, router: CommandRegistrar
 		handler: followHandler,
 	});
 	// 命令之外再给一枚按键：观察"别的 agent 在干嘛"不该需要打字。
-	registerWatchFocus(pi, controller, state);
+	registerWatchFocus(pi, controller, state, (text) => {
+		try {
+			uiCtx?.ui.notify(text, "info");
+		} catch {
+			/* ctx 失效：回话发不出去不影响切换 */
+		}
+	});
 }

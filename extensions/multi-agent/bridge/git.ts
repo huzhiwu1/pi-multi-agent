@@ -4,7 +4,7 @@
  * Keep patch export beside the Git index operations so their ordering stays intact.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { WORKTREE_DIR } from "../core/config.js";
 import { isGitRepo, sh } from "../core/shell.js";
@@ -44,6 +44,26 @@ export function pruneWorktrees(cwd: string, worktree: string): void {
 }
 
 /** 并行写隔离：在 HEAD 上开一棵独立 worktree */
+
+/**
+ * 把主仓库的 `node_modules` 软链进新 worktree。
+ *
+ * 为什么必须做（2026-12-13 实测两次）：worktree 是干净的 checkout，`node_modules` 被 gitignore，
+ * 于是每个被派到 worktree 的 agent 都跑不了 `tsc`/测试——一次派发为此卡了 100 多秒还只能交 partial，
+ * 另一个 agent 先花了 2 分钟 `pnpm install`。依赖是**同一份只读环境**，软链既快又不会污染补丁。
+ * 失败不影响隔离本身（只是回到"agent 自己装"的老行为）。
+ */
+function linkDependencies(repoCwd: string, worktreePath: string): void {
+	try {
+		const source = join(repoCwd, "node_modules");
+		const target = join(worktreePath, "node_modules");
+		if (!existsSync(source) || existsSync(target)) return;
+		symlinkSync(source, target, "dir");
+	} catch {
+		/* 软链失败就退回"agent 自己装" */
+	}
+}
+
 export function createWorktree(repoCwd: string, runId: string): { path?: string; error?: string } {
 	if (!isGitRepo(repoCwd)) return { error: "worktree 隔离需要 git 仓库（当前 cwd 不是）" };
 	const path = join(WORKTREE_DIR, runId);
@@ -51,6 +71,7 @@ export function createWorktree(repoCwd: string, runId: string): { path?: string;
 		mkdirSync(WORKTREE_DIR, { recursive: true });
 		const out = sh("git", ["worktree", "add", "--detach", path, "HEAD"], repoCwd, 20000);
 		if (!existsSync(path)) return { error: `git worktree add 失败：${out.slice(-300)}` };
+		linkDependencies(repoCwd, path);
 		return { path };
 	} catch (e) {
 		return { error: `worktree 创建失败：${e instanceof Error ? e.message : String(e)}` };
