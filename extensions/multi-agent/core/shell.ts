@@ -1,4 +1,4 @@
-import { appendFileSync, readdirSync, statSync } from "node:fs";
+import { appendFileSync, readdirSync, statSync, type Dirent } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 
@@ -67,13 +67,13 @@ function clippedEnds(characters: string[], budget: number): { head: string; tail
 export function dirSize(dir: string, depth = 0): number {
 	if (depth > 3) return 0;
 	let total = 0;
-	let entries: ReturnType<typeof readdirSync>;
+	let entries: Dirent[];
 	try {
-		entries = readdirSync(dir, { withFileTypes: true }) as any;
+		entries = readdirSync(dir, { withFileTypes: true });
 	} catch {
 		return 0;
 	}
-	for (const e of entries as any[]) {
+	for (const e of entries) {
 		const p = join(dir, e.name);
 		try {
 			if (e.isDirectory()) total += dirSize(p, depth + 1);

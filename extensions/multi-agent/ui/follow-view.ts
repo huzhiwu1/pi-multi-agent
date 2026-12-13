@@ -483,8 +483,8 @@ export function registerFollowCommand(router: CommandRegistrar, state: Extension
 	let uiCtx: ExtensionContext | undefined;
 	const controller = createFollowController({
 		setWidget: (lines) => {
-			// cast 的理由：Pi 的 ctx.ui 类型里没有 setWidget，扩展只能按存在性探测使用（board.ts 同口径）。
-			const ui: any = (uiCtx as any)?.ui;
+			// setWidget 只在 TUI 模式存在：没有 widget 面（json/print 或 ctx 已失效）时这一帧直接返回。
+			const ui = uiCtx?.ui;
 			if (!ui || typeof ui.setWidget !== "function") return;
 			try {
 				ui.setWidget(FOLLOW_WIDGET_KEY, lines, { placement: "belowEditor" });

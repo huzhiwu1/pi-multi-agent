@@ -13,11 +13,13 @@
  */
 import type { JournalEntry } from "./journal.js";
 
-/** 单页读取器：由 port 在类型已知处构造（这样本模块不复制上游 storage 的类型）。 */
+/** 单页读取器：由 port 在类型已知处构造（这样本模块不复制上游 storage 的类型）。
+ *  query/cursor 用 unknown：上游的 conversationId 是 branded 类型（编译期区分用途），
+ *  本模块不 import pi-durable，只能以 unknown 收下再原样传回（运行时就是 number）。 */
 export type PageScanner = (
-	query: { conversationId: never; order: "ascending" },
+	query: { conversationId: unknown; order: "ascending" },
 	limit: number,
-	cursor: never,
+	cursor: unknown,
 ) => Promise<{
 	readonly items: readonly { kind: string; data: unknown }[];
 	readonly next?: unknown;
@@ -30,11 +32,10 @@ export type PageScanner = (
  */
 export async function readAllJournalEntries(scan: PageScanner, conversationId: number | undefined): Promise<JournalEntry[]> {
 	if (conversationId === undefined) return [];
-	// branded id 只在编译期存在：sidecar 里读回的是 number，这里还原一次
 	const items: JournalEntry[] = [];
 	let cursor: unknown;
 	for (let page = 0; page < 50; page++) {
-		const scanned = await scan({ conversationId: conversationId as never, order: "ascending" }, 1000, cursor as never);
+		const scanned = await scan({ conversationId, order: "ascending" }, 1000, cursor);
 		items.push(...scanned.items.map((item: { kind: string; data: unknown }) => ({ kind: item.kind, data: item.data }) as JournalEntry));
 		cursor = scanned.next;
 		if (cursor === undefined || scanned.items.length === 0) break;

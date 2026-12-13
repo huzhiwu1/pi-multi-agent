@@ -93,8 +93,9 @@ export async function readEntriesAcrossDays(options: {
 	const entries: JournalEntry[] = [...readArchivedEntries(parent)];
 	const readOne = async (opened: unknown) => {
 		const storage = opened;
-		// storage.scanEntries 是上游的泛型方法，这里只用到它的"取一页"语义
-		const scan = async (query: { conversationId: never; order: "ascending" }, limit: number, cursor: never) => {
+		// storage.scanEntries 是上游的泛型方法，这里只用到它的"取一页"语义；
+		// conversationId/cursor 以 unknown 收下再原样传回（上游 branded 类型编译期不可见）
+		const scan = async (query: { conversationId: unknown; order: "ascending" }, limit: number, cursor: unknown) => {
 			const call = (storage as { scanEntries: (...args: unknown[]) => Promise<unknown> }).scanEntries.bind(storage);
 			const page = (await call(query, limit, cursor, options.context)) as {
 				items: { kind?: unknown; data?: unknown }[];

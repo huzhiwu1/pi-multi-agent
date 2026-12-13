@@ -11,7 +11,7 @@ import { pruneWorktrees } from "../bridge/git.js";
 import { pruneRuns } from "../store/runs.js";
 import { renderReports } from "./report.js";
 
-type DetachedOptions = { name?: string; task?: string; tasks?: unknown[]; chain?: unknown[]; wakeOn?: string };
+type DetachedOptions = { name?: string; task?: string; tasks?: unknown[]; chain?: unknown[]; wakeOn?: string; cwd?: string };
 type DetachedDeps = {
 	pi: ExtensionAPI;
 	state: ExtensionState;
@@ -56,7 +56,7 @@ export function startDetachedJob({
 		status: "running",
 		startedAt,
 		results: [],
-		cwd: (p as any).cwd ?? process.cwd(),
+		cwd: p.cwd ?? process.cwd(),
 		abort: () => controller.abort(),
 	};
 	state.runRecovery?.save(job);
@@ -154,7 +154,7 @@ export function startDetachedJob({
 				return;
 			}
 			try {
-				const idle = state.lastCtx && typeof (state.lastCtx as any).isIdle === "function" ? (state.lastCtx as any).isIdle() : true;
+				const idle = state.lastCtx ? state.lastCtx.isIdle() : true;
 				if (idle) pi.sendMessage(message, { triggerTurn: true });
 				else pi.sendMessage(message, { deliverAs: "followUp" });
 			} catch {

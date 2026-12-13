@@ -42,9 +42,11 @@ import { createAnswerLauncher } from "./answer-launcher.js";
 import { registerDiscussTools } from "./discuss-decide.js";
 import { registerControlTools } from "./control-tools.js";
 import { attachQualityHooks } from "./quality-hooks.js";
+/** delegate 入参的编译期形状：单一源是 delegateDefinition().parameters（框架执行前已按 schema 校验）；交集 Record<string, unknown> 是因为 mergeDispatchStep 等下游按宽记录消费。 */
+type DelegateParams = import("typebox").Static<ReturnType<typeof delegateDefinition>["parameters"]> & Record<string, unknown>;
 export function registerTools(pi: ExtensionAPI, state: ExtensionState) {
 	const { runBatch, spawnOne } = createOrchestrator(state.board, state);
-	const renderers = createDelegateRenderers(); // 拿不到 pi-tui 就跳过（回落默认渲染）
+	const renderers = createDelegateRenderers(); // 拿不到 pi-tui 就跳过（回落默认渲染）；返回类型是 pi-tui 的 Component，编译期解析不到（见 ui/pi-tui.ts），只能用 never 对齐签名
 	pi.registerTool({
 		...delegateDefinition(),
 		execute: createDelegateExecutor(pi, state, runBatch),
@@ -72,11 +74,9 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 		state.lastCtx = ctx;
 		state.uiCtx = ctx;
 		const baseCwd = resolve(ctx.cwd ?? process.cwd(), ".");
-		// The three dispatch shapes share controls, but each needs its own effective task list.
-		// cast 的理由：delegate 的入参是 TypeBox 生成的联合（task/tasks/chain/resumeRun 四种
-		// 派发形态共享同一批控制字段），TypeBox 只能推出宽类型；这里的字段访问在
-		// `lintDelegateTasks` 与各分支里各自再校验一次，属于 schema 边界内的取值，不是绕过类型。
-		const p = params as any;
+		// 入参是 TypeBox 生成的四种派发形态（task/tasks/chain/resumeRun）共享控制字段的宽对象；
+		// 框架执行前已按 schema 校验，这里从 unknown 收窄（Type.Unsafe 字段仍推成 unknown，用到的点各自再查）。
+		const p = params as DelegateParams;
 		// 用户配置的选路策略（agents.json 的 routing）：不配置时 resolveAgent 仍返回 codex，
 		// 与历史行为一致；配置了就按配置执行，不靠提示词碰运气。见 core/routing.ts。
 		const cfg = loadAgentsConfig();
@@ -271,7 +271,7 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 				}),
 			);
 		}
-		const detail = p.detail ?? (p.maxOutputChars === undefined ? "brief" : "full");
+		const detail = (p.detail ?? (p.maxOutputChars === undefined ? "brief" : "full")) as ReceiptDetail;
 		// codex 的额度可以直接查（app-server 的 account/rateLimits/read，与 /status 同源）：
 		// 已用尽就先拒派——省掉整轮 0 token 失败，也不再产生"重试 3 次"的噪音。
 		// 判据是**结构化数据**（窗口 usedPercent / credits），不是措辞猜测。

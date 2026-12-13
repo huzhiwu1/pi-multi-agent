@@ -257,10 +257,10 @@ export function pruneRuns(
 	if (!existsSync(RUNS_DIR)) return { removed: 0, bytes: 0 };
 	let dirs: { path: string; mtime: number; size: number }[] = [];
 	try {
-		dirs = (readdirSync(RUNS_DIR, { withFileTypes: true }) as any[])
-			.filter((e: any) => e.isDirectory())
-			.map((e: any) => {
-				const p = join(RUNS_DIR, e.name);
+		dirs = readdirSync(RUNS_DIR, { withFileTypes: true })
+			.filter((entry) => entry.isDirectory())
+			.map((entry) => {
+				const p = join(RUNS_DIR, entry.name);
 				let mtime = 0;
 				try {
 					mtime = statSync(p).mtimeMs;

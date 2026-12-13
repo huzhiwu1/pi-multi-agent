@@ -17,7 +17,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { Harness, createRegistry, defineExtension } from "@earendil-works/pi-durable";
+import { Harness, createRegistry, defineExtension, type ConversationId, type Entry } from "@earendil-works/pi-durable";
 import { openNodeJsonlStorage } from "@earendil-works/pi-durable/storage/jsonl/node";
 import { DispatchTask, type DispatchInput, type DispatchResult } from "./dispatch-task.js";
 import { readReceiptStatus } from "./reconcile-scan.js";
@@ -126,10 +126,8 @@ export interface OrchestrationPort {
 	journalQuestions(): Promise<QuestionFold>;
 }
 
-// `@earendil-works/chord` 的 Context 与 `pi-ai` 的 Models 是 pi-durable 的**传递**依赖，顶层解析不到，
-// 所以类型从 API 自己推导（`Parameters<typeof Harness.open>`），不 import 不存在的包，也不用 `as never`
-// （`never` 能赋给任何类型，B1 换真 Context 时签名错了也不会报错）。
-// Context 目前只被读 `abortSignal`，空对象读作"没有取消信号"；`undefined` 会直接抛（实测）。
+// chord 的 Context 与 pi-ai 的 Models 是 pi-durable 的传递依赖，顶层解析不到，所以类型从 API 自己推导
+// （`Parameters<typeof Harness.open>`）；Context 目前只被读 abortSignal，空对象=没有取消信号（undefined 会直接抛，实测）。
 // B1 替换点：这两行换成 Pi 的 ctx 与真实 models。
 const portContext = {} as unknown as Parameters<typeof Harness.open>[2];
 const modelsStub = {} as unknown as Parameters<typeof Harness.open>[1]["models"];
@@ -224,11 +222,13 @@ function releaseOwnerLock(storageRoot: string, token: string): void {
 	if (lock && lock.token === token) rmSync(path, { force: true });
 }
 
-/** 相位：只从 checkpoint 取；terminal 一律 settled。 */
-function phaseOf(state: { status: string; checkpoint?: unknown; outcome?: { status?: string } }): RunPhase {
-	if (state.status === "terminal") return "settled";
-	const phase = (state.checkpoint as { phase?: RunPhase } | undefined)?.phase;
-	return phase ?? "prepared";
+/** 相位与 attemptId 都只从 checkpoint 取（terminal 一律 settled）；checkpoint 是上游 JsonValue，按形状收窄。 */
+type PhaseProjection = { phase: RunPhase; attemptId: string };
+function projectPhase(state: { status: string; checkpoint?: unknown; outcome?: { status?: string } }): PhaseProjection {
+	const checkpoint = state.checkpoint as { attemptId?: unknown; phase?: RunPhase } | undefined;
+	const attemptId = typeof checkpoint?.attemptId === "string" ? checkpoint?.attemptId : "unknown";
+	if (state.status === "terminal") return { phase: "settled", attemptId };
+	return { phase: checkpoint?.phase ?? "prepared", attemptId };
 }
 
 /** 把上游 inspection 投影成我们的 DTO；排序用上游 task id（runId 由调用方给，可能是任意字符串）。 */
@@ -242,8 +242,8 @@ async function projectRuns(harness: Harness, firstSeen: Map<string, number>): Pr
 		return {
 			row: {
 				runId: key,
-				phase: phaseOf(record.state as never),
-				attemptId: (record.state as never as { checkpoint?: { attemptId?: string } }).checkpoint?.attemptId ?? "unknown",
+				phase: projectPhase(record.state).phase,
+				attemptId: projectPhase(record.state).attemptId,
 				displayStatus: record.state.status,
 				firstSeenAt: firstSeen.get(key) ?? now,
 			} satisfies RunProjection,
@@ -308,7 +308,7 @@ export function createOrchestrationPort(): OrchestrationPort {
 		const h = requireWritable();
 		const created = await h.commit(async (tx) => {
 			const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
-			// 上游 id 是 branded（编译期区分用途），运行时就是 number；在这里还原成 number 存 sidecar
+			// 上游 id 是 branded（编译期区分用途），运行时就是 number；sidecar 里只存 number，喂回 appendEntry 的调用点再断言还原（见 appendDispatch 的注释）。
 			return { id: conversation.id as unknown as number };
 		}, portContext);
 		try {
@@ -368,9 +368,10 @@ export function createOrchestrationPort(): OrchestrationPort {
 			const stamper = createSeqStamper(last ? { seq: last.seq, prevSeq: last.prevSeq } : undefined);
 			const envelope = stamper.stamp();
 			const payload = { ...input, seq: envelope.seq, prevSeq: envelope.prevSeq, at: Date.now() } as DispatchPayload;
-			const conversationId = await ensureConversation();
+			// 断言边界：entry.ts 的 EntryDefinition 与上游 Entry<D> 结构等价但 is 谓词不同（见其模块头）；conversationId 同理，sidecar 只存 number，这里还原 branded。
+			const conversationId = (await ensureConversation()) as unknown as ConversationId;
 			await h.commit(async (tx) => {
-				await tx.appendEntry(DispatchEntry as never, conversationId as never, { data: payload });
+				await tx.appendEntry(DispatchEntry as unknown as Entry<DispatchPayload>, conversationId, { data: payload });
 			}, portContext);
 		});
 
@@ -386,9 +387,11 @@ export function createOrchestrationPort(): OrchestrationPort {
 		},
 		appendFacts: async (payloads) => {
 			const handler = requireWritable();
-			const conversationId = await ensureConversation();
+			// 断言理由与 appendDispatch 同：QuestionEntry 是本地 EntryDefinition，conversationId 是 sidecar 还原出的 number。
+			const conversationId = (await ensureConversation()) as unknown as ConversationId;
 			await handler.commit(async (tx) => {
-				for (const payload of payloads) await tx.appendEntry(QuestionEntry as never, conversationId as never, { data: payload });
+				for (const payload of payloads)
+					await tx.appendEntry(QuestionEntry as unknown as Entry<QuestionPayload>, conversationId, { data: payload });
 			}, portContext);
 		},
 	});
@@ -423,8 +426,7 @@ export function createOrchestrationPort(): OrchestrationPort {
 				scheduling = "paused";
 				return;
 			}
-			// 自定义 task 必须 install 到 registry：createRegistry() 只含内置任务，
-			// 未注册的 kind 会被调度器判 blocked 并**静默跳过**（实测：任务永远 pending，不报错）。
+			// 自定义 task 必须 install 到 registry：createRegistry() 只含内置任务，未注册的 kind 会被调度器判 blocked 并静默跳过（实测：任务永远 pending，不报错）。
 			const registry = createRegistry();
 			registry.install(defineExtension({ name: "orchestration", tasks: [DispatchTask] }));
 			harness = await Harness.open(storage, { models: modelsStub, registry }, portContext);
@@ -445,9 +447,7 @@ export function createOrchestrationPort(): OrchestrationPort {
 			if (options?.logIncomplete !== undefined) {
 				return [{ runId: "*", phase: "unknown", action: "none", reason: `log-incomplete: ${options.logIncomplete}` }];
 			}
-			// **日志优先**（B2）：一旦日志被用过（sidecar 存在），它就是这个存储根的唯一真相。
-			// 两种成因必须分开（评审 S1）：sidecar 存在但没有条目 = 日志被剪/丢 → 报损坏，
-			// 不能"看起来为空"就回退到 task 投影——那等于用不可信来源恢复。
+			// **日志优先**（B2）：一旦日志被用过（sidecar 存在），它就是这个存储根的唯一真相。两种成因必须分开（评审 S1）：sidecar 存在但没有条目 = 日志被剪/丢 → 报损坏，不能"看起来为空"就回退 task 投影（等于用不可信来源恢复）。
 			const journal = await foldJournal(await readJournalEntries());
 			if (journal.status === "log-incomplete") {
 				return [{ runId: "*", phase: "unknown", action: "none", reason: `log-incomplete: ${journal.reason}` }];

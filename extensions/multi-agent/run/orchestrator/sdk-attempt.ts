@@ -126,9 +126,9 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 		runDir,
 		agent: agent as "codex" | "qoder",
 		resume: options.resume,
-		profileName: options.profileName,
+		profile: options.profileName,
 		startedAt: Date.now(),
-	} as never);
+	});
 	const stop = new AbortController();
 	const abort = () => stop.abort(signal?.reason);
 	let cancellation: Promise<void> | undefined;
@@ -281,7 +281,7 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 				const line = data.trim();
 				if (line)
 					writeRunEvent(
-						{ a: { runDir: options.runDir }, result: {}, eventBytes: 0, eventSegments: 0 } as never,
+						{ a: { runDir: options.runDir }, result: {}, eventBytes: 0, eventSegments: 0 },
 						JSON.stringify({ kind: "cli.stderr", text: line.slice(0, 400) }),
 					);
 			};

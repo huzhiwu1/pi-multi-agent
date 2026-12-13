@@ -505,7 +505,7 @@ export function createOrchestrator(
 			p,
 			res,
 			wt,
-			{ ...services, lifecycle: services?.lifecycle as never } as unknown as ExtensionState,
+			{ ...services, lifecycle: services?.lifecycle },
 		);
 	};
 	const runBatch = async (opts: BatchOptions): Promise<RunResult[]> => {

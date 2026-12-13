@@ -76,9 +76,8 @@ function compactTokens(count: number): string {
 
 export function createBoard(getCtx: () => ExtensionContext | undefined, store: BoardState, isolateErrors = false): Board {
 	function boardDraw(): void {
-		// cast 的理由：ctx 由 app 层注入（ExtensionContext），这里是 UI 渲染的旁路，
-		// 只在存在 setWidget 时才用；Pi 的 ctx 类型在扩展间不可结构化表达。
-		const ui: any = (getCtx() as any)?.ui;
+		// setWidget 只在 TUI 里存在：非 TUI 模式（json/print）或注入层没带 ui 时这一帧不画。
+		const ui = getCtx()?.ui;
 		if (!WIDGET_ON || !ui || typeof ui.setWidget !== "function") return;
 		// 讨论也可能在没有"在跑任务"时存在（如已进入待裁决），所以不能只看 boardRows。
 		if (!store.boardRows.size && !store.discussions?.size) {
