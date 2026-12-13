@@ -3130,3 +3130,35 @@ worker（worktree 隔离）修掉了"刷新模型目录时丢掉 `unavailable`"�
 
 **下一步**：`appendRunCard()`（`ui/run-card.ts:163`）全仓无调用方，即「派发时自动插运行卡」
 现在没生效；要么接进派发路径，要么删掉函数与文档承诺（待定）。
+
+## 2026-12-13 运行卡接回派发路径（产品判断 + 三路并行）
+
+**意图**：用户要「派发就在对话里看到它一条条在干什么」，并对齐 Pi subagent 的诊断观感。
+
+**产品判断（四条先答）**：
+1. 服务谁：用 `delegate` 派外部 agent 的人。三个视图分工定死——底部面板=谁在跑（常驻极简）、
+   运行卡=这次派发干了什么（可回看/可展开）、`alt+w`=现在这一秒（实时、面板让位）。
+2. 默认值：自动插卡**默认开**（卡片是 custom entry，不进模型上下文，不花 token），
+   但**每批最多 3 张**（原 8 张是"6 路并行全插"，实测会把对话刷满）；`PI_CODEX_CARDS=0` 可关。
+3. 代价：卡片每帧重读 96KB 尾部 → 改为按 `size+mtimeMs` 缓存，命中时连 read 都不做。
+4. 跨环境：非 TUI / `appendEntry` 抛错一律静默跳过，派发不受影响；detach 的 run 同样插卡。
+
+**数据缺口（先补，否则卡片是装饰）**：codex 的 `events.jsonl` 实测只有 `tool.result` 没有 `tool.call`
+（`bridge/app-server.ts` 只映射 `item/completed`），而折叠视图只显示动作行 → codex 的卡会是空的。
+qoder 侧有 `tool.call`，**两家不一致**。已补 `item/started → tool.call`（type→展示名共用一张白名单表，
+`item/completed` 仍只产 `tool.result`，避免一个动作画两遍）。
+
+**三路并行（worker）分工**：W1 `bridge/app-server.ts`；W2 `ui/run-card.ts`（上限/开关/折叠兜底/缓存）；
+W3 `ui/tools.ts` + `ui/commands.ts`（接 `onStarted`）。文件不相交，各自只跑自己的用例。
+
+**我做的集成修正（评审揪出的）**：
+- W3 在 `tools.ts` 又判了一次 `PI_CODEX_CARDS`，与 W2 的 `AUTO_CARDS_ON` 构成同一事实两处真源
+  → 开关只留在 `appendRunCard` 内**每次调用现读**，`AUTO_CARDS_ON` 常量删掉。
+- `createCardInserter` 从 `tools.ts` 移到 `run-card.ts`：命令层不该反向 import 工具层。
+- `commands.ts` 里"组件不缓存"的过时注释改掉；README 清掉早已不存在的扁平别名说明，补 PI_CODEX_CARDS。
+- W3 顺手把三处 `startDetachedJob` 合并成 `detachDeps/runDetached`（tools.ts 501→491 行）——
+  行为等价（第三处仍传 `{...p, detach:true, wakeOn:…}`），保留。
+
+**验证**：`tsc` 0 错；quick-check 全绿；`bash scripts/smoke.sh` = 10 tools + 2 commands；
+`env -u NODE_PATH node scripts/verify-by-name.mjs` = **0 失败**（I-087 的假红按预期消失）；
+新增用例 16+7+3（run-card / tools / app-server），worker 各自做了变异验证（去掉实现即转红）。
