@@ -7,7 +7,7 @@ import { shouldRepairReport, shouldRetryTransport } from "./policies.js";
 
 export interface RecoveryContext {
 	signal?: AbortSignal;
-	policy: { validationEnabled: boolean; retryTransport: boolean; schedulerEnabled: boolean };
+	policy: { retryTransport: boolean; schedulerEnabled: boolean };
 	agent: AgentName;
 	hasBudget: boolean;
 	runDir: string;

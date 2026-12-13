@@ -79,12 +79,6 @@ test("orchestrator events show one task turn, read-only resume, and one host ver
 	const cwd = join(root, "repo");
 	mkdirSync(cwd);
 	context.after(() => rmSync(root, { recursive: true, force: true }));
-	const oldValidate = process.env.PI_CODEX_VALIDATE;
-	process.env.PI_CODEX_VALIDATE = "1";
-	context.after(() => {
-		if (oldValidate === undefined) delete process.env.PI_CODEX_VALIDATE;
-		else process.env.PI_CODEX_VALIDATE = oldValidate;
-	});
 	for (const args of [
 		["init", "-q"],
 		["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "base"],

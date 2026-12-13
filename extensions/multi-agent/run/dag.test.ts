@@ -23,15 +23,6 @@ function setup(t: TestContext, fail = "", verify = "printf verified") {
 		["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "base"],
 	])
 		assert.equal(spawnSync("git", args, { cwd }).status, 0);
-	const flags = ["PI_CODEX_VALIDATE", "PI_CODEX_DAG"];
-	for (const flag of flags) {
-		const before = process.env[flag];
-		process.env[flag] = "1";
-		t.after(() => {
-			if (before === undefined) delete process.env[flag];
-			else process.env[flag] = before;
-		});
-	}
 	const bin = join(root, "fake.cjs"),
 		log = join(root, "activity.jsonl");
 	writeFileSync(
@@ -61,7 +52,7 @@ const text=JSON.stringify(report); fs.writeFileSync(output,text); console.log(JS
 test("DAG rejects duplicate ids, missing parents, self edges and cycles before launch", async (t) => {
 	const f = setup(t);
 	for (const specs of [[task("a"), task("a")], [task("a", ["missing"])], [task("a", ["a"])], [task("a", ["b"]), task("b", ["a"])]]) {
-		assert.ok(planDag(specs, true, true).error);
+		assert.ok(planDag(specs, true).error);
 		let started = 0;
 		const results = await f.orchestrator.runBatch({ tasks: specs, baseCwd: f.cwd, onStarted: () => started++ });
 		assert.equal(started, 0);
@@ -69,12 +60,11 @@ test("DAG rejects duplicate ids, missing parents, self edges and cycles before l
 	}
 });
 
-test("disabled needs and unsupported code DAGs are explicit errors; prerequisites cannot silently disappear", () => {
-	assert.match(planDag([task("a", [])], false, false).error!, /PI_CODEX_DAG=0/);
-	assert.ok(planDag([task("a"), task("b", ["a"])], true, false).error);
-	assert.ok(planDag([{ ...task("a"), sandbox: "workspace" }, task("b", ["a"])], true, true).error);
-	assert.ok(planDag([{ ...task("a"), worktree: true }, task("b", ["a"])], true, true).error);
-	assert.equal(planDag([task("a"), task("b", ["a"])], true, true).error, undefined);
+test("missing scheduler prerequisites and unsupported code DAGs are explicit errors", () => {
+	assert.ok(planDag([task("a"), task("b", ["a"])], false).error);
+	assert.ok(planDag([{ ...task("a"), sandbox: "workspace" }, task("b", ["a"])], true).error);
+	assert.ok(planDag([{ ...task("a"), worktree: true }, task("b", ["a"])], true).error);
+	assert.equal(planDag([task("a"), task("b", ["a"])], true).error, undefined);
 });
 
 test("A/B run in parallel; C waits for accepted reports and verify, returns in input order with traceable sources", async (t) => {

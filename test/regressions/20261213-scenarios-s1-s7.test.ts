@@ -316,9 +316,14 @@ test("S5 并行：两个 run 的 thread lease、worktree、补丁与回执各自
 		directory,
 		`const taskName = process.cwd().includes("parallel-alpha") ? "alpha" : process.cwd().includes("parallel-beta") ? "beta" : "unknown";
 if (taskName === "unknown") throw new Error("parallel fixture cwd does not identify the task");
-require("node:fs").writeFileSync(require("node:path").join(process.cwd(), taskName + ".txt"), taskName + "\\n");
-const report = JSON.stringify({...${JSON.stringify(completedReport)}, summary:taskName + " completed"});
-console.log(JSON.stringify({type:"item.completed", item:{id:taskName + "-write", type:"command_execution", command:"write " + taskName + ".txt"}}));
+// 修复轮（reportOnly）只许输出 JSON 文本：argv 带 -s read-only 即修复 attempt，
+// 这时再吐工具事件会被正确判成"报告修复派发调用了工具"（sdk-attempt 的 tool.result 分支）。
+const repairing = process.argv.indexOf("-s") >= 0 && process.argv[process.argv.indexOf("-s") + 1] === "read-only";
+if (!repairing) {
+	require("node:fs").writeFileSync(require("node:path").join(process.cwd(), taskName + ".txt"), taskName + "\\n");
+	console.log(JSON.stringify({type:"item.completed", item:{id:taskName + "-write", type:"command_execution", command:"write " + taskName + ".txt"}}));
+}
+const report = JSON.stringify({...${JSON.stringify(completedReport)}, summary:taskName + " completed", changedFiles:[{path: taskName + ".txt", summary: "wrote " + taskName}]});
 console.log(JSON.stringify({type:"item.completed", item:{type:"message", role:"assistant", content:[{type:"text", text:report}]}}));
 console.log(JSON.stringify({type:"turn.completed"}));`,
 		true,

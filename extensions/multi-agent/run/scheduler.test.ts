@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AdmissionError, createScheduler, failureFeedback, retryAfterMs } from "./scheduler.js";
@@ -158,11 +159,19 @@ test("feedback uses explicit errors and parses numeric and HTTP-date Retry-After
 test("two orchestrators share admission for detached batches, command-like task and chain", async (t) => {
 	const dir = mkdtempSync(join(tmpdir(), "bridge-admission-"));
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
-	const log = join(dir, "activity.jsonl"),
+	// 验收恒开：任务 cwd 在仓库子目录，git 顶层必须是 baseCwd，否则 captureWorkspace 判 diff-unavailable。
+	for (const args of [
+		["init", "-q"],
+		["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "base"],
+	])
+		assert.equal(spawnSync("git", args, { cwd: dir }).status, 0);
+	// 活动日志必须放在**仓库外**：写在仓库里会被验收判成"未自报的改动"（changed-files-mismatch），
+	// 而这条用例要测的是并发准入，不是验收。
+	const log = join(mkdtempSync(join(tmpdir(), "admission-log-")), "activity.jsonl"),
 		bin = join(dir, "fake-codex");
 	writeFileSync(
 		bin,
-		`#!${process.execPath}\n${APP_SERVER_FIXTURE_PRELUDE}\nconst { appendFileSync } = require('node:fs');\nconst log = ${JSON.stringify(log)};\nappendFileSync(log, JSON.stringify({pid:process.pid,delta:1})+'\\n');\nprocess.stdin.resume();\nsetTimeout(() => { appendFileSync(log, JSON.stringify({pid:process.pid,delta:-1})+'\\n'); console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:10,output_tokens:2}})); process.exit(0); }, 50);\n}
+		`#!${process.execPath}\n${APP_SERVER_FIXTURE_PRELUDE}\nconst { appendFileSync, writeFileSync } = require('node:fs');\nconst log = ${JSON.stringify(log)};\nappendFileSync(log, JSON.stringify({pid:process.pid,delta:1})+'\\n');\nconst args=process.argv.slice(2);writeFileSync(args[args.indexOf('-o')+1],${JSON.stringify(JSON.stringify({ status: "completed", summary: "done", report: "evidence", changedFiles: [], tests: "", blocker: "", nextStep: "" }))});\nprocess.stdin.resume();\nsetTimeout(() => { appendFileSync(log, JSON.stringify({pid:process.pid,delta:-1})+'\\n'); console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:10,output_tokens:2}})); process.exit(0); }, 50);\n}
 `,
 		{ mode: 0o755 },
 	);

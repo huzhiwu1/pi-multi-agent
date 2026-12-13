@@ -172,6 +172,13 @@ function fakeCli(t: TestContext) {
 	const cwd = temp(t),
 		bin = join(cwd, "fake-codex"),
 		inputs = join(cwd, "inputs.jsonl");
+	// 验收恒开：cwd 必须是真 git 仓库，否则 captureWorkspace 按 diff-unavailable 判失败
+	// （非 git 目录 = 不可验证，fail-closed 契约不许悄悄放行）。
+	for (const args of [
+		["init", "-q"],
+		["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "base"],
+	])
+		assert.equal(spawnSync("git", args, { cwd }).status, 0);
 	writeFileSync(
 		bin,
 		`#!${process.execPath}
@@ -196,7 +203,7 @@ process.stdin.on('end', () => {
 }
 
 test("orchestrator releases scheduler slot on awaiting, does not retry and resumes once without rewriting the brief", async (t) => {
-	flags(t, { PI_CODEX_QUESTIONS: "1", PI_CODEX_SCHEDULER: "1", PI_CODEX_VALIDATE: "0", PI_CODEX_BRIDGE_EVENTS: "0" });
+	flags(t, { PI_CODEX_QUESTIONS: "1", PI_CODEX_SCHEDULER: "1", PI_CODEX_BRIDGE_EVENTS: "0" });
 	const f = fakeCli(t),
 		state = createExtensionState();
 	t.after(() => state.appServerPool?.closeAll());
@@ -231,7 +238,7 @@ test("orchestrator releases scheduler slot on awaiting, does not retry and resum
 });
 
 test("strict validation keeps awaiting distinct from failed and lets independent DAG branches finish", async (t) => {
-	flags(t, { PI_CODEX_QUESTIONS: "1", PI_CODEX_SCHEDULER: "1", PI_CODEX_VALIDATE: "1", PI_CODEX_DAG: "1", PI_CODEX_BRIDGE_EVENTS: "1" });
+	flags(t, { PI_CODEX_QUESTIONS: "1", PI_CODEX_SCHEDULER: "1", PI_CODEX_BRIDGE_EVENTS: "1" });
 	const f = fakeCli(t);
 	const repoCwd = join(f.cwd, "repo");
 	mkdirSync(repoCwd);
@@ -274,7 +281,7 @@ test("strict validation keeps awaiting distinct from failed and lets independent
 });
 
 test("flag disabled preserves blocked posterior report, creates no file and does not register codex-answer", async (t) => {
-	flags(t, { PI_CODEX_QUESTIONS: "0", PI_CODEX_SCHEDULER: "0", PI_CODEX_VALIDATE: "0", PI_CODEX_DAG: "0", PI_CODEX_BRIDGE_EVENTS: "0" });
+	flags(t, { PI_CODEX_QUESTIONS: "0", PI_CODEX_SCHEDULER: "0", PI_CODEX_BRIDGE_EVENTS: "0" });
 	const f = fakeCli(t),
 		state = createExtensionState();
 	t.after(() => state.appServerPool?.closeAll());
@@ -286,7 +293,9 @@ test("flag disabled preserves blocked posterior report, creates no file and does
 		baseCwd: f.cwd,
 		task: { task: "legacy blocked task", binPath: f.bin, sandbox: "read", transport: "app-server" },
 	});
-	assert.equal(result.status, "completed");
+	// 验收恒开后：blocked 报告没有提问通道可答 → report-not-completed → 终态 failed。
+	// 后验（structured.status）必须仍是 blocked，让"它为什么失败"可读。
+	assert.equal(result.status, "failed");
 	assert.equal(result.structured!.status, "blocked");
 	assert.equal(existsSync(join(result.runDir, "questions.json")), false);
 	const meta = JSON.parse(readFileSync(join(result.runDir, "meta.json"), "utf8"));
@@ -337,8 +346,6 @@ for (const wakeOn of ["fail", "done", "never"])
 			flags(t, {
 				PI_CODEX_QUESTIONS: "1",
 				PI_CODEX_SCHEDULER: "1",
-				PI_CODEX_VALIDATE: "0",
-				PI_CODEX_DAG: "0",
 				PI_CODEX_BRIDGE_EVENTS: "0",
 			});
 			const f = fakeCli(t),
@@ -478,8 +485,14 @@ test("答复预检失败时问题保持 open，答复不会被消费", async (t)
  * 「agent 停下提问」只对 exec 生效。这条用例用一个只会回 JSON-RPC 的假 app-server 卡住它。
  */
 test("app-server 传输下 blocked 报告同样进入 awaiting", async (t) => {
-	flags(t, { PI_CODEX_QUESTIONS: "1", PI_CODEX_STRUCTURED: "1", PI_CODEX_VALIDATE: "0", PI_CODEX_BRIDGE_EVENTS: "0" });
+	flags(t, { PI_CODEX_QUESTIONS: "1", PI_CODEX_STRUCTURED: "1", PI_CODEX_BRIDGE_EVENTS: "0" });
 	const cwd = temp(t);
+	// 验收恒开：cwd 必须是真 git 仓库，否则 captureWorkspace 按 diff-unavailable 判失败。
+	for (const args of [
+		["init", "-q"],
+		["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "base"],
+	])
+		assert.equal(spawnSync("git", args, { cwd }).status, 0);
 	const bin = join(cwd, "codex");
 	writeFileSync(
 		bin,

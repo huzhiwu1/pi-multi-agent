@@ -32,9 +32,8 @@ const failure = (over: Partial<RunResult> = {}): RunResult =>
 
 test("额度用尽：任何策略下都不重试", () => {
 	for (const policy of [
-		{ validationEnabled: false, retryTransport: true, schedulerEnabled: false },
-		{ validationEnabled: true, retryTransport: true, schedulerEnabled: false },
-		{ validationEnabled: false, retryTransport: true, schedulerEnabled: true },
+		{ retryTransport: true, schedulerEnabled: false },
+		{ retryTransport: true, schedulerEnabled: true },
 	]) {
 		assert.equal(shouldRetryTransport(failure(), undefined, policy), false, `不该重试：${JSON.stringify(policy)}`);
 	}

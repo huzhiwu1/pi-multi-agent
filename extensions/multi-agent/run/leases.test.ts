@@ -47,8 +47,6 @@ function flags(t: TestContext) {
 	for (const [key, value] of Object.entries({
 		PI_CODEX_SCHEDULER: "0",
 		PI_CODEX_QUESTIONS: "0",
-		PI_CODEX_VALIDATE: "0",
-		PI_CODEX_DAG: "0",
 	})) {
 		const old = process.env[key];
 		process.env[key] = value;
@@ -319,10 +317,17 @@ test("shared config records metadata and reloads /codex-jobs；无租约实例�
 	t.after(() => state.appServerPool?.closeAll());
 	assert.ok(state.scheduler && state.leases && state.runRecovery);
 	t.after(() => state.scheduler?.stop());
+	// 验收恒开：baseCwd 必须是真 git 仓库，否则 captureWorkspace 按 diff-unavailable 判失败。
+	for (const args of [
+		["init", "-q"],
+		["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "base"],
+	])
+		assert.equal(spawnSync("git", args, { cwd: f.root }).status, 0);
 	const bin = join(f.root, "fake-codex");
+	const report = { status: "completed", summary: "done", report: "evidence", changedFiles: [], tests: "", blocker: "", nextStep: "" };
 	writeFileSync(
 		bin,
-		`#!${process.execPath}\n${APP_SERVER_FIXTURE_PRELUDE}\nsetTimeout(()=>{console.log(JSON.stringify({type:'turn.completed'}));},30);\n}\n`,
+		`#!${process.execPath}\n${APP_SERVER_FIXTURE_PRELUDE}\nsetTimeout(()=>{const fs=require('node:fs');const args=process.argv.slice(2);fs.writeFileSync(args[args.indexOf('-o')+1],${JSON.stringify(JSON.stringify(report))});console.log(JSON.stringify({type:'turn.completed'}));},30);\n}\n`,
 		{
 			mode: 0o755,
 		},

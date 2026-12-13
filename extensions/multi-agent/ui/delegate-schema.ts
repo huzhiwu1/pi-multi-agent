@@ -188,7 +188,7 @@ export function delegateDefinition() {
 					}),
 					{
 						description:
-							"Parallel tasks; optional id/needs require PI_CODEX_DAG=1, shared scheduler and validation. P0 dependencies require all tasks sandbox=read.",
+							"Parallel tasks; optional id/needs run through the shared scheduler with validation always on. P0 dependencies require all tasks sandbox=read.",
 					},
 				),
 			),

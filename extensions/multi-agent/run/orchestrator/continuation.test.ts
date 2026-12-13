@@ -113,7 +113,7 @@ test("假 CLI 出事件后挂住超过上限 → 自动续跑同一 thread，con
 			return timeoutResult(runDir, { threadId: "fixture-thread", status: "completed", lastMessage: "done", error: undefined });
 		},
 		getAttemptCount: () => 2,
-		policy: { validationEnabled: false, schedulerEnabled: false },
+		policy: { schedulerEnabled: false },
 	});
 	assert.equal(calls.length, 1, "续跑只允许走 continuation 一次：传输重试与返工都不该碰 timeout");
 	assert.equal(calls[0].resumeThread, "fixture-thread", "第二次 attempt 必须复用同一 threadId");

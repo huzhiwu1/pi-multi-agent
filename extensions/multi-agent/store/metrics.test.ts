@@ -289,10 +289,17 @@ test("COST alone records retry usage and keeps board delivery without enabling o
 	flags(t, "1");
 	const root = temp(t),
 		bin = join(root, "fake-agent"),
-		marker = join(root, "marker");
+		// marker 必须放在**仓库外**：写在仓库里会让 sandbox:"read" 的验收判 read-only-changed
+		marker = join(tmpdir(), `cost-marker-${randomUUID()}`);
+	// 验收恒开：baseCwd 必须是真 git 仓库，否则 captureWorkspace 按 diff-unavailable 判失败。
+	for (const args of [
+		["init", "-q"],
+		["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "base"],
+	])
+		assert.equal(spawnSync("git", args, { cwd: root }).status, 0);
 	writeFileSync(
 		bin,
-		`#!${process.execPath}\n${APP_SERVER_FIXTURE_PRELUDE}\nconst fs=require('node:fs');const first=!fs.existsSync(${JSON.stringify(marker)});fs.writeFileSync(${JSON.stringify(marker)},'1');console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:10,cached_input_tokens:2,output_tokens:3}}));if(first)console.error('ECONNRESET fetch failed');process.exit(first?1:0);\n}\n`,
+		`#!${process.execPath}\n${APP_SERVER_FIXTURE_PRELUDE}\nconst fs=require('node:fs');const first=!fs.existsSync(${JSON.stringify(marker)});fs.writeFileSync(${JSON.stringify(marker)},'1');const args=process.argv.slice(2);fs.writeFileSync(args[args.indexOf('-o')+1],${JSON.stringify(JSON.stringify({ status: "completed", summary: "done", report: "evidence", changedFiles: [], tests: "", blocker: "", nextStep: "" }))});console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:10,cached_input_tokens:2,output_tokens:3}}));if(first)console.error('ECONNRESET fetch failed');process.exit(first?1:0);\n}\n`,
 		{ mode: 0o755 },
 	);
 	const state = createExtensionState();

@@ -30,7 +30,6 @@ export interface SpawnPhaseLike {
 }
 
 export interface RetryPolicy {
-	readonly validationEnabled: boolean;
 	readonly schedulerEnabled: boolean;
 	/** 预算用尽时停调度（原实现直接 `scheduler?.stop()`，抽出来后由调用方注入）。 */
 	readonly onSchedulerStop?: () => void;
@@ -57,7 +56,7 @@ export async function retryAndValidatePhase(options: RetryPhaseOptions): Promise
 	let latest = result;
 	let current = await recoverTransportAndReport(result, {
 		signal,
-		policy: { validationEnabled: policy.validationEnabled, retryTransport: RETRY_TRANSPORT, schedulerEnabled: policy.schedulerEnabled },
+		policy: { retryTransport: RETRY_TRANSPORT, schedulerEnabled: policy.schedulerEnabled },
 		agent: phase.agent,
 		hasBudget: Boolean(phase.budget),
 		runDir: p.runDir,

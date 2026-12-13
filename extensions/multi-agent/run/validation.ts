@@ -447,11 +447,7 @@ export function accepted(result: RunResult): boolean {
 	);
 }
 
-export function prepareWorkspace(
-	spec: TaskSpec,
-	p: PrepOk,
-	options: { validationEnabled: boolean; permissions?: PermissionsConfig; answerWorktree?: string },
-) {
+export function prepareWorkspace(spec: TaskSpec, p: PrepOk, options: { permissions?: PermissionsConfig; answerWorktree?: string }) {
 	let wt: string | undefined = options.answerWorktree;
 	let runCwd = wt ?? p.cwd;
 	if (spec.worktree) {
@@ -460,8 +456,8 @@ export function prepareWorkspace(
 		wt = w.path;
 		runCwd = w.path as string;
 	}
-	/* Capture the baseline in the checkout the agent actually uses. */ const validationContext = options.validationEnabled
-		? { spec, permissions: options.permissions, cwd: runCwd, baseline: captureWorkspace(runCwd) }
-		: undefined;
-	return { wt, runCwd, validationContext, budget: options.validationEnabled ? createAttemptBudget() : undefined };
+	// 验收恒开：baseline 必须在 agent 实际使用的 checkout 里捕获，
+	// diff-unavailable 的 fail-closed 契约不再有开关可以绕开。
+	const validationContext = { spec, permissions: options.permissions, cwd: runCwd, baseline: captureWorkspace(runCwd) };
+	return { wt, runCwd, validationContext, budget: createAttemptBudget() };
 }

@@ -22,12 +22,6 @@ function fixture(t: TestContext, mode: string) {
 		["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "base"],
 	])
 		assert.equal(spawnSync("git", args, { cwd }).status, 0);
-	const before = process.env.PI_CODEX_VALIDATE;
-	process.env.PI_CODEX_VALIDATE = "1";
-	t.after(() => {
-		if (before === undefined) delete process.env.PI_CODEX_VALIDATE;
-		else process.env.PI_CODEX_VALIDATE = before;
-	});
 	const log = join(root, "calls.jsonl"),
 		bin = join(root, "fake.cjs");
 	writeFileSync(

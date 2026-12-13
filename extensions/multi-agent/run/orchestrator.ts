@@ -99,13 +99,10 @@ export function createOrchestrator(
 ) {
 	const { scheduler, bridgeEvents, questions, memory, liveSessions, refreshAgentStatus, lastCtx } = services ?? {};
 	const runsDir = services?.runsDir ?? RUNS_DIR; // 装配根注入优先；老测试退回模块常量
-	const validationEnabled = process.env.PI_CODEX_VALIDATE === "1";
-
-	const dagEnabled = process.env.PI_CODEX_DAG === "1";
 	const prepareSpec = (spec: TaskSpec, baseCwd: string): PrepOk | { error: string } =>
 		prepareSpecFor(spec, baseCwd, {
 			runsDir,
-			uniqueId: Boolean(scheduler || bridgeEvents || validationEnabled || liveSessions || spec.handoff),
+			uniqueId: Boolean(scheduler || bridgeEvents || liveSessions || spec.handoff),
 			answeredRunId: questions ? spec.answer?.runId : undefined,
 			resuming: Boolean(questions && spec.answer),
 		});
@@ -228,7 +225,6 @@ export function createOrchestrator(
 		const injectionError = unsupportedInjection(spec.inject, agent);
 		if (injectionError) return { error: injectionError };
 		const ws = prepareWorkspace(role?.defaultSandbox === "read" ? { ...spec, worktree: false } : spec, p, {
-			validationEnabled,
 			permissions,
 			answerWorktree: questions ? spec.answer?.worktree : undefined,
 		});
@@ -484,7 +480,7 @@ export function createOrchestrator(
 					runOnce: (resumeThread, forkSource, kind, repair) =>
 						runOnce(resumeThread, forkSource, kind, repair, repair ? undefined : steering),
 					getAttemptCount: () => attemptCount,
-					policy: { validationEnabled, schedulerEnabled: !!scheduler, onSchedulerStop: () => scheduler?.stop() },
+					policy: { schedulerEnabled: !!scheduler, onSchedulerStop: () => scheduler?.stop() },
 				});
 			},
 		});
@@ -530,7 +526,7 @@ export function createOrchestrator(
 			}
 			return result;
 		};
-		const plan = planDag(tasks ?? [], dagEnabled, !!scheduler && validationEnabled);
+		const plan = planDag(tasks ?? [], !!scheduler);
 		if (plan.error) return plan.tasks.map((sp) => skipResult(sp.name ?? sp.id, plan.error!));
 		if ([task, ...(chain ?? [])].some((sp) => sp?.needs !== undefined || sp?.id !== undefined))
 			return [skipResult("run", "id/needs are only supported in tasks")];

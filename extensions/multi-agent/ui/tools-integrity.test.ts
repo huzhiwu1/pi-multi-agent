@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,14 +23,15 @@ const { renderReports } = await import("./report.js");
 async function delegateFixture(context: TestContext, body: string, commandCount = 0) {
 	const cwd = mkdtempSync(join(tmpdir(), "delegate-integrity-"));
 	context.after(() => rmSync(cwd, { recursive: true, force: true }));
-	for (const environmentName of [
-		"PI_CODEX_QUESTIONS",
-		"PI_CODEX_VALIDATE",
-		"PI_CODEX_SCHEDULER",
-		"PI_CODEX_DAG",
-		"PI_CODEX_BRIDGE_EVENTS",
-		"PI_CODEX_RETRY",
+	// 验收恒开：cwd 必须是真 git 仓库，否则 captureWorkspace 按 diff-unavailable 判失败。
+	for (const args of [
+		["init", "-q"],
+		["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "base"],
 	]) {
+		const result = spawnSync("git", args, { cwd, encoding: "utf8" });
+		assert.equal(result.status, 0, `git ${args.join(" ")}: ${result.stderr}`);
+	}
+	for (const environmentName of ["PI_CODEX_QUESTIONS", "PI_CODEX_SCHEDULER", "PI_CODEX_BRIDGE_EVENTS", "PI_CODEX_RETRY"]) {
 		const previous = process.env[environmentName];
 		process.env[environmentName] = "0";
 		context.after(() => {

@@ -27,7 +27,7 @@ const report = {
 function context(runDir: string, repair: () => Promise<never>) {
 	return {
 		signal: undefined,
-		policy: { validationEnabled: true, retryTransport: true, schedulerEnabled: false },
+		policy: { retryTransport: true, schedulerEnabled: false },
 		agent: "qoder" as const,
 		hasBudget: false,
 		runDir,

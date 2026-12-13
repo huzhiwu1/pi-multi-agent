@@ -15,7 +15,7 @@ test("报告返工：codex 与 qoder 都允许，其它 agent 不允许", async 
 		validation: { ok: false, repairable: true, errors: [] },
 		lastMessage: "not-json",
 	} as never;
-	const policy = { validationEnabled: true, retryTransport: true, schedulerEnabled: false };
+	const policy = { retryTransport: true, schedulerEnabled: false };
 	assert.equal(shouldRepairReport(base, "codex", undefined, policy), true);
 	assert.equal(shouldRepairReport(base, "qoder", undefined, policy), true, "qoder 之前被这个条件排除，只能整轮重派");
 	assert.equal(shouldRepairReport(base, "unknown", undefined, policy), false);

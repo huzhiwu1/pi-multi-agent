@@ -13,13 +13,12 @@ export interface DagPlan {
 	hasEdges: boolean;
 	error?: string;
 }
-export function planDag(tasks: TaskSpec[], enabled: boolean, prerequisites: boolean): DagPlan {
+export function planDag(tasks: TaskSpec[], prerequisites: boolean): DagPlan {
 	const plan: DagPlan = {
 		tasks: tasks.map((task, i) => ({ ...task, id: task.id ?? `task-${i + 1}`, needs: task.needs ?? [] })),
 		hasEdges: false,
 	};
 	const reject = (error: string) => ({ ...plan, error });
-	if (!enabled) return tasks.some((task) => task.needs !== undefined) ? reject("PI_CODEX_DAG=0: needs is not supported") : plan;
 	const ids = new Set<string>();
 	for (const task of plan.tasks) {
 		if (typeof task.id !== "string" || !task.id.trim() || ids.has(task.id)) return reject("DAG ids must be nonempty and unique");
@@ -45,7 +44,7 @@ export function planDag(tasks: TaskSpec[], enabled: boolean, prerequisites: bool
 	};
 	for (const id of ids) if (!visit(id)) return reject("DAG contains a cycle");
 	plan.hasEdges = plan.tasks.some((task) => task.needs.length > 0);
-	if (plan.hasEdges && !prerequisites) return reject("DAG dependencies require PI_CODEX_SCHEDULER=1 and PI_CODEX_VALIDATE=1");
+	if (plan.hasEdges && !prerequisites) return reject("DAG dependencies require the parallel scheduler");
 	if (plan.hasEdges && plan.tasks.some((task) => task.sandbox !== "read" || task.worktree))
 		return reject("P0 DAG requires all tasks sandbox=read without worktree");
 	return plan;

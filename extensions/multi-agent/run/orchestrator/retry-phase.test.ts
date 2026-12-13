@@ -38,7 +38,7 @@ function options(runDir: string, patch: Partial<RetryPhaseOptions> = {}): RetryP
 			throw new Error("runOnce 不该被调用");
 		},
 		getAttemptCount: () => 1,
-		policy: { validationEnabled: false, schedulerEnabled: false },
+		policy: { schedulerEnabled: false },
 		...patch,
 	};
 }
@@ -91,7 +91,7 @@ test("写校验失败 → 停调度（原来闭包 scheduler?.stop() 的等价�
 				result: baseResult(badRunDir),
 				p: { runId: "run-1", runDir: badRunDir, cwd: badRunDir } as unknown as PrepOk,
 				phase: { agent: "codex", validationContext: { commands: [] } as never },
-				policy: { validationEnabled: true, schedulerEnabled: true, onSchedulerStop: () => (stopped += 1) },
+				policy: { schedulerEnabled: true, onSchedulerStop: () => (stopped += 1) },
 			}),
 		);
 		assert.equal(stopped, 1, "校验结论落不了盘必须停调度，否则会继续烧额度");
