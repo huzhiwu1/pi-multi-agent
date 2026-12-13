@@ -3162,3 +3162,16 @@ W3 `ui/tools.ts` + `ui/commands.ts`（接 `onStarted`）。文件不相交，各
 **验证**：`tsc` 0 错；quick-check 全绿；`bash scripts/smoke.sh` = 10 tools + 2 commands；
 `env -u NODE_PATH node scripts/verify-by-name.mjs` = **0 失败**（I-087 的假红按预期消失）；
 新增用例 16+7+3（run-card / tools / app-server），worker 各自做了变异验证（去掉实现即转红）。
+
+## 2026-12-13 观察面最终裁决（用户选 C）
+
+问题：运行卡是 custom entry（消息流的一员），新消息会把它顶上去；用户期望"信息流在底部不滚动"。
+
+裁决：**C —— 卡片保持"派发时插入"**（archive 语义：跑完头变 ✓ + 耗时/token 可回看），
+实时观看交给底部面板（本次新增焦点 run 的动作尾部 + 修好 `alt+w` 的焦点切换）。
+不选 A（改成结束时插）的理由：结束时的卡离"派发那一刻的上下文"很远，回看时反而难对齐；
+而"运行中会滚动"这件事已经由底部面板承担，卡片不需要再兼任实时视图。
+`/codex card` 仍可手动补存档；`PI_CODEX_CARDS=0` 可整体关自动插卡。
+
+同时修掉的两个真 bug（同日，见提交 ddf8f33）：`alt+w` 在没有 `/codex watch` 过的会话里是死的
+（`uiCtx` 从未赋值 → notify/setWidget 静默 return）；底部面板此前只画摘要行，没有动作流。
