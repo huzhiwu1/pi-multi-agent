@@ -1,0 +1,104 @@
+/**
+ * run 是否还活着——三态判定，**纯函数**（IO 在下面单独一层）。
+ *
+ * 为什么单独成模块：`store/runs.ts` 的判活直接决定"要不要删目录"，误判不可逆。
+ * 把判据从 IO 里拆出来，才能对 7 条规则的**所有组合**做穷举用例；混在读写 meta/attempt 的
+ * 函数里就只能测到"顺手能造出来的那几种"。
+ *
+ * 口径（docs/SPEC-RUN-STATE.md §3）：`unknown` **不等于死**。今天"判死就回写 orphaned"
+ * 的做法要废掉——unknown 只是"没有证据证明它活着，也没有证据证明它结束了"，
+ * 清理必须让路（宁可留垃圾，不可误删）。
+ *
+ * 三处真源各管一段，互不重叠：
+ * - `attempt.json`：运行期（ownerPid/startedAt/status）
+ * - 编排日志 settled：终态与归属（status/jobId/cwd/worktree…）
+ * - 在场标记：跨进程（别的 Pi 会话是否还在写这个仓库）
+ */
+import { existsSync, readFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import { agentDir } from "../core/config.js";
+import { foldJournal, type JournalRun } from "../orchestration/journal.js";
+import { readAllJournalRootsSync } from "../orchestration/journal-days.js";
+import { foreignWriters } from "../run/presence.js";
+import { processAlive } from "../core/sys.js";
+import type { Job } from "../core/types.js";
+
+export type LiveState = "alive" | "terminal" | "unknown";
+
+export interface LivenessVerdict {
+	state: LiveState;
+	/** 为什么是这个结论（写进日志/UI，事后能复核判据，而不是只能看到结论）。 */
+	reason: string;
+}
+
+/** 判活输入：全部可缺省。"缺"本身是信息（→ unknown），不许当成"死"。 */
+export interface LivenessInput {
+	attempt?: { status?: string; ownerPid?: number };
+	/** 日志里的该 run：`phase === "settled"` 表示已有终态。 */
+	journal?: { phase?: string };
+	/** 作业快照（detach 的批）。 */
+	job?: { status?: Job["status"]; ownerPid?: number };
+	/** 该 run 目录有未过期的在场标记（别的进程仍在写这个仓库）。 */
+	presence?: boolean;
+}
+
+/**
+ * 7 条判据，顺序即优先级（spec §3）。任何一条命中就返回，不做"综合打分"——
+ * 打分会让"为什么删了它"无法解释。
+ */
+export function judgeLiveness(
+	input: LivenessInput,
+	// processAlive 返回 boolean | undefined（identity 不可验证时为 undefined）。判活时把它们同等看待：
+	// "说不清"就是"说不清"，不能因为返回 undefined 就当成活着（否则误删保护恒真）。
+	alive: (pid?: number) => boolean | undefined = processAlive,
+): LivenessVerdict {
+	const attemptRunning = input.attempt?.status === "running";
+	// 规则 1：attempt 说在跑，且它的 owner 进程还活着 —— 最直接的证据
+	if (attemptRunning && alive(input.attempt?.ownerPid) === true) return { state: "alive", reason: "attempt.running+owner-alive" };
+	// 规则 2 不单独返回：owner 死了不代表 run 死了（子 CLI 可能还活着），交给 3/4 继续看
+	// 规则 3：作业级证据（detach 批）
+	if (input.job?.status === "running" && alive(input.job.ownerPid) === true) return { state: "alive", reason: "job.running+owner-alive" };
+	// 规则 4：跨进程证据
+	if (input.presence) return { state: "alive", reason: "presence-marker" };
+	// 规则 5：终态是事实，不会再变
+	if (input.journal?.phase === "settled") return { state: "terminal", reason: "journal.settled" };
+	// 规则 6：attempt 自己说结束了
+	if (input.attempt?.status === "done") return { state: "terminal", reason: "attempt.done" };
+	// 规则 7：什么都没说 —— 既不能判活也不能判死
+	return { state: "unknown", reason: "no-evidence" };
+}
+
+/** 一次折叠整个日志：恢复/清理都是"扫全量"，别按 run 反复折叠。 */
+export function loadJournalRuns(): Map<string, JournalRun> {
+	const fold = foldJournal(readAllJournalRootsSync(join(agentDir(), "orchestration")));
+	const map = new Map<string, JournalRun>();
+	if (fold.status !== "ok") return map;
+	for (const run of fold.runs) if (run.runId) map.set(run.runId, run);
+	return map;
+}
+
+/**
+ * IO 层：把磁盘事实读成 `LivenessInput`。
+ *
+ * 读不到就留空（→ unknown）。**不猜、不回读 meta.json**：meta 正在退役，
+ * 让它继续参与判活等于把"要删的东西"当成判据。
+ */
+export function readLiveness(runDir: string, jobs?: Map<string, Job>, journalRuns = loadJournalRuns()): LivenessVerdict {
+	const id = basename(runDir);
+	let attempt: { status?: string; ownerPid?: number } | undefined;
+	try {
+		const parsed = JSON.parse(readFileSync(join(runDir, "attempt.json"), "utf8")) as { status?: string; ownerPid?: number };
+		attempt = parsed && typeof parsed === "object" ? parsed : undefined;
+	} catch {
+		attempt = undefined;
+	}
+	const journal = journalRuns.get(id);
+	const job = jobs ? [...jobs.values()].find((item) => item.results?.some((result) => result.runDir === runDir)) : undefined;
+	return judgeLiveness({
+		attempt,
+		journal: journal ? { phase: journal.phase } : undefined,
+		job: job ? { status: job.status, ownerPid: job.ownerPid } : undefined,
+		// 在场标记按仓库统计（不按 run）：它的作用域就是"这棵工作树还有人在写"
+		presence: existsSync(runDir) && foreignWriters(runDir) > 0,
+	});
+}
