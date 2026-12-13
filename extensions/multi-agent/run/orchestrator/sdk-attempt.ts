@@ -28,6 +28,7 @@ import { approvalCollectorFor } from "../../bridge/approval-wiring.js";
 import { loadThreads, saveThreads, writeReportArtifact } from "../../store/runs.js";
 import { parseAgentReport } from "../../core/report.js";
 import { skipResult } from "../report.js";
+import { appendRetryDetail } from "../../store/logs.js";
 import { readFinalMessage } from "../validation.js";
 import type { LiveSession } from "../../bridge/live-sessions.js";
 import { readSubmittedReport } from "../../core/report-tool.js";
@@ -137,7 +138,26 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 	let detachSteering: (() => void) | undefined;
 	let timedOut = false;
 	let initializationFailed = false;
+	/**
+	 * 取消的**归因留痕**（I-082）。
+	 *
+	 * 为什么必须记：现场 `mxlmrzvl`（147s 整轮报废，`aborted_streaming: Operation aborted`）查到最后
+	 * 只知道"CLI 收到了一条 interrupt"，无法回答**是谁发的**——我们自己的 abort 路径与"别的进程/CLI 自己"
+	 * 只有靠 `stop.signal.aborted` 区分，而那个状态在进程退出后就没了。记一行，事后能直接读。
+	 */
+	const noteCancel = (why: string) => {
+		try {
+			appendRetryDetail(
+				runDir,
+				0,
+				`cancel: ${why} · signalAborted=${stop.signal.aborted} · session=${(options.resume ?? "new").slice(0, 12)}`,
+			);
+		} catch {
+			/* 归因写不进去不该影响取消本身 */
+		}
+	};
 	const cancelSession = () => {
+		noteCancel("abort-listener");
 		detachSteering?.();
 		// Open and abort can race. Both paths share the interrupt so the query sees it once.
 		if (cancel && !cancellation)
@@ -413,6 +433,10 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 				: !initializationFailed && error instanceof AppServerExitError
 					? "stalled"
 					: "failed";
+		// `aborted_streaming` 是"CLI 收到 interrupt 后把流掐了"的文案：这一行直接回答
+		// "当时是不是我们自己在取消"——这是 I-082 唯一能自动区分两个来源的证据。
+		if (/aborted_streaming|Operation aborted/i.test(result.error ?? ""))
+			appendRetryDetail(runDir, 0, `stream aborted: signalAborted=${stop.signal.aborted} cancelRequested=${Boolean(cancellation)}`);
 		const reasonForCancellation = cancellationReason(result.status, signal);
 		if (reasonForCancellation !== undefined) result.cancelReason = reasonForCancellation;
 		const failure = stop.signal.aborted ? stop.signal.reason : error;
@@ -427,6 +451,7 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 		// `session … is already open (state=open)` 并在 10ms 内整轮报废（实测 2026-12-13：
 		// 一次跑了 780s 的任务，交付物都在，重试却 0s 失败）。
 		if (result.status === "timeout" && cancel && !cancellation) {
+			noteCancel("timeout-cleanup");
 			// 卡死的 daemon 可能让 interrupt 永不返回：等 5s 就继续，本轮至少要把结果交出去，
 			// 泄漏的会话由下一次 already-open 兜底（retry 会丢 resume 换新会话）。
 			await Promise.race([cancelSession(), new Promise((resolve) => setTimeout(resolve, 5_000).unref?.())]);

@@ -2479,3 +2479,33 @@ AgentReport 必填校验，只做安全边界校验（越界/只读）；同时�
 1. **派发写任务一律走 worktree**（`delegate` 的默认行为就是 ≥2 个写任务才开，单任务要显式要求）；
 2. 宿主提交前先 `git status`，确认没有"不是我的改动"——看到不认识的文件就说明有 run 在飞；
 3. **禁止 `git add -A`**：按路径提交（本轮三次都是 `add -A` 出的问题）。
+
+## I-082 · `aborted_streaming` 仍未定位：只查到"CLI 收到一条 interrupt"，查不出是谁发的（2026-12-13）
+
+**现场**（run `mxlmrzvl-meta-retire-c1-1c0421f0`，147s 整轮报废）：
+- 回执 `status=failed`、`sourceStatus=failed`、`reason="aborted_streaming: Operation aborted"`、**无 cancelReason/endReason**；
+- CLI 侧会话转录（`<configDir>/projects/-home-administrator-workspace-pi-multi-agent/1fc66f21-….jsonl`，第 56 行）
+  在 `09:20:21.635Z` 有一条 `[Request interrupted by user]`，**288ms 后**该轮结束（`endedAt 09:20:21.923Z`）——
+  这条证据是真的，且这条转录确实是该 run 的会话（首条 user 消息就是 C1 的 brief）。
+
+**已排除**（每条都有实测/代码证据）：
+1. 我们自己 `stop.signal` 的 abort：`sdk-attempt` 的 catch 里 `stop.signal.aborted` 为真时会置 `status="aborted"`
+   并写 `cancelReason`；现场是 `failed` 且两者皆空 → **当时 signal 没被 abort**。
+2. 超时收尾的 `cancelSession`：只在 `status==="timeout"` 时跑；现场 147s，不是超时。
+3. 另一个本机 run resume 了同一条会话：`grep 1fc66f21 ~/.pi/agent/codex-runs/*` 只命中该 run 自己与
+   后来引用它的侦察 run，**没有任何 run resume 过它**。
+4. 跨 daemon 的 interrupt/close 影响持有方：E4 实测不能打断（本轮 7 组探针）。
+5. 同一 daemon 上两条**不同**会话、interrupt 其中一条：E9 实测另一条不受影响（且对已关闭的 transport
+   发 interrupt 只会得到 "Transport is not ready or has been closed"）。
+
+**侦察结论被推翻（记一笔）**：一次只读侦察（run `mxlrhaiz`）报告"已定位"，但它 grep 的 run id 命中的是
+**它自己 brief 里引用的那个字符串**，于是读的是**自己的会话转录**（`a07d4d76…`，11:42 的那条 interrupt），
+不是现场那条。教训：按字符串定位转录必须先确认"命中的是任务正文而不是被引用的 run id"。
+
+**已加的归因留痕（本提交）**：`sdk-attempt` 在每次取消时写 `progress.log`：
+`cancel: <abort-listener|timeout-cleanup> · signalAborted=<bool> · session=<id>`；
+流被掐断（`aborted_streaming`）时再写一行 `stream aborted: signalAborted=… cancelRequested=…`。
+下次再出现，一行就能区分"我们自己在取消"与"外部/CLI 内部"。用例：`sdk-cancellation.test.ts` 断言该行存在。
+
+**仍未做**：确认 CLI 内部是否会在同 configDir 上因第二个 daemon 起会话而掐断旧 turn
+（E1/E2 未复现；需要更长的双进程实验或 CLI 侧日志）。

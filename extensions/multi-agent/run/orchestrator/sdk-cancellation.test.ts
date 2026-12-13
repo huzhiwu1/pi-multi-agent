@@ -1,9 +1,8 @@
 /**
- * Exercise the SDK attempt and receipt boundary with an interruptible query.
  * The fake query exposes teardown order without installing or launching Qoder.
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -76,6 +75,9 @@ test(
 		assert.equal(result.bridgeError, undefined);
 		// meta.json 已退役（C2）：取消原因只认回执，不再有第二份落盘。
 		assert.equal(existsSync(join(runDir, "meta.json")), false, "取消路径也不许写 meta.json");
+		// I-082：取消要留归因——现场只查得到"CLI 收到 interrupt"，查不出是谁发的。
+		const progress = readFileSync(join(runDir, "progress.log"), "utf8");
+		assert.match(progress, /cancel: abort-listener · signalAborted=true/, `取消归因必须落 progress.log：${progress.slice(-200)}`);
 		const receipt = buildReceipt(result.id, result);
 		assert.equal(receipt?.status, "cancelled");
 		assert.equal(receipt?.cancelReason, "user");
