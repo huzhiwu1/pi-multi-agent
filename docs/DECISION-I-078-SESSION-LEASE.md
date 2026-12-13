@@ -1,151 +1,187 @@
-# 决策：I-078 会话级租约（A/B/C/D 供拍板）
+# 决策：I-078 会话冲突与 daemon 泄漏（实测后修订版）
 
-> 状态：**待拍板**。只出方案、不改代码。拍板后按选定项单独提交，验收口径见 §6。
-> 本文的机制描述取自代码与本机实测（2026-12-13），凡"未验证"的地方都显式标注。
+> 状态：**待拍板**。2026-12-13 晚按用户要求先做实测，本版把结论、被推翻的假设、
+> 以及随之改变的方案都写清楚。代码未改（除文档）。
+> 实验脚本在 `~/.cache/i078-probe/`（一次性探针，不入仓）。
 
-## 0 场景推演（先看这条，再看方案）
+## 1 实测（直接走官方 SDK，不经过 Pi）
 
-设备事实（本机 `ps` 实测）：3 个活着的 Pi（pid 3054 / 7034 / 1198891），
-它们名下共有 **23 个 `qoderclicn --sdk` daemon 进程**（3054 名下 18 个、7034 名下 2 个、1198891 名下 3 个），
-其中 3 个最老的跑了 22 小时。`getDaemon` 的缓存是**进程内 Map**（`sdk-qoder.ts:367`），
-所以 daemon **不是跨进程共享**的；注册表 `daemon-registry.json` 只用于回收孤儿，不用于选 daemon。
+探针形态：独立 node 进程 → `sdk.startDaemon()` → `sdk.query()`，profile/configDir/凭据全从 `agents.json` 取。
+每个进程各自一个 daemon（与生产一致：daemon 缓存是进程内 Map）。
 
-### S0 单进程、单任务、正常收工（基线）
+| # | 场景 | 结果 |
+|---|---|---|
+| E1 | 同 configDir、**不同会话**、两侧都在跑长任务（5×`sleep 12`，75s 回合） | 双方都正常收工，**互不影响** |
+| E2 | 同 configDir、**同一会话**、B 在 A 的回合中途 `resume` 同一条 thread | **成功**：两个 daemon 同时在同一 session 上各跑完一个 turn，**都没有报错** |
+| E3 | A 跑到一半被 `kill -9` **整组**（Pi + daemon） | 会话状态随之清理，resume **正常** |
+| E4 | B 附着 A 的会话，跑到一半 `interrupt()` + `close()` | A **不受影响**（继续跑完 DONE） |
+| E5 | `/reload` 等效：query 起了但永不 close（进程仍活） | 新 daemon resume 该会话 **成功**（`already open` 未复现） |
+| E6 | 只杀 Pi、留 daemon | daemon 随父进程一起死（SDK 侧绑定），会话状态清理 |
+| E7 | **同一 daemon（同进程）** 内，A 正跑着某会话，B 用 `resume` 打开同一会话 | **`SESSION_ALREADY_OPEN`**（`session … is already open (state=open)`） |
 
-`delegate` → `prepareRunDir`（`fenceRun` 写 `attempt.json`）→ `runSelectedAttempt` → `getDaemon`（起/复用本进程 daemon）
-→ `query({resume?})` → 事件流 → `finalizeSpawnPhase`（日志 settled + 回执）→ `markReport`（identity `done`）→ `query.close()`。
-**没有任何冲突**；A/B/C/D 在这一档完全等价。
+E7 的机制在 SDK 源码里可直接读到（`dist/index.js`）：
 
-### S1 单进程跑到 780s 上限 → 续跑同一 thread（I-077 现场）
+```js
+claimSessionId(sessionId) {
+  const slot = this.sessionSlots.get(sessionId);
+  if (!slot) { this.sessionSlots.set(sessionId, { state: "opening", waiters: [] }); return … }
+  if (slot.state === "closing") { /* 排队等 close 完成 */ }
+  throw new DaemonSessionAlreadyOpenError(sessionId, slot.state); // code=SESSION_ALREADY_OPEN
+}
+```
+`sessionSlots` 挂在**每个 DaemonConnection（= 每个进程的 daemon 客户端）**上。
 
-attempt 1 到上限 → `attempt-watch` abort → `cancel()` = `interrupt()` + **`query.close()`**（I-077 加的）
-→ `status=timeout` → `continueAfterCeiling` → 同 threadId 再 `query(resume)`。
-`close()` 生效时正常续上；没生效时撞 `already open` → I-075 判可重试 → I-077 换新会话（上下文丢、产物在）。
+## 2 被推翻的假设（重要）
 
-- **A 的差别**：同一进程里自己持有租约，等于放行；收益很小（`close()` 已经修好这条路）。
-- 真正价值在 S2/S5（跨进程）。
+| 原假设 | 实测结论 |
+|---|---|
+| "同 profile 跨进程并发会互相打断"（I-078 原文） | ❌ 跨进程**没有**互斥，也不会因此打断（E1/E4）；daemon 也不共享 |
+| "`already open` 是别的活进程持有会话" | ❌ 跨进程 resume 四种状态（跨会话/同会话/被杀/泄漏）**全部成功**（E2/E3/E5） |
+| "另一进程的 interrupt/close 会打断我们"（`aborted_streaming` 的解释） | ❌ E4 直接否掉 |
+| "会话级跨进程租约能治 `already open`" | ❌ 治不了：那个错误只在**同一个 daemon 客户端内**抛 |
 
-### S2（核心）两个 Pi：B 去 resume A 正在用/刚用过的那条 thread
+**仍然成立的两条**：
+1. `already open` = **本进程内**同一条会话被并发打开（同一 `sessionSlots`）——E7 + SDK 源码。
+   现场路径：超时/续跑撞上"上一个 query 还没 close 完"（I-077 之前干脆不 close，所以必撞；I-077 已修）。
+2. 跨进程**没有互斥**：两个 Pi 可以同时在同一会话上各跑一个 turn 且都成功（E2）。这不是报错，
+   但**是语义污染**：历史/上下文被两个写者交叉写，"答复进了别人那一轮"这类现象有了机制解释。
 
-触发路径都是真实的：`/codex resume <run|latest>`、回答一个旧提问（`spec.resume = question.threadId`）、
-或 `codex_answer` 走同一条 resume。时间线（今天）：
+**仍未定位**：`aborted_streaming: Operation aborted`（现场 `mxlmrzvl`，147s 整轮报废）。
+E1/E4 已排除"别的进程打断"。剩余候选：本进程自己的 abort 路径（attempt-watch/cancel 竞态）、
+SDK 心跳超时（`DAEMON_HEARTBEAT_TIMEOUT` → 连接 `fail()` 让所有 session 失败）、或 `session_updated` 状态事件。
+→ 这一条建议**单独开 issue**，不要和本决策捆在一起。
 
-1. A 在 Pi-3054 里跑 thread T（daemon D1，configDir=`~/.qoder-cn-profiles/agent`）；
-2. B 在 Pi-7034 里 `resume: T` → 自己的 daemon D2 起会话，读**同一个 configDir 的会话文件** → `state=open` → **`already open`**；
-3. B 走 I-075/I-077：判可重试 → 丢掉 resume → **换全新会话**。用户的答复被塞进一个没有上文的会话，
-   agent 只能重读 brief；而 A 那边，B 的 `close()` 还可能把会话文件置为已关闭，让 A 后续的 turn 得到
-   `aborted_streaming`（**这一条未验证**，见 §5 实测）。
+## 2.5 codex（app-server）实测：结论相反，而且更难
 
-- **A 之后**：B 先取 `(configDir, threadId)` 租约 → 拿不到（A 正持有）→ 有界排队（默认 30s，`progress.log` 留痕）→
-  超时仍拿不到才换新会话。**至少不会打断 A**，且"为什么换了会话"有明确记录。
-- **B / D**：B 换不换 daemon 都读同一个 configDir 会话文件，`already open` 照旧；D 多起 daemon 只会让实例数更失控。
+codex 没有 daemon，是每个 Pi 进程 `spawn(bin, ["app-server"])`；`thread` 的写者互斥由服务端
+（ad-store）管。等价错误原文是 `thread <id> already has an active writer`。
 
-### S3 进程被 kill -9 → 磁盘上留下 `state=open`
+**实测（两个独立 app-server 进程，脚本 `~/.cache/i078-probe-codex/`）**：
+A 起 thread 并跑一个 45s 的 commandExecution，B 在 A 的 turn 中途 `thread/resume` 同一条 thread：
 
-1. A 被 kill -9，daemon D1 也死（ppid=Pi），但**会话文件仍是 open**；
-2. 新 Pi `resume: T` → `already open`；
-3. 今天：重试 → 换新会话（上下文丢）。
+| 动作 | 结果 |
+|---|---|
+| B `thread/resume` 同一 thread | **报错**：`thread 01a26f06-… already has an active writer`（跨进程强互斥，与 qoder 相反） |
+| B `thread/unsubscribe`（**我们代码在没有活租约时就是这么干的**） | **成功**——等于把 writer 从 A 手里抢走 |
+| A 的 turn 是否立刻断 | 否：A 继续跑完了 `sleep 45`（这一步没被立刻打断） |
+| **同一条连接内**（同进程）resume 正在跑的 thread | **成功**（`RESUME-OK`）——codex 的互斥是**按连接/进程**的，同进程不拦 |
 
-- **A 之后**：租约的持有者是死 pid → 允许接管；resume 仍失败就把它判为"陈旧 open" → 新会话。
-  **结局与今天一样（都是新会话）**，区别只在判据明确、留痕、且有界等待。除非拿到 CLI 的清理 API，A 不能保证原地续上。
-- 这条要说清楚，避免拍板时高估 A。
+**两个传输的锁粒度刚好相反**：qoder 锁在"进程内连接"，codex 锁在"进程"。
+所以两边各有一半是敞开的——**同一条 thread 的并发在任一传输上都能发生**，只是发生在哪一半而已。
 
-### S4 同 profile、**不同** thread 并发（冲突粒度未定）
+**因此 codex 侧的问题不是"没有互斥"，而是"我们的兜底会抢别人的 writer"**：
+`bridge/app-server.ts` 的 `startThread` 对 `already has an active writer` 会退避重试
+（500/1000/2000ms），并且**只有在 `hasLiveThreadLease(source)` 为假时**才 `thread/unsubscribe`。
+而租约目前只在 `maxTurns>1` 时取（`run/session-loop.ts:53`）——续跑/答案恢复/单次 `resume`
+都拿不到租约，于是"另一个 Pi 正在跑这条 thread"在我们看来就是"没有活租约"→ **直接抢**。
+抢到之后 A 的 writer 没了：A 后续的 `turn/start`（多轮）或 `steer` 会报同一个 `active writer` 错误，
+而 B 拿着一条 A 还在用的会话历史继续写——这就是 P2 在 codex 上的真实形态。
 
-两个 Pi 各跑一条不同 thread 的长任务。今天实测里既出现过正常并行（多轮评审同时跑），
-也出现过 `aborted_streaming`。**冲突到底是 thread 级还是 configDir 级，目前没有证据**：
+**两个传输的对照**：
 
-- 若是 thread 级 → 租约键 = `(configDir, threadId)`，同 profile 仍可并行（推荐形态）；
-- 若是 configDir 级（CLI 对同一 configDir 有独占保护，`--internal-process-guard` 可疑）→
-  租约键必须升级为 `configDir`，即"同 profile 同一时刻只许一个 turn"——代价大得多（并发降为 1）。
+| | qoder（sdk-qoder） | codex（app-server） |
+|---|---|---|
+| 同会话并发（同进程） | `SESSION_ALREADY_OPEN`（硬失败） | **允许**（同一连接内 resume 成功，实测）→ 两个 turn 交叉写 |
+| 同会话并发（跨进程） | **允许**，两个写者交叉写（E2） | **报错** `already has an active writer`（实测） |
+| 我们的兜底 | 换新会话（丢上下文） | `thread/unsubscribe` 抢 writer（更糟：把别人的会话抢过来） |
+| 修法 | 租约 + 有界排队 | 租约 + **只在证明持有者已死时才 unsubscribe** |
 
-**所以拍板前必须先做 §5 的 15 分钟实测。** 这也决定了 A 的实现量。
+## 3 因此真正的问题有两个（都不是"加锁排队"）
 
-### S5 `/reload` 后 daemon 变孤儿（本机 23 个实例的直接来源）
+| 问题 | 证据 | 影响 |
+|---|---|---|
+| **P1 本进程内同会话并发** → `SESSION_ALREADY_OPEN` → 整轮报废（或被迫换新会话，丢上下文） | E7 + SDK 源码 | 高（整轮报废） |
+| **P2 跨进程同会话并发被静默允许** → 两个写者交叉写同一会话历史 | E2 | 中（语义污染，难查） |
+| **P4 codex 抢 writer**：无活租约时 `thread/unsubscribe` 会把别人的 writer 抢走 | app-server.ts `startThread` + 本次实测 | 高（跨进程互相踢） |
+| **P3 daemon 泄漏**：本机 23 个 `qoderclicn --sdk`（一个 Pi 18 个，最老 22h） | `ps` + 注册表 | 中（内存/进程数、冲突面变大） |
 
-`daemons` 是扩展模块级 Map；`/reload` 会重建模块状态 → Map 清空，但**进程还活着**。
-注册表里这些 daemon 的 `ownerPid` 仍是活着的 Pi → `reap-daemons` 判"主人活着"→ 不回收。
-于是同一个 Pi 名下堆了 18 个 daemon，多个绑定同一个 configDir → S2 的冲突概率随运行时长上升。
+P3 的来源：`daemons` 是**模块级 Map**，`/reload` 重建模块后 Map 清空，但进程还在；
+注册表里 `ownerPid` 是活着的 Pi，所以 `reap-daemons` 判"主人活着"→ 永不回收。
 
-- 这与 A 正交，但**建议一起做**（先小步）：daemon 回收改用"注册表 + Map 合并"判活，
-  或按 configDir 只保留最新一个。它不改变用户可见行为，纯粹降冲突概率。
+## 4 方案（修订）
 
-## 1 两个症状、两个机制（不要把两件事混成一件）
+### A′（推荐，已按独立评审改造）：三步
 
-| 症状 | 机制 | 证据等级 | 现有止血 |
-|---|---|---|---|
-| `session … is already open (state=open)` | **CLI 磁盘会话状态**（`<configDir>/projects/*/`）里那条会话仍是 open：可能是另一进程正在用，也可能是 kill -9/超时留下的 | 已核实（错误原文 + I-077 的 `close()` 修好后不再复现） | I-075 判可重试、I-077 `query.close()` + 撞上就换新会话 |
-| `aborted_streaming: Operation aborted` | **同一条会话被另一个进程的收尾/开新会话打断**。daemon 本身不共享（进程内 Map），所以不是"共享 daemon 上的 interrupt"，而是"共享的会话文件被对方 close/顶掉" | **未验证**（机制上是唯一自洽解释；S4 的实测就是为它做的） | 无（现场：`mxlmrzvl-meta-retire-C1` 147s 被打断，工作区零改动） |
+> 独立评审（只读，2026-12-13）的结论是「方向对，不能照原文采纳」，三处必须改：
+> ① 租约释放点要对齐 SDK 的 `query.close()`；② 陈旧判据不能用"租约在场"（单轮 run 不写租约，
+> 会误伤在飞的 run）；③ daemon 收敛需要**模块实例标识**（`pid+processStart` 在 /reload 下不变，
+> 不能当实例标识）。逐条依据见 §8。
 
-两条的共同缺口只有一个：**"这条 thread 此刻由谁持有"没有跨进程记录**。
-`run/thread-lease.ts` 就是这个记录，但目前只在 `run/session-loop.ts:53` 取，且仅当 `maxTurns > 1`；
-单次派发与续跑（`continuation` → `runOnce(threadId)`）都不取。
+1. **统一活持有者标记（治 P1/P2/P4）**
+   - 所有拿 threadId 起 turn 的路径（单次带 `resume`、续跑、答案恢复）在 attempt 起点**无条件**
+     写 `attempt.json{ownerPid,attemptId,threadId}`（`attempt.json` 已经由 `fenceRun` 写 owner/attempt，
+     threadId 在建会话后补），并在**同一起点**取 `thread-lease`（去掉 `session-loop.ts:49` 的
+     `maxTurns>1` 门控）。
+   - **释放点对齐**：租约必须等 `query.close()` settle 之后才释放（现在 `session-loop.ts:167-170`
+     的 `releaseThreadLease` 早于 `liveSession.close()`/SDK 会话槽真正释放 → "锁早放"会让 P1 复现）。
+   - 拿不到租约 → 有界排队（默认 30s，写 `progress.log`）→ 仍拿不到走 I-077 换会话。
+   - **codex 额外一条**：`thread/unsubscribe`（抢 writer）只有在"证明持有者已死"时才允许发。
+     判据与第 2 步共用同一个函数，不另造一套。
+2. **陈旧兜底（判据换成 attempt.json，不用租约）**
+   - `already open` / `already has an active writer` 时读 `attempt.json` 的 `ownerPid`：
+     同机 `processAlive===true` → 有活持有者 → 排队；同机 pid 已死 → 判陈旧 → 直接新会话，
+     回执写 `sessionRecovered`。**不许**用"租约表里查不到"当陈旧依据（单轮 run 不写租约，会误杀）。
+   - 异机/无法探活 → 按"有活持有者"保守处理（排队上限后换新会话），不做 TTL 强夺。
+3. **daemon 收敛（治 P3）**
+   - `daemon-registry.json` 已存 `configDir`；现回收要求 `ownerGone`，而 `/reload` 后
+     `ownerPid/ownerProcessStart` 都不变 → 永不回收。给它增一个**模块实例标识**字段，
+     回收判据加一条"owner 活着但 instanceId ≠ 当前模块实例，且 configDir 不在当前在用集合里"。
+   - 风险：instanceId 必须每次模块初始化唯一；必须知道"当前在用哪些 configDir"，否则会误杀
+     别的 profile 的活 daemon（`warm=true` 复用被破坏）。
 
-## 2 候选
+### B（否）：每进程独占 daemon —— 已经是现状（进程内 Map）
 
-### A. 复用 `thread-lease`，覆盖所有 resume 路径 + 陈旧 open 判据 + 有界排队
+### C（否）：保持共享 + 重试 —— P1 已有止血（丢上下文），但 P2/P3 完全不管
 
-- **做什么**：`acquireThreadLease` 提到"每次拿 threadId 起 turn 之前"（含续跑、答案恢复）；拿不到 →
-  有界排队（默认 30s）→ 仍拿不到走 I-077 换新会话；持有者已死 → 允许接管，resume 再失败即判陈旧。
-  租约键随 §5 实测结论定（thread 级或 configDir 级）。
-- **覆盖**：S2/S3/S5 的冲突面；S4 视粒度。
-- **代价**：按 thread 串行（若实测下来是 configDir 级，则同 profile 串行）。
-- **可关**：`PI_MULTI_AGENT_THREAD_LEASE=off`（关掉即今天的行为）。
-- **失败模式**：持有者假活（pid 复用）→ 最多排队 30s 后换会话，不会卡死。
+### D（否）：冲突时另起 daemon —— E1/E2 证明冲突与 daemon 数量无关，且 P3 说明 daemon 已经太多
 
-### B. 每进程独占 daemon
+## 5 对比
 
-- 今天**已经是**每进程独占（进程内 Map）。真实缺口是**每进程 18 个**、且都绑同一 configDir。
-- **不覆盖** `already open`（会话文件按 configDir 走）；只可能降低 `aborted_streaming` 概率。
-- 结论：不是选项，是现状；**建议否**。
-
-### C. 保持共享 + 出错重试（现状）
-
-- `already open` 有止血（丢上下文）；`aborted_streaming` **没有**止血（整轮报废、工作区零改动）。
-- 零成本，代价转移给用户（重派）。接受"偶发整轮报废"就选它。
-
-### D. 冲突时另起 daemon（注册表支持一个 profile 多条）
-
-- `already open` **不覆盖**（同一 configDir 的会话文件仍共用）；`aborted_streaming` 只可能部分缓解。
-- 实现量最大（注册表 + 选 daemon + 回收），进程数更不可控。
-- 结论：**建议否**。
-
-## 3 对比
-
-| 项 | already open | aborted_streaming | 并发度 | 实现量 | 可关 |
+| 项 | P1 同进程同会话 | P2 跨进程同会话 | P3 daemon 泄漏 | 实现量 | 可关 |
 |---|---|---|---|---|---|
-| **A** 会话级租约（复用现有模块） | ✅ | 🟡（视实测粒度） | 按 thread（或按 configDir）串行 | 小~中 | ✅ 环境变量 |
-| **B** 每进程独占 daemon | ❌（已是现状） | 🟡 | 不变 | 0 | — |
-| **C** 现状 + 重试 | 🟡（丢上下文） | ❌ | 不变 | 0 | — |
-| **D** 冲突时另起 daemon | ❌ | 🟡 | 不变 | 大 | 难 |
+| **A′**（租约覆盖 + daemon 收敛 + 陈旧兜底） | ✅ | ✅ | ✅ | 小~中 | ✅ |
+| B | ❌（已是现状） | ❌ | ❌ | 0 | — |
+| C | 🟡（I-077 换会话） | ❌ | ❌ | 0 | — |
+| D | ❌ | ❌ | ❌（更糟） | 大 | 难 |
 
-## 4 建议
+## 6 拍板与验收
 
-**A（先实测定粒度）**，外加一件与 A 正交但便宜的事：**daemon 回收按 configDir 收敛**（S5）。
-理由都是可核对的代码事实：租约模块与"持有者已死可接管"的判据已存在且有测试；
-缺口在调用点，不在机制；A 可关、失败有界。
+**拍板项**：是否采纳 A′ 三件套；以及 **P1 排队上限**（默认 30s）与**跨进程是否也排队**（建议是，代价是同会话串行）。
 
-**不要顺手做的**：不要动 `daemon-registry` 的结构；不引入新的 run 级状态文件；
-不做跨机强清（异机只按 TTL 接管）。
+验收口径（选 A′ 后照此落地，判定类用例走原始形态）：
 
-## 5 拍板前必做：15 分钟定性实测（决定 A 的租约键）
-
-目的：冲突是 **thread 级** 还是 **configDir 级**？
-
-1. Pi-3054 派一个 8 分钟的只读任务（thread T1，profile qoder-agent）；
-2. 同时 Pi-7034 派一个 8 分钟的只读任务（thread T2 ≠ T1，**同 profile**），互不 resume；
-3. 观察：两边是否都正常收工？有没有 `aborted_streaming`/`already open`？
-   `~/.pi/agent/codex-runs/<run>/receipt.json` 的 `sourceStatus`/`bridgeError` 就是结论；
-4. 反向验证：让 B 显式 `resume: T1`（A 正在跑）→ 必须复现 `already open`（这条已知，用作对照）。
-
-- T1/T2 都正常 → 冲突是 thread 级 → A 按 `(configDir, threadId)` 实现（小改动）。
-- 出现互相打断 → 冲突是 configDir 级 → A 要升级成"同 profile 串行"，先回到本文重新拍板（代价变化大）。
-
-## 6 选 A 时的验收口径
-
-1. 判定类用例走原始形态：真实 `already open` 原文 → 先排队/接管，**不是**立刻换会话；
+1. 同进程两个 run 争同一 thread：一个拿到、另一个排队并在 `progress.log` 留痕；
    反向断言：普通失败不得被判成会话冲突（不许因此多跑一轮）。
-2. 两个进程争同一 threadId → 只有一个拿到租约；另一个有界排队并在 `progress.log` 留痕。
-3. 持有者 `kill -9` → 判死后可接管；**不许**误接管活着的持有者（异机按 TTL）。
-4. 闸门：`quick-check` → `verify-by-name`（0 新增失败）→ `smoke`；跨环境核对：单进程 / 多进程 / 异机共用 `~/.pi/agent`。
-5. 文档：README（开关与默认值）、ISSUES I-078 回填验证数据、DEVLOG 记"影响面 / 默认值 / 怎么关"。
+2. 跨进程（两个独立 node 进程，同 configDir、同 threadId）：只有一个拿到租约，另一个排队；
+   反向：不同 thread 并行不受影响（E1 已证明现状可并行，不许回归）。
+3. daemon：`/reload` 后不得新增存活 daemon；`ps` 计数在 Pi 结束后回落；
+   反向：同一 configDir 的正常派发仍复用 daemon（`warm=true` 不被破坏）。
+4. 陈旧 slot：持有者已死时直接新会话且回执写明 `sessionRecovered`。
+5. **codex 抢 writer 反向用例**：另一个进程持有活租约时，我们的 resume 只退避、**不许**发 `thread/unsubscribe`；
+   只有持有者 pid 已死/租约过期才允许解锁（用例里用注入的 lease 表模拟两种状态）。
+6. 闸门：`quick-check` → `verify-by-name`（0 新增失败）→ `smoke`；文档同步 README/ISSUES/DEVLOG。
+
+## 7 不做
+
+- 不做跨机强清，也不做"按 TTL 接管"：`thread-lease` **当前没有 TTL**，`ownerAlive` 对异机恒为 true。
+  异机持有者的处置是"保守当活 → 排队上限后换新会话"，不抢、不强清（抢 writer 的代价见 P4）。
+- 不为老目录写迁移。
+- 不把 `aborted_streaming` 塞进本决策（另开 issue，先定位是 abort 竞态还是心跳超时）。
+
+## 8 独立评审结论（只读评审 agent，2026-12-13）
+
+采纳的三处改造（其余照原文）：
+
+| # | 评审指出的问题 | 采纳后的做法 |
+|---|---|---|
+| R1 | **租约释放点与 SDK 会话槽释放不同步**：`session-loop.ts:167-170` 的 `releaseThreadLease` 早于 `liveSession.close()`，而 SDK 的 `sessionSlots` 是在 `query.close()`（`sdk-qoder.ts:471/535`）里释放的 → 锁已放、槽仍 open，下一个 resume 拿到租约照样撞 `SESSION_ALREADY_OPEN` | 租约释放挪到 `query.close()` settle 之后；验收里加一条"关闭未完成时第二个 run 必须排队而不是拿到租约" |
+| R2 | **陈旧判据不能用"租约在场"**：单轮派发/续跑**不写租约**，一个真在飞的 run 在租约表里查无 → 被判陈旧 → 直接新会话（丢上下文 + 与在飞 run 双写） | 判据换成 `attempt.json.ownerPid + processAlive`；日志 phase 只作留痕 |
+| R3 | **daemon 收敛缺实例标识**：`reap` 判孤儿要 `ownerGone`，而 `/reload` 后 `ownerPid/ownerProcessStart` 不变 → 永不回收；原文只说"owner 活着但不属于当前模块"没指明标识来源 | `DaemonRecord` 增模块实例标识；回收判据 = owner 活 + instanceId ≠ 当前 + configDir 不在当前在用集合；收之前仍按 `processStart` 二次核对防 pid 复用 |
+
+评审同时确认（与本文 §1/§2.5 一致）：`already open` 只在同进程同 `DaemonConnection` 内抛；
+`runQoderSdk` 经模块级 `daemons` Map 复用同一连接（`sdk-qoder.ts:274/367-402/458`）；
+`thread-lease` 是 `openSync(...,"wx")` 的跨进程文件锁，扩到所有 resume 路径后跨进程互斥成立；
+租约键用 `threadId` 单键就够（sessionId 是 UUID 全局唯一），`(configDir, threadId)` 只是冗余。
+
+评审未覆盖、由本轮补测的：codex 的 `already has an active writer` 是**跨进程**互斥、
+同一条连接内 resume 同一 thread 是**允许**的（§2.5），所以 codex 侧真正要治的是 P4（抢 writer）。

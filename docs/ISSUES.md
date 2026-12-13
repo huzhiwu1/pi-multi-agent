@@ -2370,7 +2370,21 @@ continuations=2、prompt 含 brief 路径）；② 反向断言：普通失败�
 A) 加锁排队（简单，代价是并发度降为 1/进程组）；B) 每进程独占 daemon（丢热启动，780s 上限下冷启成本高）；
 C) 保持共享 + 出错重试（现状）；D) 检测到冲突就另起一个 daemon（注册表要支持一个 profile 多条）。
 
-**方案已出（2026-12-13，待用户拍板）**：`docs/DECISION-I-078-SESSION-LEASE.md`（含 6 个场景推演）。
+**方案已出并实测（2026-12-13，待用户拍板）**：`docs/DECISION-I-078-SESSION-LEASE.md`。
+
+**实测推翻了两条早期说法**（探针在 `~/.cache/i078-probe/`、`~/.cache/i078-probe-codex/`）：
+① qoder 的 `already open`（SDK `SESSION_ALREADY_OPEN`）**只在同一个 daemon 连接内抛**
+（`sessionSlots` 挂在 DaemonConnection 上）——跨进程 resume 同一条会话在"跨会话/同会话/被杀/泄漏"
+四种状态下全部成功，所以它不是"别的活进程持有"；② 跨进程同一条 thread 在 qoder 上被**静默允许**
+（两个 daemon 同时各跑一个 turn 都成功 = 语义污染），在 **codex 上是硬报错**
+`thread … already has an active writer`，而我们"无活租约就 thread/unsubscribe"的兜底**能把别人的
+writer 抢走**（实测 unsubscribe 成功后原持有者的 writer 易主）。
+
+**三处待修**：P1 同进程同会话并发（qoder 硬错 / codex 允许双写）、P2/P4 跨进程同会话
+（qoder 双写 / codex 抢 writer）、P3 daemon 泄漏（本机 23 个实例，`/reload` 后 Map 清空但进程仍在、
+`reap` 因 ownerPid 不变而永不回收）。修法 = 租约扩到所有 resume 路径（**释放点对齐 `query.close()`**）
++ 陈旧判据用 `attempt.json.ownerPid + processAlive`（**不能用租约在场**）+ daemon 收敛（registry 增
+模块实例标识）+ codex 只在证明持有者已死时才 unsubscribe。
 
 再补正一处（`ps` 实测）：daemon **不是跨进程共享**的（`getDaemon` 的缓存是进程内 Map），
 本机 3 个活 Pi 名下有 **23 个 daemon**（一个 Pi 18 个），且 22 小时未回收——所以
