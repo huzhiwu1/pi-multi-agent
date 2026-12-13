@@ -224,3 +224,24 @@ test("G15 反向（评审 F2）：app-server 回退时不许把请求模型写�
 	assert.equal(receipt.actual?.model, undefined, "回退后真实模型未知，不许拿请求值冒充");
 	assert.equal(receipt.actual?.fallbackReason, "model not in catalog", "回退原因要保留");
 });
+
+test("坏字段（artifacts 非数组）只记一条错，不许让校验器抛异常（评审 medium）", async () => {
+	const { validateReceipt } = await import("./receipt.js");
+	const broken = {
+		callId: "c-r1",
+		runId: "r1",
+		status: "done",
+		artifacts: null,
+		artifactsEmptyReason: null,
+		noArtifactByDesign: false,
+		commands: [],
+		reason: "完成",
+	} as never;
+	const errors = validateReceipt(broken);
+	assert.ok(
+		errors.some((entry) => entry.includes("artifacts 必须是数组")),
+		`要给出诊断：${errors.join("；")}`,
+	);
+	// 之前这里会 TypeError（读 null.length），caller 拿不到任何诊断
+	assert.ok(errors.length >= 2, "其余不变量也要一并报出来");
+});

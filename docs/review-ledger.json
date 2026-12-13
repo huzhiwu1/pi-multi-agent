@@ -57,7 +57,8 @@
 					"severity": "medium",
 					"line": 197,
 					"issue": "artifacts 缺失/为 null 时验证器直接抛错，拿不到已收集诊断",
-					"status": "pending"
+					"status": "fixed",
+					"resolution": "validateReceipt 用局部变量，坏字段只记一条错不抛异常"
 				}
 			]
 		},
@@ -1005,8 +1006,9 @@
 					"severity": "medium",
 					"line": 55,
 					"issue": "persistPat 静默改写 defaults[agent]",
-					"status": "pending",
-					"source": "review-set2"
+					"status": "fixed",
+					"source": "review-set2",
+					"resolution": ""
 				}
 			]
 		},
@@ -1104,8 +1106,9 @@
 					"severity": "high",
 					"line": 30,
 					"issue": "H1：只把 state===\"safe\" 算作可清理，merged 落进 pending 并显示为「需人工判断」",
-					"status": "pending",
-					"source": "review-set4"
+					"status": "fixed",
+					"source": "review-set4",
+					"resolution": "已随 worktree-reap 的默认口径修复（默认只删 safe，merged 需 includeMerged）"
 				}
 			]
 		},

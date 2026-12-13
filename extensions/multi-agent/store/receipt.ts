@@ -402,11 +402,13 @@ export function validateReceipt(r: Receipt): string[] {
 	const errors: string[] = [];
 	if (r.callId !== `c-${r.runId}`) errors.push("callId 与 runId 不匹配");
 	if (!["done", "blocked", "failed", "stalled", "cancelled"].includes(r.status)) errors.push(`非法终态 ${r.status}`);
+	// 坏字段只记一条错、**不许自己抛**：校验器的价值在于把已收集的诊断全部交出去，
+	// 若在这里读 `undefined.length` 抛 TypeError，caller 拿到的是异常而不是清单（评审 set3/set6 medium）。
+	const artifacts = Array.isArray(r.artifacts) ? r.artifacts : [];
 	if (!Array.isArray(r.artifacts)) errors.push("artifacts 必须是数组（可以为空）");
-	if (r.status === "done" && r.artifacts.length === 0 && !r.noArtifactByDesign)
-		errors.push("done 但没有产物，且未声明 noArtifactByDesign");
-	if (r.artifacts.length === 0 && !r.artifactsEmptyReason) errors.push("产物为空但没写 artifactsEmptyReason");
-	for (const c of r.commands) if (c.exitCode === undefined) errors.push(`命令缺少结局：${c.command}`);
+	if (r.status === "done" && artifacts.length === 0 && !r.noArtifactByDesign) errors.push("done 但没有产物，且未声明 noArtifactByDesign");
+	if (artifacts.length === 0 && !r.artifactsEmptyReason) errors.push("产物为空但没写 artifactsEmptyReason");
+	for (const c of Array.isArray(r.commands) ? r.commands : []) if (c.exitCode === undefined) errors.push(`命令缺少结局：${c.command}`);
 	if (!r.reason) errors.push("缺少 reason");
 	return errors;
 }

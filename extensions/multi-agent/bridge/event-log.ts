@@ -1,4 +1,4 @@
-import { appendFileSync, createWriteStream, renameSync, unlinkSync } from "node:fs";
+import { appendFileSync, createWriteStream, readdirSync, renameSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { MAX_EVENT_SEGMENTS, MAX_RUN_BYTES } from "../core/config.js";
 
@@ -68,11 +68,28 @@ export function writeRunEvent(context: EventLogContext, line: string): void {
 	}
 }
 
+/** 盘上已有的最大段号（没有则 0）。读不到目录时按 0：轮转本身还有 try/catch 兜底。 */
+function highestSegment(runDir: string): number {
+	try {
+		let max = 0;
+		for (const name of readdirSync(runDir)) {
+			const matched = /^events\.(\d+)\.jsonl$/.exec(name);
+			if (matched) max = Math.max(max, Number(matched[1]));
+		}
+		return max;
+	} catch {
+		return 0;
+	}
+}
+
 function rotateEvents(context: EventLogContext, runDir: string): void {
 	try {
 		context.eventStream?.end();
 		context.eventStream = undefined;
-		const segment = ++context.eventSegments;
+		// 段号必须从**盘上已有的**继续：同一 runDir 会被重试/续跑复用，从 1 重新数会把上一次的
+		// `events.1.jsonl` 直接覆盖掉（评审 set4 medium：遥测静默丢失）。
+		const segment = Math.max(context.eventSegments, highestSegment(runDir)) + 1;
+		context.eventSegments = segment;
 		renameSync(join(runDir, "events.jsonl"), join(runDir, `events.${segment}.jsonl`));
 		context.eventBytes = 0;
 		// 段数超限：删掉最老的，并留一条可检索的标记

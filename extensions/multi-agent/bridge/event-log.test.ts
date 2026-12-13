@@ -47,6 +47,23 @@ test("写到上限就轮转成 events.1.jsonl 并继续写新段（不再停写�
 	assert.ok(ctx.eventBytes < MAX_RUN_BYTES, "轮转后计数归零重算");
 });
 
+test("复用同一个 runDir 时，段号从盘上已有的继续（不许覆盖上一次的 events.1.jsonl）", (t) => {
+	const f = fixture(t);
+	// 模拟"上一次 attempt 已经轮转过一次"
+	writeFileSync(join(f.dir, "events.1.jsonl"), "previous-attempt\n");
+	const ctx = f.context();
+	const big = `{"pad":"${"x".repeat(MAX_RUN_BYTES - 60)}"}`;
+	writeRunEvent(ctx, big);
+	writeRunEvent(ctx, '{"type":"second"}');
+	// 盘上已有 1 段 → 新段从 2 开始（不是从 1 重数）
+	assert.deepEqual(segments(f.dir), ["events.1.jsonl", "events.2.jsonl"]);
+	assert.equal(
+		readFileSync(join(f.dir, "events.1.jsonl"), "utf8"),
+		"previous-attempt\n",
+		"上一次的分段必须原样保留（评审 set4 medium：段号从 0 重数会覆盖它）",
+	);
+});
+
 test("单行本身超上限：按字节截断 + 写 pi.truncated 标记", (t) => {
 	const f = fixture(t);
 	const ctx = f.context();

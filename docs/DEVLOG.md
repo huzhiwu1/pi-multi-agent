@@ -2875,3 +2875,18 @@ high 已标 `fixed` + 修法，其余为 `pending`（含 medium/low 清单与出
 
 **教训（第二次记）**：派发期间不要在仓库提交。这次虽然只是让回执多几条 `concurrent-change`，
 但如果任务有写操作就会直接判 `base-drift`（I-081）。规矩照旧：先派发，再提交，或让任务走 worktree。
+
+## 2026-12-13 评审清账第二批：0 个 high 剩余，又修 3 个 medium
+
+- `ui/cleanup-command.ts` 的 H1 与前一批的 `worktree-reap` 默认口径是同一件事，账本已标 fixed（无新改动）。
+- `bridge/event-log.ts`：`eventSegments` 每个 attempt 都从 0 起，复用同一个 runDir 时第一次轮转会把
+  上一次的 `events.1.jsonl` 覆盖掉（遥测静默丢失）。改为 `max(内存段号, 盘上已有最大段号) + 1`；
+  用例：盘上先放 `events.1.jsonl`，新轮转必须落到 `events.2.jsonl` 且旧文件内容不变。
+- `store/receipt.ts::validateReceipt`：`artifacts` 非数组时先 push 一条诊断、再读 `.length` → TypeError，
+  caller 拿到异常而不是清单（"校验器自己抛错"最糟）。改用局部变量，并顺手兜住 `commands` 非数组。
+
+账本现状：**pending 70 条，high = 0**（48 medium → 45、low 24）。下一批优先：
+`sdk-attempt` 事件归约与写盘耦合、`state-machine` 用两个布尔表达三态、
+`core/config.ts` 模块导入即读本机预算文件（副作用）、`orchestrator.ts::runOnce` 职责过载。
+
+验证：quick-check 全绿；verify-by-name 0 新增失败；smoke 未变（10 tools + 30 commands）。
