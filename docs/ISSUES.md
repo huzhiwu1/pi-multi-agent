@@ -2621,3 +2621,32 @@ AgentReport 必填校验，只做安全边界校验（越界/只读）；同时�
 用例：`bridge/git-patch.test.ts`（8KB 单行改动必须可干净应用；失败路径不给半个补丁）。
 验证：quick-check 全绿；verify-by-name 0 新增失败；smoke 10 tools + 2 commands。
 
+
+## I-087 · Pi 会话内跑 `verify-by-name` 必假红 1 条（NODE_PATH 泄漏进测试进程）（2026-12-13）
+
+**现场**：在 Pi 会话里跑 `node scripts/verify-by-name.mjs`，固定 1 条红：
+`ui/delegate-render.test.ts` 的「拿不到 pi-tui 时返回 undefined（绝不因为渲染让扩展加载失败）」，
+`actual: [Object] / expected: undefined`。同一条用例在干净终端、在 CI（`ec47dec` 起连续绿）都过。
+
+**根因**：Pi 启动时给自己注入了 `NODE_PATH`（指向 pnpm 全局的
+`pi-coding-agent/dist/bundle/node_modules`、`dist/node_modules`、`.../node_modules` 等）。
+从 Pi 里派生的 bash 命令继承它，`scripts/test.mjs` 派生 `node --test` 时没有清掉，
+于是 `createRequire(anchor)("@earendil-works/pi-tui")` 顺着 `NODE_PATH` **解析成功**，
+用例的前提（"本进程解析不到 pi-tui"）不成立。
+
+**证据**：
+```bash
+env | grep NODE_PATH     # 有 6 段 pnpm 全局路径
+F=/tmp/pi-multi-agent-test/extensions/multi-agent/ui/delegate-render.test.js
+PI_CODEX_RUNS_DIR=/tmp/pma-runs node --test "$F"                        # 1 红
+env -u NODE_PATH PI_CODEX_RUNS_DIR=/tmp/pma-runs node --test "$F"       # 2 条全过
+```
+
+**影响**：任何在 Pi 会话里做验收的人都会看到这条红，从而误判"我改坏了"；
+更糟的是它会诱使别人去改用例或加兜底（把环境噪声写进生产代码）。S3。
+
+**修法（待做）**：`scripts/test.mjs` 派生测试进程时显式 `NODE_PATH: ""`；
+若 `typebox` 依赖它解析，改成把 `typebox` 显式软链进输出目录（`smoke.sh` 已有同样的探测逻辑可复用）。
+
+**判据**：在 Pi 会话内跑 `verify-by-name`，`delegate-render.test.ts` 两条用例必须绿；
+干净终端与 Pi 内结果一致（同代码同结论）。

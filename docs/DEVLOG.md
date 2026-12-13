@@ -3089,3 +3089,44 @@ worker（worktree 隔离）修掉了"刷新模型目录时丢掉 `unavailable`"�
    合并前也要 check，宁可在导出阶段失败也不给"能应用一半"的补丁。
 
 验收（我自己跑）：quick-check 全绿；`model-catalog.test` 8/8；verify-by-name 0 新增失败；smoke 10+2。
+
+## 2026-12-13 安装路径去「本机 Pi 源码」耦合 + I-087（NODE_PATH 假红）
+
+**意图**：换成别人的机器，`install.sh` 必须一次装完就能用；现在的实现把"我这台机器有
+`~/workspace/pi` 检出"当成了安装前提。
+
+**查到的事实**：
+1. `install.sh` 的旧逻辑会把 `~/workspace/pi/node_modules/@earendil-works/pi-durable`
+   **软链**进仓库；若那个包的 `dist/` 缺失，还会往**用户的 Pi 仓库里**写两行假 shim
+   （`exports.defineEntry = …`）——把一个 workspace 包的构建产物覆盖成桩。
+2. 前提本身就是错的：`@earendil-works/pi-durable` 早已发布到 npm（`npm view` 有 1.1.0 … 1.10.0），
+   `package.json` 的 `dependencies` 本来就写着 `1.1.0`，`pnpm-lock.yaml` 也有解析。
+3. `tsconfig.json` 里还有一条 `paths` 指向 `/Users/huzhiwu/workspace/pi/packages/durable/src/index.ts`：
+   bare import 走源码、`storage/jsonl/node` 子路径走 `node_modules`，两套 `ConversationId`/`Storage`
+   互不兼容 → 本机 `tsc` 56 个错误（`port.ts:432` 的 `JsonlStorage` 不可赋值是典型）。
+   顺带：本机 Pi monorepo 的 `durable`/`ai` dist 是残缺构建，`Models.getAuth` 不存在，
+   于是走真实端口的 27 条编排/日志用例全红——**代码没问题，是依赖解析被改了**。
+
+**改了什么**：
+- `install.sh`：删掉软链 + 伪造 dist；新增 `has_runtime_deps / ensure_runtime_deps / report_runtime_deps`，
+  用 `pnpm install --prod`（无 pnpm 时 `npm install --omit=dev`）装依赖；新增 `4b) 运行时依赖`
+  与 `--check` 里的「5) 运行时依赖」；装不上只 warn（`delegate` / 提问不依赖它）。
+- `tsconfig.json`：删掉那条绝对路径 `paths`（与 CI 一致：CI 上它本来就不存在，只能 fallback）。
+- `README.md`：smoke 期望值从 `2 tools + 3 commands`（早已过期）改成 `10 tools + 2 commands`，
+  并写明运行时依赖由安装脚本自动装、装不上时哪些能力不可用。
+- `docs/ISSUES.md`：新增 I-087——Pi 会给自己注入 `NODE_PATH`，从 Pi 会话里跑的验收继承了它，
+  导致 `delegate-render.test.ts`「拿不到 pi-tui 时返回 undefined」必假红（`env -u NODE_PATH` 即绿）。
+
+**验证**（都是我自己跑的）：
+- 隔离 HOME + 全新 clone（`HOME=/tmp/pma-home`、空 `node_modules`）跑 `install.sh`：
+  `pi install` 成功 → `questions/reportTool` 补默认 → `pi-durable 1.1.0 已就绪`；复跑幂等。
+- 同一副本 `bash scripts/smoke.sh` → `ok: 10 tools + 2 commands`；装 `--with-dev` 后 `tsc` 0 错误。
+- 主干：`quick-check` 全绿；`verify-by-name` 只剩 I-087 那 1 条（`env -u NODE_PATH` 后 0 失败）。
+- 真机派发（/reload 后）：`mxm4tniu` ✓ completed 20.2s，无 `already has an active writer`，
+  `commands.json` 产物存在——I-078 的租约修复在这次派发里成立。
+
+**偏离与裁决**：没有选「把本机 Pi monorepo 完整构建一遍」这条路——那是把个人环境修好，
+而不是把产品修对；安装脚本就不该知道任何人的源码目录在哪。
+
+**下一步**：`appendRunCard()`（`ui/run-card.ts:163`）全仓无调用方，即「派发时自动插运行卡」
+现在没生效；要么接进派发路径，要么删掉函数与文档承诺（待定）。
