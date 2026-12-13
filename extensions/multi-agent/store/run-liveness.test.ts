@@ -48,3 +48,24 @@ test("反向：进程探测返回 undefined（身份不可验证）按没有证�
 	const unknownAlive = () => undefined;
 	assert.equal(judgeLiveness({ attempt: { status: "running", ownerPid: 7 } }, unknownAlive).state, "unknown");
 });
+
+test("异机记录：本机 pid 恰好撞上也不许判活（PID 跨机复用）", async () => {
+	// 现场（评审 B 指出）：A 机 attempt.ownerPid=1234 死后目录随 NFS 到 B 机，
+	// B 机恰好有 1234 号进程 → 规则 1 判 alive → 永远不清理、UI 永远显示在跑。
+	const { judgeLiveness } = await import("./run-liveness.js");
+	const verdict = judgeLiveness(
+		{ hostname: "machine-a", host: "machine-b", attempt: { status: "running", ownerPid: 4242 } } as never,
+		() => true,
+	);
+	assert.notEqual(verdict.state, "alive", "异机 pid 不能当证据");
+	assert.equal(verdict.state, "unknown", "既没证据说它活，也没证据说它完");
+});
+
+test("同机记录仍然照常判活（不能因为有 host 闸就把本机也否了）", async () => {
+	const { judgeLiveness } = await import("./run-liveness.js");
+	const verdict = judgeLiveness(
+		{ hostname: "machine-a", host: "machine-a", attempt: { status: "running", ownerPid: 4242 } } as never,
+		() => true,
+	);
+	assert.equal(verdict.state, "alive");
+});

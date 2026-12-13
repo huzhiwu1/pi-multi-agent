@@ -1,3 +1,4 @@
+import { hostname } from "node:os";
 import type { ExtensionState, PrepOk, RunResult, TaskSpec } from "../../core/types.js";
 import { appendLedger } from "../../store/ledger.js";
 import { makePatch } from "../../bridge/git.js";
@@ -80,6 +81,8 @@ export async function finalizeSpawnPhase(
 			// 注：`configDir` 尚未进日志（它由 profile 在运行期解析，不在 spec 上）——
 			// `/codex log` 的原生会话路径仍读 meta，已在 PLAN-META-RETIRE §2.2 记为剩余项。
 			questionRevision: result.questionRevision,
+			// 机器名：判活要用 pid，而 PID 跨机复用（多机共用 ~/.pi/agent 时必须有这道闸）
+			hostname: hostname(),
 		},
 		{ strict: true },
 	);

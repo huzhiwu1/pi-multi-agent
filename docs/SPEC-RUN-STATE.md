@@ -77,6 +77,22 @@
 - `PI_MULTI_AGENT_CLEANUP=plan` 只打印不删除（一次性排障用；**默认仍然真删**，
   不新增常驻开关，符合"能力恒开"）。
 
+## 5.1 评审 B 的四处修正（已并入本规格）
+
+| # | 问题 | 修正 |
+|---|---|---|
+| B1 | **异机 pid 复用**：§3 声明有 `host` 输入却没用它。A 机死 run 的 `ownerPid` 撞上 B 机同号进程 → 永远判 alive | 判据 1/3 加 `hostname === host` 前置；异机一律降级为 `unknown`。日志 settled 新增 `hostname` 字段 |
+| B2 | **在场标记输入错误**：`readLiveness` 把 `runDir` 传给 `foreignWriters`，而它按 `repositoryKey(cwd)` 分目录 → run 目录不是 git 仓库 → 恒返回 0 → 判据 4 永不触发 | 改用 `journalRun.cwd`（仓库根）作为 presence 作用域；`runDir` 只用来定位目录 |
+| B3 | **`unknown` 永留 → 配额失效**：kill -9 的产物恰是 unknown（attempt 停 running、无 settled），全部永留会让 `KEEP_RUNS`/`MAX_TOTAL_BYTES` 变成死信 | 引入**隔离区**：`unknown` 且最后证据时间超过 2×`KEEP_DAYS` → `rename` 到 `codex-runs-quarantine/`（原子、可逆、退出配额统计），并记 `action:"quarantine"`。**自动路径永不 `rm` unknown**；真删只由人执行 `/codex runs purge` 看清单确认 |
+| B4 | **`cleanup.jsonl` 不足以追责**：只记 `{at,removed,reason}`，"为什么删"复核不了 | 每行记**判据快照**：`{at,host,ver,runId,path,bytes,verdict:{state,rule,attempt,journalPhase,presenceKeys,lastEvidenceAt,cutoff},action:removed|kept|quarantine,worktreePrune}`；`kept` 也要记（否则无法回答"保护到底有没有生效"）；`rm` 前**二次判活**（判活与删除之间可能被 resume） |
+
+另外两处登记（评审 A 待回，先记已确认的）：
+
+- **jobSnapshot 是第 4 处真源**（`runs.ts:97` 的 `save()` 写 `status`）：§2 表格必须登记它，
+  且明确"作业级状态以快照为准、run 级以 attempt/日志为准"，避免两处都写、两处都读。
+- **`cwd` 的权威**：`journalRun.cwd` 为准，`jobSnapshot.cwd` 只是它的拷贝（`runs.ts:97` 时点快照）。
+  读取顺序不再是 `??` 兜底，而是"日志优先，缺失即 unknown 接管范围"——避免随读取顺序漂移。
+
 ## 6 不做
 
 - 不引入 `run-state.json` 之类的新派生文件（那只是给 meta 改名）。

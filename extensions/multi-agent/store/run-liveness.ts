@@ -15,6 +15,7 @@
  * - 在场标记：跨进程（别的 Pi 会话是否还在写这个仓库）
  */
 import { existsSync, readFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { basename, join } from "node:path";
 import { agentDir } from "../core/config.js";
 import { foldJournal, type JournalRun } from "../orchestration/journal.js";
@@ -33,6 +34,10 @@ export interface LivenessVerdict {
 
 /** 判活输入：全部可缺省。"缺"本身是信息（→ unknown），不许当成"死"。 */
 export interface LivenessInput {
+	/** 记录来源主机；与 `host` 不同时**不许**用本机 pid 判活（PID 会跨机复用）。 */
+	hostname?: string;
+	/** 本机名（判据基准）。 */
+	host?: string;
 	attempt?: { status?: string; ownerPid?: number };
 	/** 日志里的该 run：`phase === "settled"` 表示已有终态。 */
 	journal?: { phase?: string };
@@ -52,12 +57,18 @@ export function judgeLiveness(
 	// "说不清"就是"说不清"，不能因为返回 undefined 就当成活着（否则误删保护恒真）。
 	alive: (pid?: number) => boolean | undefined = processAlive,
 ): LivenessVerdict {
+	// 异机记录：`ownerPid` 是**另一台机器**上的 pid，本机探测到"活着"纯属 PID 复用。
+	// 今天 runs.ts:118 有 hostname 闸（异机 → undefined），新算法必须继承，否则 A 机的死 run
+	// 在 B 机永远显示"在跑"，既占配额又挡清理。
+	const sameHost = !input.hostname || !input.host || input.hostname === input.host;
 	const attemptRunning = input.attempt?.status === "running";
 	// 规则 1：attempt 说在跑，且它的 owner 进程还活着 —— 最直接的证据
-	if (attemptRunning && alive(input.attempt?.ownerPid) === true) return { state: "alive", reason: "attempt.running+owner-alive" };
+	if (sameHost && attemptRunning && alive(input.attempt?.ownerPid) === true)
+		return { state: "alive", reason: "attempt.running+owner-alive" };
 	// 规则 2 不单独返回：owner 死了不代表 run 死了（子 CLI 可能还活着），交给 3/4 继续看
 	// 规则 3：作业级证据（detach 批）
-	if (input.job?.status === "running" && alive(input.job.ownerPid) === true) return { state: "alive", reason: "job.running+owner-alive" };
+	if (sameHost && input.job?.status === "running" && alive(input.job.ownerPid) === true)
+		return { state: "alive", reason: "job.running+owner-alive" };
 	// 规则 4：跨进程证据
 	if (input.presence) return { state: "alive", reason: "presence-marker" };
 	// 规则 5：终态是事实，不会再变
@@ -94,11 +105,16 @@ export function readLiveness(runDir: string, jobs?: Map<string, Job>, journalRun
 	}
 	const journal = journalRuns.get(id);
 	const job = jobs ? [...jobs.values()].find((item) => item.results?.some((result) => result.runDir === runDir)) : undefined;
+	// 在场标记的作用域是**仓库根**（`run/presence.ts` 用 repositoryKey(cwd) 分目录），
+	// 而不是 run 目录——`~/.pi/agent/codex-runs/<id>` 根本不是 git 仓库，
+	// 传它会给 `repositoryKey` 一个非仓库路径，结果 `foreignWriters` 恒 0、（评审指出）规则 4 永不触发。
+	const repoRoot = journal?.cwd;
 	return judgeLiveness({
+		hostname: journal?.hostname,
+		host: hostname(),
 		attempt,
 		journal: journal ? { phase: journal.phase } : undefined,
 		job: job ? { status: job.status, ownerPid: job.ownerPid } : undefined,
-		// 在场标记按仓库统计（不按 run）：它的作用域就是"这棵工作树还有人在写"
-		presence: existsSync(runDir) && foreignWriters(runDir) > 0,
+		presence: !!repoRoot && existsSync(repoRoot) && foreignWriters(repoRoot) > 0,
 	});
 }

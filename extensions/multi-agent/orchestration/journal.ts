@@ -71,6 +71,13 @@ export type DispatchPayload =
 			readonly questionRevision?: number;
 			/** 该 run 用的 agent 配置目录（`/codex log` 要指向 qoder 原生会话文件）。 */
 			readonly configDir?: string;
+			/**
+			 * 派发所在的机器名。
+			 *
+			 * 为什么记：判活要用 pid，而 **PID 会跨机复用**——A 机的死 run 拿到 B 机看，
+			 * 恰好撞上同号进程就会被判"还活着"，永远不给清理。多机共用 `~/.pi/agent` 时尤其危险。
+			 */
+			readonly hostname?: string;
 	  };
 
 export const DispatchEntry = defineEntry<DispatchPayload>("orchestration.dispatch");
@@ -92,6 +99,7 @@ export interface JournalRun {
 	readonly durationMs?: number;
 	readonly questionRevision?: number;
 	readonly configDir?: string;
+	readonly hostname?: string;
 	readonly turns?: number;
 	readonly steering?: SettledSteeringEntry[];
 	readonly profile?: string;
@@ -218,6 +226,7 @@ function applyPayload(runId: string, previous: JournalRun | undefined, payload: 
 		agentVersion: settledAlready ? previous?.agentVersion : payload.agentVersion,
 		durationMs: settledAlready ? previous?.durationMs : payload.durationMs,
 		questionRevision: settledAlready ? previous?.questionRevision : payload.questionRevision,
+		hostname: settledAlready ? previous?.hostname : payload.hostname,
 		configDir: settledAlready ? previous?.configDir : payload.configDir,
 		// 终态事实同口径：第一条 settled 记下什么就是什么（后续 settled 只留痕，见模块头契约 2）
 		turns: settledAlready ? previous?.turns : payload.turns,
