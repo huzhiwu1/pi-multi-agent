@@ -2650,3 +2650,14 @@ env -u NODE_PATH PI_CODEX_RUNS_DIR=/tmp/pma-runs node --test "$F"       # 2 条�
 
 **判据**：在 Pi 会话内跑 `verify-by-name`，`delegate-render.test.ts` 两条用例必须绿；
 干净终端与 Pi 内结果一致（同代码同结论）。
+
+**回填（同日，又一次现场）**：`mxm5wpqp`（只读任务，与另一次派发并行）跑的时候我在主干提交了
+两个 ui 修复，于是它的回执里出现 `改动：extensions/multi-agent/ui/run-card.ts`，而同一条回执的
+`artifacts` 写的是 `{"path":"…/run-card.ts","description":"file（文件不存在）"}` —— **它什么都没写**，
+只是拿 `baselineCommit` 与宿主工作区做 diff，把我并发改的文件算成了它的产物。
+
+两个教训：
+1. 规矩是"派发期间不要在仓库提交"，我这次自己破了（I-081 的主体就是我）；只读任务也不例外。
+2. 产物对账要能区分"agent 写的"与"宿主并行改的"：`artifacts` 里"文件不存在"这种矛盾状态就该直接
+   判"归因不可信"，而不是既写进报告又留着 completed。**待做**：`artifacts` 校验失败时把
+   `provenance="host-concurrent"` 之类的标记写进回执，报告里不再写"改动"。
