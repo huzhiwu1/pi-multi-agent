@@ -38,6 +38,17 @@ export interface RunIdentity {
 	threadId?: string;
 	/** 该账户的配置目录（qoder: --config-dir）。原生会话文件在它下面，排查要能指到路径。 */
 	configDir?: string;
+	/**
+	 * 这次 attempt 实际用的 agent / 账户 / 模型 / 强度。
+	 *
+	 * 为什么写进身份文件：运行卡要回答"这活是谁干的"，而 attempt.json 是**派发期唯一在场**的载体
+	 * （meta.json 已退役，回执要等结束才有时压根没有）。不写这几格的后果实测过：卡片回落到
+	 * CLI 默认模型，于是显示 `gpt-6.3-astra`，而这次真用的是 `gpt-6.2-sol`——卡片在说谎。
+	 */
+	agent?: string;
+	profile?: string;
+	model?: string;
+	effort?: string;
 }
 
 export interface DiscoverResult {
@@ -171,7 +182,10 @@ export function newIdentity(attemptId: string, pid = process.pid, now = Date.now
  * 为什么收进本模块：`attempt.json` 只允许一个写者（PLAN-META-RETIRE §2.1 约束 2）——
  * fencing 与"会话 id 落盘"两边各自 read-modify-write 必然互相覆盖。
  */
-export function updateIdentity(runDir: string, patch: Partial<Pick<RunIdentity, "status" | "threadId" | "configDir">>): boolean {
+export function updateIdentity(
+	runDir: string,
+	patch: Partial<Pick<RunIdentity, "status" | "threadId" | "configDir" | "agent" | "profile" | "model" | "effort">>,
+): boolean {
 	const current = readIdentity(runDir);
 	if (!current) return false;
 	return writeIdentity(runDir, { ...current, ...patch });
@@ -184,7 +198,10 @@ export function updateIdentity(runDir: string, patch: Partial<Pick<RunIdentity, 
  * 而 `/codex resume` 与「这条提问还对不对得上」都要 threadId。原先这一格由 meta.json 的
  * `ensureSessionMetadata` 兜着；meta 退役后由本模块补写，保证 attempt.json 仍是唯一写者。
  */
-export function ensureIdentity(runDir: string, patch: Partial<Pick<RunIdentity, "threadId" | "configDir">>): boolean {
+export function ensureIdentity(
+	runDir: string,
+	patch: Partial<Pick<RunIdentity, "threadId" | "configDir" | "agent" | "profile" | "model" | "effort">>,
+): boolean {
 	if (readIdentity(runDir)) return updateIdentity(runDir, patch);
 	if (patch.threadId === undefined && patch.configDir === undefined) return false;
 	return writeIdentity(runDir, {

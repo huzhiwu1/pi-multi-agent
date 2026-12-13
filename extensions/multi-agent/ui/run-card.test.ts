@@ -21,6 +21,7 @@ import {
 	describeEvent,
 	formatRunCard,
 	readCardEvents,
+	readCardHeader,
 	type CardEvent,
 	type CardHeader,
 } from "./run-card.js";
@@ -256,4 +257,50 @@ test("缓存真的短路：size+mtime 没变时绝不重读（删掉缓存这条
 	const frozen = card.render(80).join("\n");
 	assert.ok(frozen.includes("Read a.ts"), `版本没变就必须用上次的解析结果：${frozen}`);
 	assert.ok(!frozen.includes("b.ts"), "这一帧不该重读");
+});
+
+test("动作摘要压成一行：带换行的 shell 命令不能把卡片撑成 10 行", () => {
+	const event = describeEvent(
+		JSON.stringify({ kind: "tool.call", name: "Bash", summary: "set -o pipefail\nfind . -type d | while read d; do\n  echo $d\ndone" }),
+	);
+	assert.equal(event?.text, "Bash set -o pipefail find . -type d | while read d; do echo $d done");
+	assert.ok(!event?.text.includes("\n"));
+});
+
+test("省略行只数可见集合：300 条 message.delta 不算「earlier items」", () => {
+	const events: CardEvent[] = [
+		...Array.from({ length: 300 }, () => ({ kind: "message" as const, text: "它正在说话" })),
+		{ kind: "tool" as const, text: "Bash rg" },
+		{ kind: "tool" as const, text: "Read a.ts" },
+	];
+	const lines = formatRunCard({ runId: "r", status: "running" }, events, false, theme);
+	// 折叠视图里动作只有 2 条 → 不显示省略行，也不该提示展开（没东西可展开）
+	assert.ok(!lines.some((line) => line.includes("earlier items")), lines.join("\n"));
+	assert.ok(!lines.some((line) => line.includes("Ctrl+O to expand")));
+});
+
+test('头行身份：attempt.json 没记 agent 时回落到回执的 agent（不能只写 "agent"）', (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "run-card-head-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	writeFileSync(join(dir, "attempt.json"), JSON.stringify({ status: "running", startedAt: Date.now() }));
+	writeFileSync(join(dir, "receipt.json"), JSON.stringify({ status: "done", agent: "codex", durationMs: 1000 }));
+	const header = readCardHeader(dir, "run-head");
+	assert.equal(header.agent, "codex");
+	const lines = formatRunCard(header, [], false, theme);
+	assert.ok(!lines[0].endsWith("· agent"), `头行不该是裸 agent：${lines[0]}`);
+});
+
+test("头行必须报告实际模型：attempt.json 记了 model/effort 就不许回落到 CLI 默认值", (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "run-card-model-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	writeFileSync(
+		join(dir, "attempt.json"),
+		JSON.stringify({ status: "running", startedAt: Date.now(), agent: "codex", profile: "codex", model: "gpt-6.2-sol", effort: "low" }),
+	);
+	const header = readCardHeader(dir, "run-model");
+	assert.equal(header.model, "gpt-6.2-sol");
+	assert.equal(header.effort, "low");
+	const head = formatRunCard(header, [], false, theme)[0];
+	assert.match(head, /gpt-6\.2-sol/, `头行应显示实际模型：${head}`);
+	assert.match(head, /effort low/);
 });

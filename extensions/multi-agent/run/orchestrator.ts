@@ -44,6 +44,7 @@ import { compileBriefing } from "./brief.js";
 import { resolveDelegationRole, type LoadedRole } from "../prompt/role-loader.js";
 import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import { checkAgentsConfig, pickProfile, resolveModelSpec } from "../core/agents-config.js";
+import { updateIdentity } from "../core/run-identity.js";
 import { withModelFixHint } from "../core/model-guard.js";
 import { readNativeInventory } from "../core/native-inventory.js";
 import { homedir } from "node:os";
@@ -288,6 +289,9 @@ export function createOrchestrator(
 				: recordSkippedReceipt(skipped, runsDir, spec);
 		}
 		const { wt, runCwd, validationContext, prof, agent, configDir, sandboxMode, outputSchema, model, effort, contextWindow } = phase;
+		// 把"这次到底谁在跑、用什么模型"写进身份文件：运行卡/排障都只能从它读（meta.json 已退役）。
+		// 写失败不拦派发：它是展示/排查用的事实，不是 fencing 的前提。
+		updateIdentity(p.runDir, { agent, profile: prof.name, ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
 		let budget = phase.budget;
 		let prompt = phase.prompt,
 			didStart = false,

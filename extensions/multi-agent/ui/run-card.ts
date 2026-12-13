@@ -41,17 +41,20 @@ export function describeEvent(line: string): CardEvent | undefined {
 	}
 	const kind = String(parsed.kind ?? "");
 	const text = (value: unknown) => (typeof value === "string" ? value : "");
+	// 动作摘要必须压成**一行**：shell 命令里带换行，原样渲会把一张卡从 4 行撑成 10 行，
+	// 而卡片的全部价值就是"一屏能扫完它在干什么"。截断在渲染层做（160 字符），这里只归一空白。
+	const oneLine = (value: unknown) => text(value).replace(/\s+/gu, " ").trim();
 	switch (kind) {
 		case "tool.call":
 			// qoder SDK / app-server 都把"做了什么"放在 name + summary：`Read /path`、`Bash npm test`
-			return { kind: "tool", text: [text(parsed.name), text(parsed.summary)].filter(Boolean).join(" ") };
+			return { kind: "tool", text: [oneLine(parsed.name), oneLine(parsed.summary)].filter(Boolean).join(" ") };
 		case "tool.result":
-			return { kind: "tool-result", text: text(parsed.summary) || text(parsed.name) };
+			return { kind: "tool-result", text: oneLine(parsed.summary) || oneLine(parsed.name) };
 		case "command":
-			return { kind: "command", text: text(parsed.command) };
+			return { kind: "command", text: oneLine(parsed.command) };
 		case "message.delta":
 			// 增量只有片段，攒不成句就没意义：取最后一行非空内容做"它正在说什么"
-			return { kind: "message", text: text(parsed.text).replace(/\s+/gu, " ").trim() };
+			return { kind: "message", text: oneLine(parsed.text) };
 		case "thinking.delta":
 			return undefined; // 思考片段不进卡片（量最大、信息最少）
 		case "usage":
@@ -96,6 +99,9 @@ export interface CardHeader {
 	status?: string;
 	startedAt?: number;
 	usage?: { input?: number; output?: number; cached?: number };
+	/** attempt.json 记的实际模型与强度：不写就回落到 CLI 默认值，那是**另一个模型**（实测误导）。 */
+	model?: string;
+	effort?: string;
 	credits?: number;
 }
 
@@ -126,15 +132,19 @@ export function readCardHeader(runDir: string, runId: string): CardHeader {
 		name: (evidence.name as string) ?? undefined,
 		receiptStatus: receipt.status as string | undefined,
 		durationMs: typeof receipt.durationMs === "number" ? receipt.durationMs : undefined,
-		agent: (attempt.agent as string) ?? (evidence.agent as string) ?? undefined,
+		agent: (attempt.agent as string) ?? (evidence.agent as string) ?? (receipt.agent as string) ?? undefined,
 		// attempt.json 只记 configDir（`~/.qoder-cn-profiles/be`），账户名就是它的末段——
 		// 不这么反推，卡片头只能显示 "agent <runId>"，等于没说它到底是谁在跑。
 		profile:
 			(attempt.profile as string) ??
 			(evidence.profile as string) ??
+			(receipt.profile as string) ??
 			// `~/.qoder-cn-profiles/be` → `be`；只有 `~/.qoder-cn-profiles` 时退回去掉 `-profiles` 的名字。
 			(typeof attempt.configDir === "string" ? profileFromConfigDir(attempt.configDir) : undefined),
 		threadId: (attempt.threadId as string) ?? undefined,
+		// 实际用的模型只能从 attempt.json 读（CLI 配置的默认值与本次 profile 选的常不同）。
+		model: (attempt.model as string) ?? (evidence.model as string) ?? undefined,
+		effort: (attempt.effort as string) ?? (evidence.effort as string) ?? undefined,
 		cwd: (attempt.cwd as string) ?? undefined,
 		status: (receipt.status as string) ?? (attempt.status as string) ?? "running",
 		startedAt: typeof attempt.startedAt === "number" ? attempt.startedAt : undefined,
@@ -213,7 +223,15 @@ export function formatRunCard(header: CardHeader, events: CardEvent[], expanded:
 	const state = final ? (final === "done" ? "" : ` ${theme.fg("fail", final)}`) : "";
 	// 账户 + 模型 + 强度：模型是"这次花了什么代价"的直接依据，与底部 widget 同源（都走 formatAgentTarget），
 	// 读不到 CLI 配置时就只写账户，不编造模型名。
-	const target = !header.agent ? undefined : formatAgentTarget(header.agent as AgentName, { profile: header.profile as never });
+	const target = !header.agent
+		? undefined
+		: formatAgentTarget(header.agent as AgentName, {
+				profile: header.profile as never,
+				// 把落盘的实际值传进去，否则 formatAgentTarget 会去读 CLI 默认配置——
+				// 那和本次 profile 选的模型可以不是同一个（实测显示 gpt-6.3-astra，实际 gpt-6.2-sol）。
+				...(header.model ? { model: header.model } : {}),
+				...(header.effort ? { effort: header.effort } : {}),
+			});
 	// 去重：`agent` 与 `profile` 常常同名（qoder 的账户就叫 agent），写两遍等于噪声。
 	const who = target ?? ([...new Set([header.profile, header.agent].filter(Boolean))].join(" · ") || "agent");
 	const lines: string[] = [];
@@ -233,7 +251,9 @@ export function formatRunCard(header: CardHeader, events: CardEvent[], expanded:
 	if (!expanded && !visible.length) visible = events.filter((event) => event.kind === "message").slice(-2);
 	const limit = expanded ? CARD_EXPANDED_ITEMS : CARD_COLLAPSED_ITEMS;
 	const shown = visible.slice(-limit);
-	const skipped = events.length - shown.length;
+	// 省略行只能数"本该显示但被切开"的条数（按 visible 算）——用 events.length 会把 300 条
+	// message.delta 也数进去，于是卡上写着"… 233 earlier items"而这种条目根本不会显示。
+	const skipped = visible.length - shown.length;
 	if (skipped > 0) lines.push(theme.fg("muted", `… ${skipped} earlier items`));
 	for (const event of shown) {
 		const text = event.text.length > 160 ? `${event.text.slice(0, 160)}…` : event.text;
@@ -255,7 +275,8 @@ export function formatRunCard(header: CardHeader, events: CardEvent[], expanded:
 	if (header.credits) stats.push(`${header.credits} cr`);
 	if (header.threadId) stats.push(`thread ${header.threadId.slice(0, 8)}`);
 	if (stats.length) lines.push(theme.fg("dim", stats.join(" · ")));
-	if (!expanded && events.length > shown.length) lines.push(theme.fg("muted", "(Ctrl+O to expand)"));
+	// 提示与省略行同口径（visible）：只有"还藏着能展开的东西"时才提示。
+	if (!expanded && visible.length > shown.length) lines.push(theme.fg("muted", "(Ctrl+O to expand)"));
 	return lines;
 }
 
