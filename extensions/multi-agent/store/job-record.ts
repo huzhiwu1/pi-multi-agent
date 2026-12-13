@@ -11,7 +11,7 @@ import type { Job, RunResult } from "../core/types.js";
 export function recoveredJob(input: {
 	id: string;
 	record?: Record<string, any>;
-	runs: { meta: Record<string, any>; result: RunResult; cwd?: string }[];
+	runs: { result: RunResult; cwd?: string; startedAt?: number }[];
 	status: Job["status"];
 	scopeCwd: string;
 }): Job | undefined {
@@ -21,7 +21,9 @@ export function recoveredJob(input: {
 	const cwd = runs.find(({ cwd }) => typeof cwd === "string")?.cwd;
 	if (typeof cwd === "string" && cwd !== scopeCwd) return undefined;
 	const recordedStart = typeof record?.startedAt === "number" ? record.startedAt : undefined;
-	const startedAt = recordedStart ?? Math.min(...runs.map(({ meta }) => meta.startedAt ?? Date.now()));
+	// run 的起始时间只从回执/日志来（meta 退役）：都没有时用"当下"不是精确值，
+	// 但只是排序与时长展示，比丢字段强；不拿它做任何判活决定。
+	const startedAt = recordedStart ?? Math.min(...runs.map(({ startedAt }) => startedAt ?? Date.now()));
 	const recordedResults = Array.isArray(record?.results) ? (record.results as RunResult[]) : undefined;
 	const results =
 		recordedResults && !["running", "awaiting"].includes(String(record?.status)) ? recordedResults : runs.map(({ result }) => result);

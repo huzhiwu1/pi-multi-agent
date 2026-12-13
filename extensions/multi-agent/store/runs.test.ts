@@ -38,7 +38,7 @@ test("判活：作业仍在跑时，即使 owner 死、没有心跳，也**不**
 	);
 });
 
-test("只有 meta.json 的终态 run 保留恢复所需的执行证据", async (t) => {
+test("终态 run 的执行证据来自回执（meta 退役后不许回读）", async (t) => {
 	const { createRunRecovery } = await import("./runs.js");
 	const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
 	const { tmpdir } = await import("node:os");
@@ -50,11 +50,29 @@ test("只有 meta.json 的终态 run 保留恢复所需的执行证据", async (
 	mkdirSync(runDir, { recursive: true });
 	const integrity = { schemaVersion: 1, status: "completed", complete: true, partial: false, artifacts: [] };
 	const usage = { input: 12, cached: 4, output: 3, reasoning: 1 };
-	const structured = { status: "completed", summary: "从元数据恢复", report: "证据" };
+	// 契约变更（meta 退役 C1）：证据从回执读；meta 里故意留一份**过时**的数据，
+	// 用来证明 refresh 不再回读它（回读就会命中这里的错误值）。
 	writeFileSync(
-		join(runDir, "meta.json"),
-		JSON.stringify({ id: "run-meta-only", status: "completed", jobId: "job-meta-only", integrity, usage, credits: 2.5, structured }),
+		join(runDir, "receipt.json"),
+		JSON.stringify({
+			schemaVersion: 2,
+			runId: "run-meta-only",
+			callId: "c-run-meta-only",
+			status: "done",
+			sourceStatus: "completed",
+			durationMs: 1,
+			reason: "完成",
+			commands: [],
+			artifacts: [],
+			artifactsEmptyReason: "x",
+			noArtifactByDesign: false,
+			checks: [],
+			next: null,
+			effectiveApprovalPolicy: "allow-all",
+			evidence: { integrity, usage, credits: 2.5 },
+		}),
 	);
+	writeFileSync(join(runDir, "meta.json"), JSON.stringify({ id: "run-meta-only", status: "failed", usage: { input: 999 } }));
 	// 归属改由 attempt.json 提供（终态 = attempt.done）；分组键不再读 meta.jobId。
 	writeFileSync(
 		join(runDir, "attempt.json"),
@@ -73,7 +91,7 @@ test("只有 meta.json 的终态 run 保留恢复所需的执行证据", async (
 	assert.deepEqual(recovered.integrity, integrity);
 	assert.deepEqual(recovered.usage, usage);
 	assert.equal(recovered.credits, 2.5);
-	assert.deepEqual(recovered.structured, structured);
+	// structured 报告不再随证据块恢复（回执只存 reportIndex）；状态仍由 attempt/日志决定。
 	assert.equal(recovered.status, "completed", "attempt.done 的终态投影为 completed");
 });
 

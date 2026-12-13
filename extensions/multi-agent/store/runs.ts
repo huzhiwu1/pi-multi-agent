@@ -8,6 +8,7 @@ import type { Job, RunResult, Status } from "../core/types.js";
 import { recoveredJob } from "./job-record.js";
 import { loadJobSnapshots } from "./job-snapshots.js";
 import { loadJournalRuns, presenceKeysFor, readLiveness, type LiveState } from "./run-liveness.js";
+import { readReceipt } from "./receipt.js";
 import type { JournalRun } from "../orchestration/journal.js";
 
 // Existing disk readers keep their import paths while each persisted format has one owner.
@@ -26,7 +27,14 @@ export type { MemoryReceiptFile } from "./merge-receipt.js";
 export { leaseMeta, updateMeta, writeRunningMeta } from "./run-meta.js";
 export { loadThreads, saveThreads } from "./threads.js";
 
-type RecoveredRun = { meta: Record<string, any>; result: RunResult; cwd?: string };
+type RecoveredRun = { result: RunResult; cwd?: string; startedAt?: number };
+
+/** 回执里的 startedAt 是 ISO 字符串；解析不了就当没有（不许用 NaN/0 冒充时间）。 */
+function startedAtOf(iso: string | undefined): number | undefined {
+	if (!iso) return undefined;
+	const at = Date.parse(iso);
+	return Number.isFinite(at) ? at : undefined;
+}
 
 function recoveredJobStatus(
 	record: Record<string, any> | undefined,
@@ -154,28 +162,36 @@ export function createRunRecovery(
 		const grouped = new Map<string, RecoveredRun[]>();
 		for (const id of entries(root)) {
 			const dir = join(root, id);
-			const meta = read(join(dir, "meta.json"));
 			const journalRun = journalMap.get(id);
 			// 归属真源：settled 日志 → attempt.json（派发期）。meta.jobId 退场。
 			const jobId = journalRun?.jobId ?? attemptJobId(dir);
 			if (!jobId) continue;
 			const verdict = readLiveness(dir, jobs, journalMap, jobFromDisk);
+			// 执行证据来自回执（C1）：meta.json 只剩写端，读它就是半迁移。
+			// 老 run 没有 evidence 块 → 空证据；不许拿默认值冒充"当时记了零用量"。
+			const receipt = readReceipt(dir);
+			const evidence = receipt?.evidence ?? {};
 			const result = {
-				exitCode: null,
-				durationMs: 0,
-				usage: { input: 0, cached: 0, output: 0, reasoning: 0 },
-				commands: [],
+				exitCode: receipt?.exitCode ?? null,
+				durationMs: receipt?.durationMs ?? 0,
+				usage: evidence.usage ?? { input: 0, cached: 0, output: 0, reasoning: 0 },
+				commands: (receipt?.commands ?? []).map((item) => ({ command: item.command, exitCode: item.exitCode })),
 				messages: [],
-				lastMessage: "",
-				truncated: false,
-				...meta,
+				lastMessage: evidence.lastMessage ?? "",
+				truncated: evidence.truncated ?? false,
+				...(evidence.credits !== undefined ? { credits: evidence.credits } : {}),
+				...(evidence.turns !== undefined ? { turns: evidence.turns } : {}),
+				...(evidence.integrity ? { integrity: evidence.integrity } : {}),
+				...(receipt?.agent ? { agent: receipt.agent } : {}),
+				...(receipt?.profile ? { profile: receipt.profile } : {}),
+				...(receipt?.transport ? { transport: receipt.transport } : {}),
 				status: projectStatus(verdict.state, dir, journalRun),
 				id,
-				name: meta.name ?? journalRun?.name ?? id,
+				name: evidence.name ?? journalRun?.name ?? id,
 				runDir: dir,
 			} as RunResult;
 			if (!grouped.has(jobId)) grouped.set(jobId, []);
-			grouped.get(jobId)!.push({ meta, result, cwd: journalRun?.cwd });
+			grouped.get(jobId)!.push({ result, cwd: journalRun?.cwd, startedAt: startedAtOf(receipt?.startedAt) });
 		}
 		const records = new Map<string, Record<string, any>>();
 		for (const name of entries(jobsRoot).filter((name) => name.endsWith(".json"))) {

@@ -61,7 +61,7 @@ export function agentOverride(requested: string | undefined, routing?: RoutingCo
  * 在 `rotate` 里挑最近用得最少的账户。
  *
  * 为什么用「用量最少」而不是自增计数器：进程会重启、任务会并行，计数器要么丢状态
- * 要么得加锁；而每个 run 的 `meta.json` 本身就是一份现成的台账，读它即可。
+ * 要么得加锁；而每个 run 的 `attempt.json` 本身就是一份现成的台账，读它即可。
  * 用量相同则按配置顺序取第一个——顺序是用户写的，可预测。
  */
 export function nextProfile(rotate: string[] | undefined, usage: Record<string, number> = {}): string | undefined {

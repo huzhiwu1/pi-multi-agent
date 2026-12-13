@@ -32,11 +32,43 @@ export interface ReceiptCommand {
 	signal?: string | null;
 }
 
+/**
+ * 回执里的"执行证据"块。
+ *
+ * 为什么单独一块而不是平铺：这些是**为恢复与展示而存的历史事实**（用量、最后一条消息、
+ * worktree 路径…），和回执本身的结果结论（status/artifacts/checks）不是一个生命周期——
+ * 历史 run 的回执可能早就缺这些字段，调用方必须能分辨"空了"与"没记"。
+ */
+export interface ReceiptEvidence {
+	name?: string;
+	error?: string;
+	usage?: { input: number; cached: number; output: number; reasoning: number };
+	credits?: number;
+	turns?: number;
+	truncated?: boolean;
+	/** 截断到 4000 字符：展示与 resume 提示够用，不让回执随报告体积膨胀。 */
+	lastMessage?: string;
+	threadId?: string;
+	configDir?: string;
+	planOnly?: boolean;
+	/** worktree 运行：补丁文件与隔离目录，合并门禁要看它们。 */
+	patch?: string;
+	worktree?: string;
+	/** 合并门禁在 worktree 里跑的命令。 */
+	verify?: string;
+	/** 报告完整性（重放本轮的"证据链"要用它，恢复时不能丢）。 */
+	integrity?: RunResult["integrity"];
+}
+
 export interface Receipt extends RunAudit, Pick<RunResult, "warm" | "handshakeMs"> {
 	schemaVersion: 1 | 2;
 	reportRepairs?: RunResult["reportRepairs"];
 	injected?: RunResult["injected"];
-	reportIndex?: Pick<AgentReport, "changedFiles" | "firstError" | "evidence" | "commands">;
+	reportIndex?: Pick<AgentReport, "changedFiles" | "firstError" | "evidence" | "commands"> & {
+		/** agent 自报的终态与 blocker：合并门禁要看它（不是我们判的 status）。 */
+		status?: string;
+		blocker?: string;
+	};
 	callId: string;
 	runId: string;
 	handoffId?: string;
@@ -94,6 +126,11 @@ export interface Receipt extends RunAudit, Pick<RunResult, "warm" | "handshakeMs
 	effectiveApprovalPolicy?: "allow-all";
 	/** 审批请求留痕（≤20 条）：文件工具无审批往返，不伪造条目。 */
 	approvalDecisions?: import("../core/approval-policy.js").ApprovalDecisionEntry[];
+	/**
+	 * 执行证据（meta.json 退役 C1）：这些字段原本只有 run 目录里的 meta.json 有。
+	 * **缺字段 = 当年没记，读者不许补零、不许猜**（宁可 UI 不显示）。
+	 */
+	evidence?: ReceiptEvidence;
 }
 
 /** 内部状态 → 契约里的五种终态；非终态返回 undefined（不写回执） */
@@ -136,6 +173,8 @@ const NEXT_BY_STATUS: Record<ReceiptStatus, string | null> = {
 /** 索引项要有“要不要读全文”的决策信息：大小 + 指纹 + 一行描述。超过 4MB 不哈希（IO 不划算）。 */
 const HASH_MAX_BYTES = 4 * 1024 * 1024;
 const MAX_CHANGED_FILES = 20;
+/** 回执里存多少报告正文：够 UI 展示与 resume 提示，又不让每个回执都塞满报告全文。 */
+const MAX_EVIDENCE_TEXT = 4000;
 
 type WireSteerEvent = { type?: unknown; eventId?: unknown; payload?: { tools?: unknown } };
 
@@ -307,6 +346,22 @@ export function buildReceipt(
 		...(result.endReason !== undefined ? { endReason: result.endReason } : {}),
 		// 权限控制已删除，但回执始终回答「本次是什么口径」；有实际审批请求时才附逐条数组。
 		effectiveApprovalPolicy: "allow-all",
+		// 执行证据：meta.json 退役后，这些字段只能靠回执回答（缺就不写，读者不许补零）。
+		evidence: {
+			...(result.name ? { name: result.name } : {}),
+			...(result.error ? { error: result.error } : {}),
+			...(result.usage ? { usage: result.usage } : {}),
+			...(result.credits !== undefined ? { credits: result.credits } : {}),
+			...(result.turns !== undefined ? { turns: result.turns } : {}),
+			...(result.truncated !== undefined ? { truncated: result.truncated } : {}),
+			...(result.lastMessage ? { lastMessage: result.lastMessage.slice(0, MAX_EVIDENCE_TEXT) } : {}),
+			...(result.threadId ? { threadId: result.threadId } : {}),
+			...(spec?.planOnly ? { planOnly: true } : {}),
+			...(result.patchPath ? { patch: result.patchPath } : {}),
+			...(result.worktree ? { worktree: result.worktree } : {}),
+			...(spec?.verify ? { verify: spec.verify } : {}),
+			...(result.integrity ? { integrity: result.integrity } : {}),
+		},
 		...(result.approvalDecisions?.length ? { approvalDecisions: result.approvalDecisions } : {}),
 	};
 }

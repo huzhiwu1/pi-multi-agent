@@ -144,9 +144,26 @@ test("recovery retains the same envelope lazily and leaves historical missing ev
 	const artifact = writeReportArtifact(runDir, "report", "report.md", "原始正文😀", true);
 	result.integrity = envelope([artifact]);
 	result.integrity.reportChars = [..."原始正文😀"].length;
+	// 契约变更（meta 退役 C1）：恢复所需的执行证据（这里是 integrity）改由回执承担。
 	writeFileSync(
-		join(runDir, "meta.json"),
-		JSON.stringify({ name: "persisted", status: "completed", jobId: "report-job", integrity: result.integrity }),
+		join(runDir, "receipt.json"),
+		JSON.stringify({
+			schemaVersion: 2,
+			runId: "x",
+			callId: "c-x",
+			status: "done",
+			sourceStatus: "completed",
+			durationMs: 1,
+			reason: "完成",
+			commands: [],
+			artifacts: [],
+			artifactsEmptyReason: "x",
+			noArtifactByDesign: false,
+			checks: [],
+			next: null,
+			effectiveApprovalPolicy: "allow-all",
+			evidence: { name: "persisted", integrity: result.integrity },
+		}),
 	);
 	// 归属改由 attempt.json 提供（meta.jobId 退场）
 	writeFileSync(
@@ -155,7 +172,7 @@ test("recovery retains the same envelope lazily and leaves historical missing ev
 	);
 	const historicalDir = join(root, "historical");
 	mkdirSync(historicalDir);
-	writeFileSync(join(historicalDir, "meta.json"), JSON.stringify({ name: "historical", status: "completed", jobId: "old-job" }));
+	// 历史 run：没有回执 → 证据未知（不许补默认值）
 	writeFileSync(
 		join(historicalDir, "attempt.json"),
 		JSON.stringify({ ownerPid: process.pid, attemptId: "historical@1", startedAt: Date.now(), status: "done", jobId: "old-job" }),

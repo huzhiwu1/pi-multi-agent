@@ -316,13 +316,24 @@ for (const mode of ["green", "red", "apply-failed", "no-verify", "write-failed"]
 			dir = run(RUNS_DIR, id);
 		t.after(() => rmSync(dir, { recursive: true, force: true }));
 		const patch = makePatch(wt, dir)!;
-		json(dir, "meta.json", {
-			id,
-			status: "completed",
+		// 契约变更（meta 退役 C1）：合并门禁读回执。
+		json(dir, "receipt.json", {
+			schemaVersion: 2,
+			runId: id,
+			callId: `c-${id}`,
+			status: "done",
+			sourceStatus: "completed",
+			durationMs: 1,
+			reason: "完成",
 			agent: "codex",
-			patch: patch.patchPath,
-			worktree: wt,
-			verify: mode === "red" ? "false" : "true",
+			commands: [],
+			artifacts: [],
+			artifactsEmptyReason: "x",
+			noArtifactByDesign: false,
+			checks: [],
+			next: null,
+			effectiveApprovalPolicy: "allow-all",
+			evidence: { patch: patch.patchPath, worktree: wt, verify: mode === "red" ? "false" : "true", planOnly: false },
 		});
 		journalSettled(root, id, { agent: "codex" });
 		if (mode === "apply-failed") writeFileSync(join(repo, "source.txt"), "conflict\n");

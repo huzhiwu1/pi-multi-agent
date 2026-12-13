@@ -9,6 +9,7 @@ import { qoderAttemptOptions } from "../../bridge/sdk-qoder.js";
 import type { Board, RunResult, SpawnArgs, TaskSpec } from "../../core/types.js";
 import { cancellationReason } from "../../bridge/termination.js";
 import { writeRunEvent } from "../../bridge/event-log.js";
+import { updateIdentity } from "../../core/run-identity.js";
 import { beatEnded, refreshRunHeartbeat, type RunPhase } from "../../store/heartbeat.js";
 import { noteRunEnded, noteRunResumeId, noteRunStarted } from "../../core/active-runs.js";
 import { loadQoderSdk, runQoderSdk } from "../../bridge/sdk-qoder.js";
@@ -319,6 +320,9 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 				case "session.started":
 					result.threadId = event.id;
 					updateMeta(runDir, { threadId: event.id });
+					// 身份文件是唯一在派发期就存在的载体：run 被 kill/上限打断时没有回执，
+					// `/codex resume` 只能从这里拿到会话 id（meta 在 C2 退役）。
+					updateIdentity(runDir, { threadId: event.id, ...(options.configDir ? { configDir: options.configDir } : {}) });
 					// 有了 threadId 就更新登记：Pi 退出时才能写出"续跑用哪个 id"
 					noteRunResumeId(runDir, event.id);
 					break;

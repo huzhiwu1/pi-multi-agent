@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { test } from "node:test";
 import { parseMergeArgs, performMerge } from "./merge-action.js";
 
@@ -22,7 +22,28 @@ test("自报 blocked 且没有 force → 不合并，文案指向下一步", asy
 	mkdirSync(runDir, { recursive: true });
 	const patch = join(runDir, "changes.patch");
 	writeFileSync(patch, "");
-	writeFileSync(join(runDir, "meta.json"), JSON.stringify({ status: "blocked", patch, worktree: join(runs, "wt"), verify: "" }));
+	// 契约变更（meta 退役 C1）：合并门禁与补丁信息都读回执。
+	writeFileSync(
+		join(runDir, "receipt.json"),
+		JSON.stringify({
+			schemaVersion: 2,
+			runId: basename(runDir),
+			callId: `c-${basename(runDir)}`,
+			status: "blocked",
+			sourceStatus: "failed",
+			durationMs: 1,
+			reason: "agent 自报 blocked",
+			commands: [],
+			artifacts: [],
+			artifactsEmptyReason: "x",
+			noArtifactByDesign: false,
+			checks: [],
+			next: null,
+			effectiveApprovalPolicy: "allow-all",
+			reportIndex: { status: "blocked" },
+			evidence: { patch, worktree: join(runs, "wt"), verify: "", planOnly: false },
+		}),
+	);
 	const messages: string[] = [];
 	const outcome = await performMerge("run-1", { notify: (m) => messages.push(m), statusKey: "k", cwd: runs, runsDir: runs }, {
 		jobs: new Map(),
@@ -37,7 +58,26 @@ test("没有补丁时直接拒绝（不是 worktree 运行 / worktree 无改动�
 	t.after(() => rmSync(runs, { recursive: true, force: true }));
 	const runDir = join(runs, "run-2-nopatch");
 	mkdirSync(runDir, { recursive: true });
-	writeFileSync(join(runDir, "meta.json"), JSON.stringify({ status: "completed", worktree: "/tmp/wt" }));
+	writeFileSync(
+		join(runDir, "receipt.json"),
+		JSON.stringify({
+			schemaVersion: 2,
+			runId: basename(runDir),
+			callId: `c-${basename(runDir)}`,
+			status: "done",
+			sourceStatus: "completed",
+			durationMs: 1,
+			reason: "完成",
+			commands: [],
+			artifacts: [],
+			artifactsEmptyReason: "该任务按设计不需要产出文件",
+			noArtifactByDesign: true,
+			checks: [],
+			next: null,
+			effectiveApprovalPolicy: "allow-all",
+			evidence: { worktree: "/tmp/wt", planOnly: false },
+		}),
+	);
 	const outcome = await performMerge("run-2", { notify: () => {}, statusKey: "k", cwd: runs, runsDir: runs }, {} as never);
 	assert.equal(outcome.status, "refused");
 	assert.match(outcome.message, /没有补丁/);

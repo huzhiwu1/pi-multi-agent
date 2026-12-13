@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readReceipt } from "../store/receipt.js";
 
 /**
  * 合并门禁：外部 agent 没有自报 completed 时，默认拒绝把补丁并回主工作区。
@@ -15,16 +15,19 @@ export function mergeRefusal(input: {
 	planOnly?: boolean;
 	force?: boolean;
 }): string | undefined {
-	// 读不到 meta 时**不能**默认"这是实现任务"：那等于把"无法确认"当成"可以合并"。
-	// 真实场景：run 目录被清、meta 写了一半、或人指错了 runDir。
+	// 读不到**任何**证据时不能默认"这是实现任务"：那等于把"无法确认"当成"可以合并"。
+	// 真实场景：run 目录被清、回执写了一半、或人指错了 runDir。
+	// 证据来源（meta 退役 C1）：回执的 evidence.planOnly；老 run 没有回执则直接拒绝。
 	if (input.planOnly === undefined) {
-		let meta: { planOnly?: boolean };
+		let planOnly: boolean | undefined;
 		try {
-			meta = JSON.parse(readFileSync(`${input.runDir}/meta.json`, "utf8"));
+			planOnly = readReceipt(input.runDir)?.evidence?.planOnly;
 		} catch (error) {
-			return `不合并：无法读取 ${input.runDir}/meta.json（${error instanceof Error ? error.message : error}），先确认这次 run 是计划还是实现。`;
+			return `不合并：无法读取 ${input.runDir}/receipt.json（${error instanceof Error ? error.message : error}），先确认这次 run 是计划还是实现。`;
 		}
-		input = { ...input, planOnly: Boolean(meta.planOnly) };
+		if (planOnly === undefined)
+			return `不合并：${input.runDir} 没有可用的 planOnly 证据（回执缺失或是 meta 时代的旧 run），先确认这次 run 是计划还是实现。`;
+		input = { ...input, planOnly };
 	}
 	const planOnly = input.planOnly;
 	if (planOnly) return "不合并：这是计划；去合实现那一步，或用 resume 继续实现。";

@@ -5,11 +5,13 @@
  * 哪个 run、能不能续、续的时候该带哪个 id（codex=threadId，qoder=sessionId）。
  * 判定写在一处，避免两处口径漂移（本仓库历史上多次因此返工）。
  *
- * 边界：只读磁盘上的 `meta.json` / `briefing.md` / `interrupted.json`，不改任何文件。
+ * 边界：只读磁盘上的 `attempt.json` / `receipt.json` / `briefing.md` / `interrupted.json`，不改任何文件。
  */
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { RUNS_DIR } from "./config.js";
+import { readIdentity } from "./run-identity.js";
+import { readReceipt } from "../store/receipt.js";
 
 export interface ResumableRun {
 	runId: string;
@@ -21,22 +23,6 @@ export interface ResumableRun {
 	briefingPath?: string;
 	/** 上次是"退出中止"还是"未结账"（决定提示措辞） */
 	interrupted: boolean;
-}
-
-interface MetaLike {
-	agent?: string;
-	threadId?: string;
-	resume?: string;
-	profile?: string;
-	status?: string;
-}
-
-function readJson<T>(path: string): T | undefined {
-	try {
-		return JSON.parse(readFileSync(path, "utf8")) as T;
-	} catch {
-		return undefined;
-	}
 }
 
 /**
@@ -71,21 +57,24 @@ export function findResumableRun(selector: string, runsDir = RUNS_DIR): { run?: 
 	if (!candidates.length) return { error: `没有匹配 ${want} 的 run` };
 
 	for (const candidate of candidates) {
-		const meta = readJson<MetaLike>(join(candidate.dir, "meta.json"));
-		const resume = meta?.threadId ?? meta?.resume;
-		if (!meta || !resume) continue;
+		// 会话 id 的真源是身份文件（派发期就写，run 被打断时还没有回执）；
+		// 回执只用来补 agent/profile——老 run 没有身份文件时两者都缺，按 codex 默认处理。
+		const identity = readIdentity(candidate.dir);
+		const receipt = readReceipt(candidate.dir);
+		const resume = identity?.threadId ?? receipt?.evidence?.threadId ?? receipt?.resumedFrom;
+		if (!resume) continue;
 		const hasReceipt = existsSync(join(candidate.dir, "receipt.json"));
 		const interrupted = existsSync(join(candidate.dir, "interrupted.json"));
 		// latest 只挑"被打断/未结账"的；显式指定 run-id 时允许续任何有会话标识的 run
 		if (want === "latest" && !interrupted && hasReceipt) continue;
-		const agent = meta.agent === "qoder" ? "qoder" : "codex";
+		const agent = receipt?.agent === "qoder" ? "qoder" : "codex";
 		const briefingPath = join(candidate.dir, "briefing.md");
 		return {
 			run: {
 				runId: candidate.name,
 				runDir: candidate.dir,
 				agent,
-				...(meta.profile ? { profile: meta.profile } : {}),
+				...(receipt?.profile ? { profile: receipt.profile } : {}),
 				resume,
 				...(existsSync(briefingPath) ? { briefingPath } : {}),
 				interrupted,
@@ -93,7 +82,7 @@ export function findResumableRun(selector: string, runsDir = RUNS_DIR): { run?: 
 		};
 	}
 	const latestHint = "最近没有处于被打断/未结账状态的 run 可续";
-	return { error: want === "latest" ? latestHint : `${want} 没有可续的会话标识（meta.json 里没有 threadId）` };
+	return { error: want === "latest" ? latestHint : `${want} 没有可续的会话标识（attempt.json / 回执里都没有 threadId）` };
 }
 
 /**

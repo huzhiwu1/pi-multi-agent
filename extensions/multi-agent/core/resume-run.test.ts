@@ -10,9 +10,24 @@ function fixture() {
 	const run = (name: string, meta: object, opts: { receipt?: boolean; interrupted?: boolean; briefing?: boolean } = {}) => {
 		const runDir = join(dir, name);
 		mkdirSync(runDir, { recursive: true });
-		writeFileSync(join(runDir, "meta.json"), JSON.stringify(meta));
+		// 契约变更（meta 退役 C1）：会话 id 存 identity（attempt.json），agent/profile 存回执。
+		const { threadId, agent, profile } = meta as { threadId?: string; agent?: string; profile?: string };
+		writeFileSync(
+			join(runDir, "attempt.json"),
+			JSON.stringify({ ownerPid: process.pid, attemptId: `${name}@1`, startedAt: Date.now(), status: "running", threadId }),
+		);
+		if (opts.receipt || agent || profile)
+			writeFileSync(
+				join(runDir, "receipt.json"),
+				JSON.stringify({
+					schemaVersion: 2,
+					status: opts.receipt ? "done" : "stalled",
+					...(agent ? { agent } : {}),
+					...(profile ? { profile } : {}),
+					evidence: {},
+				}),
+			);
 		writeFileSync(join(runDir, "progress.log"), "[x] 第一步\n");
-		if (opts.receipt) writeFileSync(join(runDir, "receipt.json"), JSON.stringify({ status: "done" }));
 		if (opts.interrupted) writeFileSync(join(runDir, "interrupted.json"), JSON.stringify({ at: 1 }));
 		if (opts.briefing) writeFileSync(join(runDir, "briefing.md"), "# 任务\n");
 		return runDir;

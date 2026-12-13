@@ -33,7 +33,9 @@ import { join } from "node:path";
  *
  * 一句话判据：**能从日志/回执重建的才叫派生**；需要跳进程、秒级、同步可见的是运行时状态。
  */
-export const DERIVED_FILES = ["meta.json"] as const;
+// 清空（meta 退役 C1）：meta.json 已无生产读点，只剩写端（C2 删）。常量保留是为了让审计
+// 与回填流程的形状不变——"没有派生文件"本身就是要能被表达的事实。
+export const DERIVED_FILES: readonly string[] = [];
 
 export interface FileAudit {
 	readonly file: string;
@@ -61,18 +63,22 @@ function walk(dir: string, out: string[] = []): string[] {
 	return out;
 }
 
-export function auditDerivedFiles(extensionsDir: string): FileAudit[] {
-	let files: string[];
+/**
+ * `files` 参数化是为了让**判据本身**还能被测：DERIVED_FILES 清空后（meta 退役 C1），
+ * "只写不读也算可能读"这类 fail-closed 规则不能跟着失去覆盖——用测试传入的清单跑。
+ */
+export function auditDerivedFiles(extensionsDir: string, derived = DERIVED_FILES): FileAudit[] {
+	let sources: string[];
 	try {
-		files = walk(extensionsDir);
+		sources = walk(extensionsDir);
 	} catch {
 		return [];
 	}
-	return DERIVED_FILES.map((file) => {
+	return derived.map((file) => {
 		const readers: string[] = [];
 		const possibleReaders: string[] = [];
 		const unauditable: string[] = [];
-		for (const path of files) {
+		for (const path of sources) {
 			// 审计模块自己会提到这些文件名：不算消费者，否则永远"不可删"
 			if (path.endsWith("b3-audit.ts")) continue;
 			const rel = path.slice(extensionsDir.length + 1);
@@ -101,8 +107,8 @@ export function deletionReady(audit: readonly FileAudit[]): { ready: string[]; b
 }
 
 /** 目录里实际存在的派生文件（删之前先看有没有东西可删）。 */
-export function existingDerived(runDir: string): string[] {
-	return DERIVED_FILES.filter((file) => {
+export function existingDerived(runDir: string, files = DERIVED_FILES): string[] {
+	return files.filter((file) => {
 		try {
 			statSync(join(runDir, file));
 			return true;

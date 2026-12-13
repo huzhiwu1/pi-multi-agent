@@ -16,7 +16,7 @@ test("引用即拦（fail-closed）：只写不读也必须先改掉写入方，
 		mkdirSync(join(dir, "store"), { recursive: true });
 		writeFileSync(join(dir, "store", "writer.ts"), 'writeFileSync(join(dir, "meta.json"), "{}")\n');
 		writeFileSync(join(dir, "store", "reader.ts"), 'const raw = readFileSync(join(dir, "meta.json"), "utf8")\n');
-		const audit = auditDerivedFiles(root);
+		const audit = auditDerivedFiles(root, ["meta.json"]);
 		const meta = audit.find((item) => item.file === "meta.json");
 		// 写入方也要算：删了文件它照样在写，等于把运行时错误留在原地
 		assert.equal(meta?.possibleReaders.length, 1, "只写不读算'可能读'，同样拦");
@@ -32,7 +32,7 @@ test("测试文件不算消费者（删派生文件不需要改测试）", () =>
 	try {
 		mkdirSync(join(root, "a"), { recursive: true });
 		writeFileSync(join(root, "a", "x.test.ts"), 'readFileSync("meta.json")\n');
-		assert.deepEqual(deletionReady(auditDerivedFiles(root)).blocked, []);
+		assert.deepEqual(deletionReady(auditDerivedFiles(root, ["meta.json"])).blocked, []);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
@@ -43,7 +43,7 @@ test("目录里存在哪些派生文件", () => {
 	try {
 		writeFileSync(join(runDir, "meta.json"), "{}");
 		writeFileSync(join(runDir, "receipt.json"), "{}");
-		assert.deepEqual(existingDerived(runDir), ["meta.json"]);
+		assert.deepEqual(existingDerived(runDir, ["meta.json"]), ["meta.json"]);
 	} finally {
 		rmSync(runDir, { recursive: true, force: true });
 	}
@@ -55,7 +55,7 @@ test("审计模块自己不算消费者（否则永远不可删）", () => {
 		mkdirSync(join(root, "orchestration"), { recursive: true });
 		writeFileSync(join(root, "orchestration", "b3-audit.ts"), 'const FILES = ["meta.json"]; readFileSync("x")\n');
 		// 只有审计自己提到这些文件名：任何文件都不该被判成"被读"
-		assert.deepEqual(deletionReady(auditDerivedFiles(root)).blocked, []);
+		assert.deepEqual(deletionReady(auditDerivedFiles(root, ["meta.json"])).blocked, []);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
@@ -67,10 +67,10 @@ test("fail-closed：只是提到文件名（包装器/常量抽走）也算可�
 		mkdirSync(join(root, "store"), { recursive: true });
 		// 常量抽走：这里只有文件名，读操作在另一个文件
 		writeFileSync(join(root, "store", "paths.ts"), 'export const META = "meta.json";\n');
-		const audit = auditDerivedFiles(root).find((item) => item.file === "meta.json");
+		const audit = auditDerivedFiles(root, ["meta.json"]).find((item) => item.file === "meta.json");
 		assert.deepEqual(audit?.readers, [], "没有读调用");
 		assert.deepEqual(audit?.possibleReaders, ["store/paths.ts"], "但必须算'可能读'");
-		assert.ok(!deletionReady(auditDerivedFiles(root)).ready.includes("meta.json"), "可能读也不许删");
+		assert.ok(!deletionReady(auditDerivedFiles(root, ["meta.json"])).ready.includes("meta.json"), "可能读也不许删");
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
@@ -86,7 +86,7 @@ test("精确文件名：durable task 的 state.checkpoint 字段不会被当成�
 			join(root, "orchestration", "port.ts"),
 			"const phase = (state.checkpoint as { phase?: string } | undefined)?.phase;\n",
 		);
-		const audit = auditDerivedFiles(root);
+		const audit = auditDerivedFiles(root, ["meta.json"]);
 		// checkpoint.json 已整模块退役：名单里没有它，也就不会被任何源码"误判成读者"
 		assert.equal(
 			audit.some((item) => item.file === "checkpoint.json"),
@@ -110,7 +110,7 @@ test("fail-closed：读不出来的源码算不可删（原来会被排除）", 
 		writeFileSync(join(root, "a", "x.ts"), 'readFileSync("meta.json")\n');
 		// 不可读文件（权限 000）：模拟读失败，必须算"不可审计"而不是"没在读"
 		writeFileSync(join(root, "a", "y.ts"), 'readFileSync("meta.json")\n', { mode: 0o000 });
-		const audit = auditDerivedFiles(root);
+		const audit = auditDerivedFiles(root, ["meta.json"]);
 		assert.ok(
 			audit.some((item) => item.unauditable.length > 0),
 			"读不出来的必须被记成不可审计",
@@ -134,7 +134,7 @@ test("fencing 身份文件不进派生名单：attempt.json 删了就等于 fenc
 	assert.ok(!retired.includes("attempt.json"), "fencing 身份不是派生文件");
 	assert.ok(!retired.includes("attempts.json"), "attempts.json 已退役（是 bridge-events 那条事实的副本）");
 	assert.ok(!retired.includes("questions.json"), "questions.json 已由编排日志取代");
-	assert.ok(DERIVED_FILES.includes("meta.json"), "真正的派生文件仍在名单里");
+	assert.equal(DERIVED_FILES.length, 0, "meta 退役 C1 后名单为空：已经没有派生文件的读者了");
 });
 
 test("已退役的 attempts.json 不再被审计（没人写也没人读后不该继续占位）", () => {
@@ -142,7 +142,7 @@ test("已退役的 attempts.json 不再被审计（没人写也没人读后不�
 	try {
 		mkdirSync(join(root, "bridge"), { recursive: true });
 		writeFileSync(join(root, "bridge", "events.ts"), 'writeFileSync(join(dir, "attempts.json"), "{}")\n');
-		const audit = auditDerivedFiles(root);
+		const audit = auditDerivedFiles(root, ["meta.json"]);
 		assert.equal(
 			audit.some((item) => item.file === "attempts.json"),
 			false,

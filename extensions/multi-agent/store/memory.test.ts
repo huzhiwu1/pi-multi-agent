@@ -305,7 +305,27 @@ test("only accepted and actually applied patches become verified through codex-m
 	assert.ok(index(f.memoryRoot).data.records.every((r: any) => r.status === "provisional"));
 	assert.equal(await memory.merge(f.repo, id, r.patchPath!, "true", 0), false); // Target has not received the patch.
 	assert.equal(await memory.merge(worktree, id, r.patchPath!, "true", 0), false); // Source tree is not the merge target.
-	writeFileSync(join(r.runDir, "meta.json"), JSON.stringify({ id, patch: r.patchPath, worktree, verify: "true", status: "completed" }));
+	// 契约变更（meta 退役 C1）：合并门禁读回执（补丁/worktree/verify/planOnly）。
+	writeFileSync(
+		join(r.runDir, "receipt.json"),
+		JSON.stringify({
+			schemaVersion: 2,
+			runId: id,
+			callId: `c-${id}`,
+			status: "done",
+			sourceStatus: "completed",
+			durationMs: 1,
+			reason: "完成",
+			commands: [],
+			artifacts: [],
+			artifactsEmptyReason: "x",
+			noArtifactByDesign: false,
+			checks: [],
+			next: null,
+			effectiveApprovalPolicy: "allow-all",
+			evidence: { patch: r.patchPath, worktree, verify: "true", planOnly: false },
+		}),
+	);
 	const state = createExtensionState();
 	state.memory = memory;
 	const commands = new Map<string, any>(),

@@ -5,7 +5,7 @@
  * 上一轮的进程可能**还活着**并在写同一个 worktree。V3 的做法是"发现残留就导补丁提示"，
  * 但那既不能确认旧写者已死，也拦不住发现之后它继续写。
  *
- * 本模块给每个 run 一份身份（ownerPid + attemptId + startedAt），写入 meta.json；
+ * 本模块给每个 run 一份身份（ownerPid + attemptId + startedAt + threadId），写入 `attempt.json`；
  * 复用前先 discover()：
  * - 没有身份 → 放行（首次使用）
  * - attemptId 相同 → 放行（同一 attempt 的合法重试，不能误拒）
@@ -29,6 +29,15 @@ export interface RunIdentity {
 	 * 在派发期还不存在——所以身份文件必须自己带一份（SPEC-RUN-STATE §5.3 前置①）。
 	 */
 	jobId?: string;
+	/**
+	 * 已建立的会话 id（thread/resume 用）。
+	 *
+	 * 为什么放身份文件而不是等回执：续跑的场景正是"进程被 kill / 上限打断"，那种 run
+	 * **没有回执**；放在 meta 里又会在 C2 一起消失。身份文件是唯一在派发期就在场的可写载体。
+	 */
+	threadId?: string;
+	/** 该账户的配置目录（qoder: --config-dir）。原生会话文件在它下面，排查要能指到路径。 */
+	configDir?: string;
 }
 
 export interface DiscoverResult {
@@ -74,7 +83,6 @@ function isAlive(pid: number): boolean {
 	}
 }
 
-/** 读 meta.json 里的身份（不存在或损坏都返回 undefined——那不是错误，是"首次使用"）。 */
 /**
  * 身份存**独立文件** `attempt.json`，不存 meta.json。
  *
@@ -97,6 +105,10 @@ export function readIdentity(runDir: string): RunIdentity | undefined {
 				startedAt: attempt.startedAt,
 				status: attempt.status === "running" ? "running" : "done",
 				jobId: typeof attempt.jobId === "string" ? attempt.jobId : undefined,
+				// 白名单收窄时最容易漏的就是后来加的字段：readIdentity 是**唯一**读入口，
+				// 少透传一个字段，`/codex resume` 就静默变成"没有可续的会话"（实测就是这么找出来的）。
+				threadId: typeof attempt.threadId === "string" ? attempt.threadId : undefined,
+				configDir: typeof attempt.configDir === "string" ? attempt.configDir : undefined,
 			};
 		return undefined;
 	} catch {
@@ -152,6 +164,18 @@ export function discover(
  */
 export function newIdentity(attemptId: string, pid = process.pid, now = Date.now(), jobId?: string): RunIdentity {
 	return { ownerPid: pid, attemptId, startedAt: processStartTime(pid) ?? now, status: "running", ...(jobId ? { jobId } : {}) };
+}
+
+/**
+ * 合并写身份文件的指定字段（原子替换）。
+ *
+ * 为什么收进本模块：`attempt.json` 只允许一个写者（PLAN-META-RETIRE §2.1 约束 2）——
+ * fencing 与"会话 id 落盘"两边各自 read-modify-write 必然互相覆盖。
+ */
+export function updateIdentity(runDir: string, patch: Partial<Pick<RunIdentity, "status" | "threadId" | "configDir">>): boolean {
+	const current = readIdentity(runDir);
+	if (!current) return false;
+	return writeIdentity(runDir, { ...current, ...patch });
 }
 
 /** 写身份（独立文件，原子替换）。 */

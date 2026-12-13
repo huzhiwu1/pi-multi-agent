@@ -10,6 +10,8 @@ import { createCommandRouter, type CommandRegistrar } from "./command-router.js"
 import type { MergeOutcome } from "./merge-action.js";
 import { createControlService } from "../run/control-service.js";
 import { readDagManifest, renderTaskBoard, summarizeTaskBoard } from "./tasks-view.js";
+import { readReceipt } from "../store/receipt.js";
+import { readIdentity } from "../core/run-identity.js";
 import { renderTimeline, unansweredCount } from "./messages-view.js";
 import { renderLogTimeline } from "./log-view.js";
 import { describeJobLoad, registerFollowCommand } from "./follow-view.js";
@@ -248,16 +250,20 @@ function registerLogCommand(router: CommandRegistrar, state: ExtensionState) {
 			if (!which) return ctx.ui.notify(`还没有任何 run（${RUNS_DIR}）`, "warning");
 			const runDir = join(RUNS_DIR, which);
 			const n = Number(parts[1]) || 24;
+			// 状态行来自回执（meta 退役 C1）：运行中的 run 还没有回执，那就什么也不编造。
 			let status = "?";
 			let head = "";
 			try {
-				const m = JSON.parse(readFileSync(join(runDir, "meta.json"), "utf8"));
-				status = `${m.agent ?? "?"} ${m.status ?? "?"}${m.durationMs ? ` ${(m.durationMs / 1000).toFixed(1)}s` : ""}${
-					m.verify ? ` verify=${m.verify}` : ""
-				}`;
-				head = m.error ? `\n错误：${String(m.error).slice(0, 300)}` : "";
+				const receipt = readReceipt(runDir);
+				if (receipt) {
+					const verify = receipt.evidence?.verify;
+					status = `${receipt.agent ?? "?"} ${receipt.sourceStatus ?? receipt.status}${
+						receipt.durationMs ? ` ${(receipt.durationMs / 1000).toFixed(1)}s` : ""
+					}${verify ? ` verify=${verify}` : ""}`;
+					head = receipt.evidence?.error ? `\n错误：${String(receipt.evidence.error).slice(0, 300)}` : "";
+				}
 			} catch {
-				/* meta 可能还没写 */
+				/* 回执可能还没写 */
 			}
 			let tail = "";
 			try {
@@ -265,11 +271,12 @@ function registerLogCommand(router: CommandRegistrar, state: ExtensionState) {
 			} catch {
 				tail = "（还没有 progress.log；老版本 run 只有 events.jsonl）";
 			}
+			// 会话 id 与账户目录在身份文件里（派发期就在场，且 run 被打断时没有回执）。
 			let native = "";
 			try {
-				const m = JSON.parse(readFileSync(join(runDir, "meta.json"), "utf8"));
-				if (m.configDir && m.threadId) {
-					native = `\nqoder 原生会话（全量，含工具返回）：${m.configDir}/projects/*/${m.threadId}.jsonl`;
+				const identity = readIdentity(runDir);
+				if (identity?.configDir && identity?.threadId) {
+					native = `\nqoder 原生会话（全量，含工具返回）：${identity.configDir}/projects/*/${identity.threadId}.jsonl`;
 				}
 			} catch {
 				/* ignore */
@@ -366,32 +373,29 @@ function showJobLogs(state: ExtensionState, parts: string[], ctx: ExtensionConte
 		return ctx.ui.notify(`匹配到 ${found.matches?.length ?? 0} 个，请用完整 id：${found.matches?.join("、")}`, "warning");
 	const selected = found?.job;
 	const requestedDirs = selected?.runDirs ?? [];
-	let dirs: { d: string; m: any }[] = [];
-	const metaMatches = findRunsByJobId(RUNS_DIR, selected?.id ?? jobId);
-	const metaDirs = new Map(metaMatches.dirs.map((dir, index) => [dir, metaMatches.metas[index]]));
+	// 归属：日志（findRunsByJobId）+ 身份文件（attempt.json 的 jobId）；展示：回执。
+	// 判据里不再有 meta.json（C1）。
+	const requested = selected?.id ?? jobId;
+	const dirs: { d: string; receipt?: ReturnType<typeof readReceipt> }[] = [];
+	const journalMatches = findRunsByJobId(RUNS_DIR, requested);
+	const journalDirs = new Set(journalMatches.dirs);
 	try {
-		dirs = readdirSync(RUNS_DIR)
-			.map((d) => {
-				try {
-					const m = JSON.parse(readFileSync(join(RUNS_DIR, d, "meta.json"), "utf8"));
-					return metaDirs.has(d) ||
-						m.jobId === (selected?.id ?? jobId) ||
-						requestedDirs.some((x) => x === d || d.startsWith(x) || x.startsWith(d))
-						? { d, m }
-						: undefined;
-				} catch {
-					return undefined;
-				}
-			})
-			.filter((x): x is { d: string; m: any } => !!x)
-			.sort((x, y) => String(x.d).localeCompare(String(y.d)));
+		for (const d of readdirSync(RUNS_DIR)) {
+			const identity = readIdentity(join(RUNS_DIR, d));
+			const hit =
+				journalDirs.has(d) ||
+				identity?.jobId === requested ||
+				requestedDirs.some((x) => x === d || d.startsWith(x) || x.startsWith(d));
+			if (hit) dirs.push({ d, receipt: readReceipt(join(RUNS_DIR, d)) });
+		}
+		dirs.sort((x, y) => String(x.d).localeCompare(String(y.d)));
 	} catch {
-		dirs = [];
+		dirs.length = 0;
 	}
 	if (!dirs.length) return ctx.ui.notify(`job ${selected?.id ?? jobId} 还没有产生 run（可能刚启动，再看一次）`, "warning");
 	const n = Number(parts[2]) || 6;
 	const body = dirs
-		.map(({ d, m }) => {
+		.map(({ d, receipt }) => {
 			let tail = "";
 			try {
 				tail = readFileSync(join(RUNS_DIR, d, "progress.log"), "utf8")
@@ -402,7 +406,8 @@ function showJobLogs(state: ExtensionState, parts: string[], ctx: ExtensionConte
 			} catch {
 				tail = "（无 progress.log）";
 			}
-			return `── ${d}  ${m.agent ?? "?"} ${m.status ?? "?"}${m.verify ? ` verify=${m.verify}` : ""}\n${tail}`;
+			const verify = receipt?.evidence?.verify;
+			return `── ${d}  ${receipt?.agent ?? "?"} ${receipt?.sourceStatus ?? "运行中/无回执"}${verify ? ` verify=${verify}` : ""}\n${tail}`;
 		})
 		.join("\n\n");
 	return ctx.ui.notify(
