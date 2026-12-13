@@ -1,48 +1,88 @@
 /**
- * `/codex board` —— 按需打开 agent 实时面板。
+ * `/codex board` —— **明细快照**，不是"再看一遍底部那行"。
  *
- * 为什么需要这个入口：面板（`ui/board.ts`）由事件驱动，只在**有任务在跑**时重绘，
- * 完成行 8 秒后自动消失。于是"现在谁在跑、花了多少、卡没卡"这件事，用户没有"随时看一眼"的入口——
- * 装了扩展的人根本不知道有这个面板（实测反馈：以为没做）。Pi 的 subagent 面板是可随时呼出的，
- * 这里补的是**入口**，不是渲染（渲染与 widget 同一份 `boardLines`，不会漂）。
+ * 产品判断（2026-12-13 用户指出重复）：底部 widget 与页脚已经回答"谁在跑、多久、有没有动静"，
+ * 所以这个命令再做一份同样的行就是噪音。它要补的是**底部做不到的三件事**：
+ * 1. 全量（widget 只留 5 行、完成行 8 秒后消失）——收尾那一刻最需要"刚才那个到底怎么了"；
+ * 2. 可操作（每行带 runId，能直接复制去 `/codex follow`；带成本与工具数，回答"这钱花在哪"）；
+ * 3. 可留存（落在对话里，能回滚上下文/贴进 issue；widget 会随会话消失）。
  *
- * 边界：只读内存里的 boardRows，不读盘、不改任务状态；没有 widget 面（json/print 模式）时只给文字。
+ * 边界：只读内存里的 boardRows；不读盘、不改任务状态、**不动 bottom widget**。
+ * 想看某个 run 的完整事件流用 `/codex follow <runId>`；想看作业列表用 `/codex jobs`。
  */
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { ExtensionState } from "../core/types.js";
-import { boardLines } from "./board.js";
+import type { CostVector } from "../store/cost.js";
 import type { CommandRegistrar } from "./command-router.js";
 
+/** 明细最多列多少行：再多就该去 `/codex runs` 看台账，而不是把对话刷满。 */
+const MAX_ROWS = 20;
+
+function paint(kind: "ok" | "warn" | "fail" | "run" | "dim", text: string): string {
+	if (process.env.NO_COLOR || process.stdout?.isTTY === false) return text;
+	const code = { ok: "32", warn: "33", fail: "31", run: "36", dim: "2" }[kind];
+	return `\x1b[${code}m${text}\x1b[0m`;
+}
+
+function usage(cost?: CostVector): string {
+	if (!cost) return "";
+	const parts: string[] = [];
+	const tokens = (cost.tokens?.input ?? 0) + (cost.tokens?.output ?? 0);
+	if (tokens) parts.push(`${Math.round(tokens / 1000)}k tok`);
+	if (cost.credits) parts.push(`${cost.credits} cr`);
+	return parts.join(" / ");
+}
+
 export function registerBoardCommand(router: CommandRegistrar, state: ExtensionState): void {
-	let uiCtx: ExtensionContext | undefined;
 	router.addCommand("board", {
-		description: "打开/收起 agent 实时面板（账户 · 模型 · 任务 · 时长 · 工具数）：/codex board [off]",
+		description: "展开所有 agent 的明细（全量 + runId + 成本）：/codex board",
 		handler: async (args, ctx) => {
-			uiCtx = ctx;
-			state.uiCtx = ctx;
-			const want = (args ?? "").trim();
-			if (want === "off") {
-				try {
-					uiCtx.ui.setWidget("agents", undefined);
-				} catch {
-					/* ctx 失效时收起失败无需处理 */
-				}
-				return ctx.ui.notify("已收起面板（下次派发仍会自动出现）", "info");
-			}
-			const rows = [...state.boardRows.values()];
+			const now = Date.now();
+			const rows = [...state.boardRows.values()].sort((left, right) => right.startedAt - left.startedAt);
 			const running = rows.filter((row) => !row.done).length;
+			const finished = rows.length - running;
+			const head = [
+				paint(running ? "run" : "dim", `${running} 个在跑`),
+				finished ? paint("dim", `${finished} 个已结算`) : "",
+				rows.length > MAX_ROWS ? paint("dim", `只列最近 ${MAX_ROWS} 个，其余见 /codex runs`) : "",
+			]
+				.filter(Boolean)
+				.join(paint("dim", " · "));
 			if (!rows.length)
 				return ctx.ui.notify(
-					"现在没有在跑的 agent。派发后这里显示：账户 · 模型/强度 · 任务 · 时长 · 工具数 · 动作；完成行保留 8 秒。",
+					"现在没有 agent 记录。派发后用 `/codex board` 能在这里看到：runId · 账户/模型 · 任务 · 耗时 · 工具数 · 令牌/credits · 最后动作。",
 					"info",
 				);
-			try {
-				ctx.ui.setWidget("agents", boardLines(rows), { placement: "belowEditor" });
-			} catch {
-				/* 非 TUI 模式下没有 widget 面：下面的文字摘要仍然有用 */
-			}
-			const text = boardLines(rows).join("\n");
-			ctx.ui.notify(`面板 ${rows.length} 行（${running} 个在跑）\n${text}`, "info");
+			const lines = rows.slice(0, MAX_ROWS).map((row) => {
+				const who = row.target ?? row.agent;
+				// 状态符号与 widget 同一套语义：● 在跑 / ✓ 完成 / ✗ 失败 / ◐ 等回答；
+				// 与 widget 的区别是这里**不删完成行**，也不截断动作文本。
+				const done = row.done;
+				const status = !done
+					? paint(row.waiting ? "warn" : "run", row.waiting ? "◐" : "●")
+					: done.status === "completed"
+						? paint("ok", "✓")
+						: done.status === "awaiting"
+							? paint("warn", "◐")
+							: paint("fail", "✗");
+				const ms = done?.ms ?? now - row.startedAt;
+				const bits = [
+					status,
+					// runId 不截断：这一行的价值就是"能复制去 /codex follow"。
+					paint("dim", row.id),
+					who,
+					row.label,
+					paint("dim", `${(ms / 1000).toFixed(0)}s`),
+					row.tools ? paint("dim", `${row.tools} 工具`) : "",
+					usage(done?.cost),
+					done && done.status !== "completed" ? paint("fail", done.status) : "",
+					!done && row.lastAction ? paint("dim", row.lastAction.replace(/\s+/gu, " ").trim().slice(0, 60)) : "",
+				].filter(Boolean);
+				return bits.join(" · ");
+			});
+			ctx.ui.notify(
+				[head, ...lines, paint("dim", "看某个的完整事件流：/codex follow <runId>；作业列表：/codex jobs")].join("\n"),
+				"info",
+			);
 		},
 	});
 }

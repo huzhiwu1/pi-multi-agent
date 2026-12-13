@@ -33,8 +33,9 @@ export async function consumeAgentEvents(events: AsyncIterable<AgentEvent>, tran
 		anomalies: [],
 		unknownCount: 0,
 	};
-	let started = false;
-	let finished = false;
+	// One phase instead of two booleans: a finished turn without a start can never be
+	// constructed, so the only observable status is the one written into outcome.status.
+	let phase: "idle" | "turned" | "finished" = "idle";
 	try {
 		for await (const event of events) {
 			switch (event.kind) {
@@ -43,17 +44,19 @@ export async function consumeAgentEvents(events: AsyncIterable<AgentEvent>, tran
 					else outcome.anomalies.push("session.started missing id");
 					break;
 				case "turn.started":
-					if (Number.isInteger(event.turn)) started = true;
-					else outcome.anomalies.push("turn.started missing or invalid turn");
+					if (Number.isInteger(event.turn)) {
+						// A late start after settlement must not reopen a finished turn.
+						if (phase !== "finished") phase = "turned";
+					} else outcome.anomalies.push("turn.started missing or invalid turn");
 					break;
 				case "tool.result":
 					if (!event.id || typeof event.ok !== "boolean") outcome.anomalies.push("tool.result missing id or ok");
-					else if (!finished) outcome.commands.push(eventToolCommand(event, transport));
+					else if (phase !== "finished") outcome.commands.push(eventToolCommand(event, transport));
 					break;
 				case "usage":
 					// Usage updates are snapshots with optional fields. A replay after settlement
 					// must not replace the numbers attached to the first terminal event.
-					if (!finished) {
+					if (phase !== "finished") {
 						for (const field of ["input", "cached", "output", "reasoning", "costCredits"] as const) {
 							const amount = event[field];
 							if (typeof amount === "number" && Number.isFinite(amount)) outcome.usage[field] = amount;
@@ -61,13 +64,13 @@ export async function consumeAgentEvents(events: AsyncIterable<AgentEvent>, tran
 					}
 					break;
 				case "turn.finished":
-					if (finished) {
+					if (phase === "finished") {
 						outcome.anomalies.push("duplicate turn.finished");
-					} else if (!started) {
+					} else if (phase === "idle") {
 						// An out-of-order finish cannot settle a turn that never started.
 						outcome.anomalies.push("turn.finished before turn.started");
 					} else if (event.status === "done" || event.status === "failed" || event.status === "blocked") {
-						finished = true;
+						phase = "finished";
 						outcome.status = event.status;
 					} else {
 						outcome.anomalies.push("turn.finished missing or invalid status");

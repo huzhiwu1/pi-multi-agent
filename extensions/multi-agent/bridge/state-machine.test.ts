@@ -38,6 +38,18 @@ test("state machine flags a finish before a start and stalls without a valid fin
 	assert.deepEqual(result.anomalies, ["turn.finished before turn.started"]);
 });
 
+test("state machine keeps original terminal states for reversed event orders", async () => {
+	// A finish with no preceding start must not settle, and a start after settlement
+	// must not reopen the turn: both orders land on the same states as before the refactor.
+	const withoutStart = await consumeAgentEvents(stream(finished), "app-server");
+	assert.equal(withoutStart.status, "stalled");
+	assert.deepEqual(withoutStart.anomalies, ["turn.finished before turn.started"]);
+
+	const lateStart = await consumeAgentEvents(stream(started, finished, { kind: "turn.started", turn: 2 }), "app-server");
+	assert.equal(lateStart.status, "done");
+	assert.deepEqual(lateStart.anomalies, []);
+});
+
 test("state machine settles a repeated finish only once", async () => {
 	// An adapter replay may carry its own usage snapshot before the duplicate finish.
 	const result = await consumeAgentEvents(

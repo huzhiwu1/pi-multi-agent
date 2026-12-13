@@ -1,9 +1,10 @@
 /**
- * `/codex board` 的入口语义（B4 之后补的"随时看一眼"入口）。
+ * `/codex board` 的**产品契约**：它是明细快照，不是"再看一遍底部那行"。
  *
- * 为什么要测这个命令：面板本身由事件驱动，只有派发时才会出现；命令是唯一"随时呼出"的入口，
- * 它一旦坏了，用户就再也看不到面板（实测反馈过"以为没做这个面板"）。
- * 断言只看三件事：空看板给可读的引导、有行时与 widget 同一份渲染、off 真的收起。
+ * 用户当面指出过重复（面板 + 页脚已经回答"谁在跑、多久"），所以这里锁的是三条差异化：
+ * 1. 完成行不消失（widget 里 8 秒就没了，收尾那一刻最需要）；
+ * 2. 带 runId（可直接 `/codex follow`）与成本（回答"钱花在哪"）；
+ * 3. 不动 bottom widget（避免又刷一遍同样的行）。
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -32,31 +33,37 @@ function harness() {
 			notify: (text: string) => notices.push(text),
 		},
 	} as unknown as ExtensionContext;
-	return { state, commands, widgets, notices, ctx, run: (args = "") => commands.get("board")!.handler(args, ctx) };
+	return { state, widgets, notices, ctx, run: async (args = "") => commands.get("board")!.handler(args, ctx) };
 }
 
-test("空看板：给一句能指导动作的话，而不是空白面板", async () => {
+test("空看板：说清这个命令能看到什么（不是空白）", async () => {
 	const h = harness();
 	await h.run();
-	assert.equal(h.widgets.length, 0, "没东西可画时不要挂一个空 widget");
-	assert.match(h.notices.join("\n"), /没有在跑的 agent/);
-	assert.match(h.notices.join("\n"), /派发后这里显示/, "要告诉用户这块东西长什么样");
+	assert.match(h.notices.join("\n"), /没有 agent 记录/);
+	assert.match(h.notices.join("\n"), /runId/, "要告诉用户这里能看到 runId/成本");
 });
 
-test("有行时：widget 与通知用同一份渲染（不会漂）", async () => {
+test("明细包含 runId / 成本 / 完成行（这三样是 widget 给不了的）", async () => {
 	const h = harness();
-	h.state.board.boardAdd("run-1", "qoder", "修按钮");
+	h.state.board.boardAdd("mxm0ugn1-state-machine", "qoder", "state-machine");
+	h.state.board.boardDone("mxm0ugn1-state-machine", "completed", 12_000, {
+		tokens: { input: 120_000, cached: 0, output: 3_000, reasoning: 0 },
+		credits: 42,
+		attempts: 1,
+	});
 	await h.run();
-	const [key, lines, options] = h.widgets.at(-1)! as [string, string[], { placement: string }];
-	assert.equal(key, "agents");
-	assert.equal(options.placement, "belowEditor");
-	assert.match(String(lines[0]).replace(ANSI, ""), /agents 1 个在跑/);
-	assert.match(h.notices.join("\n"), /面板 1 行（1 个在跑）/);
+	const text = h.notices.join("\n").replace(ANSI, "");
+	assert.match(text, /mxm0ugn1-state-machine/, "要带 runId（可直接 follow）");
+	assert.match(text, /12s/, "要带耗时");
+	assert.match(text, /42 cr/, "要带成本");
+	assert.match(text, /✓/, "完成行必须在这里可见（widget 里 8 秒就没了）");
+	assert.equal(h.widgets.length, 0, "不许再动 bottom widget（那才是重复的来源）");
 });
 
-test("off：真的把 widget 收起", async () => {
+test("失败行要写出终态名，不能只有一个叉", async () => {
 	const h = harness();
-	h.state.board.boardAdd("run-1", "codex", "跑测试");
-	await h.run("off");
-	assert.deepEqual(h.widgets.at(-1), ["agents", undefined]);
+	h.state.board.boardAdd("r-fail", "codex", "改配置");
+	h.state.board.boardDone("r-fail", "timeout", 60_000);
+	await h.run();
+	assert.match(h.notices.join("\n").replace(ANSI, ""), /timeout/);
 });

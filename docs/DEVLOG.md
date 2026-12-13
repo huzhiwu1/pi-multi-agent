@@ -2890,3 +2890,26 @@ high 已标 `fixed` + 修法，其余为 `pending`（含 medium/low 清单与出
 `core/config.ts` 模块导入即读本机预算文件（副作用）、`orchestrator.ts::runOnce` 职责过载。
 
 验证：quick-check 全绿；verify-by-name 0 新增失败；smoke 未变（10 tools + 30 commands）。
+
+## 2026-12-13 `/codex board` 返工：从"再看一遍底部那行"改成明细快照
+
+**用户当场指出的产品错误**：这个命令输出和底部面板/页脚重复（同一行"● qoder-agent DeepSeek-V4-Pro/max
+⌁⇄ · 任务 · 68s · 3 次工具"），而且我还把它 setWidget 一遍 + notify 一遍，等于贴了两份。
+
+**重新回答"谁需要它、它补什么"**：底部 widget 与页脚已经回答"谁在跑、多久、有没有动静"，
+所以再渲染一次就是噪音。它能补的只有三件底部做不到的事：
+
+| 底部做不到 | 明细快照怎么做 |
+|---|---|
+widget 只留 5 行、完成行 8 秒后消失 | **全量**，含已结算行（收尾那一刻最需要"刚才那个到底怎么了"） |
+拿不到可操作标识 | 每行带**完整 runId**（可直接 `/codex follow <runId>`）与**令牌/credits**（钱花在哪） |
+随会话消失 | 落在对话里，可回滚/贴进 issue |
+
+**改法**：`ui/board-command.ts` 改成一次性文本快照——不动 widget、不做 5 行截断、runId 不截断、
+失败行写出终态名（timeout/failed/capped 而不是只有一个叉）、最多 20 行并给"其余见 /codex runs"。
+用例从"断言 widget"改成锁这三条差异化（含"不许再动 bottom widget"这条反向断言）。
+
+**验证**：quick-check 全绿；verify-by-name 0 新增失败；smoke 10 tools + 30 commands。
+
+**教训**：加能力时先问"它和现有的哪个面重复"；命令（一次性、可复制）与常驻面板（低分辨率、会消失）
+解决的是不同问题，混在一起就是噪音。
