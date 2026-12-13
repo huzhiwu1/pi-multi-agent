@@ -84,6 +84,7 @@ export function createOrchestrator(
 	services?: Pick<
 		ExtensionState,
 		| "scheduler"
+		| "leases"
 		| "bridgeEvents"
 		| "costs"
 		| "questions"
@@ -96,7 +97,7 @@ export function createOrchestrator(
 		| "lifecycle"
 	>,
 ) {
-	const { scheduler, bridgeEvents, questions, memory, liveSessions, refreshAgentStatus, lastCtx } = services ?? {};
+	const { scheduler, leases, bridgeEvents, questions, memory, liveSessions, refreshAgentStatus, lastCtx } = services ?? {};
 	const runsDir = services?.runsDir ?? RUNS_DIR; // 装配根注入优先；老测试退回模块常量
 	const validationEnabled = process.env.PI_CODEX_VALIDATE === "1";
 
@@ -569,8 +570,13 @@ export function createOrchestrator(
 		}
 		const list = tasks ?? [];
 		const writers = list.filter((t) => (t.sandbox ?? "workspace") !== "read").length;
-		const useWorktree = !serialize && writers > 1 && isGitRepo(baseCwd);
-		const limit = serialize ? 1 : writers > 1 ? (useWorktree ? MAX_PARALLEL : 1) : MAX_PARALLEL;
+		// 跨进程协商（G13）：`writers` 只数本批任务，两个 Pi 各派 1 个写任务时双方都算出 1，
+		// 于是都不开 worktree，最终同 cwd 互写（谁也看不见谁）。把"别的进程正在同仓库写"也算进来，
+		// 第二个实例就会自动升级成 worktree（非 git 仓库则退化为串行）。
+		const foreignWriters = leases?.countForeignWriters(baseCwd) ?? 0;
+		const contended = writers > 1 || (writers > 0 && foreignWriters > 0);
+		const useWorktree = !serialize && contended && isGitRepo(baseCwd);
+		const limit = serialize ? 1 : contended ? (useWorktree ? MAX_PARALLEL : 1) : MAX_PARALLEL;
 		return pool(list, scheduler && limit > 1 ? Math.max(1, list.length) : limit, (spec, i) =>
 			runOne(
 				{

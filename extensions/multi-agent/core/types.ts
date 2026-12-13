@@ -27,6 +27,8 @@ export interface Lease {
 export interface SharedLeases {
 	acquire(request: { cwd: string; quotaGroup: string; threadKey?: string }): Lease | undefined;
 	alive(id: string): boolean | undefined;
+	/** 同一仓库上别的进程正在写的租约数：用于把"两个 Pi 各派一个写任务"升级成 worktree/串行（G13）。 */
+	countForeignWriters(cwd: string): number;
 }
 export interface MergeReceipt {
 	schemaVersion: 1;

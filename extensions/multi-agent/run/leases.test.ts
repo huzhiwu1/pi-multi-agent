@@ -426,3 +426,52 @@ test("recovered job 保留 abort 但状态以磁盘 meta 为准", (t) => {
 	assert.equal(jobs.get("job-1")?.status, "failed", "状态必须跟随磁盘");
 	assert.equal(jobs.get("job-1")?.abort, abort, "控制器要保留，否则 /codex jobs cancel 失效");
 });
+
+test("G13：能看见别的进程在同一仓库上的写租约（跨进程并发的判据）", (t) => {
+	const f = fixture(t);
+	const mine = createSharedLeases(f.leases, testStart);
+	try {
+		assert.equal(mine.countForeignWriters(f.root), 0, "还没人写");
+		const lease = mine.acquire({ cwd: f.root, quotaGroup: "default" });
+		assert.ok(lease);
+		// 自己持有的租约不算"别人"：否则每个派发都会把自己判成冲突，全都退化成 worktree
+		assert.equal(mine.countForeignWriters(f.root), 0, "自己的租约不能算冲突");
+		// 伪造一条**别的活进程**（用当前进程 pid 但不同 processStart 来模拟另一实例不够真，
+		// 这里直接用父进程 pid：它一定活着且不是我们自己）
+		const foreignPid = process.ppid;
+		const foreign = {
+			schemaVersion: 1,
+			leaseId: "11111111-1111-4111-8111-111111111111",
+			pid: foreignPid,
+			processStart: testStart(foreignPid) ?? "",
+			hostname: hostname(),
+			repo: (
+				JSON.parse(
+					readFileSync(
+						join(
+							f.leases,
+							readdirSync(f.leases)[0],
+							"slot-0",
+							readdirSync(join(f.leases, readdirSync(f.leases)[0], "slot-0"))[0],
+						),
+						"utf8",
+					),
+				) as { repo: string }
+			).repo,
+			quotaGroup: "default",
+			acquiredAt: Date.now(),
+			ttl: 300_000,
+			phase: "running",
+		};
+		if (foreign.processStart) {
+			mkdirSync(join(f.leases, "other-scope", "slot-1"), { recursive: true });
+			writeFileSync(join(f.leases, "other-scope", "slot-1", `${foreign.leaseId}.json`), JSON.stringify(foreign));
+			assert.equal(mine.countForeignWriters(f.root), 1, "别的活进程正在同仓库写 = 1 个冲突写者");
+			// 反向：别的仓库不算
+			assert.equal(mine.countForeignWriters(tmpdir()), 0, "不同仓库不应互相阻塞");
+		}
+		lease.release();
+	} finally {
+		rmSync(f.root, { recursive: true, force: true });
+	}
+});

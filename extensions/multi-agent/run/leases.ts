@@ -114,6 +114,58 @@ export function createSharedLeases(root = join(AGENT_DIR, "leases"), probe = pro
 			} catch {}
 		}
 	}
+	/**
+	 * 同一仓库上**别的进程**正在写的租约数（跨进程并发协商的判据，G13）。
+	 *
+	 * 为什么需要：`runBatch` 的 `writers` 只数**本批**的任务。两个 Pi 各派 1 个写任务时，
+	 * 双方都算出 writers=1，于是都不开 worktree，最终同 cwd 互写（谁也看不见谁）。
+	 * 这里按仓库（不是 cwd）统计：不同子目录仍然是同一棵工作树，必须算冲突。
+	 *
+	 * 只读本地磁盘、不抢任何锁：它用于**升级隔离等级**（改开 worktree / 串行），
+	 * 不是准入闸门——真闸门仍由 acquire 的 slot 决定。
+	 * 读不懂的租约文件一律跳过：一条坏文件不该让所有派发变成"有冲突"。
+	 */
+	function countForeignWriters(cwd: string): number {
+		const repo = repositoryKey(cwd);
+		let scopes: string[];
+		try {
+			scopes = readdirSync(root);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return 0;
+			throw error;
+		}
+		let count = 0;
+		for (const scope of scopes) {
+			let slots: string[];
+			try {
+				slots = readdirSync(join(root, scope));
+			} catch {
+				continue;
+			}
+			for (const slot of slots) {
+				let names: string[];
+				try {
+					names = readdirSync(join(root, scope, slot)).filter((name) => name.endsWith(".json"));
+				} catch {
+					continue;
+				}
+				for (const name of names) {
+					try {
+						const record = JSON.parse(readFileSync(join(root, scope, slot, name), "utf8")) as Partial<LeaseRecord>;
+						if (record?.repo !== repo || record.hostname !== host) continue;
+						if (record.pid === owner.pid && record.processStart === owner.processStart) continue;
+						if (typeof record.pid !== "number" || typeof record.processStart !== "string") continue;
+						if (identityAlive({ pid: record.pid, processStart: record.processStart }, probe) !== true) continue;
+						count++;
+					} catch {
+						continue;
+					}
+				}
+			}
+		}
+		return count;
+	}
+
 	function acquire(request: { cwd: string; quotaGroup: string; threadKey?: string }): Lease | undefined {
 		if (!owner.processStart || identityAlive(owner, probe) !== true) throw new Error("Cannot verify lease owner identity");
 		const repo = repositoryKey(request.cwd);
@@ -222,5 +274,5 @@ export function createSharedLeases(root = join(AGENT_DIR, "leases"), probe = pro
 			return (error as NodeJS.ErrnoException).code === "ENOENT" ? false : undefined;
 		}
 	}
-	return { acquire, alive };
+	return { acquire, alive, countForeignWriters };
 }
