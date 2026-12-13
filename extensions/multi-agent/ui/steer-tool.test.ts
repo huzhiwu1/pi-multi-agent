@@ -41,7 +41,7 @@ test("applied / deferred 都回一句人话，且 status 如实回传", async ()
 
 test("投递成功记录文本与工具基线，dropped 不记录", async () => {
 	const state = createExtensionState(undefined, {});
-	state.boardRows.set("protocol:run-1", { tools: 4 } as never);
+	state.boardRows.set("run-1", { tools: 4 } as never);
 	const observed: [string, string, number | undefined][] = [];
 	state.bridgeEvents = {
 		steer: (runId: string, text: string, tools?: number) => {

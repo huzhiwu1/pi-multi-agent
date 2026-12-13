@@ -38,7 +38,7 @@ test("codex-steer reports a terminal run as dropped with a reason and resume gui
 
 test("codex-steer records accepted delivery with the current tool baseline", async () => {
 	const state = createExtensionState(undefined, {});
-	state.boardRows.set("protocol:run-live", { tools: 7 } as never);
+	state.boardRows.set("run-live", { tools: 7 } as never);
 	const observed: [string, string, number | undefined][] = [];
 	state.bridgeEvents = {
 		steer: (runId: string, text: string, tools?: number) => {

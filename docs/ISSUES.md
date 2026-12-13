@@ -2289,3 +2289,23 @@ app-server 握手就会带一个非法枚举值——轻则被忽略退化成设
   并在 meta 记 `sessionRecovered: "already-open"`（丢上下文 vs 整轮白跑，选前者）。
 
 **回归用例**：`policies.test.ts`「already open 属于可恢复的传输问题」+ 反向（额度原文不可重试）。
+
+## I-076 · 一个 run 在看板上渲染成两行（2026-12-13）
+
+**现象**（用户现场，`plan-meta-retire-3`）：只派了一个任务，面板却两行——一行带「13 次工具 ·[tool] …」，
+另一行永远停在「启动」；页脚因此报 `agents 2 个在跑`。用户直接问"你到底调用了几个"。
+
+**根因：看板行键分裂成两个**
+- 桥的 `started` 事件按 `event.runId` 登记（`ui/board.ts:291-305`）；
+- `run/orchestrator/sdk-attempt.ts:185` 直连登记用 `protocol:<runId>`（a5123dc 引入，想区分"协议尝试"行，
+  但 runId 本身已是 attempt 唯一标识，前缀没有区分作用）；
+- `boardAction` 只写带前缀的那行 → 事件行永远拿不到进度，就永远「启动」；
+- `ui/steer-command.ts` / `ui/steer-tool.ts` 里还留着 `get("protocol:"+id) ?? get(id)` 的回落链，
+  把这个分裂**当成正常情况兜住**，于是没人发现。
+
+**修法**：行键统一为 `runId`。`sdk-attempt` 用 `result.id`；删掉两处 `protocol:` 回落（不留兼容层）；
+跟着改两个用例的夹具键（old `protocol:<id>` → new `<id>`，断言强度不变）。
+
+**回归用例**：`test/regressions/20261213-board-row-duplicate.test.ts`
+① 键契约（不允许出现非 runId 的键）；② 直连 + 事件同时登记仍是一行、进度不丢、页脚 `agents 1 个在跑`，
+并带反向断言"不许出现停在「启动」的幽灵行"。

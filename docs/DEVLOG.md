@@ -2544,3 +2544,25 @@ CI `9b04825`/`193e585` 绿。
   清理工作区前先 stash 或先 WIP 提交。
 
 **下一步**：G13 跨进程并发协商（侦察在跑）；验证/批次默认翻开；meta.json → fold。
+
+## 2026-12-13 看板一个 run 两行（I-076）
+
+**意图**：用户截图"我想只派了一个，面板两行，你到底调用了几个"——先把"调用数"和"渲染数"分开证伪。
+
+**核对**：`delegate` 只调了 1 次 → job `mxllqak3-7n1` → 唯一 run 目录 `codex-runs/mxllqak5-…`（`meta.jobId` 与之对应），
+`codex-jobs/` 也只有 1 份快照。渲染侧才是 bug。
+
+**改动**：
+- `run/orchestrator/sdk-attempt.ts:185` 行键 `protocol:<id>` → `result.id`（附根因注释）
+- `ui/steer-command.ts` / `ui/steer-tool.ts` 删掉 `protocol:` 回落链（不是兼容问题，是掩盖缺陷）
+- `store/metrics.test.ts`、`ui/steer-command.test.ts`、`ui/steer-tool.test.ts` 夹具键同步
+- 新增 `test/regressions/20261213-board-row-duplicate.test.ts`（键契约 + 单行 + 反向断言）
+
+**验证**：`quick-check` 全绿；`verify-by-name` 0 新增失败；全量 `test.mjs` exit 0
+（两条新用例 ✔）；`smoke` 待跑（无工具/命令增减，预期不变）。
+
+**影响面 / 默认值 / 怎么关 / 跨环境**：只影响看板与页脚的行数，不影响派发与回执；
+无开关（纯修 bug）；两条传输共用 `boardAdd`，codex 与 qoder 都不会再分裂。
+旧会话内存里的 `protocol:` 行会随 `/reload` 消失，不做迁移（原则 2）。
+
+**下一步**：等 `plan-meta-retire-3` 的计划回来后审 §5.3 三条前置。

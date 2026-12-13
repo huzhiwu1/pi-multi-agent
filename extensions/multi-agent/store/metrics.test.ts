@@ -378,7 +378,7 @@ test("COST alone records retry usage and keeps board delivery without enabling o
 	t.after(() => rmSync(result.runDir, { recursive: true, force: true }));
 	assert.equal(result.status, "completed");
 	await new Promise<void>((resolve) => setImmediate(resolve));
-	assert.equal(state.boardRows.get(`protocol:${result.id}`)?.done?.status, "completed");
+	assert.equal(state.boardRows.get(result.id)?.done?.status, "completed");
 	cpSync(result.runDir, join(root, "disk", result.id), { recursive: true });
 	journalSettled(root, result.id, { agent: "codex" });
 	const snapshot = rebuildCostMetrics(join(root, "disk"));

@@ -182,7 +182,13 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 	const pool = options.lease ? undefined : options.appServerPool;
 	let poolKey: string | undefined;
 	let appServerStartup: ReturnType<typeof startAppServer> | undefined;
-	const boardId = `protocol:${result.id}`;
+	/**
+	 * 看板行的键必须是 runId 本身，不能加 `protocol:` 之类前缀。
+	 * 实测（2026-12-13，用户报"明明只派了一个，面板却两行"）：桥的 `started` 事件按 runId 登记一行，
+	 * 这里再按 `protocol:<runId>` 登记一行，于是同一个 run 两行；而 `boardAction` 只认带前缀的那行，
+	 * 另一行永远停在「启动」。前缀是 a5123dc 引入的，但 runId 本身就是 attempt 唯一的，前缀没有区分作用。
+	 */
+	const boardId = result.id;
 	let toolCount = 0;
 	let lastPushAt = 0;
 	/**

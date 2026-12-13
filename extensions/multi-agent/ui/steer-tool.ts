@@ -49,7 +49,8 @@ export function registerSteerTool(pi: ExtensionAPI, state: ExtensionState): void
 			// 与 steer 生效留痕（只有"真的送进去了"才记基线，dropped/queued/deduped 不记，避免伪造）。
 			const result = await sessions.sendMessage(params.run, params.message, params.requestId);
 			if (result.status === "applied" || result.status === "deferred") {
-				const tools = state.boardRows.get(`protocol:${result.runId}`)?.tools ?? state.boardRows.get(result.runId)?.tools;
+				// 行键就是 runId（见 sdk-attempt 里 boardId 的注释）：不再留 `protocol:` 的回落链。
+				const tools = state.boardRows.get(result.runId)?.tools;
 				state.bridgeEvents?.steer(result.runId, params.message, tools);
 			}
 			const text =

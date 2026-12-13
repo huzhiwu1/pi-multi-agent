@@ -32,7 +32,8 @@ export function registerSteerCommand(
 				// 那条记 steer 生效基线（dropped/deduped 不记，避免伪造"我说过话"）。
 				const result = await liveSessions?.sendMessage(runRef, instruction, requestId);
 				if (result && (result.status === "applied" || result.status === "deferred")) {
-					const tools = state?.boardRows.get(`protocol:${result.runId}`)?.tools ?? state?.boardRows.get(result.runId)?.tools;
+					// 行键就是 runId（见 sdk-attempt 里 boardId 的注释）：不再留 `protocol:` 的回落链。
+					const tools = state?.boardRows.get(result.runId)?.tools;
 					state?.bridgeEvents?.steer(result.runId, instruction, tools);
 				}
 				if (result?.status === "applied") return ctx.ui.notify(`${result.runId} applied：已投递`, "info");
