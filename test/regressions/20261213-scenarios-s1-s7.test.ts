@@ -43,6 +43,22 @@ function scenarioRoot(context: TestContext, prefix: string): string {
 	return directory;
 }
 
+/**
+ * 场景根必须是**真 git 仓库**：工作区验证默认开，`captureWorkspace` 在非 git 目录里
+ * 会 fail-closed（diff-unavailable = 不可验证即不可信）。用假仓库会让用例测到假结论。
+ */
+function gitRepo(context: TestContext, prefix: string): string {
+	const directory = scenarioRoot(context, prefix);
+	for (const args of [
+		["init", "-q"],
+		["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "base"],
+	]) {
+		const result = spawnSync("git", args, { cwd: directory, encoding: "utf8" });
+		assert.equal(result.status, 0, `git ${args.join(" ")}: ${result.stderr}`);
+	}
+	return directory;
+}
+
 function writeFakeCli(directory: string, execSource: string, threadPerCwd = false): string {
 	const binPath = join(directory, "fake-codex");
 	writeFileSync(
@@ -125,7 +141,7 @@ async function executeAppServerAttempt(input: {
 }
 
 test("S1 自验：成功回执包含命令、allow 审批留痕与合法 steerEffect 形状", async (context) => {
-	const directory = scenarioRoot(context, "scenario-s1-");
+	const directory = gitRepo(context, "scenario-s1-");
 	setMaxTurns(context, "1");
 	useFixtureCodexHome(context, directory);
 	const report = JSON.stringify(completedReport);
@@ -280,7 +296,7 @@ test("S4 无 threadId：直接失败 upstream-ceiling，error 写明无法续跑
 });
 
 test("S5 并行：两个 run 的 thread lease、worktree、补丁与回执各自完整", { timeout: 20_000 }, async (context) => {
-	const directory = mkdtempSync(join(tmpdir(), "scenario-s5-"));
+	const directory = gitRepo(context, "scenario-s5-");
 	const worktrees: string[] = [];
 	context.after(() => {
 		for (const worktree of worktrees)

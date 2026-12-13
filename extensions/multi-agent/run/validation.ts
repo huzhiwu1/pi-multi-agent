@@ -27,6 +27,8 @@ export interface ValidationResult {
 	ok: boolean;
 	repairable: boolean;
 	errors: { code: string; message: string }[];
+	/** 不判死但必须留痕的情况（例如非 git 仓库导致改动归因不可用）。 */
+	warnings?: { code: string; message: string }[];
 	actualFiles: string[];
 	permissionExceptions?: string[];
 	verify?: { required: boolean; ok: boolean; command?: string; exitCode?: number | null; logRef?: string };
@@ -36,6 +38,18 @@ const git = (cwd: string, args: string[]) => {
 	if (result.status !== 0) throw new Error(`git ${args[0]} failed: ${result.error?.message ?? result.stderr}`);
 	return result.stdout;
 };
+/**
+ * 取 git 顶层目录；不在仓库里就返回 undefined（调用方退回 cwd）。
+ * 为什么单独包一层：写作用域判据要用仓库根，而 cwd 可能只是某个子包。
+ */
+function repoTopLevel(cwd: string): string | undefined {
+	try {
+		return realpathSync(git(cwd, ["rev-parse", "--show-toplevel"]).trim());
+	} catch {
+		return undefined;
+	}
+}
+
 export function captureWorkspace(cwd: string): WorkspaceSnapshot {
 	try {
 		const root = realpathSync(git(cwd, ["rev-parse", "--show-toplevel"]).trim());
@@ -156,7 +170,12 @@ function validateChangedFiles(
 	// 业界同类：codex 的 workspace-write、Claude Code 的仓库内自由 + 危险操作请求批准。
 	// allowed 传空 = 仓库内任意放行（与 brief 第 3 节一致）；逃逸与保护路径由
 	// checkWriteScope 自己判（它只在 allow 非空时才把"列表外"算 drift）。
-	const scope = checkWriteScope(context.cwd, [...new Set([...validation.actualFiles, ...declared])], [], {
+	// 根的选取：**git 顶层**，不是 cwd。
+	// 反例（2026-12-13 实测）：cwd=repo/packages/fe、改 repo/package.json → 被判 escape-repo 硬失败。
+	// "仓库内一律放行"这条设计本来就以仓库为界，cwd 只是任务视角；用 cwd 当根会把子目录任务全判越界。
+	const writeRoot = repoTopLevel(context.cwd) ?? context.cwd;
+	const changedAbs = [...validation.actualFiles, ...declared].map((p) => (isAbsolute(p) ? p : resolve(writeRoot, p)));
+	const scope = checkWriteScope(writeRoot, [...new Set(changedAbs)], [], {
 		...context.permissions,
 		roots: context.spec.roots,
 	});
@@ -244,6 +263,9 @@ export function validateReport(
 	// 只读任务不校验 base-drift：它不可能污染基线，仅仅因为别的进程在此期间提交就判failed 是假警报
 	// （实测踩过：一个只读列目录的任务因为并行提交被标 failed）。
 	const readOnly = (context.spec.sandbox ?? "workspace") === "read";
+	// fail-closed 是契约：**不可验证 = 不可信**。git 不可用时不能假装"没有改动"，
+	// 否则一次跑在非 git 目录里的任务会被当成"零改动完成"（实测踩过）。
+	// 测试要跑在 git 仓库里；不能跑的场景请用 sandbox:"read"（只读任务另走 read-only-changed）。
 	if (context.baseline.error || after.error) error("diff-unavailable", context.baseline.error ?? after.error!);
 	else if (!readOnly && (context.baseline.head !== after.head || context.baseline.root !== after.root))
 		// 提示要能指导动作：实测 3 小时内 2 次 base-drift 都是用户自己在这期间提交了别的任务，
