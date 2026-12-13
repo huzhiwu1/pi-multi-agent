@@ -9,10 +9,21 @@
  * 契约：bridge/sdk-qoder.ts 在 startDaemon 成功后 register、shutdownAll 或启动失败时 unregister；
  *      core/reap-daemons.ts 只读不写。
  */
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { AGENT_DIR } from "./config.js";
 import { atomicJson, processStart } from "./sys.js";
+
+/**
+ * 本模块实例的标识：每次模块加载唯一，`/reload` 会换。
+ *
+ * 为什么不能只用 `ownerPid + ownerProcessStart`：`/reload` 重建模块状态（内存里的 `daemons` Map 清空），
+ * 但 daemon 进程与它的 owner pid 都没变 → 回收判据永远认为"主人还活着"，于是同一进程堆了 19 个 daemon
+ * （I-078 P3，本机实测）。有了实例标识，"同一进程的上一个模块实例"与"另一个还活着的 Pi"就能分开——
+ * 前者可回收，后者绝不许碰。
+ */
+export const REGISTRY_INSTANCE_ID = randomUUID();
 
 /** 一次 startDaemon 的全部可核对信息；缺任一定位字段就不写登记（宁缺毋滥）。 */
 export interface DaemonRecord {
@@ -23,6 +34,8 @@ export interface DaemonRecord {
 	configDir?: string;
 	/** 起它的那个 Pi：owner 死了才谈得上"孤儿" */
 	ownerPid: number;
+	/** 起它的那个**模块实例**（老记录没有；缺省 = 本进程上一个模块实例的遗留）。 */
+	instanceId?: string;
 	ownerProcessStart: string;
 	startedAt: number;
 }
@@ -99,6 +112,7 @@ export function registerDaemon(input: RegisterInput, path = registryPath()): boo
 				...(input.configDir ? { configDir: input.configDir } : {}),
 				ownerPid: process.pid,
 				ownerProcessStart: ownerStart,
+				instanceId: REGISTRY_INSTANCE_ID,
 				startedAt: Date.now(),
 			},
 		],

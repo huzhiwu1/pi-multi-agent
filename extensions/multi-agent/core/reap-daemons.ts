@@ -14,7 +14,7 @@
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { processAlive, processStart } from "./sys.js";
-import { listDaemons, type DaemonRecord } from "./daemon-registry.js";
+import { listDaemons, REGISTRY_INSTANCE_ID, type DaemonRecord } from "./daemon-registry.js";
 
 export type OrphanBasis = "registry" | "ppid1";
 
@@ -125,7 +125,11 @@ export function orphansFromRecords(records: DaemonRecord[], minAgeSec: number, f
 		// 进程本身或启动标识对不上：可能已退出，也可能 pid 被复用，一律不碰
 		if (!row || facts.start(record.pid) !== record.processStart) continue;
 		if (row.elapsedSec < minAgeSec) continue;
-		if (!ownerGone(record, facts)) continue;
+		// `/reload` 遗留：同一个 OS 进程、但登记来自上一个模块实例（老记录没有 instanceId，
+		// 而只有本进程会写 ownerPid=自己，所以缺省也归这一类）。这种情况 owner 永远"活着"，
+		// 靠 ownerGone 永远收不到；但它是**我们自己的**残留，回收不会碰到另一个 Pi 的 daemon。
+		const previousInstance = record.ownerPid === process.pid && record.instanceId !== REGISTRY_INSTANCE_ID;
+		if (!ownerGone(record, facts) && !previousInstance) continue;
 		// 父进程还活着、又不是登记里那个 owner → 有别的东西在管它，不算我们的孤儿
 		if (row.ppid !== 1 && row.ppid !== record.ownerPid && facts.alive(row.ppid) === true) continue;
 		out.push({
@@ -134,7 +138,9 @@ export function orphansFromRecords(records: DaemonRecord[], minAgeSec: number, f
 			elapsedSec: row.elapsedSec,
 			basis: "registry",
 			autoReapable: true,
-			reason: `登记的 owner Pi(pid=${record.ownerPid}) 已退出，父进程=${row.ppid}`,
+			reason: previousInstance
+				? "本进程上一个模块实例（/reload）遗留的 daemon，owner pid 仍活着但已不再属于当前实例"
+				: `登记的 owner Pi(pid=${record.ownerPid}) 已退出，父进程=${row.ppid}`,
 		});
 	}
 	return out;
