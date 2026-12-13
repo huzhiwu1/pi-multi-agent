@@ -2,7 +2,7 @@ import type { ExtensionState, PrepOk, RunResult, TaskSpec } from "../../core/typ
 import { appendLedger } from "../../store/ledger.js";
 import { makePatch } from "../../bridge/git.js";
 import { updateMeta } from "../../store/runs.js";
-import { buildReceipt, writeReceipt } from "../../store/receipt.js";
+import { buildReceipt, receiptStatusOf, writeReceipt } from "../../store/receipt.js";
 import { submitPlan } from "../plan-approval.js";
 import { mirrorSettled } from "../../orchestration/mirror.js";
 
@@ -41,17 +41,18 @@ export async function finalizeSpawnPhase(
 			// 计划登记失败不影响派发结果：回执里已经有报告，人还能手工批
 		}
 	}
-	const receipt = buildReceipt(prepared.runId, result, spec);
-	if (receipt) writeReceipt(prepared.runDir, receipt);
-	// 双写（B1b）：回执落盘之后把同一终态抄进编排日志。**fire-and-forget**：
-	// 端口不在/只读/抛错都不许影响派发结果（失败由 mirror 计数，/codex orchestration 可见）。
-	// 不 await：观测设施不该拖慢派发。但 promise 会被登记到 state.orchestrationPending，
-	// 由 session_shutdown 带超时 flush —— 否则一次性 CLI 退出时这条会丢且不可见（评审 F2）。
-	if (receipt) {
-		void mirrorSettled(services as ExtensionState, {
+	// **顺序就是单一源的保证**（评审 2026-12-13）：
+	// 先把终态事实提交进编排日志，成功/失败都写进回执，然后才落回执。
+	// 以前是先写回执、日志只 fire-and-forget 且吞错——于是"日志是真相"在终态这一环是假的。
+	// 端口不可用（编排未启用 / 只读实例）不阻塞：那一档返回 undefined，回执里不写 journal 字段。
+	const journalOutcome = await mirrorSettled(
+		services as ExtensionState,
+		{
 			runId: prepared.runId,
-			status: receipt.status,
-			reason: receipt.reason,
+			// 用回执口径（completed→done）而不是内部枚举：日志与回执必须是同一套词，
+			// 否则"对账"要先翻译一遍（finalize.mirror.test.ts 锁的就是这个）
+			status: receiptStatusOf(result.status) ?? "failed",
+			reason: result.error ?? result.bridgeError ?? undefined,
 			receiptRef: "receipt.json",
 			// 展示字段一起记：删掉 meta.json 之后 /codex runs 与看板只能从日志拿这些
 			name: prepared.name,
@@ -61,8 +62,13 @@ export async function finalizeSpawnPhase(
 			effortResolved: result.effortResolved,
 			agentVersion: result.agentVersion,
 			durationMs: result.durationMs,
-		}).catch(() => undefined);
-	}
+		},
+		{ strict: true },
+	);
+	if (journalOutcome?.ok) result.journalRecorded = true;
+	else if (journalOutcome) result.journalFailure = journalOutcome.reason ?? "journal write failed";
+	const receipt = buildReceipt(prepared.runId, result, spec);
+	if (receipt) writeReceipt(prepared.runDir, receipt);
 	// 生命周期事件：**生产唯一发射点**。评审 P1 指出 emit 只出现在测试里，
 	// 于是 QualityHook 订阅了却永远收不到事件——门禁静默失效。
 	// 放在回执之后：事件消费者（门禁/可见性）读到的是已落盘的终态。

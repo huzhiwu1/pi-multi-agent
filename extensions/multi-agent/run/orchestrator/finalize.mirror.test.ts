@@ -5,7 +5,7 @@
  * receipt.status"。评审反复指出过"单元绿但没接上"——这条就是把接线钉住。
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -108,5 +108,27 @@ test("端到端：intent 与 settled 都落进日志，恢复据此判中断（B
 		await port.close().catch(() => undefined);
 		rmSync(runDir, { recursive: true, force: true });
 		rmSync(storageRoot, { recursive: true, force: true });
+	}
+});
+
+test("单一源顺序：日志写失败时回执必须说出原因，不许静默", async () => {
+	// 这条锁的是"日志是真相"的最低保证：它没写成，回执必须留痕。
+	// 以前是 fire-and-forget + 只记在内存计数里，重启后就查不到任何痕迹。
+	const runDir = mkdtempSync(join(tmpdir(), "finalize-journal-fail-"));
+	const port = {
+		async recordSettled() {
+			throw new Error("journal readonly");
+		},
+		async recordIntent() {},
+	} as unknown as OrchestrationPort;
+	try {
+		const result = fakeResult();
+		await finalizeSpawnPhase({ name: "demo", task: "t", acceptance: ["a"] } as never, fakePrepared(runDir), result, undefined, {
+			orchestration: port,
+		} as unknown as Partial<ExtensionState>);
+		const receipt = JSON.parse(readFileSync(join(runDir, "receipt.json"), "utf8"));
+		assert.deepEqual(receipt.journal, { settled: "failed", reason: "journal readonly" });
+	} finally {
+		rmSync(runDir, { recursive: true, force: true });
 	}
 });

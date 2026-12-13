@@ -136,15 +136,45 @@ export async function mirrorIntent(state: ExtensionState, facts: MirrorIntentFac
 	return port ? track(state, facts.runId, () => port.recordIntent(facts)) : undefined;
 }
 
-export async function mirrorSettled(state: ExtensionState, facts: MirrorSettledFacts): Promise<void | undefined> {
+/**
+ * 把终态事实写进编排日志。
+ *
+ * 返回三种结果，调用方据此判断"日志是不是真的记下了"：
+ *  - `undefined`：**没有尝试**（只读实例 / 编排未启用）——不是失败，也不该写进回执
+ *  - `{ok:true}`：已提交
+ *  - `{ok:false, reason}`：尝试了但失败（端口缺失、写盘失败…），**必须写进回执**，
+ *    否则"日志是真相"就是假话（评审 2026-12-13 指出镜像此前会吞错）
+ *
+ * `strict`：调用方要拿结果（终态落回执前必须先知道日志写成了没有）；不传则保持
+ * fire-and-forget 语义（观测设施不拖慢派发）。
+ */
+export async function mirrorSettled(
+	state: ExtensionState,
+	facts: MirrorSettledFacts,
+	options: { strict?: boolean } = {},
+): Promise<{ ok: boolean; reason?: string } | undefined> {
 	if (readOnlyNow(state)) return undefined;
 	if (!(await ensureOrchestrationPort(state))) {
-		if (state.orchestrationEnabled) noteFailure(state, facts.runId, new Error("orchestration enabled but port missing"));
-		else markNotRecorded(state, facts.runId);
+		if (state.orchestrationEnabled) {
+			noteFailure(state, facts.runId, new Error("orchestration enabled but port missing"));
+			return { ok: false, reason: "orchestration enabled but port missing" };
+		}
+		markNotRecorded(state, facts.runId);
 		return undefined;
 	}
 	const port = state.orchestration;
-	return port ? track(state, facts.runId, () => port.recordSettled(facts)) : undefined;
+	if (!port) return { ok: false, reason: "port missing" };
+	if (!options.strict) {
+		void track(state, facts.runId, () => port.recordSettled(facts));
+		return { ok: true };
+	}
+	try {
+		await port.recordSettled(facts);
+		return { ok: true };
+	} catch (error) {
+		noteFailure(state, facts.runId, error);
+		return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+	}
 }
 
 /** shutdown 用：等所有在飞的镜像写落定，最多 timeoutMs（超时不算失败，但会留一条记录）。 */

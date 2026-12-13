@@ -333,6 +333,14 @@ export interface RunAudit {
 	effortResolved?: string;
 	/** 该 agent CLI 的版本（`--version` 首行）。用于回答"这活是哪一版跑的"。 */
 	agentVersion?: string;
+	/**
+	 * 终态事实写编排日志失败的原文（成功/未尝试时为空）。
+	 * 为什么要进结果：日志是真相层，它没记下就必须让回执说出来——否则"查日志核对"会得出
+	 * "这轮没发生过"的错误结论（评审 2026-12-13：镜像以前吞错，只在内存计数里可见）。
+	 */
+	journalFailure?: string;
+	/** 终态事实已确认写入编排日志（成功时置位；未尝试时保持 undefined——两者必须可区分）。 */
+	journalRecorded?: boolean;
 	/** `fallback` = app-server 没拉到模型目录（网络/代理/版本），此时模型名不一定被服务端接受。 */
 	modelCatalog?: "ok" | "fallback";
 	nativeInventory?: "enumerated" | "unknown";

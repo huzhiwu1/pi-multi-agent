@@ -56,6 +56,11 @@ export interface Receipt extends RunAudit, Pick<RunResult, "warm" | "handshakeMs
 	transportFallback?: string;
 	loginSkipped?: boolean;
 	cancelReason?: string;
+	/**
+	 * 终态事实是否已进编排日志。缺省 = 没尝试（编排未启用 / 只读实例），不是成功。
+	 * failed 时 reason 是原文——审计要能回答"日志里为什么查不到这一轮"。
+	 */
+	journal?: { settled: "ok" | "failed"; reason?: string };
 	steering?: { turn: number; status: "applied" | "dropped"; reason?: string }[];
 	/**
 	 * **这次到底用的什么**（G15）：一项一块，不再散在三个平级字段里。
@@ -273,6 +278,11 @@ export function buildReceipt(
 		effort: spec?.effort,
 		// 请求值 vs 实际值分开记：用户要的是"实际哪一版/哪个模型跑的"，只有请求值回答不了
 		...actualOf(result),
+		...(result.journalRecorded
+			? { journal: { settled: "ok" as const } }
+			: result.journalFailure
+				? { journal: { settled: "failed" as const, reason: result.journalFailure } }
+				: {}),
 		artifacts,
 		artifactsEmptyReason: emptyReason,
 		noArtifactByDesign: status === "done" && artifacts.length === 0,
