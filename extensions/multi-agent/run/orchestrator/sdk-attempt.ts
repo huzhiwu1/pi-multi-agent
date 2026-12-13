@@ -418,6 +418,15 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 		watch?.dispose();
 		signal?.removeEventListener("abort", abort);
 		stop.signal.removeEventListener("abort", cancelSession);
+		// 上限到时（timeout）没有 abort，所以 `cancelSession` 从来没被调用过——只关输入队列
+		// （`close()`）不会让 daemon 释放那条会话，下一轮 resume 会直接撞
+		// `session … is already open (state=open)` 并在 10ms 内整轮报废（实测 2026-12-13：
+		// 一次跑了 780s 的任务，交付物都在，重试却 0s 失败）。
+		if (result.status === "timeout" && cancel && !cancellation) {
+			// 卡死的 daemon 可能让 interrupt 永不返回：等 5s 就继续，本轮至少要把结果交出去，
+			// 泄漏的会话由下一次 already-open 兜底（retry 会丢 resume 换新会话）。
+			await Promise.race([cancelSession(), new Promise((resolve) => setTimeout(resolve, 5_000).unref?.())]);
+		}
 		detachSteering?.();
 		close?.();
 		// The attempt deadline can settle during initialization. Keep scheduler

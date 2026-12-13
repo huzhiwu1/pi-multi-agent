@@ -213,7 +213,7 @@ console.log(JSON.stringify({type:"turn.completed"}));`,
 			continuationPrompt = value;
 		},
 		continueAttempt: async (threadId) => {
-			resumedThreads.push(threadId);
+			resumedThreads.push(threadId ?? "<fresh>");
 			return executeAppServerAttempt({
 				cwd: directory,
 				binPath,

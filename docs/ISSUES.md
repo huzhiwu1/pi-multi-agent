@@ -2309,3 +2309,36 @@ app-server 握手就会带一个非法枚举值——轻则被忽略退化成设
 **回归用例**：`test/regressions/20261213-board-row-duplicate.test.ts`
 ① 键契约（不允许出现非 runId 的键）；② 直连 + 事件同时登记仍是一行、进度不丢、页脚 `agents 1 个在跑`，
 并带反向断言"不许出现停在「启动」的幽灵行"。
+
+## I-077 · 上游 780s 上限后续跑撞 `already open`：半成品的活整轮报废（2026-12-13）
+
+**现象**（run `mxlm1jxw-meta-retire-ab`，任务 `meta-retire-AB`）：
+```
+attempt 1  started 16:57:21 → attempt-ended 17:10:21  status=timeout durationMs=780046
+attempt 2  started 17:10:21 → attempt-ended 17:10:21  status=failed  durationMs=10
+  error: session f319089c-1dc2-4bf0-a9ef-6f837f7d2f03 is already open (state=open)
+```
+第一次 attempt 已经提交了 A（`b41fb0c`）并在工作区写了 B 的一半改动；第二次续跑 10ms 失败，
+`continueAfterCeiling` 把非 timeout 状态直接当终态返回 → 整轮 `failed`，产物只能人工捡回来。
+
+**根因两层**（都在同一条链上）：
+1. 上限（`QODER_MAX_SEC=780`）到时**没有 abort**：`sdk-attempt.ts` 的 `finally` 只调了 `close?.()`，
+   那是关输入队列；真正释放 daemon 会话的 `cancelSession()`（`query.interrupt()` + `query.close()`）
+   只挂在 `stop.signal` 的 abort 事件上，超时路径永远不触发 → daemon 侧 `state=open` 留着。
+2. `continuation.ts` 续跑时无条件复用 `threadId`；拿到 `already open` 后它已经不是 `timeout`，
+   循环退出、直接返回 failed —— 而这一次已经是最后一次续跑机会。
+
+**修法**：
+- `run/orchestrator/sdk-attempt.ts`：`timeout` 收尾时 `await cancelSession()`，等 5s 就继续
+  （卡死的 daemon 不能让整轮永远挂住）。
+- `run/orchestrator/continuation.ts`：续跑结果里出现 `already open` → **换新会话再试一次**
+  （`continueAttempt(undefined)`），prompt 指向 `runDir/briefing.md` 让它重建上下文；
+  `meta.sessionRecovered="already-open"` 留痕。为什么可以丢上下文：工作区里的产物是资产，
+  会话不是。
+
+**回归用例**：`test/regressions/20261213-timeout-already-open.test.ts`
+① 撞 `already open` 必须换新会话并最终 completed（断言调用序列 `["th-1", undefined]`、
+continuations=2、prompt 含 brief 路径）；② 反向断言：普通失败不触发换会话、不多烧一次。
+
+**同类检查**（全局视角）：app-server 侧没有 780s 硬上限（`attempt-watch` 是活动超时），
+所以这条只影响 sdk-qoder；`retry-phase` 的传输重试不会碰到它（`isTransportFailure` 明确排除 timeout）。

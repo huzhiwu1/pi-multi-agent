@@ -20,6 +20,17 @@ import { appendContinuationDetail } from "../../store/logs.js";
 /** 续跑提示词：不许重读 brief/仓库、不许重做已完成的部分——上下文在同一个 thread 里。 */
 export const CONTINUATION_PROMPT = "继续上一次未完成的同一任务：你已有完整上下文，不要重读仓库或 brief；已完成的部分不要重做";
 
+/**
+ * 会话被 daemon 占住（`already open`）时的唯一出路：**换新会话**。
+ *
+ * 为什么要重读 brief：新会话没有上文，只给一句"继续"它什么也做不了。代价是重读一次 brief，
+ * 收益是不把已经干了十几分钟的活整轮扔掉（实测 2026-12-13：780s 上限后续跑撞 `already open`，
+ * 10ms 报废，工作区里已经有一半改动）。
+ */
+export const freshSessionPrompt = (briefPath: string): string =>
+	`上一个会话已失效（daemon 拒绝复用），请换新会话继续同一个任务：先读 ${briefPath} 恢复要求，` +
+	"再看 run 目录里的 last.md / progress.log 了解已做到哪，不要重做已完成的部分";
+
 export interface ContinuationContext {
 	/** 续跑次数上限；省略时读 PI_AGENT_MAX_CONTINUATIONS（默认 6）。 */
 	readonly maxContinuations?: number;
@@ -33,8 +44,8 @@ export interface ContinuationContext {
 	readonly runDir: string;
 	readonly submittedReport: () => boolean;
 	readonly setPrompt: (prompt: string) => void;
-	/** 复用既有 retry(threadId) 路径：同一 runOnce，只是换 threadId 与 prompt。 */
-	readonly continueAttempt: (threadId: string) => Promise<RunResult>;
+	/** 复用既有 retry(threadId) 路径：同一 runOnce，只是换 threadId 与 prompt。传 undefined = 新会话。 */
+	readonly continueAttempt: (threadId?: string) => Promise<RunResult>;
 	readonly updateMeta: (patch: Record<string, unknown>) => void;
 }
 
@@ -83,6 +94,20 @@ export async function continueAfterCeiling(initial: RunResult, ctx: Continuation
 		ctx.setPrompt(CONTINUATION_PROMPT);
 		current = await ctx.continueAttempt(threadId);
 		current.continuations = continuations;
+		// daemon 侧会话没释放（上限到了没关、或上一个 Pi 进程被 kill -9 留下 state=open）时，
+		// 带 resume 再试只会 10ms 撞回同一个错误，而这一轮已经是最后一次续跑机会。
+		// 换新会话是唯一出路：上下文丢了，但工作区里的产物还在。
+		if (current.status !== "timeout" && /already open/i.test(current.error ?? "")) {
+			ctx.updateMeta({ sessionRecovered: "already-open", error: current.error });
+			if (continuations < maxContinuations) {
+				continuations += 1;
+				appendContinuationDetail(ctx.runDir, continuations, "fresh-session");
+				ctx.setPrompt(freshSessionPrompt(join(ctx.runDir, "briefing.md")));
+				current = await ctx.continueAttempt(undefined);
+				current.continuations = continuations;
+				ctx.updateMeta({ status: current.status, error: current.error, sessionRecovered: "already-open" });
+			}
+		}
 		const toolCountBefore = toolCount;
 		// runSdkAttempt 每次都新建 RunResult，commands 只含本 attempt；累计后才能比较续跑前后总量。
 		toolCount += current.commands.length;
