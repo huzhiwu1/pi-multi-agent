@@ -352,8 +352,12 @@ export async function* runAppServerTurn(
 		settleSteering?: () => Promise<unknown>;
 		/** 多轮编排保留 daemon writer；本地通知监听仍在每个 generator 结束时清理。 */
 		holdThread?: boolean;
-		/** 由 run 层注入，避免 bridge 反向依赖 lease 的磁盘实现。 */
-		hasLiveThreadLease?: (threadId: string) => boolean;
+		/**
+		 * 由 run 层注入（`run/thread-holder.ts`），避免 bridge 反向依赖 lease/attempt 的磁盘读。
+		 * 语义是**本机有活持有者**，不是"有活租约"：单轮/续跑不写租约，用租约当判据会把
+		 * 别人正在跑的 thread 判成可回收，于是下面那行 `thread/unsubscribe` 会把它的 writer 抢走。
+		 */
+		hasThreadHolder?: (threadId: string) => boolean;
 	},
 ): AsyncGenerator<AgentEvent> {
 	const queue: Notification[] = [];
@@ -405,8 +409,9 @@ export async function* runAppServerTurn(
 				} catch (error) {
 					const message = error instanceof Error ? error.message : String(error);
 					if (!/already has an active writer/i.test(message)) throw error;
-					// 活 lease 是多轮写者仍在使用 thread 的证据，只退避；失效 lease 才卸载兜底。
-					if (source && !spec.hasLiveThreadLease?.(source)) await releaseWriter(source);
+					// 有活持有者（任何人、任何传输）就只退避；只有证明没人持有才卸载兜底。
+					// 判据见 run/thread-holder.ts：attempt.json 的 ownerPid + 判活，而不是"租约在场"。
+					if (source && !spec.hasThreadHolder?.(source)) await releaseWriter(source);
 					const delay = delays[attempt];
 					if (delay === undefined) throw error;
 					await new Promise<void>((resolve) => setTimeout(resolve, delay));

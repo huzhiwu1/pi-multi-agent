@@ -13,6 +13,7 @@ import { readSubmittedReport } from "../../extensions/multi-agent/core/report-to
 import type { RunResult } from "../../extensions/multi-agent/core/types.js";
 import { continueAfterCeiling } from "../../extensions/multi-agent/run/orchestrator/continuation.js";
 import { runSelectedAttempt } from "../../extensions/multi-agent/run/orchestrator/sdk-attempt.js";
+import { localThreadHolder } from "../../extensions/multi-agent/run/thread-holder.js";
 import { skipResult } from "../../extensions/multi-agent/run/report.js";
 import { runTaskSession } from "../../extensions/multi-agent/run/session-loop.js";
 import { acquireThreadLease, releaseThreadLease, threadLeaseHolder } from "../../extensions/multi-agent/run/thread-lease.js";
@@ -228,7 +229,7 @@ test("多轮：活 lease 撞 writer 锁只退避，无 lease 才走 unsubscribe 
 			sandbox: "read",
 			resume: threadId,
 			holdThread: true,
-			hasLiveThreadLease: (id) => threadLeaseHolder(id) !== undefined,
+			hasThreadHolder: (id) => localThreadHolder(id) !== undefined,
 		}))
 			if (event.kind === "turn.finished") assert.equal(event.status, "done");
 		return calls;

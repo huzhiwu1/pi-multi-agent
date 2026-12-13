@@ -31,7 +31,7 @@ import { skipResult } from "../report.js";
 import { readFinalMessage } from "../validation.js";
 import type { LiveSession } from "../../bridge/live-sessions.js";
 import { readSubmittedReport } from "../../core/report-tool.js";
-import { threadLeaseHolder } from "../thread-lease.js";
+import { localThreadHolder } from "../thread-holder.js";
 import { failureFeedback } from "../scheduler.js";
 
 type SdkLoaders = Pick<TransportOptions, "loadQoder">;
@@ -250,7 +250,7 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 					outputSchema,
 					settleSteering: options.liveSession?.settle,
 					holdThread: options.holdThread,
-					hasLiveThreadLease: (threadId) => threadLeaseHolder(threadId) !== undefined,
+					hasThreadHolder: (threadId) => localThreadHolder(threadId) !== undefined,
 					attachSteering(target) {
 						stop.signal.throwIfAborted();
 						detachSteering = options.liveSession?.attach({
