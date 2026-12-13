@@ -98,6 +98,11 @@ export function createQuestions(root = process.env.PI_CODEX_RUNS_DIR ?? RUNS_DIR
 	// A rejected hydration stays rejected: later writes must not mistake an unreadable journal for an empty one.
 	const hydration = track(
 		(async () => {
+			// 先让出一个微任务：`createQuestions` 是在 `app/state.ts` 的 `state` 字面量里调用的，
+			// 而 deps.ensure 会同步读 `state`。构造期直接调它 = ReferenceError: Cannot access 'state'
+			// before initialization（实测 2026-12-13 两个外派任务都因此报 question persistence failed）。
+			// 微任务在当前同步段跑完之后才执行，那时 state 已经赋值。
+			await Promise.resolve();
 			await deps.ensure();
 			for (const state of await deps.hydrate()) cache.set(state.questionId, fromJournal(state));
 		})(),

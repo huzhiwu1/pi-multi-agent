@@ -827,3 +827,33 @@ test("待裁决登记为持久问题：可查、可答、答后不再出现在�
 	assert.equal(questions.peek(registered.questionId), undefined, "答过的不该再被 peek 到");
 	assert.ok(!questions.open().some((entry) => entry.questionId === registered.questionId));
 });
+
+test("构造期不许同步读 state：hydration 必须延后一个微任务（TDZ 真 bug）", async () => {
+	// 现场：`app/state.ts` 在 state 字面量里调 createQuestions，而 deps.ensure 会同步读 state。
+	// 若 createQuestions 构造期就调用 ensure，会抛
+	// `ReferenceError: Cannot access 'state' before initialization`，
+	// 被 catch 成 "question persistence failed"，两个外派任务因此报废（2026-12-13）。
+	const root = mkdtempSync(join(tmpdir(), "questions-tdz-"));
+	try {
+		let created: { hydrationFailure: () => string | undefined } | undefined;
+		// 这段就是 app/state.ts 的形状：闭包读外层的 const，而 const 正在初始化
+		const state = {
+			questions: createQuestions(root, {
+				ensure: async () => {
+					// 故意同步读 state：TDZ 会在这里炸
+					void (state as { ready?: boolean }).ready;
+				},
+				hydrate: async () => [],
+				record: async () => {},
+				claim: async () => undefined,
+				journal: async () => [],
+			} as never),
+		};
+		created = state.questions as unknown as { hydrationFailure: () => string | undefined };
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		const failure = created.hydrationFailure();
+		assert.equal(failure, undefined, `构造期同步读 state 会让 hydration 失败：${failure}`);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});

@@ -2238,3 +2238,37 @@ app-server 握手就会带一个非法枚举值——轻则被忽略退化成设
 2. 修掉仍往仓库外写日志的夹具（改为写 run 目录或 /tmp，不要让验证替测试背锅）。
 
 **验证方式**：`PI_TEST_OUT=$HOME/.cache/pi-test-v` 跑 `verify-by-name`，现有 0 失败保持不变。
+
+## I-073 · 并行派发的回执串味：新 run 收到上一批任务的 discovery（2026-12-13）
+
+**现场**：`meta-retire` 与 `review-meta-retire` 两个 run 的 briefing **是对的**，
+但最终报告讲的是另一批任务（board.ts / tools.ts / index.ts 行号核对 + 前台并行分叉），
+约 150 credits 白烧。
+
+**证据**（磁盘可复现）：
+- `~/.pi/agent/codex-runs/mxlhwgi5-meta-retire-*/messages/` 里有 `msg-1797139477243-…json`，
+  body 是上一批侦察的结论（"subagent 侦察结论…三条显示层小改…"），且**没有 `.sent`**；
+- 同一文件也出现在 `mxlhwmdw-review-meta-retire-*/messages/`。
+
+**根因**：`bridge/live-sessions.ts` 的 `open()` 会扫描 `runsDir` 下**全部**历史目录并逐个
+`schedule()` 重放。旧 run 里未发送的 discovery 因此被重新走一遍广播，被推进**新开**的 run 的
+`messages/`；agent 启动后把它当上下文 → 答了上一批任务。缺的是"重放范围"，不是"重放"。
+
+**修法（两道）**：
+1. 重放范围收敛为「刚打开的 run + 本会话已知的活跃 run」，不再扫全盘历史；
+2. **年龄闸**：消息 `ts` 早于目标 run 的 `attempt.json.startedAt` 一律不投
+   （即便范围再出错，昨天的结论也不会进今天任务的上下文）。
+
+**回归用例**：`live-sessions.test.ts`「重放不跨任务串味」（旧 run 的 discovery 不许进新 run）。
+
+## I-074 · `question persistence failed: Cannot access 'state' before initialization`（2026-12-13）
+
+**现场**：两个外派任务回执里都有这条，且写着"报告正文与磁盘副本不一致"。
+
+**根因**：`app/state.ts` 在 `state` 字面量里调 `createQuestions`，而 `createQuestions`
+**构造期就启动 hydration**（IIFE 立刻 `await deps.ensure()`）；`ensure` 闭包同步读 `state`
+→ TDZ。真实报错被 catch 成 "question persistence failed"，掩盖了根因。
+
+**修法**：hydration 先 `await Promise.resolve()` 让出微任务，等 `state` 赋值后再读。
+**回归用例**：按 `app/state.ts` 的真实形状构造（闭包读正在初始化的 `const`），
+断言 `hydrationFailure()` 为空。**已验证该用例在未修复时会红**（报的正是这句话）。

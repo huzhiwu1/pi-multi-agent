@@ -137,3 +137,40 @@ test("live steering rejects an expectedTurnId mismatch before sending or queuein
 	assert.equal(queue.pending(), 0);
 	session.close();
 });
+
+test("重放不跨任务串味：新 run 不该收到旧 run 的 discovery", async (t) => {
+	// 现场（2026-12-13）：两个新外派任务的 messages/ 里被塞进上一批任务的 discovery
+	// （"subagent 侦察结论…三条显示层小改…"），agent 于是答了一份完全无关的报告。
+	// 根因：open() 会扫 runsDir 下**全部**历史目录再 schedule → 旧 run 的未发送消息被重新广播。
+	const { mkdtempSync, mkdirSync, writeFileSync, existsSync, readdirSync, rmSync } = await import("node:fs");
+	const { tmpdir } = await import("node:os");
+	const { join } = await import("node:path");
+	const { createLiveSessions } = await import("./live-sessions.js");
+	const root = mkdtempSync(join(tmpdir(), "live-replay-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const runsDir = join(root, "runs");
+	const oldRun = join(runsDir, "old-run");
+	const newRun = join(runsDir, "new-run");
+	mkdirSync(join(oldRun, "messages"), { recursive: true });
+	mkdirSync(join(newRun, "messages"), { recursive: true });
+	// 旧 run 里留着一条**没发出去**的 discovery（正是被重放的那类）
+	writeFileSync(
+		join(oldRun, "messages", "msg-old-1.json"),
+		JSON.stringify({ id: "msg-old-1", from: "agent", to: "lead", type: "discovery", body: "上一批任务的结论", ts: 1 }),
+	);
+	// 新 run 的开始时间晚于那条消息
+	writeFileSync(
+		join(newRun, "attempt.json"),
+		JSON.stringify({ ownerPid: process.pid, attemptId: "a1", startedAt: 2_000, status: "running" }),
+	);
+
+	const live = createLiveSessions({ runsDir });
+	const session = live.open("new-run", { push: () => ({}) as never, pending: () => 0 }, () => {}, { runDir: newRun });
+	t.after(() => session.close());
+	await new Promise((resolve) => setTimeout(resolve, 60));
+
+	const leaked = existsSync(join(newRun, "messages"))
+		? readdirSync(join(newRun, "messages")).filter((name) => name.startsWith("msg-old-1"))
+		: [];
+	assert.deepEqual(leaked, [], "旧 run 的 discovery 不许被推进新 run（这就是串味）");
+});

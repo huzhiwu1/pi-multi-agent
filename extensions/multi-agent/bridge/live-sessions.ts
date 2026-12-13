@@ -4,7 +4,8 @@
  * messages/ directory, so a separate agent process never needs an in-memory handle.
  * Delivery state stays in the existing .sent markers, not in another truth table.
  */
-import { existsSync, readdirSync, watch, type FSWatcher } from "node:fs";
+import { existsSync, watch, type FSWatcher } from "node:fs";
+import { readIdentity } from "../core/run-identity.js";
 import { join } from "node:path";
 import {
 	ensureMessageDir,
@@ -50,6 +51,10 @@ export function createLiveSessions(options: { runsDir?: string } = {}) {
 		for (const message of discoveries) {
 			for (const [targetRunId, target] of sessions) {
 				if (targetRunId === sourceRunId || !target.runDir) continue;
+				// 年龄闸：消息必须晚于目标 run 的开始。跨任务串味的最后一道防线——
+				// 即便重放范围出错，昨天的结论也不会被塞进今天任务的上下文。
+				const startedAt = readIdentity(target.runDir)?.startedAt;
+				if (startedAt !== undefined && message.ts < startedAt) continue;
 				if (message.to.startsWith("task-") && target.taskId !== message.to.slice("task-".length)) continue;
 				const routed = message.to === "lead" ? { ...message, to: "agent" } : message;
 				// atomicClaim preserves the original id in each target queue; .sent then provides
@@ -155,13 +160,16 @@ export function createLiveSessions(options: { runsDir?: string } = {}) {
 			ensureMessageDir(runDir);
 			watcher = watch(join(runDir, "messages"), () => schedule(runId, runDir));
 			watcher.on("error", (error) => record(`message watcher: ${error.message}`));
-			// A downstream run may start after the upstream emitted its discovery. Replaying
-			// existing queues at open closes that gap; .sent/admitted keep the replay idempotent.
-			if (options.runsDir && existsSync(options.runsDir)) {
-				for (const entry of readdirSync(options.runsDir, { withFileTypes: true }))
-					if (entry.isDirectory()) schedule(entry.name, join(options.runsDir, entry.name));
-			} else {
-				schedule(runId, runDir);
+			// 只重放**本会话已知的** run（sessions 里的那些）+ 刚打开的这个。
+			// 曾经的写法是扫 runsDir 下**全部**历史目录再 schedule：于是很久以前某个 run 的
+			// discovery 会被重新走一遍广播，被推进**新开**的 run 的 messages/ —— 新任务的 agent
+			// 读到上一批任务的结论，回了一份完全无关的报告（2026-12-13 两个外派任务因此报废，
+			// 白烧约 150 credits）。缺的这一环是"重放范围"，不是"重放本身"。
+			const replayable = new Set<string>([runId]);
+			for (const [activeRunId] of sessions) replayable.add(activeRunId);
+			for (const id of replayable) {
+				const dir = id === runId ? runDir : sessions.get(id)?.runDir;
+				if (dir && existsSync(dir)) schedule(id, dir);
 			}
 		}
 		notify();
