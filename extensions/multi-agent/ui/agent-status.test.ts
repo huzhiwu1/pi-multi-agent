@@ -138,7 +138,7 @@ test("讨论待裁决出现在页脚（决定整场讨论能否收尾）", async
 	assert.match(String(footer), /\/codex answer/, "没有快捷键习惯的人走命令");
 });
 
-test("页脚显示正在跑的作业：阶段 + 心跳间隔；静默超阈值换成警告", async () => {
+test("页脚只在静默过久时提示作业（运行态归 agents 面板，页脚不重复报）", async () => {
 	const { attentionFooter } = await import("./agent-status.js");
 	const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
 	const { tmpdir } = await import("node:os");
@@ -163,9 +163,11 @@ test("页脚显示正在跑的作业：阶段 + 心跳间隔；静默超阈值�
 			boardRows: new Map(),
 			questions: { open: () => [] },
 		} as never;
+		// 契约变更（2026-12-13）：页脚不再常显运行态。同文件里"页脚只回答有没有事等人处理"
+		// 这条裁决早就写了，但 runningLine 一直没跟上——于是用户在页脚和 agents 面板看到两遍
+		// 同一件事（"到底几个在跑"）。健康心跳 = 没有需要人注意的事 = 页脚沉默。
 		writeFileSync(join(runDir, "heartbeat.json"), JSON.stringify({ phase: "tool", at: Date.now() - 3000, pid: process.pid }));
-		const fresh = attentionFooter(state);
-		assert.match(fresh ?? "", /● 修 discuss 的三个缺陷 · tool · 3s/);
+		assert.equal(attentionFooter(state), undefined, "健康在跑时页脚不该报运行态");
 
 		// 静默超过看门狗阈值 → 警告文案（人需要知道"该不该管"）
 		writeFileSync(join(runDir, "heartbeat.json"), JSON.stringify({ phase: "tool", at: Date.now() - 3600_000, pid: process.pid }));
@@ -200,4 +202,39 @@ test("会话切换后 ctx 失效（stale）不能掀翻进程：渲染抛错只�
 	// 关键：抛错被吸收，后续 shutdown 仍能正常执行
 	await handlers.session_shutdown({}, staleCtx);
 	assert.ok(true, "走到这里说明 stale ctx 没有把异常抛到事件循环");
+});
+
+test("页脚不重复报运行态：正常在跑时什么都不显示，静默过久才提示", async () => {
+	const { mkdtempSync, writeFileSync, mkdirSync, rmSync } = await import("node:fs");
+	const { tmpdir } = await import("node:os");
+	const { join } = await import("node:path");
+	const root = mkdtempSync(join(tmpdir(), "footer-idle-"));
+	try {
+		const runDir = join(root, "run-1");
+		mkdirSync(runDir, { recursive: true });
+		const job = {
+			id: "job-1",
+			label: "board-awaiting",
+			status: "running" as const,
+			startedAt: Date.now(),
+			results: [],
+			runDirs: [runDir],
+			ownerPid: process.pid,
+		};
+		const state = (): never =>
+			({
+				jobs: new Map([["job-1", job]]),
+				questions: { open: () => [] },
+				discussions: new Map(),
+				boardRows: new Map(),
+			}) as never;
+		// 心跳很新 → 页脚保持沉默（运行态归 agents 面板）
+		writeFileSync(join(runDir, "heartbeat.json"), JSON.stringify({ at: Date.now(), phase: "tool" }));
+		assert.equal(attentionFooter(state(), {} as never, cfg), undefined, "正常在跑时页脚不该报运行态");
+		// 心跳陈旧 → 这是"需要人看一眼"的情形，页脚必须提示
+		writeFileSync(join(runDir, "heartbeat.json"), JSON.stringify({ at: Date.now() - 3_600_000, phase: "tool" }));
+		assert.match(attentionFooter(state(), {} as never, cfg)!, /静默/, "静默过久必须提示到页脚");
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
 });

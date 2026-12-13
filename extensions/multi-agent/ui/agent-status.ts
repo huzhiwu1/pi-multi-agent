@@ -75,6 +75,15 @@ function agentPendingMessages(): number {
  * 运行态属于**即时反馈**，不是历史查询。只显示最近一个在跑的作业（多于一个会撑爆一行）。
  * 静默超过看门狗阈值时换成警告文案——那正是人需要知道"该不该管"的时刻。
  */
+/**
+ * 页脚里的"运行态"——**只在需要人注意时才出现**。
+ *
+ * 为什么不常显：页脚只回答一件事「有没有事等人处理」。谁在跑、什么传输、能不能插话
+ * 全归 agents 面板；两处都报同一件事，用户读到的是重复信息（实测被抱怨过：
+ * "页脚说 1 个任务在跑，面板又说 agents 1 个在跑，到底几个"）。
+ * 保留的唯一情形是**静默过久**：那是真的需要人看一眼（卡死/等审批/网络停了），
+ * 而面板要人主动去看，页脚是被动的——所以这类"该被推给人"的信息留在页脚。
+ */
 function runningLine(state: ExtensionState, now = Date.now()): string | undefined {
 	const running = [...(state.jobs?.values() ?? [])].filter((job) => job.status === "running" && processAlive(job.ownerPid) !== false);
 	if (!running.length) return undefined;
@@ -82,11 +91,12 @@ function runningLine(state: ExtensionState, now = Date.now()): string | undefine
 	const runDir = job.runDirs?.[job.runDirs.length - 1] ?? (job.results.at(-1)?.runDir as string | undefined);
 	const heartbeat = runDir ? readHeartbeat(runDir) : undefined;
 	const task = job.label.split("\n")[0].slice(0, 16);
-	if (!heartbeat) return `● ${task} · 运行中`;
+	// 没有心跳 = 刚开始还没写第一个心跳：不提示（那是正常启动态，不是异常）
+	if (!heartbeat) return undefined;
 	const idleMs = now - heartbeat.at;
-	const idle = idleMs < 1000 ? "刚刚" : idleMs < 60_000 ? `${Math.round(idleMs / 1000)}s` : `${Math.round(idleMs / 60_000)}m`;
-	const stalled = idleMs > IDLE_STALL_SEC * 1000;
-	return `${stalled ? "⚠" : "●"} ${task} · ${heartbeat.phase} · ${stalled ? `静默 ${idle}` : idle}`;
+	if (idleMs <= IDLE_STALL_SEC * 1000) return undefined;
+	const idle = idleMs < 60_000 ? `${Math.round(idleMs / 1000)}s` : `${Math.round(idleMs / 60_000)}m`;
+	return `⚠ ${task} · ${heartbeat.phase} · 静默 ${idle}`;
 }
 
 export function attentionFooter(state: ExtensionState, _env: NodeJS.ProcessEnv = process.env, cfg?: AgentsConfig): string | undefined {
