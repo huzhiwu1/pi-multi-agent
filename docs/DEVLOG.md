@@ -2799,3 +2799,30 @@ PROPOSAL 里 7 个技术项的状态：C2 meta 退役 ✅ · I-078 会话级租�
 as any/never 清理 ✅（剩 2 处有 why）· B4-A 会话只存指针 ✅ · B4-B1/B2/B3 去硬 schema ✅ ·
 G13 跨进程并发协商 ✅。
 剩余：全量代码评审 8 块（`node scripts/review-chunks.mjs plan` 可见），属质量债，不阻塞功能。
+
+## 2026-12-13 可发现性：白板写进提示词 + `/codex board` 随时呼出面板
+
+**用户指出的问题**（两件，都成立）：
+1. **我不知道 agent 之间有白板** —— 那条 `<codex-delegation>` 里写的还是"跨 agent 中转：我转述"。
+   我（lead）不知道怎么用，说明**每个装了扩展的 Pi 也都会不知道**：能力只存在于代码和我的记忆里。
+2. **参考 Pi subagent 的 TUI 一直没看到** —— 早先侦察（`mxle6esu`）给了三条"立刻能做"，已落进
+   `74dc0fe`/`675f8ae`（board 成本列、◐ 等回答、错误两行化），但**没有入口**：面板只在有任务在跑时
+   由事件驱动出现、完成行 8s 后消失，用户没有"随时看一眼"的办法 → 结论等同于"没做"。
+
+**改了什么**：
+- `ui/prompts.ts`：`## 跨 agent 中转` 整段改写成 `## 跨 agent 通信：白板优先`——
+  `pi_message({type:"discovery"/"info", to:"lead"|"task-<id>"})` 直达（扩展推进对方 `messages/` 并 steer），
+  写清白板边界（只广播本会话活着的 run / 年龄闸 / 跨 Pi 不共享 / 收工的从磁盘队列读），
+  以及"我只在两件事上介入：要决定（answer/ask_user）、派发与合并"。
+  原"手动搭桥"降级成特例（后端有现成会话而提问方不知道它在哪）。
+- 新增 `ui/board-command.ts`：`/codex board [off]` —— 有行时把面板按需挂出来（与 widget 同一份渲染），
+  空看板给一句"派发后这里显示什么"的引导，`off` 真的收起。
+- `ui/board.ts`：把"一行长什么样 + 头部计数"抽成导出纯函数 `boardLines(rows, now, visible)`，
+  widget 与命令共用（**单一渲染源**，避免两处各改一处忘一处）；截断与"另有 N 个"也在里面算一次。
+
+**验证**：quick-check 全绿；verify-by-name 0 新增失败；smoke **10 tools + 30 commands**（+`codex-board`）。
+新增 `ui/board-command.test.ts` 三条（空看板引导 / 与 widget 同一份渲染 / off 收起）；
+`board.test.ts` 的既有断言（7 个在跑 + 另有 3 个）在重构后仍绿——它正好锁住"计数用全部行、渲染只取 5 行"。
+
+**教训**：能力做了但**没有入口、没有写进提示词**，等于没做。以后每加一个能力，同时回答三问：
+谁说得出它？在哪看得到？我在提示词里读到过吗？

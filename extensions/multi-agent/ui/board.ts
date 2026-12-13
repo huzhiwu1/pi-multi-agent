@@ -1,6 +1,6 @@
 import type { BridgeEvents } from "../bridge/bridge-events.js";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { AgentName, Board, BoardState, RunResult } from "../core/types.js";
+import type { AgentName, Board, BoardRow, BoardState, RunResult } from "../core/types.js";
 import type { CostVector } from "../store/cost.js";
 import { WIDGET_ON, WIDGET_ROWS } from "../core/config.js";
 import { formatAgentTarget } from "../core/agents-config.js";
@@ -74,6 +74,111 @@ function compactTokens(count: number): string {
 	return `${(count / 1_000_000).toFixed(1)}M`;
 }
 
+/**
+ * 把看板的行渲染成文本（**单一渲染源**：`boardDraw` 的 widget 与 `/codex board` 的手动快照都用它）。
+ *
+ * 为什么抽出来：两处各写一份"一行长什么样"，迟早会漂（账户色、pending 符号、awaiting 语义
+ * 各改一处忘一处）。这里只做纯渲染，不读盘、不碰 ctx。
+ */
+export function boardLines(allRows: readonly BoardRow[], now = Date.now(), visible = WIDGET_ROWS): string[] {
+	// 一行一个任务，前缀只用**账户名**（qoder-be / codex），不再先写 "qoder [qoder-be · 模型 · effort]"：
+	// agent 名是冗余的（账户已经唯一决定它是哪家），模型/强度在回执里，widget 只回答"谁在干什么、多久、有没有动静"。
+	// target 形如 "qoder-be · Qwen3.8-Flash · effort max"：账户 + 模型 + 强度都在里面，
+	// 所以面板不必再单开字段，直接拆出来用；模型是选型/计费的直接依据，必须可见。
+	const parts = (r: { target?: string; agent: string }) => {
+		const [profile, model, effort] = (r.target ?? "").split(" · ");
+		return {
+			who: profile || r.agent,
+			model: model ?? "",
+			effort: effort ? effort.replace(/^effort\s+/, "") : "",
+		};
+	};
+	// 计数用全部行、渲染只取最后 visible 行：5 行装不下时头部必须说清「另有 N 个」，
+	// 否则会让人以为只有这几行在跑（真 bug，2026-12-10）。
+	const rows = allRows.slice(-visible);
+	// 账户色按**可见行**分配（每屏内两两不同）；用全部行分配会让截断后的两行撞色。
+	const palette = accountPalette(rows.map((r) => (r.target ?? r.agent).split(" · ")[0] || r.agent));
+	const lines = rows.map((r) => {
+		const { who, model, effort } = parts(r);
+		// 顺序：账户 → 模型/强度 → 任务 → 时长 → 工具数 → 动作。
+		// 模型与强度是"这次花了什么代价"的直接依据，用户明确要求可见；账户在前是因为它才决定钱从哪出。
+		// 账户名上账户色，其余保持默认色：一行里只有"谁"是彩色的，读起来不吵
+		const modeled = [model, effort].filter(Boolean).join("/");
+		// 常驻/一次性要一眼看见：它决定"这一轮能不能插话"，也和页脚的能力标签同源。
+		// 面板空间有限，只写两个字，细节（是否可插话/热启动）留给回执。
+		// 能力用符号：常驻 ⌁ / 可插话 ⇄ / 热启动 ⚡ / 一次性 ○。
+		// 为什么不用汉字：一行里已经有账户、模型、任务、时长、工具数，再写"常驻 · 可插话 · 热启动"
+		// 会把任务名挤出可视区（用户实测：一屏只够看两行）。符号 + 底部图例更省地方。
+		// 能插话的只有 app-server 与 qoder daemon：其他传输写 ⇄ 就是骗人。
+		const resident = r.transport === "app-server" || r.transport === "sdk-qoder";
+		const capability = [
+			r.transport ? (resident ? paint("ok", "⌁") : paint("dim", "○")) : "",
+			resident ? paint("ok", "⇄") : "",
+			r.warm ? paint("ok", "⚡") : "",
+		]
+			.filter(Boolean)
+			.join("");
+		const tag = [paintAccount(palette, who, who), modeled, capability, r.waiting ? paint("warn", "❓等回答") : ""]
+			.filter(Boolean)
+			.join(" ");
+		if (r.done) {
+			const ok = r.done.status === "completed";
+			// awaiting 是"停下来等人回答"，不是失败：◐ 符号借自 Pi，但这里语义是"等回答"，
+			// 不是 Pi 那边的"部分失败"。拼红色 ✗ + 失败原因会让人误判任务已挂（真 bug，2026-12-13）。
+			if (r.done.status === "awaiting") {
+				const spent = usageBits(r.done.cost)
+					.map((bit) => paint("dim", bit))
+					.join(" ");
+				const cost = spent ? ` · ${spent}` : "";
+				return `${paint("warn", "◐")} ${tag} · ${r.label} · ${paint("dim", `${(r.done.ms / 1000).toFixed(0)}s`)}${cost} · ${paint("warn", "等回答")}`;
+			}
+			// 非 completed 的终态要写出原因（capped/timeout/aborted）——只有一个红叉等于没说清为什么失败
+			const why = ok ? "" : ` · ${paint("fail", r.done.status)}`;
+			// 顺序：耗时 → 用量 → 失败原因。用量放最后是因为它最常被截断，而"成没成"不能丢。
+			const spent = usageBits(r.done.cost)
+				.map((bit) => paint("dim", bit))
+				.join(" ");
+			const cost = spent ? ` · ${spent}` : "";
+			return `${paint(ok ? "ok" : "fail", ok ? "✓" : "✗")} ${tag} · ${r.label} · ${paint("dim", `${(r.done.ms / 1000).toFixed(0)}s`)}${cost}${why}`;
+		}
+		const secs = ((now - r.startedAt) / 1000).toFixed(0);
+		const silent = Math.round((now - r.lastOutputAt) / 1000);
+		// "无输出"≠"卡死"：模型思考、批量工具调用之间都可能几十秒没有增量（实测 qoder 137s 后照常完成）。
+		// 所以前 45s 什么都不标；45~300s 只是提示；超过 300s 才用 ⚠（那时多半真卡了）。
+		const stalled = silent > 300;
+		const glyph = stalled ? paint("warn", "⚠") : paint("run", "●");
+		const bits = [`${glyph} ${tag} · ${r.label} · ${paint("dim", `${secs}s`)}`];
+		if (r.tools) bits.push(paint("dim", `${r.tools} 次工具`));
+		if (silent > 45) bits.push(paint(stalled ? "warn" : "dim", `${stalled ? "疑似卡死" : "无输出"} ${silent}s`));
+		// 动作文本可能来自工具返回（大段原文），面板只要一句人话：去掉标记、压空白、截断
+		const action = r.lastAction
+			.replace(/^\[tool 返回\]\s*/u, "")
+			.replace(/\s+/gu, " ")
+			.trim()
+			.slice(0, 48);
+		if (action) bits.push(action);
+		return bits.join(" · ");
+	});
+
+	// 头部只报"现在还有几个在跑"，完成/失败用颜色区分、不堆数字；awaiting 单独成桶——
+	// "等人回答"不是失败，混进红色计数会让人误判（2026-12-13 真 bug）。
+	const running = allRows.filter((row) => !row.done).length;
+	const awaiting = allRows.filter((row) => row.done?.status === "awaiting").length;
+	const failed = allRows.filter((row) => row.done && row.done.status !== "completed" && row.done.status !== "awaiting").length;
+	const done = allRows.length - running - failed - awaiting;
+	const head = [
+		paint(running ? "run" : "dim", `agents ${running} 个在跑`),
+		done ? paint("ok", `${done} 完成`) : "",
+		awaiting ? paint("warn", `${awaiting} 等回答`) : "",
+		failed ? paint("fail", `${failed} 失败`) : "",
+		// 行数被截断时要说清楚还剩几个：静默截断会让人以为只有这几行在跑（真 bug，2026-12-10）。
+		allRows.length > rows.length ? paint("dim", `另有 ${allRows.length - rows.length} 个`) : "",
+	]
+		.filter(Boolean)
+		.join(paint("dim", " · "));
+	return [head, ...lines];
+}
+
 export function createBoard(getCtx: () => ExtensionContext | undefined, store: BoardState, isolateErrors = false): Board {
 	function boardDraw(): void {
 		// setWidget 只在 TUI 里存在：非 TUI 模式（json/print）或注入层没带 ui 时这一帧不画。
@@ -85,99 +190,8 @@ export function createBoard(getCtx: () => ExtensionContext | undefined, store: B
 			return;
 		}
 		const now = Date.now();
-		const rows = [...store.boardRows.values()].slice(-WIDGET_ROWS);
-		// 一行一个任务，前缀只用**账户名**（qoder-be / codex），不再先写 "qoder [qoder-be · 模型 · effort]"：
-		// agent 名是冗余的（账户已经唯一决定它是哪家），模型/强度在回执里，widget 只回答"谁在干什么、多久、有没有动静"。
-		// target 形如 "qoder-be · Qwen3.8-Flash · effort max"：账户 + 模型 + 强度都在里面，
-		// 所以面板不必再单开字段，直接拆出来用；模型是选型/计费的直接依据，必须可见。
-		const parts = (r: { target?: string; agent: string }) => {
-			const [profile, model, effort] = (r.target ?? "").split(" · ");
-			return {
-				who: profile || r.agent,
-				model: model ?? "",
-				effort: effort ? effort.replace(/^effort\s+/, "") : "",
-			};
-		};
-		const palette = accountPalette(rows.map((r) => (r.target ?? r.agent).split(" · ")[0] || r.agent));
-		const lines = rows.map((r) => {
-			const { who, model, effort } = parts(r);
-			// 顺序：账户 → 模型/强度 → 任务 → 时长 → 工具数 → 动作。
-			// 模型与强度是"这次花了什么代价"的直接依据，用户明确要求可见；账户在前是因为它才决定钱从哪出。
-			// 账户名上账户色，其余保持默认色：一行里只有"谁"是彩色的，读起来不吵
-			const modeled = [model, effort].filter(Boolean).join("/");
-			// 常驻/一次性要一眼看见：它决定"这一轮能不能插话"，也和页脚的能力标签同源。
-			// 面板空间有限，只写两个字，细节（是否可插话/热启动）留给回执。
-			// 能力用符号：常驻 ⌁ / 可插话 ⇄ / 热启动 ⚡ / 一次性 ○。
-			// 为什么不用汉字：一行里已经有账户、模型、任务、时长、工具数，再写"常驻 · 可插话 · 热启动"
-			// 会把任务名挤出可视区（用户实测：一屏只够看两行）。符号 + 底部图例更省地方。
-			// 能插话的只有 app-server 与 qoder daemon：其他传输写 ⇄ 就是骗人。
-			const resident = r.transport === "app-server" || r.transport === "sdk-qoder";
-			const capability = [
-				r.transport ? (resident ? paint("ok", "⌁") : paint("dim", "○")) : "",
-				resident ? paint("ok", "⇄") : "",
-				r.warm ? paint("ok", "⚡") : "",
-			]
-				.filter(Boolean)
-				.join("");
-			const tag = [paintAccount(palette, who, who), modeled, capability, r.waiting ? paint("warn", "❓等回答") : ""]
-				.filter(Boolean)
-				.join(" ");
-			if (r.done) {
-				const ok = r.done.status === "completed";
-				// awaiting 是"停下来等人回答"，不是失败：◐ 符号借自 Pi，但这里语义是"等回答"，
-				// 不是 Pi 那边的"部分失败"。拼红色 ✗ + 失败原因会让人误判任务已挂（真 bug，2026-12-13）。
-				if (r.done.status === "awaiting") {
-					const spent = usageBits(r.done.cost)
-						.map((bit) => paint("dim", bit))
-						.join(" ");
-					const cost = spent ? ` · ${spent}` : "";
-					return `${paint("warn", "◐")} ${tag} · ${r.label} · ${paint("dim", `${(r.done.ms / 1000).toFixed(0)}s`)}${cost} · ${paint("warn", "等回答")}`;
-				}
-				// 非 completed 的终态要写出原因（capped/timeout/aborted）——只有一个红叉等于没说清为什么失败
-				const why = ok ? "" : ` · ${paint("fail", r.done.status)}`;
-				// 顺序：耗时 → 用量 → 失败原因。用量放最后是因为它最常被截断，而"成没成"不能丢。
-				const spent = usageBits(r.done.cost)
-					.map((bit) => paint("dim", bit))
-					.join(" ");
-				const cost = spent ? ` · ${spent}` : "";
-				return `${paint(ok ? "ok" : "fail", ok ? "✓" : "✗")} ${tag} · ${r.label} · ${paint("dim", `${(r.done.ms / 1000).toFixed(0)}s`)}${cost}${why}`;
-			}
-			const secs = ((now - r.startedAt) / 1000).toFixed(0);
-			const silent = Math.round((now - r.lastOutputAt) / 1000);
-			// "无输出"≠"卡死"：模型思考、批量工具调用之间都可能几十秒没有增量（实测 qoder 137s 后照常完成）。
-			// 所以前 45s 什么都不标；45~300s 只是提示；超过 300s 才用 ⚠（那时多半真卡了）。
-			const stalled = silent > 300;
-			const glyph = stalled ? paint("warn", "⚠") : paint("run", "●");
-			const bits = [`${glyph} ${tag} · ${r.label} · ${paint("dim", `${secs}s`)}`];
-			if (r.tools) bits.push(paint("dim", `${r.tools} 次工具`));
-			if (silent > 45) bits.push(paint(stalled ? "warn" : "dim", `${stalled ? "疑似卡死" : "无输出"} ${silent}s`));
-			// 动作文本可能来自工具返回（大段原文），面板只要一句人话：去掉标记、压空白、截断
-			const action = r.lastAction
-				.replace(/^\[tool 返回\]\s*/u, "")
-				.replace(/\s+/gu, " ")
-				.trim()
-				.slice(0, 48);
-			if (action) bits.push(action);
-			return bits.join(" · ");
-		});
-		const running = [...store.boardRows.values()].filter((r) => !r.done).length;
-		// awaiting 单独成桶且从 failed 里排除："等人回答"不是失败，混进红色计数会让人误判。
-		// 没有 awaiting 行时，下面 head 的输出与加桶之前字节相同（空串被 filter(Boolean) 去掉）。
-		const awaiting = [...store.boardRows.values()].filter((r) => r.done && r.done.status === "awaiting").length;
-		const failed = [...store.boardRows.values()].filter(
-			(r) => r.done && r.done.status !== "completed" && r.done.status !== "awaiting",
-		).length;
-		const done = store.boardRows.size - running - failed - awaiting;
-		// 头部只报"现在还有几个在跑"，完成/失败用颜色区分，不堆数字
-		const head = [
-			paint(running ? "run" : "dim", `agents ${running} 个在跑`),
-			done ? paint("ok", `${done} 完成`) : "",
-			awaiting ? paint("warn", `${awaiting} 等回答`) : "",
-			failed ? paint("fail", `${failed} 失败`) : "",
-			store.boardRows.size > rows.length ? paint("dim", `另有 ${store.boardRows.size - rows.length} 个`) : "",
-		]
-			.filter(Boolean)
-			.join(paint("dim", " · "));
+		// 截断与计数都在 boardLines 里做一次（单一源）：这里只把全部行交出去。
+		const lines = boardLines([...store.boardRows.values()], now);
 		// 讨论块：缩进两级与"执行"区分；只在有活跃/刚裁决的讨论时出现。
 		const discussionLines = [...(store.discussions?.values() ?? [])].flatMap((progress) => {
 			if (progress.state === "decided" && progress.headline) return [paint("ok", `⚖ ${progress.headline}`)];
@@ -190,7 +204,7 @@ export function createBoard(getCtx: () => ExtensionContext | undefined, store: B
 			return [`${title} · 一致 ${progress.agree}/${progress.total}`, ...rows, ...undecided];
 		});
 		// 不再单独渲染图例：一行符号已经够挤，用户明确说"显示太拥挤"。
-		ui.setWidget("agents", [head, ...lines, ...discussionLines], { placement: "belowEditor" });
+		ui.setWidget("agents", [...lines, ...discussionLines], { placement: "belowEditor" });
 	}
 
 	function boardFlush(): void {

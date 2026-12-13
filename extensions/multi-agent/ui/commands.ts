@@ -15,6 +15,7 @@ import { readIdentity } from "../core/run-identity.js";
 import { renderTimeline, unansweredCount } from "./messages-view.js";
 import { renderLogTimeline } from "./log-view.js";
 import { describeJobLoad, registerFollowCommand } from "./follow-view.js";
+import { registerBoardCommand } from "./board-command.js";
 import { registerDiscussCommand } from "./discuss-view.js";
 import { registerOrchestrationCommand } from "./orchestration-command.js";
 
@@ -111,6 +112,7 @@ export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
 	registerRunsCommand(codex);
 	registerLogCommand(codex, state);
 	registerFollowCommand(codex, state);
+	registerBoardCommand(codex, state);
 	registerSteerCommand(codex, state.liveSessions, state);
 	registerBudgetCommand(codex, state);
 	registerOpenCommand(codex);

@@ -559,6 +559,7 @@ node scripts/diagnose-codex-model.mjs --model gpt-6.2-sol
 | `/codex jobs [--status running\|done\|failed]` | 后台任务；超过 24h 的旧记录自动归档到 `~/.pi/agent/codex-jobs/archive/`。作业中断（owner Pi 退出/被强杀）时，**已完成的任务会逐个列出来并带上 run 目录**，未完成的显示为一条中断说明。每行还带 `a{attempt}/3 续{续跑次数} 空闲剩{秒数}`（收工的 run 显示 `空闲剩—`） |
 | `/codex log` | 查看派发日志 |
 | `/codex follow [run-id\|latest\|on\|off]` | 常驻 widget 实时显示某个 run 在干什么：顶部一行 `阶段 · 空闲 · attempt a/3 · 距空闲上限`，有续跑/重试时第二行红字告警，中间最近 8 条工具事件，底部一条思考片段。250ms 刷新且**只读新增字节**（events.jsonl / progress.log），30s 没有新数据或 run 终结就自动停；无参数跟最新一个，`off` 收起 |
+| `/codex board [off]` | 打开/收起 agent 实时面板（账户 · 模型/强度 · 任务 · 时长 · 工具数 · 动作）；派发时也会自动出现，完成行保留 8 秒 |
 | `/codex runs` | 查看历史与运行目录占用 |
 | `/codex orchestration [on\|off\|ack\|backfill [--apply]\|questions]` | 一句话体检（正常/异常）+ 存储路径 + 运行中的 run；`on`/`off` 就地开关并**记住选择**（下次 `/reload` 自动沿用）。优先级：`PI_MULTI_AGENT_ORCHESTRATION=1` 强制开、`=0` 强制关、不设则看记住的选择；`ack` 确认已知缺口（只影响提示，不改日志）；`backfill` 把历史回执与提问事实补进日志（默认只报告，`--apply` 才写；补齐后待答才可能切到日志源）；`questions` 只读对账：现在能不能把待答切到日志，并显示常驻快照来源、条数与前 2 条警告 |存储根用 `PI_MULTI_AGENT_ORCHESTRATION_DIR` 覆盖；进度日志按天分根、保留 `PI_MULTI_AGENT_RETENTION_DAYS`（默认 7）天 |
 | `/codex open` | 查看回执和产物目录 |
