@@ -67,6 +67,10 @@ export type DispatchPayload =
 			readonly patch?: string;
 			readonly verify?: string;
 			readonly planOnly?: boolean;
+			/** 提问修订号：`ui/questions.ts` 用它判断"这条提问是否已被新提问取代"。 */
+			readonly questionRevision?: number;
+			/** 该 run 用的 agent 配置目录（`/codex log` 要指向 qoder 原生会话文件）。 */
+			readonly configDir?: string;
 	  };
 
 export const DispatchEntry = defineEntry<DispatchPayload>("orchestration.dispatch");
@@ -86,6 +90,8 @@ export interface JournalRun {
 	readonly effortResolved?: string;
 	readonly agentVersion?: string;
 	readonly durationMs?: number;
+	readonly questionRevision?: number;
+	readonly configDir?: string;
 	readonly turns?: number;
 	readonly steering?: SettledSteeringEntry[];
 	readonly profile?: string;
@@ -211,6 +217,8 @@ function applyPayload(runId: string, previous: JournalRun | undefined, payload: 
 		effortResolved: settledAlready ? previous?.effortResolved : payload.effortResolved,
 		agentVersion: settledAlready ? previous?.agentVersion : payload.agentVersion,
 		durationMs: settledAlready ? previous?.durationMs : payload.durationMs,
+		questionRevision: settledAlready ? previous?.questionRevision : payload.questionRevision,
+		configDir: settledAlready ? previous?.configDir : payload.configDir,
 		// 终态事实同口径：第一条 settled 记下什么就是什么（后续 settled 只留痕，见模块头契约 2）
 		turns: settledAlready ? previous?.turns : payload.turns,
 		steering: settledAlready ? previous?.steering : payload.steering,

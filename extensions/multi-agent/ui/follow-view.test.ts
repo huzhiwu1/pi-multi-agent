@@ -175,7 +175,8 @@ test("run 已终结 → 停定时器；status=running 不许被误判成终结�
 	const runDir = dir(t);
 	const now = 1_700_000_000_000;
 	beat(runDir, "tool", now);
-	writeFileSync(join(runDir, "meta.json"), JSON.stringify({ status: "running" }));
+	// 终态判据改为 attempt.json（meta.json 正在退役）：running = 未终结
+	writeFileSync(join(runDir, "attempt.json"), JSON.stringify({ status: "running" }));
 	const { clock } = fakeClock();
 	const controller = createFollowController({ setWidget: () => {}, clock, now: () => now });
 
@@ -183,7 +184,7 @@ test("run 已终结 → 停定时器；status=running 不许被误判成终结�
 	assert.equal(controller.ticking, true, "还在跑的 run 必须继续跟");
 	assert.equal(createFollowTracker(runDir).snapshot(now).terminated, false);
 
-	writeFileSync(join(runDir, "meta.json"), JSON.stringify({ status: "completed", durationMs: 1000 }));
+	writeFileSync(join(runDir, "attempt.json"), JSON.stringify({ status: "done" }));
 	controller.redraw();
 	assert.equal(controller.ticking, false, "终态之后不许再空转");
 });

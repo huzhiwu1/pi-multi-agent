@@ -266,12 +266,19 @@ export function createFollowTracker(runDir: string): FollowTracker {
 		if (event.item?.type === "command_execution") commandRow(event);
 	}
 
+	/**
+	 * 终态从 `attempt.json` 读（不再读 meta.json：它正在退役）。
+	 *
+	 * 为什么 attempt.json 够用：它由 `core/run-identity.ts` 单写者维护（fencing 也依赖它），
+	 * 有 status 与 startedAt；这正是"这个 run 还活着没有"的唯一运行时事实。
+	 * 读不到就返回空串 = 未终结：刚起步时文件还没落盘，跟旧的"meta 还没写"同口径。
+	 */
 	function readStatus(): string {
 		try {
-			const meta = JSON.parse(readFileSync(join(runDir, "meta.json"), "utf8")) as { status?: string };
-			return meta.status ?? "";
+			const attempt = JSON.parse(readFileSync(join(runDir, "attempt.json"), "utf8")) as { status?: string };
+			return attempt.status === "done" ? "completed" : (attempt.status ?? "");
 		} catch {
-			return ""; // meta 还没写：run 刚起步，按「未终结」处理
+			return "";
 		}
 	}
 

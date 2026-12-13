@@ -75,6 +75,11 @@ export async function finalizeSpawnPhase(
 			patch: result.patchPath,
 			verify: result.validation?.verify?.command,
 			planOnly: spec.planOnly ?? prepared.planOnly,
+			// 提问修订号原来只活在 meta.json 里，而 `ui/questions.ts` 用它判断"这条提问是否已被新提问取代"。
+			// 随终态一起进日志，读端就不必回读 meta。
+			// 注：`configDir` 尚未进日志（它由 profile 在运行期解析，不在 spec 上）——
+			// `/codex log` 的原生会话路径仍读 meta，已在 PLAN-META-RETIRE §2.2 记为剩余项。
+			questionRevision: result.questionRevision,
 		},
 		{ strict: true },
 	);
