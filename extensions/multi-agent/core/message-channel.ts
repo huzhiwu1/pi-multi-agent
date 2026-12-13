@@ -28,6 +28,7 @@ export interface ChannelMessage {
 	body: string;
 	ts: number; // epoch ms
 	replyTo?: string;
+	requestId?: string;
 }
 
 const MSG_DIR = "messages";
@@ -38,12 +39,62 @@ export function ensureMessageDir(runDir: string): string {
 	return dir;
 }
 
-/** 推一条消息进队列——原子认领（linkSync EEXIST 去重）。返回 claimed=false 时调用方应重试。 */
-export function pushMessage(runDir: string, msg: ChannelMessage): { file: string; claimed: boolean } {
+/**
+ * requestId 是调用方给的去重键，属于外部输入边界：它要变成文件名（`req-<requestId>.json`），
+ * 所以字符集必须排除路径分隔符（防穿越）并限制长度（防文件名超限与滥用）。
+ */
+const REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
+
+export function validateRequestId(requestId: string): void {
+	if (!REQUEST_ID_PATTERN.test(requestId)) {
+		throw new Error(`非法 requestId（${JSON.stringify(requestId)}）：只允许 1~128 位字母、数字、点、下划线、连字符，不能含路径分隔符`);
+	}
+}
+
+/** requestId 消息的文件名——`req-` 前缀与 nextMessageId 的 `msg-` 前缀错开，两类文件不可能互相撞名。 */
+function requestIdFile(requestId: string): string {
+	validateRequestId(requestId);
+	return `req-${requestId}.json`;
+}
+
+function readMessageFile(file: string): ChannelMessage | undefined {
+	try {
+		const parsed = JSON.parse(readFileSync(file, "utf8")) as ChannelMessage;
+		return parsed?.id ? parsed : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** 读某 requestId 已经占有的消息；不存在 / requestId 非法 / 文件损坏都返回 undefined。 */
+export function readRequestIdMessage(runDir: string, requestId: string): ChannelMessage | undefined {
+	if (!REQUEST_ID_PATTERN.test(requestId)) return undefined;
+	return readMessageFile(join(runDir, MSG_DIR, requestIdFile(requestId)));
+}
+
+export type PushMessageResult = { file: string; claimed: boolean; deduped: boolean; message: ChannelMessage };
+
+/**
+ * 推一条消息进队列——原子认领（linkSync EEXIST 去重）。
+ *
+ * 传了 requestId 时，消息文件本身就是 claim 文件（`req-<requestId>.json`）：linkSync 一次
+ * 同时完成"认领"与"写消息"，不存在 claim 成功但消息没写的中间态（两段式会留下崩溃窗口）。
+ * 认领失败 = 同一 requestId 已有消息，返回既有消息 + deduped:true，调用方不得再投递——
+ * 与 id 撞号的 claimed=false 不同：那条要换 id 重试，这条是"这笔请求已经成功过"。
+ * 不传 requestId（参数与 msg.requestId 都没有）时，行为与之前完全一致。
+ */
+export function pushMessage(runDir: string, msg: ChannelMessage, requestId?: string): PushMessageResult {
+	const dedupeKey = requestId ?? msg.requestId;
+	// 校验先于任何磁盘操作：非法 requestId 抛错时连 messages/ 目录都不建。
+	const claimFile = dedupeKey !== undefined ? requestIdFile(dedupeKey) : undefined;
 	const dir = ensureMessageDir(runDir);
-	const file = join(dir, `${msg.id}.json`);
+	const file = join(dir, claimFile ?? `${msg.id}.json`);
 	const claimed = atomicClaim(file, JSON.stringify(msg, null, 2));
-	return { file, claimed };
+	if (claimed) return { file, claimed: true, deduped: false, message: msg };
+	if (dedupeKey !== undefined) {
+		return { file, claimed: false, deduped: true, message: readMessageFile(file) ?? msg };
+	}
+	return { file, claimed: false, deduped: false, message: msg };
 }
 
 /** 读队列里的所有消息，按时间排序（旧在前）。 */
@@ -52,14 +103,8 @@ export function readMessages(runDir: string): ChannelMessage[] {
 	if (!existsSync(dir)) return [];
 	return readdirSync(dir)
 		.filter((name) => name.endsWith(".json"))
-		.map((name) => {
-			try {
-				return JSON.parse(readFileSync(join(dir, name), "utf8")) as ChannelMessage;
-			} catch {
-				return undefined;
-			}
-		})
-		.filter((msg): msg is ChannelMessage => !!msg?.id)
+		.map((name) => readMessageFile(join(dir, name)))
+		.filter((msg): msg is ChannelMessage => !!msg)
 		.sort((a, b) => a.ts - b.ts);
 }
 

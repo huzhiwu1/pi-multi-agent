@@ -23,6 +23,7 @@ type QueuedMessage = { outcome?: string };
 
 export type ChannelSendResult =
 	| { status: "applied" | "deferred" | "queued"; runId: string; method: MessageDeliveryResult["method"] }
+	| { status: "deduped"; runId: string; method: "duplicate" }
 	| { status: "dropped"; runId: string; reason: string };
 
 export function createLiveSessions(options: { runsDir?: string } = {}) {
@@ -178,17 +179,29 @@ export function createLiveSessions(options: { runsDir?: string } = {}) {
 			return sessions.get(runId)?.steer(text, expectedTurnId) ?? dropped(runId);
 		},
 		/** Pi's message entry point: live runs steer immediately; settled runs retain a queue-only message. */
-		async sendMessage(runRef: string, body: string): Promise<ChannelSendResult> {
+		async sendMessage(runRef: string, body: string, requestId?: string): Promise<ChannelSendResult> {
 			const runId = runRef === "latest" ? ([...sessions.keys()].at(-1) ?? runRef) : runRef;
 			const target = sessions.get(runId);
 			const runDir = target?.runDir ?? (options.runsDir ? join(options.runsDir, runId) : undefined);
 			if (!runDir || !existsSync(runDir)) return dropped(runId);
-			const message: ChannelMessage = { id: nextMessageId(), from: "lead", to: "agent", type: "info", body, ts: Date.now() };
-			pushMessage(runDir, message);
+			const message: ChannelMessage = {
+				id: nextMessageId(),
+				from: "lead",
+				to: "agent",
+				type: "info",
+				body,
+				ts: Date.now(),
+				requestId,
+			};
+			const pushed = pushMessage(runDir, message);
+			if (pushed.deduped) {
+				// 同一 requestId 已经入队/投递过：不再投第二次，否则下游 agent 会读到两遍同样的指示。
+				return { status: "deduped", runId, method: "duplicate" };
+			}
 			if (!target) {
 				return { status: "queued", runId, method: "queue-only" };
 			}
-			const delivered = await target.deliver(message);
+			const delivered = await target.deliver(pushed.message);
 			return { status: delivered.delivered ? "applied" : "deferred", runId, method: delivered.method };
 		},
 		subscribe(listener: (count: number) => void) {

@@ -11,9 +11,12 @@
  *
  * 边界：本模块**不负责**起 agent 进程、不管理 MCP 连接——只负责"把消息搬到 agent 当前能读到的地方"。
  */
-import { isSent, markSent, type ChannelMessage } from "../core/message-channel.js";
+import { isSent, markSent, readRequestIdMessage, type ChannelMessage } from "../core/message-channel.js";
 
-export type MessageDeliveryResult = { delivered: boolean; method: "steer" | "queue-only" | "already-sent" };
+export type MessageDeliveryResult = {
+	delivered: boolean;
+	method: "steer" | "queue-only" | "already-sent" | "duplicate";
+};
 export type DeliveryMetadata = { runDir: string; messageId: string };
 
 export interface MessageDelivery {
@@ -35,6 +38,16 @@ export function createSteerRelay(
 	return {
 		deliver(msg) {
 			if (isSent(runDir, msg.id)) return Promise.resolve({ delivered: true, method: "already-sent" });
+			// requestId 去重：claim 已被**另一条**消息占有时，本条是重复投递——不 steer、不 markSent。
+			// 与上面 isSent 的区别：isSent 按消息 id 查投递状态，这里按 requestId 查"这笔逻辑请求
+			// 是否已经入队"，挡住"同一请求换个 id 再来一次"的重复派发。与 isSent 一样是读盘判定，
+			// 不引入写竞争——claim 的写入在 pushMessage 里已经原子完成。
+			if (msg.requestId !== undefined) {
+				const owner = readRequestIdMessage(runDir, msg.requestId);
+				if (owner !== undefined && owner.id !== msg.id) {
+					return Promise.resolve({ delivered: false, method: "duplicate" });
+				}
+			}
 			const pending = inFlight.get(msg.id);
 			if (pending) return pending;
 			const delivery = (async (): Promise<MessageDeliveryResult> => {

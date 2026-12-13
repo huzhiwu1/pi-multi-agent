@@ -14,7 +14,6 @@ import {
 	unansweredMessages,
 	type ChannelMessage,
 } from "./message-channel.js";
-
 /**
  * 消息通道是"唯一通信原语"的基石——所以测试必须锁住：幂等写、时序保序、未答消息只返回 question/blocker。
  */
@@ -82,4 +81,55 @@ test("route：task-<id> 通过 lookup 解析到目标 runDir；非 task 前缀�
 	assert.equal(route("task-ghost", lookup), undefined);
 	assert.equal(route("lead", lookup), undefined);
 	assert.equal(route("agent", lookup), undefined);
+});
+
+test("requestId 幂等：同一 requestId 只落一条消息，重复投递标 deduped 且返回原消息", () => {
+	const root = mkdtempSync(join(tmpdir(), "msg-req-"));
+	try {
+		const first = pushMessage(root, { id: "msg-1", from: "lead", to: "agent", type: "info", body: "第一次", ts: 1 }, "req-A");
+		assert.equal(first.claimed, true);
+		assert.equal(first.deduped, false);
+		const second = pushMessage(root, { id: "msg-2", from: "lead", to: "agent", type: "info", body: "重投", ts: 2 }, "req-A");
+		assert.equal(second.claimed, false);
+		assert.equal(second.deduped, true, "同一 requestId 必须判为重复");
+		assert.equal(second.message.body, "第一次", "返回的是既有消息，不是这次的新内容");
+		assert.equal(readMessages(root).length, 1, "磁盘上只能有一条");
+		// 不同 requestId 是两次真实投递
+		assert.equal(
+			pushMessage(root, { id: "msg-3", from: "lead", to: "agent", type: "info", body: "另一条", ts: 3 }, "req-B").claimed,
+			true,
+		);
+		assert.equal(readMessages(root).length, 2);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("不传 requestId 时行为与今天完全一致（每次都落盘，不去重）", () => {
+	const root = mkdtempSync(join(tmpdir(), "msg-noreq-"));
+	try {
+		pushMessage(root, { id: "msg-4", from: "lead", to: "agent", type: "info", body: "同一文本", ts: 1 });
+		const again = pushMessage(root, { id: "msg-5", from: "lead", to: "agent", type: "info", body: "同一文本", ts: 2 });
+		assert.equal(again.claimed, true);
+		assert.equal(again.deduped, false);
+		assert.equal(readMessages(root).length, 2, "没有 requestId 就没有去重依据");
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("非法 requestId 直接报错，且不落盘（外部输入边界）", () => {
+	const root = mkdtempSync(join(tmpdir(), "msg-badreq-"));
+	try {
+		for (const bad of ["", "../etc/passwd", "a".repeat(200), "with space", "semi;colon"]) {
+			assert.throws(
+				() => pushMessage(root, { id: "msg-6", from: "lead", to: "agent", type: "info", body: "x", ts: 1 }, bad),
+				/非法 requestId/,
+				`${JSON.stringify(bad)} 必须被拒`,
+			);
+		}
+		assert.equal(readMessages(root).length, 0, "报错时不许留下任何消息");
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
 });
