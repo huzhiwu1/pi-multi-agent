@@ -23,7 +23,8 @@ import { DispatchTask, type DispatchInput, type DispatchResult } from "./dispatc
 import { readReceiptStatus } from "./reconcile-scan.js";
 import { QuestionEntry, foldQuestions, type QuestionFacts, type QuestionPayload, type QuestionFold } from "./question-journal.js";
 import { createQuestionLedger } from "./question-ledger.js";
-import { readAllJournalEntries } from "./journal-read.js";
+import { readEntriesAcrossDays } from "./journal-days.js";
+import { retentionDays } from "./retention.js";
 
 /**
  * 交给 harness 的 entry 必须满足上游 `Entry<D>`（payload 标了 `JsonValue` 约束），
@@ -328,14 +329,21 @@ export function createOrchestrationPort(): OrchestrationPort {
 		return created.id;
 	};
 
-	const readJournalEntries = () => {
+	const readJournalEntries = async () => {
 		// 只读实例也要能读：storage 打不开就抛（把"读不到"伪装成"没有内容"是最坏的失败方式）
 		if (!storage) throw new Error("port not open");
-		const reader = storage;
-		return readAllJournalEntries(async (query, limit, cursor) => {
-			const page = await reader.scanEntries(query as never, limit, cursor as never, portContext);
-			return { items: page.items.map((item) => ({ kind: String(item.kind ?? ""), data: item.data })), next: page.next as unknown };
-		}, readConversationId());
+		const conversationId = readConversationId();
+		const root = storageRoot;
+		if (conversationId === undefined || !root) return [];
+		// 跨天必须一起读：否则"昨天开工今天结算"的 run 看不到 intent，seq 链也会按天重启。
+		return readEntriesAcrossDays({
+			root,
+			days: retentionDays(),
+			conversationId,
+			current: () => Promise.resolve(storage),
+			openDay: (path) => openNodeJsonlStorage(path, portContext),
+			context: portContext,
+		});
 	};
 
 	/**
