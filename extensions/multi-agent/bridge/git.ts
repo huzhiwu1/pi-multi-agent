@@ -4,7 +4,7 @@
  * Keep patch export beside the Git index operations so their ordering stays intact.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { WORKTREE_DIR } from "../core/config.js";
 import { isGitRepo, sh } from "../core/shell.js";
@@ -85,17 +85,27 @@ export function makePatch(
 ): { patchPath: string; stat: string; error?: undefined } | { patchPath: ""; stat: ""; error: string } | undefined {
 	try {
 		sh("git", ["add", "-A"], wt, 20000);
-		const r = spawnSync("git", ["diff", "--cached", "--binary"], { cwd: wt, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-		// **退出码必须参与判定**：`git diff` 失败时 stdout 也是空串，
-		// 早先直接把空 stdout 当"无改动"，于是"导出失败"和"确实没改"在回执里长得一模一样，
-		// 合并阶段会以为没有补丁可合（或以为任务成功但产物丢失）。
+		const patchPath = join(runDir, "changes.patch");
+		// 让 git **直接写文件**（`--output`）：早先经 stdout 再 `writeFileSync` 的产物在长行处被截断，
+		// `git apply` 报 "corrupt patch"（I-086，实测一次）。绕过缓冲区就不可能再发生。
+		const r = spawnSync("git", ["diff", "--cached", "--binary", `--output=${patchPath}`], {
+			cwd: wt,
+			encoding: "utf8",
+			maxBuffer: 64 * 1024 * 1024,
+		});
+		// **退出码必须参与判定**：`git diff` 失败时产物是空文件，
+		// 早先直接把空当作"无改动"，于是"导出失败"和"确实没改"在回执里长得一模一样。
 		const detail = (r.error?.message ?? r.stderr ?? "").trim().split("\n").slice(-2).join(" ");
 		if (r.error || r.status !== 0)
 			return { patchPath: "", stat: "", error: `git diff 失败（exit ${r.status}）${detail ? `：${detail}` : ""}` };
-		const patch = (r.stdout || "").trim();
-		if (!patch) return { patchPath: "", stat: "（无改动）" };
-		const patchPath = join(runDir, "changes.patch");
-		writeFileSync(patchPath, `${patch}\n`);
+		if (!existsSync(patchPath) || readFileSync(patchPath, "utf8").trim() === "") return { patchPath: "", stat: "（无改动）" };
+		// 自检：补丁必须能**反向**应用到当前 worktree（改动脉络一致才可能反向成功）。
+		// 这一步挡住的是"能应用一半"的坏补丁——它比彻底失败更危险。
+		const check = spawnSync("git", ["apply", "--check", "--reverse", patchPath], { cwd: wt, encoding: "utf8" });
+		if (check.status !== 0) {
+			const why = `${check.stdout ?? ""}${check.stderr ?? ""}`.trim().split("\n").slice(-3).join(" ");
+			return { patchPath: "", stat: "", error: `补丁自检失败（应用会破坏工作区）：${why || `exit ${check.status}`}` };
+		}
 		const stat = sh("git", ["diff", "--cached", "--stat"], wt, 20000).split("\n").slice(0, 20).join("\n");
 		return { patchPath, stat };
 	} catch (e) {

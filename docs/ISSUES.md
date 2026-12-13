@@ -2615,3 +2615,9 @@ AgentReport 必填校验，只做安全边界校验（越界/只读）；同时�
 **临时办法**：本次由主 agent 用 `git -C <worktree> diff HEAD > patch` 重导后应用，并完整跑闸门验收。
 
 **判据**：构造一个含 4KB 以上单行的改动，导出补丁 → `git apply --check` 必须通过。
+
+**回填（同日，已修）**：`makePatch` 改成 `git diff --output=<file>`（git 直接写文件，绕过 stdout 缓冲/编码）
++ 导出后 `git apply --check --reverse` 自检；自检不过就返回 `error` 且**不返回 patchPath**。
+用例：`bridge/git-patch.test.ts`（8KB 单行改动必须可干净应用；失败路径不给半个补丁）。
+验证：quick-check 全绿；verify-by-name 0 新增失败；smoke 10 tools + 2 commands。
+
