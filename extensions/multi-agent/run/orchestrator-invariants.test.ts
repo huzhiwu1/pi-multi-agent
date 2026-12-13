@@ -46,7 +46,12 @@ ${APP_SERVER_FIXTURE_PRELUDE}
 const fs=require('node:fs'),path=require('node:path');
 const args=process.argv.slice(2),out=args[args.indexOf('-o')+1];
 fs.appendFileSync(${JSON.stringify(calls)},JSON.stringify({cwd:process.cwd(),out})+String.fromCharCode(10));
-fs.writeFileSync(out,JSON.stringify({status:'completed',summary:'ok',report:'evidence',changedFiles:[],tests:'',blocker:'',nextStep:''}));
+// 契约变更（B4-B3 产物存在性）：走 worktree 的**写**任务必须真的动文件，否则会被判 no-artifacts；
+// 只读任务（-s read-only）一动都不能动，所以要按沙箱分叉（生产里也是这个语义）。
+const sandbox=args[args.indexOf('-s')+1];
+const writes=sandbox!=='read-only';
+if(writes){ fs.writeFileSync(path.join(process.cwd(),'touched.txt'),String(Date.now())); }
+fs.writeFileSync(out,JSON.stringify({status:'completed',summary:'ok',report:'evidence',changedFiles:writes?[{path:'touched.txt',summary:'改了一行'}]:[],tests:'',blocker:'',nextStep:''}));
 console.log(JSON.stringify({type:'turn.completed'}));
 process.exit(0);
 }

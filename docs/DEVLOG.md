@@ -2738,3 +2738,28 @@ reload 或退出后回收；`aborted_streaming` 单独定位；`as any` 18 处�
 用户可见变化：① 散文答复不再被判 failed，也不再被要求重报；② `/codex merge` 对散文答复的 completed
 要求 `--force`（门禁理由会引导看 report.md）；③ 回执新增 `reportIndex.statusSource`。
 回退方式：把 `SHAPE_CODES` 从 `ok` 判据里去掉即可恢复"形状即门槛"，无需迁移数据。
+
+## 2026-12-13 B4-B3 尾巴：产物存在性判据（completed ≠ 干完了）
+
+**意图**：去硬 schema 之后没有形状门槛，最后一道诚实性判据必须落在"盘上到底有没有东西"。
+计划 §4 的止损条件就是为它写的：出现"completed 但零改动、也没有任何产物"就说明我们把"没干活"当成功。
+
+**改了什么**（`run/validation.ts`）：
+- 新增 `no-artifacts`（**硬失败**，不属于形状组）：**声明走 worktree 的写任务**报 completed、
+  却既无实际改动也无补丁 → 判失败，文案给出两条合法出路（`sandbox:"read"` 或 `planOnly:true` 重派）。
+- 豁免面（第一次实现时漏了，一次红了 14 条用例）：只读任务（没有 role 也算）、`planOnly`、
+  `answerOnly`（`respondWith` / 只读+角色）——它们的交付物本来就是文本。
+
+**验证**：quick-check 全绿；verify-by-name 0 新增失败；smoke 10 tools + 29 commands。
+新增 `test/regressions/20261213-no-artifacts.test.ts`（写任务零改动判失败 / 只读豁免 / planOnly 豁免）。
+`orchestrator-invariants.test.ts` 的 fixture 按沙箱分叉（写任务真的写文件、只读任务一动不动），
+旧断言（两个任务都 completed）不变。
+
+**偏离与裁决**：
+1. 没把它做成"所有写任务默认生效"：实测一刀切会把文本交付类任务（默认 sandbox 的调研/文档）
+   全判死（14 条用例一次红）。判据收窄到 `worktree: true`——那种任务零改动一定是错的，合并门也会判。
+2. 没有加 `noArtifactByDesign` 报告字段：`RESULT_SCHEMA` 是 strict（省略字段会被 codex 拒绝），
+   为一个判据加必填布尔会污染所有任务；改用 spec 上已有的 `planOnly` / `sandbox:"read"` 表达同一件事。
+
+**影响面 / 默认值 / 怎么关 / 跨环境**：只影响 `worktree: true` 的写任务（走合并流程的并行写）；
+默认生效无开关；两传输一致（判据只看 spec + git diff，不看 agent 说了什么）。

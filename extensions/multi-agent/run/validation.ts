@@ -373,6 +373,32 @@ export function validateReport(
 	// changedFiles 恒为空，拿它比对是错标尺（会把每个散文任务都判成"漏报"）。
 	if (!answerOnly && report?.provenance !== "prose") validateChangedFilesMatch(writeScope, validation, error);
 	if (!answerOnly && (report?.status === "partial" || report?.status === "blocked")) error("report-not-completed", report.status);
+	/**
+	 * 产物存在性（B4 §4 的止损条件）：**completed ≠ 干完了**。
+	 *
+	 * 去硬 schema 之后没有形状门槛，最后一道诚实性判据必须落在"盘上到底有没有东西"：
+	 * 写任务报 completed 却既无实际改动也无补丁，说明要么没干、要么只做了只读分析——
+	 * 后者应该用 `sandbox:"read"` 或 `planOnly:true` 派发（这两个是机器已知的"按设计不产出文件"）。
+	 * 只读 spec + git diff，不做文本猜测，也不要求 agent 额外声明字段。
+	 */
+	const planOnlyRun = Boolean(context.spec.planOnly);
+	// 只对**声明要改代码的**任务判（`worktree: true` = 走合并流程的写任务）：那种任务零改动一定是错的
+	// （合并门也会判"worktree 里没改动"）。其余任务（默认 sandbox 下写文档/给结论）交付物本来就是文本，
+	// 一刀切"零改动即失败"会把绝大多数正常派发判死——实测一次红了 14 条用例，全是文本交付任务。
+	// 只读任务也豁免（交付物就是文本）：`answerOnly` 还要求带 role，而这里没有 role 的只读任务同样不该被拦。
+	const requiresArtifacts = context.spec.worktree === true && !readOnly;
+	if (
+		requiresArtifacts &&
+		!answerOnly &&
+		!planOnlyRun &&
+		report?.status !== "blocked" &&
+		report?.status !== "partial" &&
+		validation.actualFiles.length === 0
+	)
+		error(
+			"no-artifacts",
+			'这次 run 报 completed，但工作区零改动、也没有补丁。若本来就只做验证/只读分析，请用 sandbox:"read" 或 planOnly:true 重派；否则说明活没干——检查 brief 与产出后重派',
+		);
 	// concurrent-change* 是「留痕不判死」的观察项（见 validateChangedFiles 的归因说明），
 	// 不能把它们算成失败，否则豁免等于没做。
 	validation.ok = validation.errors.every(
