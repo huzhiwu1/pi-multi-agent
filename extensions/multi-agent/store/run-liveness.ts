@@ -9,6 +9,11 @@
  * 的做法要废掉——unknown 只是"没有证据证明它活着，也没有证据证明它结束了"，
  * 清理必须让路（宁可留垃圾，不可误删）。
  *
+ * **当前状态**：模块已就绪并有 13 条用例，但**尚未接入 `store/runs.ts`**。
+ * 原因见 docs/SPEC-RUN-STATE.md §5.3：接入必须同时改"判死回写"的行为与 4 条恢复用例，
+ * 半接入会让"unknown 不再回写 → meta 停留 running"变成用户可见的僵尸（评审 F9）。
+ * 落地顺序：先补 attempt.json 的 jobId，再一次性接判活 + 投影 + 清理保护。
+ *
  * 三处真源各管一段，互不重叠：
  * - `attempt.json`：运行期（ownerPid/startedAt/status）
  * - 编排日志 settled：终态与归属（status/jobId/cwd/worktree…）
@@ -74,8 +79,10 @@ export function judgeLiveness(
 		return { state: "alive", reason: "attempt.running+owner-alive" };
 	// 规则 2 不单独返回：owner 死了不代表 run 死了（子 CLI 可能还活着），交给 3/4 继续看
 	// 规则 3：作业级证据（detach 批）
-	if (sameHost && input.job?.status === "running" && alive(input.job.ownerPid) === true)
-		return { state: "alive", reason: "job.running+owner-alive" };
+	// 作业快照说在跑：pid 缺失时**按活处理**（与旧 `jobRunning()` 同口径——快照本身就是证据，
+	// 缺 pid 只说明是老版本写的）。有 pid 才做进程核对，避免快照过期却 pid 复用造成的"假死"。
+	if (sameHost && input.job?.status === "running" && (input.job.ownerPid === undefined || alive(input.job.ownerPid) === true))
+		return { state: "alive", reason: "job.running" };
 	// 规则 4：跨进程证据
 	if (input.presence) return { state: "alive", reason: "presence-marker" };
 	// 规则 2（F2 补上数据源）：子 CLI 还活着 —— Pi 死了但孩子还在跑
@@ -143,17 +150,30 @@ function hasPresenceFor(runId: string): boolean {
 	return false;
 }
 
-export function readLiveness(runDir: string, jobs?: Map<string, Job>, journalRuns = loadJournalRuns()): LivenessVerdict {
+export function readLiveness(
+	runDir: string,
+	jobs?: Map<string, Job>,
+	journalRuns = loadJournalRuns(),
+	/** 内存里没有该作业时，从磁盘快照查它的状态（Pi 重启后的场景）。 */
+	jobFromDisk?: (jobId: string) => { status?: Job["status"]; ownerPid?: number } | undefined,
+): LivenessVerdict {
 	const id = basename(runDir);
-	let attempt: { status?: string; ownerPid?: number } | undefined;
+	let attempt: { status?: string; ownerPid?: number; jobId?: string } | undefined;
 	try {
-		const parsed = JSON.parse(readFileSync(join(runDir, "attempt.json"), "utf8")) as { status?: string; ownerPid?: number };
+		const parsed = JSON.parse(readFileSync(join(runDir, "attempt.json"), "utf8")) as {
+			status?: string;
+			ownerPid?: number;
+			jobId?: string;
+		};
 		attempt = parsed && typeof parsed === "object" ? parsed : undefined;
 	} catch {
 		attempt = undefined;
 	}
 	const journal = journalRuns.get(id);
-	const job = jobs ? [...jobs.values()].find((item) => item.results?.some((result) => result.runDir === runDir)) : undefined;
+	const fromMemory = jobs ? [...jobs.values()].find((item) => item.results?.some((result) => result.runDir === runDir)) : undefined;
+	// jobId 的三处来源按可靠性排序：日志（终态）→ attempt.json（派发期就写了）→ 内存作业（按 runDir 反查）
+	const jobId = journal?.jobId ?? attempt?.jobId ?? fromMemory?.id;
+	const job = fromMemory ?? (jobId && jobFromDisk ? ({ ...jobFromDisk(jobId) } as Job) : undefined);
 	// 在场标记的作用域是**仓库根**（`run/presence.ts` 用 repositoryKey(cwd) 分目录），
 	// 而不是 run 目录——`~/.pi/agent/codex-runs/<id>` 根本不是 git 仓库，
 	// 传它会给 `repositoryKey` 一个非仓库路径，结果 `foreignWriters` 恒 0、（评审指出）规则 4 永不触发。

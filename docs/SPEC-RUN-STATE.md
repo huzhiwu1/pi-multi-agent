@@ -116,6 +116,22 @@
   改成部分结果：返回 `{ runs, brokenRunIds }`；分组/接管只跳过 `brokenRunIds` 并在 UI 列出，
   **不让一条坏链抹掉全部历史**（今天的实现会让人误以为任务丢了）。
 
+## 5.3 本轮实际做到哪（2026-12-13 收尾记录）
+
+| 项 | 状态 |
+|---|---|
+| 判活纯函数 `store/run-liveness.ts` | ✅ 完成，13 条用例（含 F1 重派、F2 子 CLI、异机 pid、unknown 不许判死、部分折叠） |
+| 部分折叠 `foldJournalPartial` + 全根定位 | ✅ 完成 |
+| 接入 `store/runs.ts` | ⛔ **回退**。原因：接入必然改行为（unknown 不再回写 → meta 停留 running → 僵尸），
+而 4 条恢复用例各自钉着旧假设（租约判活、`meta.pid` 当子 CLI pid、按 `meta.jobId` 分组、跨机 hostname）。
+评审 F9 明确要求"判据 + 投影同上"，两者拆开就是半迁移 |
+| 下一步前置 | ①`attempt.json` 增 `jobId`（判活要问作业快照，而 jobId 原来只在 meta 里）；
+②`meta.pid` 的子 CLI 语义迁到日志 `launchedPid`（fold 已保留）；
+③4 条恢复用例一次性改写，而不是边改边红 |
+
+**判据**：下一次动 `runs.ts` 时，`run-liveness.test.ts` 的 13 条必须保持绿，且四条恢复用例的改动
+要在同一次提交里给出"old/new + 为什么"。
+
 ## 6 不做
 
 - 不引入 `run-state.json` 之类的新派生文件（那只是给 meta 改名）。
