@@ -2359,6 +2359,13 @@ continuations=2、prompt 含 brief 路径）；② 反向断言：普通失败�
 **已做的缓解**（不是根治）：I-075（`already open` 判可重试 + 丢 resume）、I-077（超时释放会话 +
 续跑撞 already open 换新会话）。都不阻止"第一次就撞上"。
 
+**机制补正（2026-12-13，读代码后）**：daemon 本身**不是跨进程共用**的——`getDaemon` 的缓存是
+进程内的 Map，每个 Pi 进程都自己 `sdk.startDaemon()`。所以"会话还开着"这项状态在**CLI 的磁盘会话状态**里
+（`<configDir>/projects/*/`），另一个 daemon 复用同一 thread 时读到 `state=open` 就报 `already open`。
+这解释了为什么"换了 profile 也偶发"：状态按会话文件走，不按 daemon 走。
+因此根治点不是"独占 daemon"，而是**会话级租约**：resume 前确认该 thread 没有被别的活进程持有；
+持有者进程已死则允许清掉陈旧 `open`。这与 I-077 的"撞上就换会话"是互补关系（一个是止血，一个是根治）。
+
 **待裁决**（下一步）：同 profile 跨进程要不要加租约——
 A) 加锁排队（简单，代价是并发度降为 1/进程组）；B) 每进程独占 daemon（丢热启动，780s 上限下冷启成本高）；
 C) 保持共享 + 出错重试（现状）；D) 检测到冲突就另起一个 daemon（注册表要支持一个 profile 多条）。

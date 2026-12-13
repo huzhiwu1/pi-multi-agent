@@ -146,7 +146,13 @@
 - **C1**（已落地 `a535b96`）：执行证据迁 `receipt.json`（`evidence` 块），**读端归零**；
   `threadId`/`configDir` 进 `attempt.json`（续跑靠它，被打断的 run 没有回执）；
   `DERIVED_FILES` 清空，审计判据参数化以保留覆盖；8 组测试契约迁移（old→new 见提交信息）。
-- **C2**（未做）：19 处 `updateMeta(` 写端收进单写者 + 删 `store/run-meta.ts`。
+- **C2**（未做，执行步骤已定）：① `receipt.evidence` 再补 `attempts`/`automaticRetries`/`sessionRecovered`；
+  ② 删除 19 处 `updateMeta(`：其中 `status/error/endReason/continuations` 已在 RunResult 上，直接由回执承载；
+  `worktree/patch/verify` 已进 `evidence`；`threadId` 已进身份文件；`detailLastActivityAt`/`mcpServers`/
+  `promptHash`/`patchStat` **无读者**，直接删；③ 删 `writeRunningMeta`/`writeSettledMeta` 的 meta 落盘
+  （回执写在后，顺序不变）；④ 删 `store/run-meta.ts` 与 `runs.ts` 的 re-export；⑤ 同步改
+  `continuation`/`recovery` 的 `updateMeta` 注入契约（它们的用例断言的就是这些 patch，需要 old→new）；⑥ 删
+  `receipt.ts` 里两处 `meta.json` 写（`recordSkippedReceipt`/`ensureSessionMetadata` → 改写 `attempt.json`）。
 
 ## 6 不做
 
