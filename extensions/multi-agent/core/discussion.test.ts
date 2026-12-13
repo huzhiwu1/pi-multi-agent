@@ -120,6 +120,19 @@ test("T5 少数派必须被收录；平票只能 no-decision（规则聚合）",
 	assert.equal(decision.disagreements.length, 1, "少数派要出现在分歧里");
 });
 
+test("反向（评审 set1 high）：多数是 disagree 时规则聚合不许把反对 claim 当结论", () => {
+	// 2 个反对 + 1 个赞成：topVerdict=disagree，旧实现会把某条反对 claim 写成 decision——
+	// 结论与投票相反，而且那条 claim 通常不是任何一个候选项。
+	const against = [
+		pos({ agentId: "a", verdict: "disagree", claim: "别引入状态机" }),
+		pos({ agentId: "b", verdict: "disagree", claim: "沿用轮询就够" }),
+		pos({ agentId: "c", verdict: "agree" }),
+	];
+	const decision = aggregateByRule(against, agenda, { rounds: 2, dispatches: 3, durationMs: 1 });
+	assert.equal(decision.decision, "no-decision", "多数反对 ≠ 采纳某条反对文案");
+	assert.ok(decision.disagreements.length > 0, "反对意见仍要收录");
+});
+
 test("T12 裁判：依据越界 / 结论不在候选 / 空话 / 漏收反对 都要被拒", () => {
 	const positions = [pos(), pos({ agentId: "b", verdict: "disagree", claim: "沿用轮询+超时" })];
 	const good: Decision = {

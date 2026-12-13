@@ -92,7 +92,7 @@ test("dryRun 只报不删", () => {
 	}
 });
 
-test("副本有改动、但内容已在主仓库 → 判为 merged 并可删", () => {
+test("副本有改动、但内容已在主仓库 → 判为 merged；默认**不删**，显式 includeMerged 才删", () => {
 	const f = fixture();
 	try {
 		const path = f.addWorktree("run-merged");
@@ -103,8 +103,19 @@ test("副本有改动、但内容已在主仓库 → 判为 merged 并可删", (
 		spawnSync("git", ["commit", "-aqm", "merge copy"], { cwd: f.repo });
 		const entries = inspectWorktrees({ worktreeDir: f.worktreeDir, runsDir: f.runsDir, repoCwd: f.repo });
 		assert.equal(entries[0].state, "merged");
-		const result = reapCleanWorktrees({ worktreeDir: f.worktreeDir, runsDir: f.runsDir, repoCwd: f.repo });
-		assert.deepEqual(result.removed, [path]);
+		// 契约变更（评审 set4 high）：`/agent cleanup` 的文案把 merged 列在「需人工判断」里，
+		// 而默认删除范围原本包含 merged —— 承诺与实际不一致，会静默删掉还没提交的改动。
+		// 现在默认只删 safe；merged 必须显式 includeMerged。
+		const conservative = reapCleanWorktrees({ worktreeDir: f.worktreeDir, runsDir: f.runsDir, repoCwd: f.repo });
+		assert.deepEqual(conservative.removed, [], "默认不许删 merged");
+		assert.equal(existsSync(path), true, "merged 副本要保留，等人判断");
+		const forced = reapCleanWorktrees({
+			worktreeDir: f.worktreeDir,
+			runsDir: f.runsDir,
+			repoCwd: f.repo,
+			includeMerged: true,
+		});
+		assert.deepEqual(forced.removed, [path]);
 	} finally {
 		f.done();
 	}

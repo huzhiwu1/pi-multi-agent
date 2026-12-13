@@ -1,900 +1,1282 @@
 {
-  "version": 1,
-  "entries": {
-    "extensions/multi-agent/run/orchestrator/sdk-attempt.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "high",
-          "line": 229,
-          "issue": "SDK turn 结束后写产物/登记会话失败会被当成 bridgeError，触发 exec 回退 → 任务可能被执行两次",
-          "status": "accepted"
-        },
-        {
-          "severity": "low",
-          "line": 41,
-          "issue": "Qoder 分支无论条件都返回 undefined，参数 sandbox 未被真正使用",
-          "status": "accepted"
-        },
-        {
-          "severity": "medium",
-          "line": 151,
-          "issue": "事件归约与写盘/取消顺序耦合，应把纯归约提出来",
-          "status": "pending"
-        }
-      ]
-    },
-    "extensions/multi-agent/ui/report.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "medium",
-          "line": 350,
-          "issue": "渲染与 envelope 各读一次来源，可能不一致",
-          "status": "pending"
-        },
-        {
-          "severity": "low",
-          "line": 140,
-          "issue": "failedCommand 谓词重复实现",
-          "status": "accepted"
-        },
-        {
-          "severity": "low",
-          "line": 122,
-          "issue": "try/catch 范围过大，会把宿主校验器异常误报为非法 JSON",
-          "status": "accepted"
-        }
-      ]
-    },
-    "extensions/multi-agent/store/receipt.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "medium",
-          "line": 197,
-          "issue": "artifacts 缺失/为 null 时验证器直接抛错，拿不到已收集诊断",
-          "status": "pending"
-        }
-      ]
-    },
-    "extensions/multi-agent/bridge/state-machine.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "medium",
-          "line": 28,
-          "issue": "用 started/finished 两个布尔表达三态，可拼出非法组合",
-          "status": "pending"
-        }
-      ]
-    },
-    "extensions/multi-agent/core/report-repair.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "medium",
-          "line": 40,
-          "issue": "六个位置参数 + 非空断言；应改成具名选项",
-          "status": "pending"
-        }
-      ]
-    },
-    "extensions/multi-agent/run/orchestrator.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "medium",
-          "line": 259,
-          "issue": "runOnce 闭包同时管参数构造/准入/记账/重报，应拆",
-          "status": "pending"
-        }
-      ]
-    },
-    "extensions/multi-agent/bridge/sdk-qoder.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "medium",
-          "line": 97,
-          "issue": "envExtra 后展开会覆盖注释承诺保留的 QODERCN_CONFIG_DIR",
-          "status": "fixed"
-        }
-      ]
-    },
-    "extensions/multi-agent/bridge/termination.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "medium",
-          "line": 61,
-          "issue": "appendRetryDetail 在 bridge 直接写 progress.log，越过存储边界",
-          "status": "fixed"
-        }
-      ]
-    },
-    "extensions/multi-agent/bridge/transport.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "medium",
-          "line": 92,
-          "issue": "runTransport 丢弃 Qoder 初始化异常，回退原因只剩通用文案",
-          "status": "fixed"
-        }
-      ]
-    },
-    "extensions/multi-agent/core/argv-guard.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "low",
-          "line": 15,
-          "issue": "ArgvValidation 允许跳过缺 reason、通过带 reason",
-          "status": "pending"
-        }
-      ]
-    },
-    "extensions/multi-agent/core/agents-config.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "low",
-          "line": 175,
-          "issue": "resolveBin 对同一入口重复探测",
-          "status": "pending"
-        }
-      ]
-    },
-    "extensions/multi-agent/core/brief-lint.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "low",
-          "line": 38,
-          "issue": "lintDelegationBrief 84 行混合四类校验，可拆阶段",
-          "status": "pending"
-        }
-      ]
-    },
-    "extensions/multi-agent/core/argv.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": []
-    },
-    "extensions/multi-agent/core/merge-gate.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "medium",
-          "line": 22,
-          "issue": "meta 读取/解析失败被当成无计划标记，可能放行合门",
-          "status": "fixed"
-        }
-      ]
-    },
-    "extensions/multi-agent/core/report.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "medium",
-          "line": 107,
-          "issue": "schemaIssue 用 properties[key] 查表，原型链字段可绕过 additionalProperties:false",
-          "status": "accepted"
-        },
-        {
-          "severity": "medium",
-          "line": 141,
-          "issue": "validateReportRules 对 completed 报告仍用文本启发式（含 FAIL/exit）判失败，可能误触发重报",
-          "status": "accepted"
-        }
-      ]
-    },
-    "extensions/multi-agent/core/capabilities.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "medium",
-          "line": 118,
-          "issue": "缓存条目结构校验不全，缺 version/resolvedBin 仍可 supported:true",
-          "status": "fixed"
-        }
-      ]
-    },
-    "extensions/multi-agent/core/config.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "medium",
-          "line": 63,
-          "issue": "模块导入即读本机预算文件并导出可变状态",
-          "status": "pending"
-        },
-        {
-          "severity": "low",
-          "line": 153,
-          "issue": "SANDBOX 与 sdk-codex.sandboxModes 重复定义",
-          "status": "pending"
-        }
-      ]
-    },
-    "extensions/multi-agent/bridge/sdk-codex.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "low",
-          "line": 53,
-          "issue": "runCodexSdk 51 行混合建线程/事件翻译/流终止",
-          "status": "pending"
-        }
-      ]
-    },
-    "extensions/multi-agent/core/chain-plan.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "low",
-          "line": 27,
-          "issue": "withPlanFirst 静默丢弃不合格步骤，无诊断",
-          "status": "pending"
-        }
-      ]
-    },
-    "extensions/multi-agent/core/dispatch-guard.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": []
-    },
-    "extensions/multi-agent/core/sandbox.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": []
-    },
-    "extensions/multi-agent/bridge/runner.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "medium",
-          "line": 93,
-          "issue": "复用 runDir 时分段计数从 0 开始，首次轮转会覆盖上次的 events.1.jsonl",
-          "status": "pending"
-        },
-        {
-          "severity": "medium",
-          "line": 114,
-          "issue": "pi.truncated 被一律当成停止写入，正常淘汰旧分段也写这个标记",
-          "status": "pending"
-        },
-        {
-          "severity": "medium",
-          "line": 6,
-          "issue": "runner 运行时依赖 run/validation、run/scheduler 与 ui/report（反向依赖）",
-          "status": "in-progress-r2"
-        }
-      ]
-    },
-    "extensions/multi-agent/bridge/qoder-events.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "medium",
-          "line": 43,
-          "issue": "token 字段未做数值校验，字符串会变拼接并污染用量",
-          "status": "fixed"
-        }
-      ]
-    },
-    "extensions/multi-agent/bridge/agent-spawn.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "medium",
-          "line": 139,
-          "issue": "stdout 逐块 Buffer.toString 解码，跨块 UTF-8 字符变 U+FFFD",
-          "status": "fixed"
-        }
-      ]
-    },
-    "extensions/multi-agent/bridge/bridge-events.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "medium",
-          "line": 93,
-          "issue": "事件发布器直接写 JSONL/快照，持久化职责散在 bridge",
-          "status": "pending"
-        }
-      ]
-    },
-    "extensions/multi-agent/bridge/codex-stream.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": []
-    },
-    "extensions/multi-agent/bridge/event-log.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": []
-    },
-    "extensions/multi-agent/bridge/qoder-stream.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": []
-    },
-    "extensions/multi-agent/app/state.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": []
-    },
-    "extensions/multi-agent/prompt/compile.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "medium",
-          "line": 67,
-          "issue": "同名层只记录最后一层的 hash/字节，元数据不完整",
-          "status": "pending"
-        },
-        {
-          "severity": "low",
-          "line": 46,
-          "issue": "冲突检测右侧用 in，会把原型继承字段当成显式配置",
-          "status": "fixed"
-        }
-      ]
-    },
-    "extensions/multi-agent/prompt/budget.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "medium",
-          "line": 37,
-          "issue": "受保护段落已超预算时仍返回超限文本，类型无法表达是否满足预算",
-          "status": "pending"
-        }
-      ]
-    },
-    "extensions/multi-agent/core/shell.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "medium",
-          "line": 16,
-          "issue": "sh 只读 stdout，非零退出/超时/缓冲上限时部分输出可能被当成功",
-          "status": "rejected",
-          "reason": "唯一调用点是 worktree remove（fire-and-forget），没有消费输出的场景；等真出现消费方再改返回契约"
-        },
-        {
-          "severity": "low",
-          "line": 72,
-          "issue": "dirSize 两次用 any 绕过 readdirSync 的类型",
-          "status": "pending"
-        }
-      ]
-    },
-    "extensions/multi-agent/core/steering.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "medium",
-          "line": 35,
-          "issue": "汇总条目靠展示文本正则识别，reason 命中格式会被算成多条",
-          "status": "pending"
-        }
-      ]
-    },
-    "extensions/multi-agent/core/sys.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "low",
-          "line": 86,
-          "issue": "repositoryKey 把启动失败/超时/非零退出压成同一条错误",
-          "status": "fixed"
-        }
-      ]
-    },
-    "extensions/multi-agent/core/types.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "low",
-          "line": 244,
-          "issue": "RunResult.steering 重复声明 SteeringReceiptEntry 字段",
-          "status": "fixed"
-        },
-        {
-          "severity": "low",
-          "line": 367,
-          "issue": "SpawnArgs.signal 上方注释错位（写的是 qoder config-dir）",
-          "status": "fixed"
-        }
-      ]
-    },
-    "extensions/multi-agent/prompt/injection.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": []
-    },
-    "extensions/multi-agent/core/schema/validate.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": []
-    },
-    "extensions/multi-agent/run/dag.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "medium",
-          "line": 124,
-          "issue": "清单节点先置 accepted，写盘失败只改返回值，后续可能持久化 accepted",
-          "status": "pending"
-        },
-        {
-          "severity": "medium",
-          "line": 53,
-          "issue": "runDag 混合基线/调度/上游引用/清单写盘且绑死 RUNS_DIR",
-          "status": "pending"
-        },
-        {
-          "severity": "low",
-          "line": 66,
-          "issue": "status: \"pending\" as string 放宽了类型",
-          "status": "pending"
-        }
-      ]
-    },
-    "extensions/multi-agent/run/detach-job.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "medium",
-          "line": 121,
-          "issue": "共用 catch 把报告渲染异常也算成任务失败",
-          "status": "pending"
-        },
-        {
-          "severity": "medium",
-          "line": 20,
-          "issue": "runBatch/runOptions 用 any，边界无类型检查",
-          "status": "pending"
-        }
-      ]
-    },
-    "extensions/multi-agent/prompt/role-loader.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "low",
-          "line": 8,
-          "issue": "TaskSpec.role 由 loader 用模块扩充声明",
-          "status": "fixed"
-        },
-        {
-          "severity": "low",
-          "line": 24,
-          "issue": "parseRoleFile 三类规则交织",
-          "status": "pending"
-        }
-      ]
-    },
-    "extensions/multi-agent/bridge/runner-hooks.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "low",
-          "line": 15,
-          "issue": "RunnerLifecycle.a 单字母字段",
-          "status": "pending"
-        }
-      ]
-    },
-    "extensions/multi-agent/run/brief.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "low",
-          "line": 83,
-          "issue": "excerpt 的 range 两侧生成完全相同字符串（死分支）",
-          "status": "fixed"
-        }
-      ]
-    },
-    "extensions/multi-agent/prompt/role.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": []
-    },
-    "extensions/multi-agent/prompt/snapshot.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": []
-    },
-    "extensions/multi-agent/prompt/types.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": []
-    },
-    "extensions/multi-agent/run/runner-settlement.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "medium",
-          "line": 92,
-          "issue": "租约持久化失败原因会被通用 runError 覆盖",
-          "status": "fixed"
-        },
-        {
-          "severity": "medium",
-          "line": 82,
-          "issue": "boardDone 在 attempt.end 结算前发布，面板状态可能早于终态",
-          "status": "pending"
-        }
-      ]
-    },
-    "extensions/multi-agent/run/leases.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "medium",
-          "line": 62,
-          "issue": "磁盘租约 JSON 可能是 null/畸形，直接赋给 LeaseRecord 会 TypeError 并停掉准入",
-          "status": "fixed"
-        }
-      ]
-    },
-    "extensions/multi-agent/run/report.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "medium",
-          "line": 178,
-          "issue": "正文与 envelope 各读一次报告来源，竞争下可能不一致",
-          "status": "pending"
-        }
-      ]
-    },
-    "extensions/multi-agent/run/sandbox-guard.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "low",
-          "line": 4,
-          "issue": "模块头把 checkWriteScope 说成执行边界，实际只做路径分类",
-          "status": "pending"
-        }
-      ]
-    },
-    "extensions/multi-agent/run/scheduler.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "low",
-          "line": 127,
-          "issue": "共享租约模式下队列只剩被封锁组时仍每 100ms 轮询",
-          "status": "pending"
-        }
-      ]
-    },
-    "extensions/multi-agent/run/orchestrator/recovery.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "low",
-          "line": 52,
-          "issue": "shouldRepairReport 只返回 boolean，调用方非空断言访问 errors",
-          "status": "pending"
-        }
-      ]
-    },
-    "extensions/multi-agent/run/orchestrator/finalize.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": []
-    },
-    "extensions/multi-agent/run/orchestrator/policies.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": []
-    },
-    "extensions/multi-agent/store/job-record.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "medium",
-          "line": 19,
-          "issue": "磁盘 record 用 any 直接当 Job，坏 cwd/results 会覆盖合法值",
-          "status": "fixed"
-        }
-      ]
-    },
-    "extensions/multi-agent/run/validation.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "medium",
-          "line": 212,
-          "issue": "警告与格式错误并存时，同一份报告会失去可修复资格（需先在契约层确认）",
-          "status": "fixed"
-        },
-        {
-          "severity": "low",
-          "line": 124,
-          "issue": "validateChangedFiles 重复规范化并可能重复生成 outside-whitelist",
-          "status": "pending"
-        },
-        {
-          "severity": "low",
-          "line": 292,
-          "issue": "verifyResult 混合进程生命周期、日志、快照与判定",
-          "status": "pending"
-        }
-      ]
-    },
-    "extensions/multi-agent/store/checkpoint.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "medium",
-          "line": 88,
-          "issue": "排序器重复 statSync，目录消失会整体失败",
-          "status": "fixed"
-        }
-      ]
-    },
-    "extensions/multi-agent/store/job-query.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "low",
-          "line": 51,
-          "issue": "matchSnapshot 返回类型允许非法组合",
-          "status": "pending"
-        }
-      ]
-    },
-    "extensions/multi-agent/run/session.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "low",
-          "line": 42,
-          "issue": "steering 结局在消息与映射两处保存，可被调用方改分叉",
-          "status": "pending"
-        }
-      ]
-    },
-    "extensions/multi-agent/store/heartbeat.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "low",
-          "line": 48,
-          "issue": "refreshRunHeartbeat 混合阶段推导与写盘，传输事件名进存储层",
-          "status": "pending"
-        }
-      ]
-    },
-    "extensions/multi-agent/store/cost.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": []
-    },
-    "extensions/multi-agent/store/job-snapshots.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": []
-    },
-    "extensions/multi-agent/store/recent-runs.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "medium",
-          "line": 31,
-          "issue": "按目录名截断后再读 meta，无 meta 的目录白占 limit",
-          "status": "fixed"
-        },
-        {
-          "severity": "low",
-          "line": 25,
-          "issue": "Dirent 被降级成 any",
-          "status": "pending"
-        }
-      ]
-    },
-    "extensions/multi-agent/store/ledger.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "low",
-          "line": 34,
-          "issue": "兼容台账与 memory 双写各自读时钟，跨分钟会不一致",
-          "status": "fixed"
-        }
-      ]
-    },
-    "extensions/multi-agent/store/memory.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "medium",
-          "line": 273,
-          "issue": "来源回执先于 index 发布，写失败会让旧条目不可召回",
-          "status": "pending"
-        },
-        {
-          "severity": "architecture",
-          "line": 71,
-          "issue": "store 内 spawn git，违反 store 不启动子进程",
-          "status": "pending-r3"
-        },
-        {
-          "severity": "architecture",
-          "line": 130,
-          "issue": "createMemory 闭包同时管锁/归档/发布/召回/渲染",
-          "status": "pending"
-        }
-      ]
-    },
-    "extensions/multi-agent/store/metrics.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "medium",
-          "line": 148,
-          "issue": "重试完整性判定未复用已算出的尝试数",
-          "status": "pending"
-        },
-        {
-          "severity": "architecture",
-          "line": 234,
-          "issue": "存储模块内注册 Pi 命令并 notify",
-          "status": "pending"
-        },
-        {
-          "severity": "low",
-          "line": 40,
-          "issue": "同一函数内枚举/解码/合并/计算/诊断",
-          "status": "pending"
-        }
-      ]
-    },
-    "extensions/multi-agent/store/logs.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": []
-    },
-    "extensions/multi-agent/store/runs.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "medium",
-          "line": 137,
-          "issue": "store 内执行 git（worktree/patch/合并回执）违反依赖方向",
-          "status": "pending-r3"
-        },
-        {
-          "severity": "medium",
-          "line": 27,
-          "issue": "报告工件协议（路径/字节/hash/暂存）与其它持久化同处一文件",
-          "status": "pending"
-        },
-        {
-          "severity": "medium",
-          "line": 111,
-          "issue": "合并回执与记忆回执的持久化契约应分属不同模块",
-          "status": "pending"
-        },
-        {
-          "severity": "medium",
-          "line": 322,
-          "issue": "refresh 混合读盘/存活判定/写回/会话更新",
-          "status": "pending"
-        },
-        {
-          "severity": "medium",
-          "line": 383,
-          "issue": "pruneRuns 混合枚举/保留决策/git 清理/删除，removed 先加后删",
-          "status": "pending"
-        },
-        {
-          "severity": "low",
-          "line": 215,
-          "issue": "meta.json 写入分散；线程索引宜独立模块",
-          "status": "pending"
-        }
-      ]
-    },
-    "extensions/multi-agent/ui/agent-commands.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "medium",
-          "line": 101,
-          "issue": "agent-profile handler 同时做解析/扫描/调 CLI/写配置/通知",
-          "status": "pending"
-        }
-      ]
-    },
-    "extensions/multi-agent/ui/agent-status.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "low",
-          "line": 69,
-          "issue": "start 用 toolCallId??agent、end 用 ??\"\"，缺 ID 时标签残留",
-          "status": "fixed"
-        }
-      ]
-    },
-    "extensions/multi-agent/ui/board.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": [
-        {
-          "severity": "low",
-          "line": 36,
-          "issue": "两个计时器各写一份 isolateErrors 边界",
-          "status": "pending"
-        }
-      ]
-    },
-    "extensions/multi-agent/ui/brief.ts": {
-      "status": "reviewed",
-      "reviewedAt": "2026-12-09T00:00:00Z",
-      "findings": []
-    }
-  }
+	"version": 2,
+	"entries": {
+		"extensions/multi-agent/run/orchestrator/sdk-attempt.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "high",
+					"line": 229,
+					"issue": "SDK turn 结束后写产物/登记会话失败会被当成 bridgeError，触发 exec 回退 → 任务可能被执行两次",
+					"status": "accepted"
+				},
+				{
+					"severity": "low",
+					"line": 41,
+					"issue": "Qoder 分支无论条件都返回 undefined，参数 sandbox 未被真正使用",
+					"status": "accepted"
+				},
+				{
+					"severity": "medium",
+					"line": 151,
+					"issue": "事件归约与写盘/取消顺序耦合，应把纯归约提出来",
+					"status": "pending"
+				}
+			]
+		},
+		"extensions/multi-agent/ui/report.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 350,
+					"issue": "渲染与 envelope 各读一次来源，可能不一致",
+					"status": "pending"
+				},
+				{
+					"severity": "low",
+					"line": 140,
+					"issue": "failedCommand 谓词重复实现",
+					"status": "accepted"
+				},
+				{
+					"severity": "low",
+					"line": 122,
+					"issue": "try/catch 范围过大，会把宿主校验器异常误报为非法 JSON",
+					"status": "accepted"
+				}
+			]
+		},
+		"extensions/multi-agent/store/receipt.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 197,
+					"issue": "artifacts 缺失/为 null 时验证器直接抛错，拿不到已收集诊断",
+					"status": "pending"
+				}
+			]
+		},
+		"extensions/multi-agent/bridge/state-machine.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 28,
+					"issue": "用 started/finished 两个布尔表达三态，可拼出非法组合",
+					"status": "pending"
+				}
+			]
+		},
+		"extensions/multi-agent/core/report-repair.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 40,
+					"issue": "六个位置参数 + 非空断言；应改成具名选项",
+					"status": "pending"
+				}
+			]
+		},
+		"extensions/multi-agent/run/orchestrator.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 259,
+					"issue": "runOnce 闭包同时管参数构造/准入/记账/重报，应拆",
+					"status": "pending"
+				}
+			]
+		},
+		"extensions/multi-agent/bridge/sdk-qoder.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 97,
+					"issue": "envExtra 后展开会覆盖注释承诺保留的 QODERCN_CONFIG_DIR",
+					"status": "fixed"
+				}
+			]
+		},
+		"extensions/multi-agent/bridge/termination.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 61,
+					"issue": "appendRetryDetail 在 bridge 直接写 progress.log，越过存储边界",
+					"status": "fixed"
+				}
+			]
+		},
+		"extensions/multi-agent/bridge/transport.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 92,
+					"issue": "runTransport 丢弃 Qoder 初始化异常，回退原因只剩通用文案",
+					"status": "fixed"
+				}
+			]
+		},
+		"extensions/multi-agent/core/argv-guard.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "low",
+					"line": 15,
+					"issue": "ArgvValidation 允许跳过缺 reason、通过带 reason",
+					"status": "pending"
+				}
+			]
+		},
+		"extensions/multi-agent/core/agents-config.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "low",
+					"line": 175,
+					"issue": "resolveBin 对同一入口重复探测",
+					"status": "pending"
+				}
+			]
+		},
+		"extensions/multi-agent/core/brief-lint.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "low",
+					"line": 38,
+					"issue": "lintDelegationBrief 84 行混合四类校验，可拆阶段",
+					"status": "pending"
+				}
+			]
+		},
+		"extensions/multi-agent/core/argv.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": []
+		},
+		"extensions/multi-agent/core/merge-gate.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 22,
+					"issue": "meta 读取/解析失败被当成无计划标记，可能放行合门",
+					"status": "fixed"
+				}
+			]
+		},
+		"extensions/multi-agent/core/report.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 107,
+					"issue": "schemaIssue 用 properties[key] 查表，原型链字段可绕过 additionalProperties:false",
+					"status": "accepted"
+				},
+				{
+					"severity": "medium",
+					"line": 141,
+					"issue": "validateReportRules 对 completed 报告仍用文本启发式（含 FAIL/exit）判失败，可能误触发重报",
+					"status": "accepted"
+				}
+			]
+		},
+		"extensions/multi-agent/core/capabilities.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 118,
+					"issue": "缓存条目结构校验不全，缺 version/resolvedBin 仍可 supported:true",
+					"status": "fixed"
+				}
+			]
+		},
+		"extensions/multi-agent/core/config.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 63,
+					"issue": "模块导入即读本机预算文件并导出可变状态",
+					"status": "pending"
+				},
+				{
+					"severity": "low",
+					"line": 153,
+					"issue": "SANDBOX 与 sdk-codex.sandboxModes 重复定义",
+					"status": "pending"
+				}
+			]
+		},
+		"extensions/multi-agent/bridge/sdk-codex.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "low",
+					"line": 53,
+					"issue": "runCodexSdk 51 行混合建线程/事件翻译/流终止",
+					"status": "pending"
+				}
+			]
+		},
+		"extensions/multi-agent/core/chain-plan.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "low",
+					"line": 27,
+					"issue": "withPlanFirst 静默丢弃不合格步骤，无诊断",
+					"status": "pending"
+				}
+			]
+		},
+		"extensions/multi-agent/core/dispatch-guard.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": []
+		},
+		"extensions/multi-agent/core/sandbox.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": []
+		},
+		"extensions/multi-agent/bridge/runner.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 93,
+					"issue": "复用 runDir 时分段计数从 0 开始，首次轮转会覆盖上次的 events.1.jsonl",
+					"status": "pending"
+				},
+				{
+					"severity": "medium",
+					"line": 114,
+					"issue": "pi.truncated 被一律当成停止写入，正常淘汰旧分段也写这个标记",
+					"status": "pending"
+				},
+				{
+					"severity": "medium",
+					"line": 6,
+					"issue": "runner 运行时依赖 run/validation、run/scheduler 与 ui/report（反向依赖）",
+					"status": "in-progress-r2"
+				}
+			]
+		},
+		"extensions/multi-agent/bridge/qoder-events.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 43,
+					"issue": "token 字段未做数值校验，字符串会变拼接并污染用量",
+					"status": "fixed"
+				}
+			]
+		},
+		"extensions/multi-agent/bridge/agent-spawn.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 139,
+					"issue": "stdout 逐块 Buffer.toString 解码，跨块 UTF-8 字符变 U+FFFD",
+					"status": "fixed"
+				}
+			]
+		},
+		"extensions/multi-agent/bridge/bridge-events.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 93,
+					"issue": "事件发布器直接写 JSONL/快照，持久化职责散在 bridge",
+					"status": "pending"
+				}
+			]
+		},
+		"extensions/multi-agent/bridge/codex-stream.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": []
+		},
+		"extensions/multi-agent/bridge/event-log.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": []
+		},
+		"extensions/multi-agent/bridge/qoder-stream.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": []
+		},
+		"extensions/multi-agent/app/state.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": []
+		},
+		"extensions/multi-agent/prompt/compile.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 67,
+					"issue": "同名层只记录最后一层的 hash/字节，元数据不完整",
+					"status": "pending"
+				},
+				{
+					"severity": "low",
+					"line": 46,
+					"issue": "冲突检测右侧用 in，会把原型继承字段当成显式配置",
+					"status": "fixed"
+				}
+			]
+		},
+		"extensions/multi-agent/prompt/budget.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 37,
+					"issue": "受保护段落已超预算时仍返回超限文本，类型无法表达是否满足预算",
+					"status": "pending"
+				}
+			]
+		},
+		"extensions/multi-agent/core/shell.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 16,
+					"issue": "sh 只读 stdout，非零退出/超时/缓冲上限时部分输出可能被当成功",
+					"status": "rejected",
+					"reason": "唯一调用点是 worktree remove（fire-and-forget），没有消费输出的场景；等真出现消费方再改返回契约"
+				},
+				{
+					"severity": "low",
+					"line": 72,
+					"issue": "dirSize 两次用 any 绕过 readdirSync 的类型",
+					"status": "pending"
+				}
+			]
+		},
+		"extensions/multi-agent/core/steering.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 35,
+					"issue": "汇总条目靠展示文本正则识别，reason 命中格式会被算成多条",
+					"status": "pending"
+				}
+			]
+		},
+		"extensions/multi-agent/core/sys.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "low",
+					"line": 86,
+					"issue": "repositoryKey 把启动失败/超时/非零退出压成同一条错误",
+					"status": "fixed"
+				}
+			]
+		},
+		"extensions/multi-agent/core/types.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "low",
+					"line": 244,
+					"issue": "RunResult.steering 重复声明 SteeringReceiptEntry 字段",
+					"status": "fixed"
+				},
+				{
+					"severity": "low",
+					"line": 367,
+					"issue": "SpawnArgs.signal 上方注释错位（写的是 qoder config-dir）",
+					"status": "fixed"
+				}
+			]
+		},
+		"extensions/multi-agent/prompt/injection.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": []
+		},
+		"extensions/multi-agent/core/schema/validate.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": []
+		},
+		"extensions/multi-agent/run/dag.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 124,
+					"issue": "清单节点先置 accepted，写盘失败只改返回值，后续可能持久化 accepted",
+					"status": "pending"
+				},
+				{
+					"severity": "medium",
+					"line": 53,
+					"issue": "runDag 混合基线/调度/上游引用/清单写盘且绑死 RUNS_DIR",
+					"status": "pending"
+				},
+				{
+					"severity": "low",
+					"line": 66,
+					"issue": "status: \"pending\" as string 放宽了类型",
+					"status": "pending"
+				}
+			]
+		},
+		"extensions/multi-agent/run/detach-job.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 121,
+					"issue": "共用 catch 把报告渲染异常也算成任务失败",
+					"status": "pending"
+				},
+				{
+					"severity": "medium",
+					"line": 20,
+					"issue": "runBatch/runOptions 用 any，边界无类型检查",
+					"status": "pending"
+				}
+			]
+		},
+		"extensions/multi-agent/prompt/role-loader.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "low",
+					"line": 8,
+					"issue": "TaskSpec.role 由 loader 用模块扩充声明",
+					"status": "fixed"
+				},
+				{
+					"severity": "low",
+					"line": 24,
+					"issue": "parseRoleFile 三类规则交织",
+					"status": "pending"
+				}
+			]
+		},
+		"extensions/multi-agent/bridge/runner-hooks.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "low",
+					"line": 15,
+					"issue": "RunnerLifecycle.a 单字母字段",
+					"status": "pending"
+				}
+			]
+		},
+		"extensions/multi-agent/run/brief.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "low",
+					"line": 83,
+					"issue": "excerpt 的 range 两侧生成完全相同字符串（死分支）",
+					"status": "fixed"
+				}
+			]
+		},
+		"extensions/multi-agent/prompt/role.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": []
+		},
+		"extensions/multi-agent/prompt/snapshot.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": []
+		},
+		"extensions/multi-agent/prompt/types.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": []
+		},
+		"extensions/multi-agent/run/runner-settlement.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 92,
+					"issue": "租约持久化失败原因会被通用 runError 覆盖",
+					"status": "fixed"
+				},
+				{
+					"severity": "medium",
+					"line": 82,
+					"issue": "boardDone 在 attempt.end 结算前发布，面板状态可能早于终态",
+					"status": "pending"
+				}
+			]
+		},
+		"extensions/multi-agent/run/leases.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 62,
+					"issue": "磁盘租约 JSON 可能是 null/畸形，直接赋给 LeaseRecord 会 TypeError 并停掉准入",
+					"status": "fixed"
+				}
+			]
+		},
+		"extensions/multi-agent/run/report.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 178,
+					"issue": "正文与 envelope 各读一次报告来源，竞争下可能不一致",
+					"status": "pending"
+				}
+			]
+		},
+		"extensions/multi-agent/run/sandbox-guard.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "low",
+					"line": 4,
+					"issue": "模块头把 checkWriteScope 说成执行边界，实际只做路径分类",
+					"status": "pending"
+				}
+			]
+		},
+		"extensions/multi-agent/run/scheduler.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "low",
+					"line": 127,
+					"issue": "共享租约模式下队列只剩被封锁组时仍每 100ms 轮询",
+					"status": "pending"
+				}
+			]
+		},
+		"extensions/multi-agent/run/orchestrator/recovery.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "low",
+					"line": 52,
+					"issue": "shouldRepairReport 只返回 boolean，调用方非空断言访问 errors",
+					"status": "pending"
+				}
+			]
+		},
+		"extensions/multi-agent/run/orchestrator/finalize.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": []
+		},
+		"extensions/multi-agent/run/orchestrator/policies.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": []
+		},
+		"extensions/multi-agent/store/job-record.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 19,
+					"issue": "磁盘 record 用 any 直接当 Job，坏 cwd/results 会覆盖合法值",
+					"status": "fixed"
+				}
+			]
+		},
+		"extensions/multi-agent/run/validation.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 212,
+					"issue": "警告与格式错误并存时，同一份报告会失去可修复资格（需先在契约层确认）",
+					"status": "fixed"
+				},
+				{
+					"severity": "low",
+					"line": 124,
+					"issue": "validateChangedFiles 重复规范化并可能重复生成 outside-whitelist",
+					"status": "pending"
+				},
+				{
+					"severity": "low",
+					"line": 292,
+					"issue": "verifyResult 混合进程生命周期、日志、快照与判定",
+					"status": "pending"
+				}
+			]
+		},
+		"extensions/multi-agent/store/checkpoint.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 88,
+					"issue": "排序器重复 statSync，目录消失会整体失败",
+					"status": "fixed"
+				}
+			]
+		},
+		"extensions/multi-agent/store/job-query.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "low",
+					"line": 51,
+					"issue": "matchSnapshot 返回类型允许非法组合",
+					"status": "pending"
+				}
+			]
+		},
+		"extensions/multi-agent/run/session.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "low",
+					"line": 42,
+					"issue": "steering 结局在消息与映射两处保存，可被调用方改分叉",
+					"status": "pending"
+				}
+			]
+		},
+		"extensions/multi-agent/store/heartbeat.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "low",
+					"line": 48,
+					"issue": "refreshRunHeartbeat 混合阶段推导与写盘，传输事件名进存储层",
+					"status": "pending"
+				}
+			]
+		},
+		"extensions/multi-agent/store/cost.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": []
+		},
+		"extensions/multi-agent/store/job-snapshots.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": []
+		},
+		"extensions/multi-agent/store/recent-runs.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 31,
+					"issue": "按目录名截断后再读 meta，无 meta 的目录白占 limit",
+					"status": "fixed"
+				},
+				{
+					"severity": "low",
+					"line": 25,
+					"issue": "Dirent 被降级成 any",
+					"status": "pending"
+				}
+			]
+		},
+		"extensions/multi-agent/store/ledger.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "low",
+					"line": 34,
+					"issue": "兼容台账与 memory 双写各自读时钟，跨分钟会不一致",
+					"status": "fixed"
+				}
+			]
+		},
+		"extensions/multi-agent/store/memory.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 273,
+					"issue": "来源回执先于 index 发布，写失败会让旧条目不可召回",
+					"status": "pending"
+				},
+				{
+					"severity": "architecture",
+					"line": 71,
+					"issue": "store 内 spawn git，违反 store 不启动子进程",
+					"status": "pending-r3"
+				},
+				{
+					"severity": "architecture",
+					"line": 130,
+					"issue": "createMemory 闭包同时管锁/归档/发布/召回/渲染",
+					"status": "pending"
+				}
+			]
+		},
+		"extensions/multi-agent/store/metrics.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 148,
+					"issue": "重试完整性判定未复用已算出的尝试数",
+					"status": "pending"
+				},
+				{
+					"severity": "architecture",
+					"line": 234,
+					"issue": "存储模块内注册 Pi 命令并 notify",
+					"status": "pending"
+				},
+				{
+					"severity": "low",
+					"line": 40,
+					"issue": "同一函数内枚举/解码/合并/计算/诊断",
+					"status": "pending"
+				}
+			]
+		},
+		"extensions/multi-agent/store/logs.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": []
+		},
+		"extensions/multi-agent/store/runs.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 137,
+					"issue": "store 内执行 git（worktree/patch/合并回执）违反依赖方向",
+					"status": "pending-r3"
+				},
+				{
+					"severity": "medium",
+					"line": 27,
+					"issue": "报告工件协议（路径/字节/hash/暂存）与其它持久化同处一文件",
+					"status": "pending"
+				},
+				{
+					"severity": "medium",
+					"line": 111,
+					"issue": "合并回执与记忆回执的持久化契约应分属不同模块",
+					"status": "pending"
+				},
+				{
+					"severity": "medium",
+					"line": 322,
+					"issue": "refresh 混合读盘/存活判定/写回/会话更新",
+					"status": "pending"
+				},
+				{
+					"severity": "medium",
+					"line": 383,
+					"issue": "pruneRuns 混合枚举/保留决策/git 清理/删除，removed 先加后删",
+					"status": "pending"
+				},
+				{
+					"severity": "low",
+					"line": 215,
+					"issue": "meta.json 写入分散；线程索引宜独立模块",
+					"status": "pending"
+				}
+			]
+		},
+		"extensions/multi-agent/ui/agent-commands.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 101,
+					"issue": "agent-profile handler 同时做解析/扫描/调 CLI/写配置/通知",
+					"status": "pending"
+				}
+			]
+		},
+		"extensions/multi-agent/ui/agent-status.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "low",
+					"line": 69,
+					"issue": "start 用 toolCallId??agent、end 用 ??\"\"，缺 ID 时标签残留",
+					"status": "fixed"
+				}
+			]
+		},
+		"extensions/multi-agent/ui/board.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": [
+				{
+					"severity": "low",
+					"line": 36,
+					"issue": "两个计时器各写一份 isolateErrors 边界",
+					"status": "pending"
+				}
+			]
+		},
+		"extensions/multi-agent/ui/brief.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-09T00:00:00Z",
+			"findings": []
+		},
+		"extensions/multi-agent/core/queue-lock.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-13T15:00:00Z",
+			"reviewer": "qoder review-set1",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 77,
+					"issue": "rename 活锁后在 restore 前锁路径为空，第三进程可取得新锁；restore 还会覆盖新锁，现有测试未覆盖三进程交错。",
+					"status": "pending",
+					"source": "review-set1"
+				}
+			]
+		},
+		"extensions/multi-agent/core/reap-daemons.ts": {
+			"status": "fixed",
+			"reviewedAt": "2026-12-13T15:00:00Z",
+			"reviewer": "qoder review-set1",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 215,
+					"issue": "reapSet 重新读取当前 processStart 并与它自身比较，没有保留或比较扫描时身份。",
+					"status": "fixed",
+					"resolution": "scan-time identity：发信号前用扫描时记下的 processStart 比对（set1 high）",
+					"source": "review-set1"
+				}
+			]
+		},
+		"extensions/multi-agent/core/discussion.ts": {
+			"status": "fixed",
+			"reviewedAt": "2026-12-13T15:00:00Z",
+			"reviewer": "qoder review-set1",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 224,
+					"issue": "topVerdict=disagree 也满足 decided 条件并采用 supported.claim，与 SPEC 对 verdict 的定义相反。",
+					"status": "fixed",
+					"resolution": "规则聚合只在多数 agree 时采纳 claim（set1 high）",
+					"source": "review-set1"
+				}
+			]
+		},
+		"extensions/multi-agent/bridge/git.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-13T15:00:00Z",
+			"reviewer": "qoder review-set1",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 67,
+					"issue": "对完整 git diff --binary stdout 使用 trim，可删去最后一个新增行的有效尾随空格。",
+					"status": "pending",
+					"source": "review-set1"
+				}
+			]
+		},
+		"extensions/multi-agent/core/resume-run.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-13T15:00:00Z",
+			"reviewer": "qoder review-set1",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 59,
+					"issue": "resume 可来自无回执的 attempt.json，但 agent 只认 receipt，缺失时固定 codex。",
+					"status": "pending",
+					"source": "review-set1"
+				}
+			]
+		},
+		"extensions/multi-agent/ui/tasks-view.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-13T15:00:00Z",
+			"reviewer": "qoder review-set2",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 89,
+					"issue": "blocked 双计数表达式",
+					"status": "pending",
+					"source": "review-set2"
+				}
+			]
+		},
+		"extensions/multi-agent/orchestration/port.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-13T15:00:00Z",
+			"reviewer": "qoder review-set2",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 203,
+					"issue": "循环耗尽 return undefined 视为已取得锁，但存在从未写入成功的路径",
+					"status": "pending",
+					"source": "review-set2"
+				}
+			]
+		},
+		"extensions/multi-agent/ui/setup.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-13T15:00:00Z",
+			"reviewer": "qoder review-set2",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 55,
+					"issue": "persistPat 静默改写 defaults[agent]",
+					"status": "pending",
+					"source": "review-set2"
+				}
+			]
+		},
+		"extensions/multi-agent/store/memory-source.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-13T15:00:00Z",
+			"reviewer": "qoder review-set2",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 67,
+					"issue": "Layer/Status 与 memory-types.ts:7-8 重复定义且无消费者",
+					"status": "pending",
+					"source": "review-set2"
+				}
+			]
+		},
+		"extensions/multi-agent/ui/tools.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-13T15:00:00Z",
+			"reviewer": "qoder review-set2",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 231,
+					"issue": "delegations++ 在拒派 return 之前，两条拒派路径不递减",
+					"status": "pending",
+					"source": "review-set2"
+				}
+			]
+		},
+		"extensions/multi-agent/run/session-loop.ts": {
+			"status": "fixed",
+			"reviewedAt": "2026-12-13T15:00:00Z",
+			"reviewer": "qoder review-set3",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 202,
+					"issue": "无 liveSessions 的单轮 resume 直接调用 attempt，绕过 claimRunThread/acquireThreadLease。",
+					"status": "fixed",
+					"resolution": "单轮快捷路径也持线程租约（set3 high）",
+					"source": "review-set3"
+				}
+			]
+		},
+		"extensions/multi-agent/bridge/session-close-barrier.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-13T15:00:00Z",
+			"reviewer": "qoder review-set3",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 19,
+					"issue": "Map 保存派生 Promise，却与原始 work 比较，清理条件永远不成立。",
+					"status": "pending",
+					"source": "review-set3"
+				}
+			]
+		},
+		"extensions/multi-agent/core/model-catalog.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-13T15:00:00Z",
+			"reviewer": "qoder review-set3",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 135,
+					"issue": "能力缓存刷新重写 entry 时未保留 unavailable，导致已学模型可用性事实丢失。",
+					"status": "pending",
+					"source": "review-set3"
+				}
+			]
+		},
+		"extensions/multi-agent/bridge/quota-probe.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-13T15:00:00Z",
+			"reviewer": "qoder review-set3",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 30,
+					"issue": "resets_in_seconds 与绝对 resets_at 共用 epoch 转换；若为相对时长会得到 1970 年时间。",
+					"status": "pending",
+					"source": "review-set3"
+				}
+			]
+		},
+		"extensions/multi-agent/ui/cleanup-command.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-13T15:00:00Z",
+			"reviewer": "qoder review-set4",
+			"findings": [
+				{
+					"severity": "high",
+					"line": 30,
+					"issue": "H1：只把 state===\"safe\" 算作可清理，merged 落进 pending 并显示为「需人工判断」",
+					"status": "pending",
+					"source": "review-set4"
+				}
+			]
+		},
+		"extensions/multi-agent/core/worktree-reap.ts": {
+			"status": "fixed",
+			"reviewedAt": "2026-12-13T15:00:00Z",
+			"reviewer": "qoder review-set4",
+			"findings": [
+				{
+					"severity": "high",
+					"line": 196,
+					"issue": "H1/M8：removable = safe || merged，dryRun 下 removable 条目既不进 removed 也不进 kept",
+					"status": "fixed",
+					"resolution": "默认只删 safe；merged 需显式 includeMerged（set4 high）",
+					"source": "review-set4"
+				}
+			]
+		},
+		"extensions/multi-agent/ui/commands.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-13T15:00:00Z",
+			"reviewer": "qoder review-set4",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 151,
+					"issue": "M1：取消路径写 job.status = \"failed\"，而同函数 line 161 提供 --status cancelled 过滤；job-snapshots.ts:222 已接受 cancelled 为合法终态",
+					"status": "pending",
+					"source": "review-set4"
+				}
+			]
+		},
+		"extensions/multi-agent/ui/command-router.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-13T15:00:00Z",
+			"reviewer": "qoder review-set4",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 69,
+					"issue": "M2：RESERVED 15 项无 board（ui/board-command.ts:18 注册于 codex 命名空间），line 120 兜底会把未注册成功的子命令名派给付费 agent",
+					"status": "pending",
+					"source": "review-set4"
+				}
+			]
+		},
+		"extensions/multi-agent/ui/delegate-schema.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-13T15:00:00Z",
+			"reviewer": "qoder review-set4",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 9,
+					"issue": "M6：line 9-11/42 声称 anyOf+const 被 Ark 拒，line 65-81 的 inject 正是 Type.Union([Type.Literal...])；与 AGENTS.md 记录的实测结论冲突",
+					"status": "pending",
+					"source": "review-set4"
+				}
+			]
+		},
+		"extensions/multi-agent/ui/orchestration-command.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-13T15:00:00Z",
+			"reviewer": "qoder review-set5",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 95,
+					"issue": "untracked 按 newest 分为 stale/historic，problems 只计 stale；较早发生的真实丢写可被隐藏。",
+					"status": "pending",
+					"source": "review-set5"
+				}
+			]
+		},
+		"extensions/multi-agent/ui/merge-action.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-13T15:00:00Z",
+			"reviewer": "qoder review-set5",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 84,
+					"issue": "状态检查后仅执行 verify，随后直接 apply；没有比较 baseSha 与主仓 HEAD。",
+					"status": "pending",
+					"source": "review-set5"
+				}
+			]
+		},
+		"extensions/multi-agent/ui/messages-view.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-13T15:00:00Z",
+			"reviewer": "qoder review-set5",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 43,
+					"issue": "视图用任意 replyTo 判已答，与 core/message-channel.ts 仅 answer 判已答的契约冲突。",
+					"status": "pending",
+					"source": "review-set5"
+				}
+			]
+		},
+		"extensions/multi-agent/ui/events.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-13T15:00:00Z",
+			"reviewer": "qoder review-set5",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 87,
+					"issue": "先写带 interrupted 的 marker，最后空调 markSessionEnd 再写一次并清空清单。",
+					"status": "pending",
+					"source": "review-set5"
+				}
+			]
+		},
+		"extensions/multi-agent/ui/merge-tool.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-13T15:00:00Z",
+			"reviewer": "qoder review-set5",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 31,
+					"issue": "工具把 verify JSON.stringify 后拼入 raw args，而 parseMergeArgs 的引号正则不支持转义引号。",
+					"status": "pending",
+					"source": "review-set5"
+				}
+			]
+		},
+		"extensions/multi-agent/orchestration/journal.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-13T15:00:00Z",
+			"reviewer": "qoder review-set6",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 165,
+					"issue": "块注释写「形状坏的条目仍整体失败：无法只跳一个」，代码是 `if (!isPayload(entry.data)) continue;` 静默跳过，返回值 { runs, brokenRunIds } 里没有丢弃计数——与模块头契约 3（log-incomplete 必须与「空日志」可区分）冲突。",
+					"status": "pending",
+					"source": "review-set6"
+				}
+			]
+		},
+		"extensions/multi-agent/ui/pi-tui.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-13T15:00:00Z",
+			"reviewer": "qoder review-set6",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 20,
+					"issue": "PiTui 类型要求 Text/Container/Markdown/Spacer 四个成员，解析成功的判据只检查前三个就 `return mod as PiTui`；缺 Spacer 的 pi-tui 版本会在渲染时 new undefined() 抛 TypeError，而模块头承诺的退化行为是「回落到 Pi 默认渲染」。同文件第 12 行声称「本模块不读 process 全局」，第 45/49 行却默认读 process.argv[1] 与 process.env.PI_TUI_ANCHOR。",
+					"status": "pending",
+					"source": "review-set6"
+				}
+			]
+		},
+		"extensions/multi-agent/ui/questions.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-13T15:00:00Z",
+			"reviewer": "qoder review-set6",
+			"findings": [
+				{
+					"severity": "medium",
+					"line": 63,
+					"issue": "`journalStateToQuestionFields(state, KEEP_DAYS) as unknown as Question` 双重断言且无 why（Question.resumeSpec 是必填字段）；第 156 行紧接着 `typeof question.resumeSpec?.cwd !== \"string\"` 对必填字段做可选链，说明代码自己不信这个断言。若投影真缺 resumeSpec，consume 第 270 行 `...selected.resumeSpec` 会产出没有 cwd/task 的派发规格。",
+					"status": "pending",
+					"source": "review-set6"
+				}
+			]
+		}
+	}
 }

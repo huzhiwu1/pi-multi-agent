@@ -16,15 +16,15 @@ const BARRIER_MS = 15_000;
 /** 登记一次正在进行的关闭；同一会话多次关闭以最后一次为准（都指向同一份槽位释放）。 */
 export function trackSessionClose(sessionId: string | undefined, work: Promise<unknown>): void {
 	if (!sessionId) return;
-	closing.set(
-		sessionId,
-		work
-			.catch(() => undefined)
-			.finally(() => {
-				// 只有仍是自己那一条时才删，避免后一次关闭被前一次删掉
-				if (closing.get(sessionId) === undefined || closing.get(sessionId) === work) closing.delete(sessionId);
-			}),
-	);
+	// 必须把**派生出来的**那条 promise 存进 map 并拿它比较：上一版比较的是原始 `work`，
+	// 与 map 里存的 finally 链永远不相等，于是条目永不删除（评审 set3 medium，实测可复现）。
+	const tracked = work
+		.catch(() => undefined)
+		.finally(() => {
+			// 只有仍是自己那一条时才删，避免后一次关闭被前一次删掉
+			if (closing.get(sessionId) === tracked) closing.delete(sessionId);
+		});
+	closing.set(sessionId, tracked);
 }
 
 /** resume 之前等这条会话关完（没有人在关就是 no-op）。 */

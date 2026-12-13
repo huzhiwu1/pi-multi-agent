@@ -191,10 +191,19 @@ export interface ReapResult {
  * 回收"确定没东西可丢"的 worktree。默认真删（只删 safe 档）；`dryRun` 时只报不删。
  * 脏副本一律不删——宁可留一堆目录让 `/agent cleanup` 列出来，也不能吞掉别人的改动。
  */
-export function reapCleanWorktrees(options: { worktreeDir: string; runsDir?: string; repoCwd: string; dryRun?: boolean }): ReapResult {
+export function reapCleanWorktrees(options: {
+	worktreeDir: string;
+	runsDir?: string;
+	repoCwd: string;
+	dryRun?: boolean;
+	/** 连 `merged` 档一起删（需显式传 true）：merged 只保证补丁合过，副本里可能有未提交的文件。 */
+	includeMerged?: boolean;
+}): ReapResult {
 	const entries = inspectWorktrees(options);
-	// safe 与 merged 都能删：前者没东西，后者内容已在主干。其余（dirty/committed/running/unknown）一律保留。
-	const removable = (state: WorktreeEntry["state"]) => state === "safe" || state === "merged";
+	// 默认**只删 safe**。`merged` 曾经也被当成可删，但 `/agent cleanup` 的文案把 merged 列在
+	// 「需人工判断」里——承诺与实际不一致就会静默删掉别人还没提交的改动（评审 set4 high）。
+	// 要清 merged 只能显式 `includeMerged`。
+	const removable = (state: WorktreeEntry["state"]) => state === "safe" || (options.includeMerged === true && state === "merged");
 	const kept = entries.filter((entry) => !removable(entry.state));
 	const removed: string[] = [];
 	const registered = registeredWorktrees(options.repoCwd);

@@ -64,6 +64,13 @@ export async function runSessionTurns(options: {
 	 */
 	const claimRunThread = async (threadId: string, waitMs = 0): Promise<boolean> => {
 		if (heldThreadLease?.threadId === threadId) return true;
+		// 换会话（续跑/steer 改了 threadId）时必须先放掉旧租约：直接覆盖句柄会让旧租约一直挂着，
+		// 直到进程退出或 TTL 过期——期间别的 run resume 那个会话会排队等一个没人持有的锁
+		// （评审 set3 medium，实测可复现）。
+		if (heldThreadLease) {
+			releaseThreadLease(heldThreadLease.threadId, heldThreadLease.attemptId);
+			heldThreadLease = undefined;
+		}
 		const deadline = Date.now() + Math.max(0, waitMs);
 		for (;;) {
 			heldThreadLease = acquireThreadLease({ threadId, attemptId: leaseAttemptId, runDir: run.runDir });
@@ -198,11 +205,57 @@ export async function runSessionTurns(options: {
 	}
 }
 
+/**
+ * 单轮快捷路径（没有 steering、没有 liveSession 时）也要**持租约**。
+ *
+ * 以前这条路径直接 `attempt()`，完全绕过 `runSessionTurns` 里的 `claimRunThread`——
+ * 于是两个进程可以对同一个 thread 各开一个会话（qoder 撞 `SESSION_ALREADY_OPEN`、
+ * codex 被自家兜底抢走 writer）。I-078 之后租约覆盖了续跑/多轮，唯独漏了这条快捷路径
+ * （评审 set3 high）。
+ */
+function runSingleTurnLeased(options: Omit<Parameters<typeof runSessionTurns>[0], "queue">) {
+	const threadId = options.run.resumeThread;
+	if (!threadId) return options.attempt({ turn: 1, resume: undefined, forkFrom: options.run.forkFrom });
+	const attemptId = prepareAttemptId(options.run.runId);
+	const deadline = Date.now() + readThreadLeaseWaitMs();
+	const tryClaim = () => acquireThreadLease({ threadId, attemptId, runDir: options.run.runDir });
+	let lease = tryClaim();
+	if (!lease) {
+		appendRetryDetail(options.run.runDir, 0, `thread ${threadId.slice(0, 36)} 被另一个活跃 run 持有（单轮路径），排队等待`);
+		return (async () => {
+			while (!lease && Date.now() < deadline) {
+				// 不 unref：等待期间进程必须活着（Node 22 上 unref 会让 promise 不落地）。
+				await new Promise<void>((resolve) => setTimeout(resolve, 100));
+				lease = tryClaim();
+			}
+			if (!lease)
+				return {
+					...skipResult(options.run.name, "thread 被另一个活跃 run 持有"),
+					id: options.run.runId,
+					runDir: options.run.runDir,
+					error: `thread ${threadId} 被另一个活跃 run 持有（等满 ${Math.round(readThreadLeaseWaitMs() / 1000)}s 仍未释放）`,
+				} as RunResult;
+			try {
+				return await options.attempt({ turn: 1, resume: threadId, forkFrom: options.run.forkFrom });
+			} finally {
+				releaseThreadLease(lease.threadId, lease.attemptId);
+			}
+		})();
+	}
+	return (async () => {
+		try {
+			return await options.attempt({ turn: 1, resume: threadId, forkFrom: options.run.forkFrom });
+		} finally {
+			releaseThreadLease(lease.threadId, lease.attemptId);
+		}
+	})();
+}
+
 /** Standalone callers without a registry only need a queue for explicit steering. */
 export function runTaskSession(steer: string[] | undefined, options: Omit<Parameters<typeof runSessionTurns>[0], "queue">) {
 	const multiTurnEnabled = (options.maxTurns ?? 1) > 1;
 	if (!steer?.length && !options.steeringHistory && !multiTurnEnabled && (!options.liveSessions || options.signal?.aborted))
-		return options.attempt({ turn: 1, resume: options.run.resumeThread, forkFrom: options.run.forkFrom });
+		return runSingleTurnLeased(options);
 	const queue = createSteeringQueue();
 	for (const message of steer ?? []) queue.push(message);
 	return runSessionTurns({ ...options, queue, preserveUnsteeredResult: !steer?.length && !multiTurnEnabled });

@@ -229,7 +229,10 @@ export function aggregateByRule(positions: readonly Position[], agenda: DiscussA
 	const [topVerdict, topCount] = ranked[0] ?? ["uncertain" as Verdict, 0];
 	const tie = ranked.length > 1 && ranked[1][1] === topCount;
 	const supported = alive.find((entry) => entry.verdict === topVerdict);
-	const decided = !tie && topVerdict !== "uncertain" && supported ? supported.claim : "no-decision";
+	// 只有**多数赞成**时才能把赞成方的 claim 当结论。多数是 `disagree` 意味着大家在反对这个提案，
+	// 此时把某条反对 claim 写成 decision 等于"结论与投票相反"（评审 set1 high）；
+	// 规则聚合没有能力合成"替代方案"，所以退回 `no-decision`，由人/Pi 决定。
+	const decided = !tie && topVerdict === "agree" && supported ? supported.claim : "no-decision";
 	const degraded = alive.length < 2;
 	return {
 		decision: decided,

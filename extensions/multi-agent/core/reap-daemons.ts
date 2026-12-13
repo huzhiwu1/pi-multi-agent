@@ -28,6 +28,8 @@ export interface OrphanDaemon {
 	autoReapable: boolean;
 	/** 给人看的一句话依据 */
 	reason: string;
+	/** 扫描那一刻的启动标识：发信号前必须拿它比对，否则 pid 被复用就会打到别人身上。 */
+	processStart?: string;
 }
 
 /** /proc 里判孤儿要用的几项事实 */
@@ -218,9 +220,10 @@ function reapSet(entries: OrphanDaemon[], dryRun: boolean): ReapResult {
 	let freedMb = 0;
 	for (const entry of entries) {
 		if (dryRun) continue;
-		// 先记标识：SIGTERM 之后进程可能已退出，那时读不到就不能把"读不到"当成"没变"
-		const startAtKill = processStart(entry.pid);
-		if (signal(entry.pid, startAtKill, "SIGTERM")) {
+		// 必须用**扫描时**记下的身份比对：现读一次再和它自己比，等于永远相等——
+		// pid 在扫描与发信号之间被复用时会打到无关进程上（评审 set1 high，实测可构造）。
+		const startAtScan = entry.processStart ?? processStart(entry.pid);
+		if (signal(entry.pid, startAtScan, "SIGTERM")) {
 			killed += 1;
 			freedMb += entry.rssMb;
 		}

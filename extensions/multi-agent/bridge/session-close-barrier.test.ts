@@ -34,6 +34,37 @@ test("关闭未完成时 resume 必须等它（另一个 run 拿到租约也不�
 	assert.equal(closed, true);
 });
 
+test("登记过的关闭完成后**必须**从表里删除（否则表只增不减，评审 set3 medium）", async () => {
+	resetSessionCloseBarrierForTest();
+	const closing = Promise.resolve();
+	trackSessionClose(SESSION, closing);
+	// 让 finally 链跑完
+	await waitForSessionClose(SESSION);
+	await Promise.resolve();
+	// 用"再登记一次能否被识别为最新"间接观察内部状态：若旧条目还在，第二次 close 的
+	// finally 会因为身份不等而删不掉它，表就永久留着这条会话。
+	let release!: () => void;
+	const second = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	trackSessionClose(SESSION, second);
+	let passed = false;
+	const waiting = waitForSessionClose(SESSION).then(() => {
+		passed = true;
+	});
+	await new Promise((resolve) => setTimeout(resolve, 10));
+	assert.equal(passed, false, "第二次关闭未完成时仍要等");
+	release();
+	await waiting;
+	await Promise.resolve();
+	// 表清空后再等应当立即放行
+	let immediate = false;
+	await waitForSessionClose(SESSION).then(() => {
+		immediate = true;
+	});
+	assert.equal(immediate, true);
+});
+
 test("反向：没有登记（或不是这条会话）时立即放行，不许把无关的 resume 拖住", async () => {
 	resetSessionCloseBarrierForTest();
 	let release!: () => void;

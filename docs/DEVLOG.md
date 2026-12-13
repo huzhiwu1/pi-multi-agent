@@ -2843,3 +2843,35 @@ G13 跨进程并发协商 ✅。
 
 验证：quick-check 全绿；verify-by-name 0 新增失败；smoke 10 tools + 30 commands。
 5 个用例文件按新契约更新（旧断言锁的正是"把人拉进来"，已换成反向断言）。
+
+## 2026-12-13 六路评审回执合并 + 四个 high 级修复
+
+**评审规模**：6 路只读 agent 并行，21 块 / 146 文件 / 14,036 行，全部读完；6 个 run 全部自报 completed。
+
+**注意：6 个 run 在回执里都标了 `failed`** —— 触发的是 `missing-field: blocker/nextStep` 与
+`verify-failed: exit 129`（我给它们的 `verify` 是 `git status --porcelain`，在它们的 sandbox 里返回 129），
+以及 `concurrent-change`（我在它们运行期间提交了 3 次——I-081 的坑又踩了一次，好在只读任务不判 base-drift）。
+**评审结论本身有效**：报告正文与证据都完整落盘。
+
+**我自己复核后修的四个 high**（报告原话 vs 代码实况，逐条核对过）：
+
+| 评审结论 | 复核结果 | 修法 |
+|---|---|---|
+`core/reap-daemons.ts:215-228` PID 复用防护失效 | **成立**：`signal()` 用的是发信号前**现读**的 processStart，等于拿它跟自己比，永远相等 → pid 被复用会打到无关进程 | 改用扫描时记下的 `entry.processStart`（`OrphanDaemon` 新增字段） |
+`ui/cleanup-command.ts` 承诺 merged 需人工判断、`--yes` 却删 merged | **成立**：`worktree-reap.ts` 的 `removable = safe \|\| merged` | 默认只删 `safe`；`merged` 需显式 `includeMerged`，用例加反向断言 |
+`core/discussion.ts:224-236` 多数 disagree 仍采纳反对 claim 当结论 | **成立**：`topVerdict` 为 disagree 时把某条反对 claim 写进 `decision` | 规则聚合只在多数 `agree` 时采纳 claim，否则 `no-decision` |
+`run/session-loop.ts:202-205` 单轮 resume 绕过线程租约 | **成立**：`runTaskSession` 的快捷路径直接 `attempt()`，没经过 `claimRunThread` | 新增 `runSingleTurnLeased`：单轮路径也取租约（含排队与失败文案），结束时释放 |
+
+**另修两个 medium**（都是真 bug、都便宜）：
+- `bridge/session-close-barrier.ts:19-26`：map 存派生 promise 却与原始 `work` 比较 → 条目永不删除（表只增不减）。改为比较 `tracked`，用例加"清空后立即放行"。
+- `run/session-loop.ts:65-70`：切换 threadId 时直接覆盖 `heldThreadLease`，旧租约泄漏到进程退出。改为先释放旧句柄。
+
+**账本**：27 条 findings 已并入 `docs/review-ledger.json`（98 个文件有条目），
+high 已标 `fixed` + 修法，其余为 `pending`（含 medium/low 清单与出处，按需分批修）。
+
+**验证**：quick-check 全绿；verify-by-name 0 新增失败；smoke 10 tools + 30 commands。
+新增/更新用例：`discussion.test.ts`（多数反对不得采纳）、`worktree-reap.test.ts`（merged 默认不删 + 显式才删）、
+`session-close-barrier.test.ts`（条目必须删除）。
+
+**教训（第二次记）**：派发期间不要在仓库提交。这次虽然只是让回执多几条 `concurrent-change`，
+但如果任务有写操作就会直接判 `base-drift`（I-081）。规矩照旧：先派发，再提交，或让任务走 worktree。
