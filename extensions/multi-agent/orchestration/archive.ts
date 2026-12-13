@@ -73,7 +73,13 @@ function archiveSequenceTails(root: string): Map<string, number> {
  * 为什么不能保留原号：intent/notified 被删掉后，原 settled/answered 往往从 seq=2、3 开始；
  * foldJournal/foldQuestions 会把这种链头判成 log-incomplete。重盖只改信封，不改任何业务事实。
  */
-function compactEntries(entries: readonly JournalEntry[], tails: Map<string, number>): JournalEntry[] {
+/**
+ * 纯压缩：给定一批条目，返回应当永久保留的终态事实。
+ *
+ * 导出是**为了可测**：真正的 `archiveDay` 要开 durable storage，而压缩规则本身是纯函数，
+ * 用测试锁规则比锁 IO 更可靠（IO 部分由 retention.test.ts 覆盖调用顺序）。
+ */
+export function compactEntries(entries: readonly JournalEntry[], tails: Map<string, number> = new Map()): JournalEntry[] {
 	const askedQuestions = new Set<string>();
 	const terminalQuestions = new Set<string>();
 	for (const entry of entries) {
