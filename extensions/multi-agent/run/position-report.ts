@@ -23,17 +23,32 @@ function jsonObjectAt(text: string, start: number): string | undefined {
 	return undefined;
 }
 
-/** 取最后一个带 claim 的对象：结论通常在报告末尾，前面的同形对象往往只是格式示例。 */
-function structuredPosition(text: string): Position | undefined {
+/**
+ * 取最后一个带 claim 的立场对象：结论通常在报告末尾，前面的同形对象往往只是格式示例。
+ *
+ * 也要认得**报告信封**：外部 agent 的结构化输出永远是 `{status,summary,report,…}`，
+ * 立场常常被塞在 `report` 里（对象）或 `report` 字符串里（qoder 会把 q1/q2 写成散文再夹一段 JSON）。
+ * 实测 2026-12-13：两个参与方都答对了却被判 unparsed / 抛错，整场讨论降为 no-decision。
+ */
+function structuredPosition(text: string, depth = 0): Position | undefined {
 	let found: Position | undefined;
 	for (let start = text.indexOf("{"); start !== -1; start = text.indexOf("{", start + 1)) {
 		const candidate = jsonObjectAt(text, start);
 		if (candidate === undefined) continue;
 		try {
 			const value: unknown = JSON.parse(candidate);
+			if (typeof value !== "object" || value === null) continue;
 			// 类型系统表达不了"JSON.parse 的结果里有字符串 claim"这个运行时判断，所以在判断之后才收窄类型。
-			if (typeof value === "object" && value !== null && typeof (value as { claim?: unknown }).claim === "string")
-				found = value as Position;
+			const outer = value as { claim?: unknown; report?: unknown };
+			if (typeof outer.claim === "string") found = value as Position;
+			// 信封里的立场：`report` 是对象就直接取，是字符串就再扫一层（最多两层，避免自引用文本无限递归）。
+			else if (depth < 2 && outer.report !== undefined) {
+				const inner =
+					typeof outer.report === "string"
+						? structuredPosition(outer.report, depth + 1)
+						: structuredPosition(JSON.stringify(outer.report), depth + 1);
+				if (inner && typeof inner.claim === "string" && inner.claim) found = inner;
+			}
 		} catch {
 			/* 花括号片段不是 JSON（比如报告里的代码示例）：跳过 */
 		}

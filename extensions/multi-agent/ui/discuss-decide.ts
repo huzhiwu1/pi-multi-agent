@@ -132,9 +132,14 @@ function dispatchPosition(
 			baseCwd,
 			signal,
 		});
+		// 立场能解析出来就行：派发被判 failed 不等于没答案。
+		// 实测（2026-12-13）：read 沙箱参与方因并发写者的 changed-files 误判被标 failed，
+		// 而它的 lastMessage 里有一份完整合法的立场——旧实现直接把答案丢掉，讨论降为 no-decision。
+		const position = parsePositionReport(result?.lastMessage ?? "");
+		if (position.status === undefined) return position;
 		if (result?.status !== "completed")
 			throw new Error(`派发没有完成（${result?.status ?? "没有结果"}）：${(result?.lastMessage ?? "").slice(0, 300)}`);
-		return parsePositionReport(result.lastMessage);
+		return position;
 	};
 }
 

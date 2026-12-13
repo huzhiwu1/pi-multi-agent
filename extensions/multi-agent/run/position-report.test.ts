@@ -20,3 +20,27 @@ test("报告解析失败保留 800 字符原文", () => {
 	assert.match(parsed.rawText ?? "", /^没有 JSON 的立场/);
 	assert.equal(parsed.claim, "");
 });
+
+test("认得报告信封：立场在 report 对象里也算数（外部 agent 的结构化输出）", () => {
+	const envelope = JSON.stringify({
+		status: "completed",
+		summary: "建议采纳 A",
+		report: { claim: "A 现状收口", evidence: ["e1"], risks: ["幂等未验证"], verdict: "agree", confidence: 0.8, answered: [] },
+	});
+	const position = parsePositionReport(envelope);
+	assert.equal(position.status, undefined, "信封里的立场是合法的，不该判 unparsed");
+	assert.equal(position.claim, "A 现状收口");
+	assert.equal(position.verdict, "agree");
+});
+
+test("认得报告信封：report 是散文、里面夹一段立场 JSON 也算数", () => {
+	const envelope = JSON.stringify({
+		status: "completed",
+		summary: "看正文",
+		report: 'q1：采纳 A。q2：0 条。\n{"claim":"B 低层六态账本","evidence":["e2"],"risks":[],"verdict":"disagree","confidence":0.5,"answered":[]}',
+	});
+	const position = parsePositionReport(envelope);
+	assert.equal(position.status, undefined);
+	assert.equal(position.claim, "B 低层六态账本");
+	assert.equal(position.verdict, "disagree");
+});

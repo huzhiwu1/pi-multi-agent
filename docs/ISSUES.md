@@ -2342,3 +2342,43 @@ continuations=2、prompt 含 brief 路径）；② 反向断言：普通失败�
 
 **同类检查**（全局视角）：app-server 侧没有 780s 硬上限（`attempt-watch` 是活动超时），
 所以这条只影响 sdk-qoder；`retry-phase` 的传输重试不会碰到它（`isTransportFailure` 明确排除 timeout）。
+
+## I-078 · 多个 Pi 进程共享同一个 daemon：同 profile 并发会互相打断（2026-12-13）
+
+**现场**：本机同时有 **3 个活着的 Pi 会话**（pid 3051/3054、7032/7034、1198889/1198891，已跑 21~26 小时），
+而 `~/.pi/agent/daemon-registry.json` 里每个 profile **只有一条记录**（qoder-fe/agent/be 的 daemon
+都由最早那个 Pi 进程 1198891 起、至今仍在服务）。于是：
+
+- `mxlmrzvl-meta-retire-C1`（qoder-agent）在 147s 被 `aborted_streaming: Operation aborted` 打断，
+  烧了 17.89 credits，**工作区零改动**；
+- 更早的 `already open` 家族（I-075/I-077）也是同一类冲突：daemon 里那条会话是**别的 Pi 进程**开的。
+
+**根因**：daemon 按 profile 共享（为了热启动），但**没有跨进程的"这个 profile 此刻有谁在用"的租约**。
+两个 Pi 进程同时往同一 profile 派任务时，一个的 interrupt/close 会落到另一个的会话上。
+
+**已做的缓解**（不是根治）：I-075（`already open` 判可重试 + 丢 resume）、I-077（超时释放会话 +
+续跑撞 already open 换新会话）。都不阻止"第一次就撞上"。
+
+**待裁决**（下一步）：同 profile 跨进程要不要加租约——
+A) 加锁排队（简单，代价是并发度降为 1/进程组）；B) 每进程独占 daemon（丢热启动，780s 上限下冷启成本高）；
+C) 保持共享 + 出错重试（现状）；D) 检测到冲突就另起一个 daemon（注册表要支持一个 profile 多条）。
+
+## I-079 · 讨论两个参与方都答对，却被判 failed/unparsed → no-decision（2026-12-13）
+
+**现象**（讨论 `a7dc8115`，codex + qoder-fe）：两者独立都选了 A（现状收口），
+存活方仍是 0 → 规则聚合 `no-decision`。**答案是对的，桥断了。**
+
+**三处根因（前两处已修，第三处单列）**
+1. **参与方被套上 AgentReport 契约**：`mxln4sb2-discuss-r1-codex` 的
+   `validation.errors = [invalid-field: report, invalid-field: blocker]` → 判 failed；
+   随后恢复流程又去修报告，撞上 app-server 的 `thread … is closing` → `report-not-completed`。
+   根因：`respondWith` 只改了 brief 文本，**没关掉 AgentReport schema 校验**。
+2. `ui/discuss-decide.ts:135` 只要 `status !== "completed"` 就抛错，**丢掉已经拿到的立场**。
+3. `run/position-report.ts` 只认顶层 `claim`；而外部 agent 的结构化输出永远是信封
+   `{status,summary,report,…}`，立场被塞在 `report`（对象或散文里的 JSON）→ `unparsed`。
+
+**修法（本提交）**：解析器认信封（`report` 对象 / `report` 字符串里的 JSON，最多两层）；
+`dispatchPosition` 先解析、解析得到立场就用，只有真拿不到才抛错。
+**未修（下一步）**：`respondWith` 任务不跑 AgentReport schema 校验——这属于报告契约层，单列。
+
+**回归用例**：`run/position-report.test.ts` 新增两条（信封对象 / 散文夹 JSON）。

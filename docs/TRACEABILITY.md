@@ -130,7 +130,8 @@
 | **B0** 接原语 | port + `open(paused)→inspectLive→recover→resume` 顺序 | ✅ 完成 | `orchestration/port.ts`、`port.test.ts`（含真 SIGKILL 用例） |
 | **B0.5/B0.6** 接线与自愈 | 开关、惰性 import、`/codex orchestration`、reload/切会话安全 | ✅ 完成（含评审返工 F1-F7 + 锁接管 + 进程内单例） | `enable.ts`、`paths.ts`、`wiring.test.ts`、I-059 |
 | **B1** 派发双写 + 保留期 | intent/settled 双写、对账门、`PI_RETENTION` | ✅ 完成（实现改为 entry 日志层，非 ExternalDispatch task） | `journal.ts`、`mirror.ts`、`reconcile-scan.ts`、`retention.ts` |
-| **B2** 通信改 Submission | steer / ask / answer 全走 Inbox，`requestId` 去重 | 🟡 **提问写端已日志化**：asked/answered/cancelled/notified 事实、批量原子写、锁内 claim、缓存 hydration 与异步结算均已接线，questions.json 及三件过渡件删除 | **未做**：steer 全面改走 Submission/Inbox、`requestId` 去重、`dropped` 进回执。六条契约用例在 `test/regressions/20261213-question-write-async.test.ts`；本隔离环境缺 node_modules，完整闸门待补跑 |
+| **B2** 通信改 Submission | steer / ask / answer 全走 Inbox，`requestId` 去重 | 🟡 **提问写端已日志化**：asked/answered/cancelled/notified 事实、批量原子写、锁内 claim、缓存 hydration 与异步结算均已接线，questions.json 及三件过渡件删除 | **已核（2026-12-13）**：`requestId` 去重已在 `bridge/message-relay.ts:41`；`dropped` 已随 `receipt.steering` 落盘（`store/receipt.ts:67,239`）。
+**未做**：steer 全量改走 Submission/Inbox（侦察结论：官方 `submit().wait()` 会启动 Pi 内部 generation，不能直接接外部会话；两个讨论参与方独立选「现状收口」，未形成正式裁决）。六条契约用例在 `test/regressions/20261213-question-write-async.test.ts`；本隔离环境缺 node_modules，完整闸门待补跑 |
 | **B2a/B2b** 恢复改日志 | 恢复只认日志 + intent 打点 | ✅ 完成 | `port.recover`（journal ∪ 投影、journal-missing、terminal-on-disk）、端到端用例 |
 | **B3** 派生替换 | 回执/看板/footer/成本改 fold；删 meta/result/heartbeat/checkpoint/attempts/questions | 🟡 **派发类已收口**：`result.json` 完全退役（停写 + 读端并入 meta + 存量删 + 回填模块移除）、`checkpoint.json` 整模块退役、`attempts.json` 退役（是 bridge-events 的副本）、`attempt.json` 与 `heartbeat.json` 判明是**运行时状态不删**（删 heartbeat 会让崩掉的 run 永远补不上回执） | **剩**：`meta.json`（16 个读端，卡在「日志默认开」这个产品决策）、`questions.json`（卡在 B2 写端）、看板/成本改 fold、G13/G14/G15 |
 | **B4** 放开自由度 | 去硬 schema 门槛、审批双向、一 run 多轮、会话只存指针、G16、§6.9 停注入 | 🟡 **三件已落地**：①审批权限控制与开关已删除，三传输收到请求固定 allow + `no-permission-control` 留痕，回执恒写 `effectiveApprovalPolicy="allow-all"`；②`mount` 停注入（改 `--add-dir` 只读根 + `--with-mcp` opt-in + 幂等清理与备份）；③`multiTurn`（`PI_AGENT_MAX_TURNS`，默认 1；报告判停 + turn-limit + thread lease + app-server 非终态保留 writer） | **剩**：`homeMount`、会话只存指针（单向门）、去硬 schema 门槛。证据：`approval-policy.test.ts`、`approval-wiring.test.ts`、`app-server.test.ts` 固定放行契约；`test/regressions/20261213-multiturn-contract.test.ts` 六条、`run/thread-lease.test.ts` 两条。需要人拍板时只接 agent 的 blocked/提问通道 |
@@ -148,7 +149,7 @@ verify-by-name/smoke 的结果见本轮 DEVLOG，不能把未运行写成通过�
 **未做**：steer/ask/answer 全面改走 Submission/Inbox、`requestId` 去重、`dropped` 进回执。
 
 **一句话结论**：提问的“日志即真相”读写闭环已成立，questions.json 已删出契约；
-Submission/Inbox 全面迁移、meta.json 与看板/成本派生替换仍未完成。
+Submission/Inbox 全面迁移经评估不采纳（见上）；meta.json 退役已到 C1（读端归零），写端（C2）未做。
 
 ## 消息 relay 生产接线（2026-12-13）
 
