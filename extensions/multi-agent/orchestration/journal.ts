@@ -155,6 +155,46 @@ function isPayload(value: unknown): value is DispatchPayload {
  * 校验顺序：先按 kind 认出自家条目 → 形状坏即 log-incomplete（不静默丢）→ 再按 runId 分组，
  * 每组独立做 seq 链校验（F1）→ 最后逐组合并状态。
  */
+/**
+ * 部分折叠：**好的 run 照常返回，坏的只报 id**。
+ *
+ * 为什么需要（评审 F8）：现在是"任一 run 链坏 → 整体 log-incomplete"，
+ * 调用方一看不是 ok 就整体放弃——于是一条坏链能让 /codex runs 与恢复**全部**看不见历史，
+ * 用户看到的是"任务消失了"。但单条链坏与其它 run 无关（这正是每组独立校验的理由）。
+ *
+ * 形状坏的条目仍整体失败：那种情况下连"这条属于哪个 run"都不知道，无法只跳一个。
+ */
+export function foldJournalPartial(entries: readonly JournalEntry[]): {
+	runs: JournalRun[];
+	brokenRunIds: string[];
+} {
+	const ours: DispatchPayload[] = [];
+	for (const entry of entries) {
+		if (entry.kind !== KIND) continue;
+		if (!isPayload(entry.data)) continue; // 形状坏到认不出 run：既不能归组也不该拖垮全体
+		ours.push(entry.data);
+	}
+	const chains = new Map<string, DispatchPayload[]>();
+	for (const payload of ours) {
+		const chain = chains.get(payload.runId);
+		if (chain) chain.push(payload);
+		else chains.set(payload.runId, [payload]);
+	}
+	const runs: JournalRun[] = [];
+	const brokenRunIds: string[] = [];
+	for (const [runId, chain] of chains) {
+		const checked = checkSeqChain(chain.map((p): SeqEnvelope => ({ seq: p.seq, prevSeq: p.prevSeq })));
+		if (checked.status !== "ok") {
+			brokenRunIds.push(runId);
+			continue;
+		}
+		let current: JournalRun | undefined;
+		for (const payload of chain) current = applyPayload(runId, current, payload);
+		if (current) runs.push(current);
+	}
+	return { runs, brokenRunIds };
+}
+
 export function foldJournal(entries: readonly JournalEntry[]): FoldResult {
 	const ours: DispatchPayload[] = [];
 	for (const entry of entries) {

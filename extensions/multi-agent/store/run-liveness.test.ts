@@ -87,3 +87,24 @@ test("子 CLI 还活着 → alive（Pi 死了但孩子还在跑，F2 补的数�
 	assert.equal(verdict.state, "alive");
 	assert.match(verdict.reason, /child/);
 });
+
+test("一条坏链不许抹掉全部历史（部分折叠）", async () => {
+	const { foldJournalPartial } = await import("../orchestration/journal.js");
+	const fact = (runId: string, seq: number, prevSeq: number | null) => ({
+		kind: "orchestration.dispatch",
+		data: { runId, kind: "settled", seq, prevSeq, at: 1, status: "done", agent: "codex", name: runId },
+	});
+	const entries = [
+		fact("good-1", 1, null),
+		fact("good-2", 1, null),
+		// 坏链：seq 跳号（prevSeq 对不上）
+		fact("broken", 3, 1),
+	] as never;
+	const { runs, brokenRunIds } = foldJournalPartial(entries);
+	assert.deepEqual(runs.map((run) => run.runId).sort(), ["good-1", "good-2"], "好的 run 必须照常返回");
+	assert.deepEqual(brokenRunIds, ["broken"], "坏的单独报出来，供 UI 明示");
+	// 反向：全好时不许误报
+	const clean = foldJournalPartial([fact("only", 1, null)] as never);
+	assert.deepEqual(clean.brokenRunIds, []);
+	assert.equal(clean.runs.length, 1);
+});

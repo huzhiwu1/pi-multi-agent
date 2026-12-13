@@ -18,7 +18,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { hostname } from "node:os";
 import { basename, join } from "node:path";
 import { agentDir } from "../core/config.js";
-import { foldJournal, type JournalRun } from "../orchestration/journal.js";
+import { foldJournalPartial, type JournalRun } from "../orchestration/journal.js";
 import { readAllJournalRootsSync } from "../orchestration/journal-days.js";
 import { foreignWriters } from "../run/presence.js";
 import { processAlive } from "../core/sys.js";
@@ -90,13 +90,24 @@ export function judgeLiveness(
 	return { state: "unknown", reason: "no-evidence" };
 }
 
-/** 一次折叠整个日志：恢复/清理都是"扫全量"，别按 run 反复折叠。 */
+/**
+ * 一次折叠整个日志：恢复/清理都是"扫全量"，别按 run 反复折叠。
+ *
+ * 两个必需的性质（评审 F8）：
+ * 1. **扫全部 owner 根 + 全部日期根**：日志按 `<agentDir>/orchestration/<ownerSlug>/<日期>/` 分根，
+ *    拿 runId 无法反查根；只有全量合并才能让"昨天那个会话的 run"仍然可定位。
+ * 2. **部分折叠**：一条坏链不许抹掉全部历史（`foldJournalPartial`），坏的 runId 单独报出来。
+ */
 export function loadJournalRuns(): Map<string, JournalRun> {
-	const fold = foldJournal(readAllJournalRootsSync(join(agentDir(), "orchestration")));
+	const { runs } = foldJournalPartial(readAllJournalRootsSync(join(agentDir(), "orchestration")));
 	const map = new Map<string, JournalRun>();
-	if (fold.status !== "ok") return map;
-	for (const run of fold.runs) if (run.runId) map.set(run.runId, run);
+	for (const run of runs) if (run.runId) map.set(run.runId, run);
 	return map;
+}
+
+/** 坏链清单：调用方要在 UI 明示"这几条历史读不出来"，而不是假装它们不存在。 */
+export function brokenJournalRunIds(): string[] {
+	return foldJournalPartial(readAllJournalRootsSync(join(agentDir(), "orchestration"))).brokenRunIds;
 }
 
 /**
