@@ -21,15 +21,18 @@ export function mergeRefusal(input: {
 	// 真实场景：run 目录被清、回执写了一半、或人指错了 runDir。
 	// 证据来源（meta 退役 C1）：回执的 evidence.planOnly；老 run 没有回执则直接拒绝。
 	if (input.planOnly === undefined) {
-		let planOnly: boolean | undefined;
+		let receipt: ReturnType<typeof readReceipt>;
 		try {
-			planOnly = readReceipt(input.runDir)?.evidence?.planOnly;
+			receipt = readReceipt(input.runDir);
 		} catch (error) {
 			return `不合并：无法读取 ${input.runDir}/receipt.json（${error instanceof Error ? error.message : error}），先确认这次 run 是计划还是实现。`;
 		}
-		if (planOnly === undefined)
-			return `不合并：${input.runDir} 没有可用的 planOnly 证据（回执缺失或是 meta 时代的旧 run），先确认这次 run 是计划还是实现。`;
-		input = { ...input, planOnly };
+		// 读不到回执 = 无法确认 → 拒绝（这一条必须留着：run 目录被清、人指错目录都在这里挡住）。
+		if (!receipt) return `不合并：${input.runDir} 没有回执（无法确认这是计划还是实现）。先确认 run 目录，或去 /codex runs 按名字找。`;
+		// C2（meta 退役）之后，回执只在**计划任务**里写 `evidence.planOnly`；实现任务没有这个字段。
+		// 所以"回执在、字段缺"必须按 **false（实现）** 处理，否则每份新回执都会被判成"证据缺失"而
+		// 拒绝合并——2026-12-13 实测：worktree run 全部合不进来，报的就是那句话。
+		input = { ...input, planOnly: receipt.evidence?.planOnly === true };
 	}
 	const planOnly = input.planOnly;
 	if (planOnly) return "不合并：这是计划；去合实现那一步，或用 resume 继续实现。";
