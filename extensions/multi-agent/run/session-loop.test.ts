@@ -104,6 +104,14 @@ test("session loop without steering preserves legacy result and receipt bytes", 
 		});
 		assert.equal(result, legacy);
 		assert.equal(JSON.stringify(result), JSON.stringify(await attempt()));
-		assert.equal(JSON.stringify(buildReceipt(run.runId, result)), JSON.stringify(buildReceipt(run.runId, legacy)));
+		// `endedAt` 是 wall-clock（receipt.ts:254 用 new Date()），两次 buildReceipt 若跨毫秒就必然不等。
+		// 这条用例要锁的是"不插话时结果与回执字段不变"，所以要剔掉这个天然不确定的字段，
+		// 而不是让它在慢机器上随机红（CI 实测为此红过 4 次）。
+		const stable = (value: unknown) => ({ ...(value as Record<string, unknown>), endedAt: "clock" });
+		assert.deepEqual(
+			stable(buildReceipt(run.runId, result)),
+			stable(buildReceipt(run.runId, legacy)),
+			"除时间戳外，回执字段必须逐项相同",
+		);
 	}
 });
