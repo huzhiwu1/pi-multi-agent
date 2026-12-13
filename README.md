@@ -551,37 +551,18 @@ node scripts/diagnose-codex-model.mjs --model gpt-6.2-sol
 > 两种写法等价：`/codex-jobs` ⇔ `/codex jobs`、`/agent-setup` ⇔ `/agent setup`，共用同一个 handler。
 > 扁平名在 Pi 的 `/` 命令菜单里输入 `codex` 就能过滤出全部；子命令形式需要再按一次空格才出补全。
 
-> 派发只走**模型**（`delegate` 工具）：斜杠命令只管「看 / 干预 / 配置」，不承担派任务。
-> 2026-12-13 精简：`follow` 合并进 `watch`（并新增 `alt+w` 快捷键）、`board` 删除、`/qoder` 与 `/codex <任务>` 移除。
+> **派发只走模型**（`delegate` 工具）；**观察不用命令**（底部面板自动出现，`alt+w` 换 agent）。
+> `/` 里只有两个入口：`/agent` 与 `/codex`。
 
-| 命令 | 作用 |
+| 入口 | 作用 |
 |---|---|
-| `/agent` | 列出配置和管理子命令 |
-| `/agent setup [provider] [--check\|--pat <token>\|--profile <名>]` | 注册/登录引导、能力状态 |
-| `/agent transport [profile] [sdk\|sdk-qoder\|app-server\|auto] [--dry-run]` | 查看/切换传输 |
-| `/agent parallel [n]` | **本会话**最多同时调用几个外部 agent（默认 4，范围 1-16）；实际并行数还会被内存闸门压到更小 |
-| `/codex resume <run-id\|latest>` | 续跑上次被中止的派发（**不从头开始**）；主 agent 也可用 `delegate({resumeRun:"latest"})` |
-| `/agent cleanup [--yes]` | 回收孤儿 qoder daemon（Pi 被强杀后留下的，默认只报告） |
-| `/agent mount [--dry-run\|--apply] [--prune\|--unmount]` | 清理历史注入的 skills/MCP 挂载存量（**默认 dry-run + prune**；apply 前先备份） |
-| `/agent bin [codex\|qoder] [--detect\|<path>]` | 外部 CLI 路径 |
-| `/agent mem` | 只读内存盘点：可用内存 / swap / 裸 qoder daemon 占用（不杀进程） |
-| `/agent model [<profile>\|<agent>]` | 不带参数就弹选择框：账户 → 模型 → 强度 → 上下文窗口（qoder） |
-| `/agent model <profile> <model> [<档>]` | 脚本式一条命令设置；`--clear` 清空回落下一层 |
-| `/agent profile set <名> --context-window N` | 单独设上下文窗口（`--clear-context` 清除） |
-| `/agent profile` | 账户/实例注册 |
-| `/codex jobs [--status running\|done\|failed]` | 后台任务；超过 24h 的旧记录自动归档到 `~/.pi/agent/codex-jobs/archive/`。作业中断（owner Pi 退出/被强杀）时，**已完成的任务会逐个列出来并带上 run 目录**，未完成的显示为一条中断说明。每行还带 `a{attempt}/3 续{续跑次数} 空闲剩{秒数}`（收工的 run 显示 `空闲剩—`） |
-| `/codex log` | 查看派发日志 |
-| `/codex watch [run-id\|latest\|off]` | 实时跟随某个 run：顶部 `阶段 · 空闲 · attempt a/3`，中间最近 8 条工具事件，250ms 刷新且只读新增字节；无参数跟最新一个。**命令之外还有快捷键 `alt+w`**：在正在跑的 agent 之间循环 |
-| `/codex card [run-id\|latest]` | 把某个 run 的**快照**存进对话（可回看、Ctrl+O 展开、可贴 issue）；实时视图用 `watch`/`alt+w` |
-| `/codex runs` | 查看历史与运行目录占用 |
-| `/codex orchestration [on\|off\|ack\|backfill [--apply]\|questions]` | 一句话体检（正常/异常）+ 存储路径 + 运行中的 run；`on`/`off` 就地开关并**记住选择**（下次 `/reload` 自动沿用）。优先级：`PI_MULTI_AGENT_ORCHESTRATION=1` 强制开、`=0` 强制关、不设则看记住的选择；`ack` 确认已知缺口（只影响提示，不改日志）；`backfill` 把历史回执与提问事实补进日志（默认只报告，`--apply` 才写；补齐后待答才可能切到日志源）；`questions` 只读对账：现在能不能把待答切到日志，并显示常驻快照来源、条数与前 2 条警告 |存储根用 `PI_MULTI_AGENT_ORCHESTRATION_DIR` 覆盖；进度日志按天分根、保留 `PI_MULTI_AGENT_RETENTION_DAYS`（默认 7）天 |
-| `/codex open` | 查看回执和产物目录 |
-| `/codex steer <run-id\|latest> <text>` | 实时追加指示；已收工时写入消息队列，下次 resume 注入 |
-| `/codex messages [run-id] [--unanswered]` | 查看 agent 与 Pi 的消息时间线 |
-| `/codex answer <id> <答复>` | 回答 agent 的追问（`awaiting` 状态）；需 `PI_CODEX_QUESTIONS=1` |
-| `/codex merge`（散文答复的 `completed` 是合成的，门禁会要求 `--force`） | 把 worktree 补丁合回工作区（过三门：状态/验证/漂移） |
-| `/codex budget [n\|reset]` | 本会话派发上限 |
-| `/codex cost` | 成本统计；需 `PI_CODEX_COST=1` |
+| `/agent setup [codex\|qoder]` | 登录 / 注册 / 自检（装完只有这一步必须做） |
+| `/agent model` | 选账户 → 模型 → 强度（影响成本与质量） |
+| `/agent config <key> ...` | 低频配置：`bin` `profile` `quota` `mem` `transport` `sync-skills` `mount` `parallel` |
+| `/agent cleanup [--yes]` | 回收孤儿 daemon（Pi 被强杀后留下的） |
+| `/codex` | 无参数列出全部子命令：`watch` `card` `runs` `jobs` `tasks` `messages` `steer` `answer` `resume` `merge` `orchestration` `cost` `budget` |
+| `/codex watch [run\|latest\|off]` | 实时跟随某个 run（底部就地重绘）；快捷键 **`alt+w`** 在在跑的 agent 间循环 |
+| `/codex card [run\|latest]` | 把某个 run 的快照存进对话（可回看、Ctrl+O 展开） |
 
 ## 传输：app-server / sdk-qoder
 

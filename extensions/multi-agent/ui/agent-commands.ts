@@ -28,11 +28,10 @@ import { existsSync, readdirSync } from "node:fs";
 
 import { describeTransportCapability, resolveEffectiveTransport } from "./agent-status.js";
 import { registerSetupCommand } from "./setup.js";
+import { registerMountCommand } from "./mount-command.js";
+import { registerAgentConfigCommand } from "./agent-config-command.js";
 
-/**
- * 档位校验：**只信 CLI 自己报的集合**。探测不到就放行（`known:false`）——
- * 本项目不维护白名单，拦住用户写一个"我们没探测到但 CLI 支持"的值，比让 CLI 自己报错更糟。
- */
+/** 档位校验只信 CLI 自己报的集合；探测不到就放行（维护白名单比让 CLI 报错更糟）。 */
 function effortVerdict(
 	agent: string,
 	options: { bin?: string; configDir?: string },
@@ -43,11 +42,22 @@ function effortVerdict(
 	return { ...checkEffort(allowed, effort), allowed };
 }
 
+/**
+ * 配置类命令：**平级只留 setup / model / cleanup**，其余收进 `/agent config <key>`。
+ *
+ * 为什么（2026-12-13 产品精简）：原来 11 个平级命令把 `/` 补全塞满，而其中 8 个一年用两三次。
+ * `collect` 只是把这些 handler 收进 map（不复制逻辑），所以 `/agent config bin …` 与旧命令完全等价。
+ */
 export function registerAgentCommands(router: CommandRegistrar, state: ExtensionState) {
-	registerParallelCommand(router, state);
+	const subs = new Map<string, Parameters<CommandRegistrar["addCommand"]>[1]>();
+	const collect: CommandRegistrar = { addCommand: (name, command) => subs.set(name, command) };
+	registerParallelCommand(collect, state);
 	registerCleanupCommand(router, state);
 	registerSetupCommand(router);
-	router.addCommand("bin", {
+	registerTransportCommand(collect);
+	registerMountCommand(collect);
+	registerAgentConfigCommand(router, subs);
+	collect.addCommand("bin", {
 		description: "查看/保存外部 agent 的二进制路径：/agent bin [codex|qoder] [--detect | <绝对路径>]",
 		handler: async (args, ctx) => {
 			const raw = (args ?? "").trim();
@@ -84,7 +94,7 @@ export function registerAgentCommands(router: CommandRegistrar, state: Extension
 		},
 	});
 
-	router.addCommand("profile", {
+	collect.addCommand("profile", {
 		description:
 			"管理外部 agent 实例/账户：list | use <名> | add <名> <codex|qoder> [--config-dir D] [--bin P] [--model M] | rm <名> | detect [--save]",
 		handler: async (args, ctx) => {
@@ -303,7 +313,7 @@ export function registerAgentCommands(router: CommandRegistrar, state: Extension
 		},
 	});
 
-	router.addCommand("quota", {
+	collect.addCommand("quota", {
 		description: "看各账户额度：codex 走 app-server 的 account/rateLimits/read（等价于 /status 的两行），qoder 无接口只显示账号信息",
 		handler: async (_args, ctx) => {
 			const cfg = loadAgentsConfig();
@@ -334,7 +344,7 @@ export function registerAgentCommands(router: CommandRegistrar, state: Extension
 		},
 	});
 
-	router.addCommand("mem", {
+	collect.addCommand("mem", {
 		description: "只读内存盘点：可用内存 / swap / 裸 qoder daemon 占用（不杀任何进程）",
 		handler: async (_args, ctx) => ctx.ui.notify(describeMemory(), "info"),
 	});

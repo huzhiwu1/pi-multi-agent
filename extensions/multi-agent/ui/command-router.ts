@@ -139,10 +139,9 @@ export function createCommandRouter() {
 				handler: route("agent"),
 				getArgumentCompletions: argumentCompletions(commands.agent),
 			});
-			// 扁平别名：/codex-jobs、/agent-setup 这类名字靠 Pi 的 `/` 补全直接可发现，
-			// 而 `/codex jobs` 需要背子命令。两种写法共用同一个 handler，不再二选一。
-			for (const [name, command] of commands.codex) pi.registerCommand(`codex-${name}`, command);
-			for (const [name, command] of commands.agent) pi.registerCommand(`agent-${name}`, command);
+			// **不再注册扁平别名**（2026-12-13 产品精简）：`/codex-xxx` 曾让 `/` 补全列表多出十几项，
+			// 而它们全是 `/codex xxx` 的同义写法。现在 `/` 里只有两个入口：
+			// `/agent setup`（登录/模型/配置）与 `/codex <子命令>`（查看与干预，无参数就列全部子命令）。
 		},
 	};
 }

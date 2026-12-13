@@ -555,6 +555,11 @@ export interface DiscussionProgress {
 export interface BoardState {
 	boardRows: Map<string, BoardRow>;
 	boardTimer?: NodeJS.Timeout;
+	/**
+	 * 跟随（`/codex watch` / `alt+w`）正在占用底部那块 widget 时为 true。
+	 * 面板与跟随共用同一个 widget key，两边同时写会互相覆盖——表现就是"底部信息在跳"。
+	 */
+	following?: string;
 	/** 活跃讨论：由 run/discussion.ts 写入，面板与页脚只读 */
 	discussions?: Map<string, DiscussionProgress>;
 }

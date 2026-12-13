@@ -10,13 +10,9 @@ import { createCommandRouter, type CommandRegistrar } from "./command-router.js"
 import type { MergeOutcome } from "./merge-action.js";
 import { createControlService } from "../run/control-service.js";
 import { readDagManifest, renderTaskBoard, summarizeTaskBoard } from "./tasks-view.js";
-import { readReceipt } from "../store/receipt.js";
-import { readIdentity } from "../core/run-identity.js";
 import { renderTimeline, unansweredCount } from "./messages-view.js";
-import { renderLogTimeline } from "./log-view.js";
 import { describeJobLoad, registerFollowCommand } from "./follow-view.js";
 import { createRunCardComponent } from "./run-card.js";
-import { registerDiscussCommand } from "./discuss-view.js";
 import { registerOrchestrationCommand } from "./orchestration-command.js";
 
 /** 按前缀找 run 目录（与 /codex merge 的匹配口径一致：包含即命中，取最新一个）。 */
@@ -34,9 +30,7 @@ function findRunDirByPrefix(ref: string): string | undefined {
 }
 import { registerResumeCommand } from "./resume-command.js";
 import { AGENT_RUN_STATUS_KEY } from "./agent-status.js";
-import { registerOpenCommand } from "./receipt-view.js";
 import { registerSteerCommand } from "./steer-command.js";
-import { registerMountCommand } from "./mount-command.js";
 import { lintDelegateTasks } from "../core/brief-lint.js";
 import { registerAnswerCommand } from "./answer-ui.js";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -48,12 +42,12 @@ import { summarize } from "./report.js";
 import { pruneWorktrees } from "../bridge/git.js";
 import { latestRunDir, pruneRuns } from "../store/runs.js";
 import { namedSessions } from "../store/session-index.js";
-import { readFileSync, readdirSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { AGENT_DIR, getMaxDelegations, KEEP_DAYS, KEEP_RUNS, resetMaxDelegations, RUNS_DIR, setMaxDelegations } from "../core/config.js";
-import { registerAgentCommands, registerTransportCommand } from "./agent-commands.js";
+import { registerAgentCommands } from "./agent-commands.js";
 import { registerCostCommand } from "./cost-command.js";
 import { archiveStaleJobs, jobSnapshotWriteFailures, loadJobSnapshots } from "../store/job-snapshots.js";
-import { findRunsByJobId, matchSnapshot, orderAndLimitJobSnapshots } from "../store/job-query.js";
+import { orderAndLimitJobSnapshots } from "../store/job-query.js";
 
 // 命令层共享同一个 orchestrator 实例：它是"派发"的唯一入口，重复创建会让调度/租约各算各的。
 export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
@@ -122,9 +116,7 @@ export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
 
 	registerOrchestrationCommand(codex, state);
 	registerJobsCommand(codex, state);
-	registerDiscussCommand(codex, state);
 	registerRunsCommand(codex);
-	registerLogCommand(codex, state);
 	registerFollowCommand(pi, codex, state);
 	/**
 	 * `/codex card [run-id|latest]` —— 把某个 run 的**快照**存进对话（可回看、可贴进 issue、Ctrl+O 展开）。
@@ -159,12 +151,10 @@ export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
 	});
 	registerSteerCommand(codex, state.liveSessions, state);
 	registerBudgetCommand(codex, state);
-	registerOpenCommand(codex);
 	registerMergeCommand(codex, state);
 	registerResumeCommand(codex, state);
+	// transport / mount 属低频配置：由 registerAgentCommands 收进 /agent config（同一份 handler）
 	registerAgentCommands(agent, state);
-	registerTransportCommand(agent);
-	registerMountCommand(agent);
 	// 派发不再走斜杠命令（2026-12-13）：`delegate` 工具是唯一入口。
 	register(
 		pi,
@@ -283,69 +273,6 @@ function registerRunsCommand(router: CommandRegistrar) {
 	});
 }
 
-function registerLogCommand(router: CommandRegistrar, state: ExtensionState) {
-	router.addCommand("log", {
-		description: "看派发进展：/codex log [run-id|latest] [行数]；/codex log job <job-id> 聚合后台任务的所有 run",
-		handler: async (args, ctx) => {
-			const parts = (args ?? "").trim().split(/\s+/).filter(Boolean);
-			// /codex log job <job-id>：聚合一个后台任务下的所有 run（并行/chain 各有自己的 run）
-			if (parts[0] === "job") {
-				return showJobLogs(state, parts, ctx);
-			}
-			const which = parts[0] && parts[0] !== "latest" ? parts[0] : latestRunDir();
-			if (!which) return ctx.ui.notify(`还没有任何 run（${RUNS_DIR}）`, "warning");
-			const runDir = join(RUNS_DIR, which);
-			const n = Number(parts[1]) || 24;
-			// 状态行来自回执（meta 退役 C1）：运行中的 run 还没有回执，那就什么也不编造。
-			let status = "?";
-			let head = "";
-			try {
-				const receipt = readReceipt(runDir);
-				if (receipt) {
-					const verify = receipt.evidence?.verify;
-					status = `${receipt.agent ?? "?"} ${receipt.sourceStatus ?? receipt.status}${
-						receipt.durationMs ? ` ${(receipt.durationMs / 1000).toFixed(1)}s` : ""
-					}${verify ? ` verify=${verify}` : ""}`;
-					head = receipt.evidence?.error ? `\n错误：${String(receipt.evidence.error).slice(0, 300)}` : "";
-				}
-			} catch {
-				/* 回执可能还没写 */
-			}
-			let tail = "";
-			try {
-				tail = readFileSync(join(runDir, "progress.log"), "utf8").trimEnd().split("\n").slice(-n).join("\n");
-			} catch {
-				tail = "（还没有 progress.log；老版本 run 只有 events.jsonl）";
-			}
-			// 会话 id 与账户目录在身份文件里（派发期就在场，且 run 被打断时没有回执）。
-			let native = "";
-			try {
-				const identity = readIdentity(runDir);
-				if (identity?.configDir && identity?.threadId) {
-					native = `\nqoder 原生会话（全量，含工具返回）：${identity.configDir}/projects/*/${identity.threadId}.jsonl`;
-				}
-			} catch {
-				/* ignore */
-			}
-			// 时间线来自 events.jsonl：progress.log 对 SDK 传输几乎为空（实测 1 行），
-			// 真正能回答"它在做什么"的是事件流（阶段 / 心跳 / 工具调用）。
-			const viewed = renderLogTimeline(runDir);
-			ctx.ui.notify(
-				[
-					`${which}  ${status}${head}`,
-					"",
-					...viewed.lines,
-					"",
-					tail,
-					"",
-					`实时跟：tail -f ${join(runDir, "progress.log")}${native}`,
-				].join("\n"),
-				viewed.stalled ? "warning" : "info",
-			);
-		},
-	});
-}
-
 function registerBudgetCommand(router: CommandRegistrar, state: ExtensionState) {
 	router.addCommand("budget", {
 		description: "查看/修改本会话派发上限：/codex budget [n]",
@@ -407,63 +334,4 @@ function registerMergeCommand(router: CommandRegistrar, state: ExtensionState) {
 			return void outcome;
 		},
 	});
-}
-
-function showJobLogs(state: ExtensionState, parts: string[], ctx: ExtensionContext) {
-	const jobId = parts[1];
-	if (!jobId) return ctx.ui.notify("用法：/codex log job <job-id>（id 见 /codex jobs）", "warning");
-	const found = state.jobs.get(jobId)
-		? { job: state.jobs.get(jobId)!, matchedBy: "id" as const }
-		: matchSnapshot(loadJobSnapshots(join(AGENT_DIR, "codex-jobs"), { liveIds: new Set(state.jobs.keys()) }).jobs, jobId);
-	if (found?.matchedBy === "ambiguous")
-		return ctx.ui.notify(`匹配到 ${found.matches?.length ?? 0} 个，请用完整 id：${found.matches?.join("、")}`, "warning");
-	const selected = found?.job;
-	const requestedDirs = selected?.runDirs ?? [];
-	// 归属：日志（findRunsByJobId）+ 身份文件（attempt.json 的 jobId）；展示：回执。
-	// 判据里不再有 meta.json（C1）。
-	const requested = selected?.id ?? jobId;
-	const dirs: { d: string; receipt?: ReturnType<typeof readReceipt> }[] = [];
-	const journalMatches = findRunsByJobId(RUNS_DIR, requested);
-	const journalDirs = new Set(journalMatches.dirs);
-	try {
-		for (const d of readdirSync(RUNS_DIR)) {
-			const identity = readIdentity(join(RUNS_DIR, d));
-			const hit =
-				journalDirs.has(d) ||
-				identity?.jobId === requested ||
-				requestedDirs.some((x) => x === d || d.startsWith(x) || x.startsWith(d));
-			if (hit) dirs.push({ d, receipt: readReceipt(join(RUNS_DIR, d)) });
-		}
-		dirs.sort((x, y) => String(x.d).localeCompare(String(y.d)));
-	} catch {
-		dirs.length = 0;
-	}
-	if (!dirs.length) return ctx.ui.notify(`job ${selected?.id ?? jobId} 还没有产生 run（可能刚启动，再看一次）`, "warning");
-	const n = Number(parts[2]) || 6;
-	const body = dirs
-		.map(({ d, receipt }) => {
-			let tail = "";
-			try {
-				tail = readFileSync(join(RUNS_DIR, d, "progress.log"), "utf8")
-					.trimEnd()
-					.split("\n")
-					.slice(-n)
-					.join("\n");
-			} catch {
-				tail = "（无 progress.log）";
-			}
-			const verify = receipt?.evidence?.verify;
-			return `── ${d}  ${receipt?.agent ?? "?"} ${receipt?.sourceStatus ?? "运行中/无回执"}${verify ? ` verify=${verify}` : ""}\n${tail}`;
-		})
-		.join("\n\n");
-	return ctx.ui.notify(
-		[
-			`${found?.matchedBy === "run" ? "（按 run 目录匹配）" : ""}job ${selected?.id ?? jobId}：${dirs.length} 个 run`,
-			"",
-			body,
-			"",
-			`跟全部：tail -f ${RUNS_DIR}/*/progress.log`,
-		].join("\n"),
-		"info",
-	);
 }

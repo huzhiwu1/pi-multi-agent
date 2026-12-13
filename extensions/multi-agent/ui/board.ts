@@ -184,6 +184,9 @@ export function createBoard(getCtx: () => ExtensionContext | undefined, store: B
 		// setWidget 只在 TUI 里存在：非 TUI 模式（json/print）或注入层没带 ui 时这一帧不画。
 		const ui = getCtx()?.ui;
 		if (!WIDGET_ON || !ui || typeof ui.setWidget !== "function") return;
+		// 跟随（/codex watch、alt+w）正在用同一块 widget 时，面板让位：
+		// 两边都往 `agents` 里写会互相覆盖，表现就是"底部信息在跳"（2026-12-13 用户反馈）。
+		if (store.following) return;
 		// 讨论也可能在没有"在跑任务"时存在（如已进入待裁决），所以不能只看 boardRows。
 		if (!store.boardRows.size && !store.discussions?.size) {
 			ui.setWidget("agents", undefined);
@@ -283,7 +286,7 @@ export function createBoard(getCtx: () => ExtensionContext | undefined, store: B
 					/* UI failures do not affect execution. */
 				}
 			}
-		}, 8000);
+		}, 90_000);
 		t.unref?.();
 	}
 

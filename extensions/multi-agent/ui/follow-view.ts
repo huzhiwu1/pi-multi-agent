@@ -35,7 +35,14 @@ export const FOLLOW_THINKING_CHARS = 60;
  * 它由 PI_AGENT_MAX_CONTINUATIONS 单独管，所以显示成两个独立计数而不是一个总数。
  */
 export const ATTEMPT_CEILING = 3;
-export const FOLLOW_WIDGET_KEY = "follow";
+/**
+ * 跟随内容挂到**面板同一个 widget**（`agents`）里，而不是自己再开一块。
+ *
+ * 为什么（2026-12-13 用户反馈"信息刷得太快、希望固定在底部"）：两个 widget 会互相挤位置，
+ * 而且各自重绘节奏不同，看起来就是"信息在跳"。合并成一块之后：上几行是各 agent 的固定行（按启动顺序，
+ * 不因完成而重排），下面接被聚焦 run 的最近事件——位置稳定、只更新内容。
+ */
+export const FOLLOW_WIDGET_KEY = "agents";
 
 /** attempt.json / 日志里的这些状态不会再产生新事件：跟它们等于跟一具尸体，定时器必须停。 */
 const TERMINAL_STATUSES = new Set(["completed", "failed", "timeout", "aborted", "capped", "stalled", "blocked", "orphaned"]);
@@ -329,6 +336,8 @@ const systemClock: FollowClock = {
 };
 
 export interface FollowControllerDeps {
+	/** 空闲自动停时回调：调用方据此把底部交还给面板（否则会一直停在"让位"状态）。 */
+	onIdleStop?: () => void;
 	setWidget(lines: string[] | undefined): void;
 	/** 自动停（终结/空闲）时告知用户，否则 widget 停住会被当成「跟随坏了」。 */
 	notify?(text: string): void;
@@ -395,12 +404,14 @@ export function createFollowController(deps: FollowControllerDeps): FollowContro
 			if (frame.changed) lastChangeAt = now;
 			deps.setWidget(frame.lines);
 			if (frame.terminated) {
-				deps.notify?.("跟随的 run 已结束，定时器已停（widget 停在最后一帧）");
+				deps.notify?.("跟随的 run 已结束，底部已交还给面板");
+				deps.onIdleStop?.();
 				return;
 			}
 			if (now - lastChangeAt >= idleStopMs) {
 				const idle = Math.round((now - lastChangeAt) / 1000);
-				deps.notify?.(`已 ${idle}s 没有新数据，定时器已停；再跟一次：/codex follow`);
+				deps.notify?.(`已 ${idle}s 没有新数据，底部已交还给面板（alt+w 再看）`);
+				deps.onIdleStop?.();
 				return;
 			}
 			schedule();
@@ -499,6 +510,7 @@ export function registerWatchFocus(pi: ExtensionAPI, controller: FollowControlle
 			}
 			const pick = live[cursor % live.length];
 			cursor = (cursor + 1) % live.length;
+			state.following = pick.id;
 			controller.follow(join(state.runsDir, pick.id));
 		},
 	});
@@ -516,6 +528,9 @@ export function registerFollowCommand(pi: ExtensionAPI, router: CommandRegistrar
 			} catch {
 				/* ctx 失效：这一帧画不出来，但跟随状态不变，下一帧可能就好了 */
 			}
+		},
+		onIdleStop: () => {
+			state.following = undefined;
 		},
 		notify: (text) => {
 			try {
@@ -545,6 +560,7 @@ export function registerFollowCommand(pi: ExtensionAPI, router: CommandRegistrar
 		const isLatest = want === "" || want === "on" || want === "latest";
 		const target = resolveFollowRunDir(state.runsDir, isLatest ? undefined : want);
 		if (!target) return ctx.ui.notify(`没找到可跟随的 run（${state.runsDir}）`, "warning");
+		state.following = target;
 		controller.follow(target);
 		const name = target.split("/").pop();
 		const idleStop = Math.round(FOLLOW_IDLE_STOP_MS / 1000);
