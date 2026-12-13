@@ -2370,6 +2370,12 @@ continuations=2、prompt 含 brief 路径）；② 反向断言：普通失败�
 A) 加锁排队（简单，代价是并发度降为 1/进程组）；B) 每进程独占 daemon（丢热启动，780s 上限下冷启成本高）；
 C) 保持共享 + 出错重试（现状）；D) 检测到冲突就另起一个 daemon（注册表要支持一个 profile 多条）。
 
+**方案已出（2026-12-13，待用户拍板）**：`docs/DECISION-I-078-SESSION-LEASE.md`。
+读代码后的关键补正：两个症状是两套机制（`already open` = CLI 磁盘会话态；`aborted_streaming` = 同 daemon
+上的会话被别的进程 interrupt），而 `run/thread-lease.ts` 已经就是"这条 thread 谁持有"的记录，只是只在
+`maxTurns>1` 时取（`run/session-loop.ts:53`），续跑与单次派发都不取。方案 A = 把租约覆盖到所有 resume 路径 +
+陈旧 open 清理 + 有界排队（可关）。
+
 ## I-079 · 讨论两个参与方都答对，却被判 failed/unparsed → no-decision（2026-12-13）
 
 **现象**（讨论 `a7dc8115`，codex + qoder-fe）：两者独立都选了 A（现状收口），
