@@ -39,6 +39,16 @@ test("摘要给出 共N / 完成 / 运行 / 失败", () => {
 	assert.match(summary, /✗1/);
 });
 
+test("awaiting 状态：看板行用 ◐ 图标，摘要单独计数且不算失败", () => {
+	const lines = renderTaskBoard({ nodes: [{ id: "design", status: "awaiting", runId: "run-design" }] }).join("\n");
+	assert.match(lines, /◐ design — run run-design/);
+	const summary = summarizeTaskBoard({ nodes: [{ status: "awaiting" }, { status: "failed" }] });
+	assert.match(summary, /◐1/, "等回答要有自己的计数");
+	assert.match(summary, /✗1/);
+	// 反向断言：没有 awaiting 节点时摘要不出现 ◐（输出与加计数前一致）
+	assert.ok(!summarizeTaskBoard({ nodes: [{ status: "failed" }] }).includes("◐"));
+});
+
 test("找不到批次时直说，不猜", (t) => {
 	const dir = mkdtempSync(join(tmpdir(), "tasks-view-"));
 	t.after(() => rmSync(dir, { recursive: true, force: true }));

@@ -64,6 +64,35 @@ test("board limits visible rows and shows failures", () => {
 	assert.match(stripAnsi(lines.at(-1)!), /^✗ qoder · task-7 · 5s · capped$/);
 	if (store.boardTimer) clearTimeout(store.boardTimer);
 });
+
+test("awaiting 是等回答不是失败：行用 warn 色 ◐ 且无 ✗，head 单独计数不进失败桶", () => {
+	let lines: string[] = [];
+	const store: BoardState = { boardRows: new Map() };
+	const board = createBoard(
+		() =>
+			({
+				ui: {
+					setWidget: (_key: string, value: string[]) => {
+						lines = value;
+					},
+				},
+			}) as unknown as ExtensionContext,
+		store,
+	);
+	board.boardAdd("ask", "codex", "迁移方案");
+	board.boardDone("ask", "awaiting", 3000);
+	board.boardAdd("bad", "qoder", "重构");
+	board.boardDone("bad", "capped", 5000);
+	board.boardDraw();
+	// head：awaiting 单独一桶（warn），failed 桶只剩真失败；完成桶不受影响
+	assert.equal(stripAnsi(lines[0]), "agents 0 个在跑 · 1 等回答 · 1 失败");
+	const awaitingRow = stripAnsi(lines.find((line) => line.includes("迁移方案"))!);
+	assert.match(awaitingRow, /^◐ codex · 迁移方案 · 3s · 等回答$/);
+	assert.ok(!awaitingRow.includes("✗"), "等回答不是失败，不许出现红叉");
+	// 反向断言：真失败仍然走红 ✗ + 原因，不会被 awaiting 特判吞掉
+	assert.match(stripAnsi(lines.find((line) => line.includes("重构"))!), /^✗ qoder · 重构 · 5s · capped$/);
+	if (store.boardTimer) clearTimeout(store.boardTimer);
+});
 test("state instances isolate jobs and contexts; reset only clears delegation count", () => {
 	const a = createExtensionState(),
 		b = createExtensionState();

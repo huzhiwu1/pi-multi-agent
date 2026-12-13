@@ -125,6 +125,15 @@ export function createBoard(getCtx: () => ExtensionContext | undefined, store: B
 				.join(" ");
 			if (r.done) {
 				const ok = r.done.status === "completed";
+				// awaiting 是"停下来等人回答"，不是失败：◐ 符号借自 Pi，但这里语义是"等回答"，
+				// 不是 Pi 那边的"部分失败"。拼红色 ✗ + 失败原因会让人误判任务已挂（真 bug，2026-12-13）。
+				if (r.done.status === "awaiting") {
+					const spent = usageBits(r.done.cost)
+						.map((bit) => paint("dim", bit))
+						.join(" ");
+					const cost = spent ? ` · ${spent}` : "";
+					return `${paint("warn", "◐")} ${tag} · ${r.label} · ${paint("dim", `${(r.done.ms / 1000).toFixed(0)}s`)}${cost} · ${paint("warn", "等回答")}`;
+				}
 				// 非 completed 的终态要写出原因（capped/timeout/aborted）——只有一个红叉等于没说清为什么失败
 				const why = ok ? "" : ` · ${paint("fail", r.done.status)}`;
 				// 顺序：耗时 → 用量 → 失败原因。用量放最后是因为它最常被截断，而"成没成"不能丢。
@@ -153,12 +162,18 @@ export function createBoard(getCtx: () => ExtensionContext | undefined, store: B
 			return bits.join(" · ");
 		});
 		const running = [...store.boardRows.values()].filter((r) => !r.done).length;
-		const failed = [...store.boardRows.values()].filter((r) => r.done && r.done.status !== "completed").length;
-		const done = store.boardRows.size - running - failed;
+		// awaiting 单独成桶且从 failed 里排除："等人回答"不是失败，混进红色计数会让人误判。
+		// 没有 awaiting 行时，下面 head 的输出与加桶之前字节相同（空串被 filter(Boolean) 去掉）。
+		const awaiting = [...store.boardRows.values()].filter((r) => r.done && r.done.status === "awaiting").length;
+		const failed = [...store.boardRows.values()].filter(
+			(r) => r.done && r.done.status !== "completed" && r.done.status !== "awaiting",
+		).length;
+		const done = store.boardRows.size - running - failed - awaiting;
 		// 头部只报"现在还有几个在跑"，完成/失败用颜色区分，不堆数字
 		const head = [
 			paint(running ? "run" : "dim", `agents ${running} 个在跑`),
 			done ? paint("ok", `${done} 完成`) : "",
+			awaiting ? paint("warn", `${awaiting} 等回答`) : "",
 			failed ? paint("fail", `${failed} 失败`) : "",
 			store.boardRows.size > rows.length ? paint("dim", `另有 ${store.boardRows.size - rows.length} 个`) : "",
 		]

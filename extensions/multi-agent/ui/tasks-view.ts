@@ -20,6 +20,8 @@ const ICONS: Record<string, string> = {
 	running: "▶",
 	accepted: "✓",
 	completed: "✓",
+	// ◐ 与 board.ts 的 awaiting 行同符号：语义是"停下来等人回答"，不是失败也不是部分完成。
+	awaiting: "◐",
 	failed: "✗",
 	blocked: "⊘",
 	skipped: "⤼",
@@ -75,13 +77,14 @@ export function renderTaskBoard(manifest: DagManifest): string[] {
 	return lines;
 }
 
-/** 给人/给模型的一句话摘要：几条在跑、几条被卡、几条失败。 */
+/** 给人/给模型的一句话摘要：几条在跑、几条等回答、几条被卡、几条失败。 */
 export function summarizeTaskBoard(manifest: DagManifest): string {
 	const nodes = manifest.nodes ?? [];
 	if (!nodes.length) return "空批次";
 	const count = (wanted: string[]) => nodes.filter((node) => wanted.includes(node.status ?? "pending")).length;
 	const running = count(["running"]);
 	const accepted = count(["accepted", "completed"]);
+	const awaiting = count(["awaiting"]);
 	const failed = count(["failed"]);
 	const blocked =
 		nodes.filter((node) => existsSync(node.reportRef ?? "") === false && node.status === "blocked").length + count(["blocked"]);
@@ -89,6 +92,7 @@ export function summarizeTaskBoard(manifest: DagManifest): string {
 		`共 ${nodes.length}`,
 		`✓${accepted}`,
 		running ? `▶${running}` : "",
+		awaiting ? `◐${awaiting}` : "",
 		failed ? `✗${failed}` : "",
 		blocked ? `⊘${blocked}` : "",
 	];
