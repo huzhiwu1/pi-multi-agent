@@ -2687,3 +2687,33 @@ env -u NODE_PATH PI_CODEX_RUNS_DIR=/tmp/pma-runs node --test "$F"       # 2 条�
 5. **`follow-view.ts` 仍注册 `ctrl+shift+w`**：传统终端分不出它与 ctrl+w（同一个 0x17），注释已改口径
    （只对 kitty keyboard protocol 终端有效），绑定保留；可靠入口是 `/codex focus`。
 6. **`tools.ts` 的 `createDelegateExecutor` 为测试导出**：更干净的做法是把 `runBatch` 变成 `registerTools` 的注入项。
+
+## I-089 · qoder 把报告 JSON 直接写在正文里（污染 report.md + 与磁盘副本不一致）（2026-12-13）
+
+**现象**：`mxm6urau`（qoder，只读统计）回执带两条告警
+「已保存收到的部分，不能证明最终报告完整」「报告正文与磁盘副本不一致」。
+`report.md` 与 `report-attempt-1.md` 开头都是同一段脏文本：
+
+```
+我会在 ui 目录下运行只读的文件数与行数统计命令。在我撰写报告之前，我先独立核对一下文件数量。{"status":"completed","summary":"ui 目录 .ts 共 89 个文件、12836 行…","report":"结论：已递归统计…","changedFiles":[],…}
+```
+
+**根因**：`reportTool=true` 时我们给 qoder 挂了 `submit_report` MCP（run 目录里有 `report-mcp.mjs`），
+但模型仍然把「JSON 信封」当成正文输出（还夹了一句英文/半句过程话）。抽取器把 JSON 抠出来当结构化回执用
+（`reportIndex.statusSource="structured"`），**却把原文也原样落进 report.md**——于是同一份报告有两个版本，
+其中一个带包装噪声，人读到的就是那一版。
+
+**影响**：① 报告正文不可直接贴进 issue/PR（要手工剥 JSON）；② 「报告正文与磁盘副本不一致」这类告警会变成
+噪声，真出现截断时反而没人看；③ 结构化字段可信、散文不可信，读的人容易误判。
+
+**修法（待做，S2）**：报告落盘前，若正文里能定位到完整 JSON 信封，落盘应只保留信封里的 `report` 字段
+（并在 `validation.json` 记 `prose="json-inlined"`）；抽不到才保留原文。判据：新增一条回归用例，
+喂"前言 + JSON 信封"的正文 → `report.md` 不含 `{"status":`，且 `validation.json` 记了该标记。
+
+**顺带记下的事实（不是 bug，写 briefing 时要记住）**：qoder 的**只读沙箱没有 Bash 工具**
+（它自己报「本会话无 Bash 工具」，改用 Grep/Glob/Read 统计）。所以给 qoder 派只读统计类任务时，
+要么允许 workspace 沙箱，要么在 brief 里明确"用 Grep/Glob 做，没有 shell"。
+
+**回填（数字复核）**：`find extensions/multi-agent/ui -name '*.ts' | wc -l` = 89、非测试 = 50，
+与它报的一致；行数 `wc -l` = 12920 vs 它报 12836（差 84，正是它自己声明的"末行无换行"误差）——
+**结论数字可信，脏的是正文包装**。
