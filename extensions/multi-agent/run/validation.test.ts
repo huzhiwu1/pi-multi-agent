@@ -35,14 +35,18 @@ function repo(t: TestContext) {
 	return { cwd, git };
 }
 
-test("strict report rejects invalid JSON, missing/wrong/extra fields, partial and blocked", (t) => {
+test("契约变更（B4 去硬 schema）：无效 JSON/缺字段/多字段/partial 只留诊断，不再判失败；安全与验收照旧", (t) => {
 	const { cwd } = repo(t),
 		baseline = captureWorkspace(cwd);
 	const context = { cwd, baseline, spec: { task: "read", sandbox: "read" } };
+	// 契约变更（B4 去硬 schema）：这四种形状问题**只留诊断**——派发类任务的交付物是产物与结论，
+	// 不是一份符合我方 schema 的 JSON。旧断言（ok=false + repairable=true）锁的是"形状即门槛"，
+	// 那条门槛让 qoder 散文任务每条多烧 3~5 credits，也把评审判成 failed（I-080）。
 	for (const text of ["not JSON", "[]", JSON.stringify({ summary: "only" }), JSON.stringify({ ...report, tests: 4 })]) {
 		const result = validateReport(text, context);
-		assert.equal(result.validation.ok, false, text);
-		assert.equal(result.validation.repairable, true, text);
+		assert.equal(result.validation.ok, true, text);
+		assert.equal(result.validation.repairable, false, text);
+		assert.ok(result.validation.errors.length > 0, `诊断必须留下（否则事后查不出它写得不对）：${text}`);
 	}
 	// 代码块包一层也算「能解析」：为了形式白跑一轮修复，代价是一次真实模型调用。
 	const fenced = validateReport("```json\n" + JSON.stringify(report) + "\n```", context);
@@ -53,10 +57,15 @@ test("strict report rejects invalid JSON, missing/wrong/extra fields, partial an
 	// 未知字段不再判违约：剔除后按正常报告处理（qoder 会多写 changedFilesDetail 这类键）。
 	const tolerated = validateReport(JSON.stringify({ ...report, extra: true }), context);
 	assert.equal(tolerated.validation.ok, true);
+	// partial/blocked 也不再判失败：blocked 是**合法终态**（agent 在等一个决定），
+	// awaiting 通路照旧从 report.status 建提问——把"它在等人"判成 failed 正是 I-079 的现场。
 	for (const status of ["partial", "blocked"]) {
 		const result = validateReport(JSON.stringify({ ...report, status }), context);
-		assert.equal(result.validation.ok, false);
-		assert.equal(result.validation.repairable, false);
+		assert.equal(result.validation.ok, true, status);
+		assert.ok(
+			result.validation.errors.some((error) => error.code === "report-not-completed"),
+			"仍要留诊断",
+		);
 	}
 	assert.equal(validateReport(JSON.stringify(report), context).validation.ok, true);
 });
@@ -198,12 +207,16 @@ test("validation receipt freezes reports and fails closed on storage errors", (t
  * 而"没跑验证"与"字段缺失"语义等价。别的字段**不能**照样补——blocker/nextStep 的
  * 缺失会影响 DAG 的父失败传播（实测补全部默认值让 4 条用例红）。
  */
-test("缺 tests 视为未跑验证并通过；tests 类型错仍然拒绝", (t) => {
+test("缺 tests 视为未跑验证并通过；tests 类型错只留诊断（契约变更：形状不再判失败）", (t) => {
 	const { cwd } = repo(t);
 	const context = { cwd, baseline: captureWorkspace(cwd), spec: { task: "read", sandbox: "read" } };
 	const { tests: _drop, ...noTests } = report;
 	assert.equal(validateReport(JSON.stringify(noTests), context).validation.ok, true);
-	assert.equal(validateReport(JSON.stringify({ ...report, tests: 4 }), context).validation.ok, false);
+	// 旧断言是 ok=false：那是"形状即门槛"时代的契约。现在判定交给**验收**（verify 有没有跑通），
+	// 而不是"tests 这一栏写没写对类型"；但诊断必须留着，否则事后查不出它写得不对。
+	const wrongType = validateReport(JSON.stringify({ ...report, tests: 4 }), context);
+	assert.equal(wrongType.validation.ok, true);
+	assert.ok(wrongType.validation.errors.some((error) => error.code === "invalid-field"));
 });
 
 /**

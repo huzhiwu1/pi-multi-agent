@@ -2697,3 +2697,44 @@ reload 或退出后回收；`aborted_streaming` 单独定位；`as any` 18 处�
 
 **影响面 / 默认值 / 怎么关 / 跨环境**：用户可见变化仅一处——用旧名字 resume 若日志里没有该名字会失败并给出可用列表
 （不再静默开新会话）。无开关；回退只需把写端加回去一次提交。跨环境：日志未启用时名字解析不可用（runId / UUID 仍可用）。
+
+## 2026-12-13 B4-B 去硬报告 schema（形状不再判失败 + 来源标记 + 合并门 fail-closed）
+
+**意图**：报告**长什么样**不该决定成败——派发类任务的交付物是产物与结论。旧门槛让每个 qoder 散文任务
+多走一次格式返工（实测 3~5 credits），还把两轮只读评审判成 failed（I-080）。
+
+**改了什么**：
+- `validation.ts`：新增 `SHAPE_CODES`（invalid-json / missing-field / invalid-field / unexpected-field /
+  report-rule / report-not-completed）——只写进 `validation.errors` 作诊断，**不再让 `ok=false`**；
+  安全（越界/保护路径/只读改动/基线漂移）与验收（verify）仍是硬门。
+- `accepted()` 不再要求 `structured.status === "completed"`（只排除自报 blocked/partial）：
+  没写 status 的散文答复不再判失败。
+- `changed-files-mismatch` **按来源分流**（评审 R2）：结构化报告仍硬失败（"改了不报"的唯一拦截点），
+  散文兜底跳过（散文没有 changedFiles，拿它比对是错标尺）。
+- `proseFallback` 打 `provenance:"prose"` → 回执 `reportIndex.statusSource`（structured/prose）→
+  **合并门对散文 completed fail-closed**（散文里说"我卡住了"也是 completed，直接合并等于把 blocked 当成功）。
+- 删除返工相位：`core/report-repair.ts`、`reportRepairPrompt`、`shouldRepairReport`、两处 `ctx.repair`
+  入口、prompt 里的 report-index 追加。brief 第 7.1 节改口径：**建议**用 submit_report；
+  **要人决策/未完成必须用它声明 blocked/partial**（这条是硬要求）。
+- 4 处 `structured.changedFiles` 口径改 `validation.actualFiles`：TaskCompleted 事件、`/codex log` 的
+  改动行与"只读探针"判定、台账"改动："行、回执 artifacts。
+- 安全校验改为吃**原始声明**：形状不合法的 `changedFiles: ["../secret"]` 会被 `parseAgentReport` 丢掉，
+  安全判据不能因此失明（新增 `rawDeclaredPaths`）。
+
+**验证**：quick-check 全绿；verify-by-name 0 新增失败；smoke 10 tools + 29 commands。
+新增用例：`20261213-prose-status-source.test.ts`（回执来源标记 / 散文 completed 拒合 / 结构化放行 / blocked 拒绝）。
+契约迁移（old→new，断言未削弱）：`validation.test.ts` 四条（形状由"判失败 + 可返工"改为"只留诊断"）、
+`termination.test.ts` 五条返工用例合并为两条（传输仍自动重试一次；形状不再多烧一轮）、
+`recovery.test.ts` 一条（不再返工）、`brief.baseline.test.ts` 基线哈希随 7.1 文案更新、
+`20261213-reviewer-report-contract.test.ts` 反向断言改成"改了不报仍失败"（更本质）。
+
+**偏离与裁决**：
+1. 原计划把 `changed-files-mismatch` 一刀切"只审计"，评审指出它是"改了不报"的唯一拦截点 → 改为按来源分流。
+2. `report-not-completed`（自报 partial/blocked）一并归形状组：blocked 是**合法终态**，awaiting 通路照旧建提问。
+3. 删返工相位时发现读端比预期多两处（`recovery.ts` 的 `shouldRepairReport` 分支、prompt 里的 report-index 追加），
+   一并清掉——否则"删了一半"会留下永不触发的死代码。
+
+**影响面 / 默认值 / 怎么关 / 跨环境**：默认生效、无开关（用户裁决"不做兼容"）。
+用户可见变化：① 散文答复不再被判 failed，也不再被要求重报；② `/codex merge` 对散文答复的 completed
+要求 `--force`（门禁理由会引导看 report.md）；③ 回执新增 `reportIndex.statusSource`。
+回退方式：把 `SHAPE_CODES` 从 `ok` 判据里去掉即可恢复"形状即门槛"，无需迁移数据。

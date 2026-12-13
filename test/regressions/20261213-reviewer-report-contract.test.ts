@@ -62,13 +62,26 @@ test("只读 + 角色：散文结论同样合法（评审常常只回一段话�
 	assert.equal(report?.status, "completed", "散文兜底仍要能解析出结论，供展示与提问用");
 });
 
-test("反向：写任务缺字段照旧判 failed（放宽只针对只读评审，不许整体关掉契约）", (t) => {
+/**
+ * 反向断言（B4 去硬 schema 之后仍然成立的那条）：**形状不再是门槛，但"改了不报"仍然是硬失败**。
+ *
+ * 旧写法锁的是"写任务缺 fields 判 failed"——那是形状门槛，B4 已按用户裁决去掉。
+ * 换成更本质的反向：写任务的 `changedFiles` 与盘上实际改动对不上 → 仍然 failed
+ * （结构化报告才有这份自报；散文兜底跳过，见 validation.ts 的按来源分流）。
+ */
+test("反向：写任务「改了不报」仍然判 failed（去 schema ≠ 去掉诚实性判据）", (t) => {
 	const cwd = repo(t);
-	const { validation } = validateReport(reviewEnvelope, contextFor(cwd, { agent: "qoder", sandbox: "workspace", role: "worker" }));
-	assert.equal(validation.ok, false, "有角色的写任务也要按完整契约校验");
+	const declared = JSON.stringify({
+		status: "completed",
+		summary: "改了一半",
+		report: "…",
+		changedFiles: [{ path: "out/other.md", summary: "只报了一个" }],
+	});
+	const { validation } = validateReport(declared, contextFor(cwd, { agent: "qoder", sandbox: "workspace", role: "worker" }, true));
+	assert.equal(validation.ok, false, "结构化报告漏报实际改动必须仍然失败");
 	assert.ok(
-		validation.errors.some((error) => error.code === "missing-field"),
-		`写任务缺字段必须照旧报错，实际：${JSON.stringify(validation.errors)}`,
+		validation.errors.some((error) => error.code === "changed-files-mismatch"),
+		`要报 changed-files-mismatch，实际：${JSON.stringify(validation.errors)}`,
 	);
 });
 

@@ -70,62 +70,38 @@ test("one format repair and one transport retry share the three-attempt ceiling"
 	assert.equal(budget.snapshot().total, 3);
 });
 
-test("transport failure then format repair yields exactly three receipts and all costs", async (t) => {
+/**
+ * 契约变更（B4 去硬 schema）：这一段原本锁「格式返工」相位——形状不合格就再跑一轮让 agent 重报。
+ * 现在形状不再判失败，返工相位已删除（`core/report-repair.ts` 一并删除），所以改成锁**新**契约：
+ * ① 传输失败仍然自动重试一次（与形状无关的止血保留）；
+ * ② 形状不合格（not-json / 缺字段）不再产生第二次 attempt；
+ * ③ 但**安全/验收**仍然硬失败（用 verify 那条用例覆盖，见 validation.test.ts）。
+ */
+test("传输失败仍自动重试一次；形状不合格不再触发返工（返工相位已删）", async (t) => {
 	const f = fixture(t, "transport-repair"),
 		[result] = await f.run();
 	assert.equal(result.status, "completed", JSON.stringify(result));
-	assert.equal(result.attempts, 3);
-	assert.equal(result.cost?.attempts, 3);
+	assert.equal(result.attempts, 2, "只该有 initial + transport 两次尝试，没有第三次 repair");
 	const calls = readFileSync(f.log, "utf8")
 		.trim()
 		.split("\n")
 		.map((line) => JSON.parse(line));
-	assert.equal(calls.length, 3);
-	assert.ok(calls[1].args.includes("resume"));
-	const repair = calls[2].args as string[];
-	assert.equal(repair[repair.indexOf("resume") + 1], result.threadId);
-	assert.ok(repair.includes("resume"));
-	assert.equal(repair.includes("fork"), false);
-	assert.equal(repair.includes("--add-dir"), false);
-	assert.equal(repair[repair.indexOf("-s") + 1], "read-only");
+	assert.equal(calls.length, 2);
+	assert.ok(calls[1].args.includes("resume"), "传输重试要复用同一 thread");
 	const receipt = JSON.parse(readFileSync(result.validationRef!, "utf8"));
 	assert.deepEqual(
 		receipt.history.map((item: any) => item.kind),
-		["initial", "transport", "repair"],
+		["initial", "transport"],
+		"history 里不该再出现 repair",
 	);
-	assert.equal(new Set(receipt.history.map((item: any) => item.attemptId)).size, 3);
 	assert.equal(f.state.scheduler!.snapshot().active, 0);
 });
 
-test("repeated invalid reports stop after one repair without an unbounded loop", async (t) => {
+test("反向：形状不合格不再多烧一轮（旧行为是 attempts=2 且判 failed）", async (t) => {
 	const f = fixture(t, "invalid"),
 		[result] = await f.run();
-	assert.equal(result.status, "failed");
-	assert.equal(result.attempts, 2);
-	assert.equal(result.validation?.ok, false);
-	assert.equal(readFileSync(f.log, "utf8").trim().split("\n").length, 2);
-});
-
-test("format repair cannot release dependencies after changing code", async (t) => {
-	const f = fixture(t, "mutation"),
-		[result] = await f.run();
-	assert.equal(result.status, "failed");
-	assert.equal(result.attempts, 2);
-	assert.ok(result.validation?.errors.some((error) => error.code === "repair-changed-workspace"));
-});
-
-test("format repair has zero tool permission even when the original task permits tools", async (t) => {
-	const f = fixture(t, "tools"),
-		[result] = await f.run();
-	assert.equal(result.status, "failed");
-	assert.equal(result.attempts, 2);
-	assert.match(result.error ?? "", /report-not-completed.*报告修复派发调用了工具/s);
-});
-
-test("format repair rejects non-command tools as well", async (t) => {
-	const f = fixture(t, "webtools"),
-		[result] = await f.run();
-	assert.equal(result.status, "failed");
-	assert.equal(result.attempts, 2);
-	assert.match(result.error ?? "", /report-not-completed.*报告修复派发调用了工具/s);
+	assert.equal(result.status, "completed", `格式不再是门槛，实际：${result.status} ${result.error ?? ""}`);
+	assert.equal(result.attempts, 1, "不该为了格式再派一次");
+	assert.equal(readFileSync(f.log, "utf8").trim().split("\n").length, 1);
+	assert.ok((result.validation?.errors.length ?? 0) > 0, "形状问题必须仍留在 validation.errors 里（诊断），只是不再判失败");
 });

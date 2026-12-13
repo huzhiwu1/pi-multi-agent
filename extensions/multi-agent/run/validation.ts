@@ -144,6 +144,8 @@ function validateWriteSafety(
 	context: ValidationContext,
 	validation: ValidationResult,
 	error: (code: string, message: string) => void,
+	/** 原始声明里的路径（schema 不合法也会被 `parseAgentReport` 丢掉，但**安全**不能依赖形状合法）。 */
+	rawDeclared: string[] = [],
 ) {
 	/**
 	 * 允许改动的判据是**拒绝表**，不是白名单。
@@ -164,9 +166,14 @@ function validateWriteSafety(
 		return false;
 	};
 	const permitted = (path: string) => !refused(path);
+	// 声明分两份用途：
+	// - `declared`（结构化自报）用于"报得全不全"的比对（mismatch）；
+	// - `safetyDeclared` 额外并入原始声明，用于越界/保护路径/只读判定——安全不能因为形状不合法而失明。
 	const declared = (report?.changedFiles ?? []).map((file) => file.path);
+	const safetyDeclared = [...declared, ...rawDeclared];
+	const safeForSafety = safetyDeclared.map((p) => normalized(p, context.cwd));
+	for (const [i, path] of safeForSafety.entries()) if (!path || !permitted(path)) error("outside-whitelist", safetyDeclared[i]);
 	const safe = declared.map((p) => normalized(p, context.cwd));
-	for (const [i, path] of safe.entries()) if (!path || !permitted(path)) error("outside-whitelist", declared[i]);
 	// 归因：diff 里出现、但**报告没自报**的路径，不能一律算成这次 run 干的。
 	// 实测踩过：只读调研任务跑着的时候，我在主工作区新建了 docs/specs/*.md，
 	// 快照 diff 把它算到调研任务头上 → outside-whitelist + read-only-changed → 任务被判 failed。
@@ -182,7 +189,7 @@ function validateWriteSafety(
 	// 反例（2026-12-13 实测）：cwd=repo/packages/fe、改 repo/package.json → 被判 escape-repo 硬失败。
 	// "仓库内一律放行"这条设计本来就以仓库为界，cwd 只是任务视角；用 cwd 当根会把子目录任务全判越界。
 	const writeRoot = repoTopLevel(context.cwd) ?? context.cwd;
-	const changedAbs = [...validation.actualFiles, ...declared].map((p) => (isAbsolute(p) ? p : resolve(writeRoot, p)));
+	const changedAbs = [...validation.actualFiles, ...safetyDeclared].map((p) => (isAbsolute(p) ? p : resolve(writeRoot, p)));
 	const scope = checkWriteScope(writeRoot, [...new Set(changedAbs)], [], {
 		...context.permissions,
 		roots: context.spec.roots,
@@ -233,6 +240,49 @@ function validateChangedFilesMatch(
 	if (new Set(safe).size !== safe.length || JSON.stringify([...safe].sort()) !== JSON.stringify([...own].sort()))
 		error("changed-files-mismatch", "报告里的 changedFiles 与基线以来的实际改动对不上：漏报或多报了文件。重派时让它按实际改动重填即可");
 }
+/**
+ * 「形状」类判据（B4 去硬报告 schema）。
+ *
+ * 判据：报告**长什么样**（合法 JSON / 必填字段 / 字段类型 / 规则 / changedFiles 对不上）不再是门槛——
+ * 派发类任务的交付物是产物与结论，不是一份符合我方 schema 的 JSON。它们仍然写进 `validation.errors`
+ * 作诊断（`/codex log`、回执都能看到），但不再让 `ok=false`。
+ *
+ * 与另外两组的分界（这两组**照旧硬失败**）：
+ * - 安全：`escape-repo` / `protected-path` / `read-only-changed` / `base-drift` / `diff-unavailable`
+ * - 验收：`verify-failed` / `verify-changed-workspace` / `missing-final`
+ *
+ * 反例警示：形状判据曾经把"交完全部结论、但缺 blocker 字段"的评审判成 failed（I-080），
+ * 也把散文答复的 qoder 任务逼进格式返工（每条 3~5 credits）。
+ */
+const SHAPE_CODES = new Set([
+	"invalid-json",
+	"missing-field",
+	"invalid-field",
+	"unexpected-field",
+	"report-rule",
+	// `partial`/`blocked` 自报也不再判失败：blocked 是**合法终态**（agent 在等一个决定），
+	// awaiting 通路照旧从 `report.status` 建提问——把"它在等人"判成 failed 正是 I-079 的现场。
+	"report-not-completed",
+]);
+
+/**
+ * 从**原始 JSON**里取声明过的路径（不看 schema 是否合法）。
+ *
+ * 为什么需要：`parseAgentReport` 会把形状不合法的 `changedFiles` 丢掉，而安全判据不能因此失明——
+ * 实测用例 `changedFiles: ["../secret"]`（旧的字符串数组写法）在形状不再判失败之后，
+ * 越界声明会连同字段一起消失，`outside-whitelist` 就查不到了。安全只认"声明了什么"，不认"写得合不合规"。
+ */
+function rawDeclaredPaths(parsed: unknown): string[] {
+	const list = (parsed as { changedFiles?: unknown })?.changedFiles;
+	if (!Array.isArray(list)) return [];
+	return list.flatMap((item) => {
+		if (typeof item === "string") return [item];
+		if (item && typeof item === "object" && typeof (item as { path?: unknown }).path === "string")
+			return [(item as { path: string }).path];
+		return [];
+	});
+}
+
 export function validateReport(
 	text: string,
 	context: ValidationContext,
@@ -265,12 +315,15 @@ export function validateReport(
 	 */
 	const answerOnly = customContract || ((context.spec.sandbox ?? "workspace") === "read" && Boolean(context.spec.role?.trim()));
 	let report: AgentReport | undefined;
+	/** 解析出来的**原始 JSON**（安全判据用它取"声明了什么"，不受形状合法性影响）。 */
+	let rawReport: unknown;
 	const start = text.indexOf("{");
 	const end = text.lastIndexOf("}");
 	const candidate = start >= 0 && end > start ? text.slice(start, end + 1) : text;
 	try {
 		const parsed = JSON.parse(candidate);
 		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("expected an object");
+		rawReport = parsed;
 		report = parseAgentReport(candidate);
 		const fields = { ...(parsed as Record<string, unknown>) };
 		if (!Object.hasOwn(fields, "tests")) fields.tests = "";
@@ -313,18 +366,24 @@ export function validateReport(
 			"base-drift",
 			"执行期间 git HEAD 或仓库根变了（多半是别的任务/你自己刚提交）。本次结论作废，但产物通常仍有效：检查改动后重新派发即可，不需要改代码",
 		);
-	// 安全边界对**所有**契约都跑（只读/越界/保护路径/基线漂移）；形状判据只对完整契约跑。
-	const writeScope = validateWriteSafety(report, context, validation, error);
-	if (!answerOnly) {
-		validateChangedFilesMatch(writeScope, validation, error);
-		if (report?.status === "partial" || report?.status === "blocked") error("report-not-completed", report.status);
-	}
+	// 安全边界对**所有**契约都跑（只读/越界/保护路径/基线漂移）；形状判据只做诊断。
+	const writeScope = validateWriteSafety(report, context, validation, error, rawDeclaredPaths(rawReport));
+	// `changed-files-mismatch` 是唯一一条**按来源分流**的形状判据（评审 R2）：结构化报告里它是
+	// "改了不报"的唯一拦截点（actualFiles 只证明盘上有什么，证明不了它诚实自报）；散文兜底的
+	// changedFiles 恒为空，拿它比对是错标尺（会把每个散文任务都判成"漏报"）。
+	if (!answerOnly && report?.provenance !== "prose") validateChangedFilesMatch(writeScope, validation, error);
+	if (!answerOnly && (report?.status === "partial" || report?.status === "blocked")) error("report-not-completed", report.status);
 	// concurrent-change* 是「留痕不判死」的观察项（见 validateChangedFiles 的归因说明），
 	// 不能把它们算成失败，否则豁免等于没做。
-	validation.ok = validation.errors.every((e) => e.code.startsWith("concurrent-change") || e.code === "scope-drift");
+	validation.ok = validation.errors.every(
+		(e) => e.code.startsWith("concurrent-change") || e.code === "scope-drift" || SHAPE_CODES.has(e.code),
+	);
 	// 可修复性只看"能被重报修好"的错误：观察项（concurrent-change*/scope-drift）既不判失败，
 	// 也不该剥夺修复资格——否则"格式错 + 并发改动留痕"这种最常见组合会被判成不可修复。
-	const blocking = validation.errors.filter((e) => !e.code.startsWith("concurrent-change") && e.code !== "scope-drift");
+	// 形状类也不进 blocking：它们不再判失败，自然也不该触发"重报一次就能修好"的返工。
+	const blocking = validation.errors.filter(
+		(e) => !e.code.startsWith("concurrent-change") && e.code !== "scope-drift" && !SHAPE_CODES.has(e.code),
+	);
 	validation.repairable =
 		!validation.ok &&
 		blocking.every((e) =>
@@ -480,10 +539,19 @@ export async function verifyResult(result: RunResult, context: ValidationContext
 		result.validation.errors.push({ code: "verify-changed-workspace", message: "Workspace changed during verification" });
 	}
 }
+/**
+ * 「这次派发可以算通过吗」的唯一判据。
+ *
+ * 契约变更（B4 去硬 schema）：不再要求 agent 自报 `status === "completed"`。
+ * 那条要求本质是形状门槛，它把"没写 status 的散文答复"判成失败（实测 qoder 最常见）。
+ * 保留的只有**语义**：它自报 blocked/partial 就说明没做完，不算通过（blocked 正常会走 awaiting）。
+ */
 export function accepted(result: RunResult): boolean {
+	const declared = result.structured?.status;
 	return (
 		result.status === "completed" &&
-		result.structured?.status === "completed" &&
+		declared !== "blocked" &&
+		declared !== "partial" &&
 		result.validation?.ok === true &&
 		result.validation.verify?.ok === true &&
 		!result.bridgeError

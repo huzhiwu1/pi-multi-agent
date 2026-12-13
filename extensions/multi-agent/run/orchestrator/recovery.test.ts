@@ -61,7 +61,11 @@ test("report.json 合法存在 → 不触发返工", async (t) => {
 	assert.equal((result as { status: string }).status, "completed");
 });
 
-test("没有 report.json 时仍然按原逻辑返工（回落路径不能丢）", async (t) => {
+/**
+ * 契约变更（B4 去硬 schema）：返工相位已删除，所以"没交 report.json 就返工一次"不再成立。
+ * 锁住新契约：没有 submit_report 时**不再**派第二次（省一次真实模型调用），结论由验收与安全边界决定。
+ */
+test("没有 report.json 时不再触发返工（返工相位已删）", async (t) => {
 	const dir = mkdtempSync(join(tmpdir(), "recovery-2-"));
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 	let repaired = false;
@@ -72,7 +76,7 @@ test("没有 report.json 时仍然按原逻辑返工（回落路径不能丢）"
 			return { ...(initial as object), lastMessage: JSON.stringify(report) } as never;
 		}) as never,
 	);
-	assert.equal(repaired, true, "没有提交时该修格式还是要修");
+	assert.equal(repaired, false, "形状不再判失败，就不该为格式再派一轮");
 });
 
 /**

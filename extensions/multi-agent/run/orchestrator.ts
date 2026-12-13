@@ -1,5 +1,4 @@
 import { resolveInjection, unsupportedInjection } from "../prompt/injection.js";
-import { REPORT_INDEX_INSTRUCTIONS } from "../core/report-repair.js";
 import { resolveControlLevel } from "../core/control.js";
 import { cachedCliVersion } from "../core/model-catalog.js";
 import { mirrorIntent } from "../orchestration/mirror.js";
@@ -306,7 +305,9 @@ export function createOrchestrator(
 		) => {
 			const repairing = !!repair;
 			const attemptPrompt =
-				repair?.prompt ?? (STRUCTURED && phase.repairReports ? `${prompt}\n\n${REPORT_INDEX_INSTRUCTIONS}` : prompt);
+				// 不再往 prompt 里追加"报告索引"格式要求：报告形状不再是门槛（B4 去硬 schema），
+				// 结构化报告的说明在 brief 第 7 / 7.1 节里，按"建议"口径给。
+				repair?.prompt ?? prompt;
 			/* Separate repair artifacts preserve the original attempt’s evidence. */
 			const attemptDir = attemptDirFor(p.runDir, repair);
 			const execute = async (lease?: Lease) => {

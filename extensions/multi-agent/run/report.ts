@@ -115,7 +115,9 @@ function renderHeader(result: RunResult, envelope: ReportEnvelope): string {
  */
 function isReadOnlyProbe(result: RunResult, envelope: ReportEnvelope): boolean {
 	const commands = result.commands?.length ?? result.structured?.commands?.length ?? 0;
-	const changed = result.structured?.changedFiles?.length ?? 0;
+	// 用**实际改动**判"只读探针"：散文答复没有 structured.changedFiles，
+	// 用它判会把"改了文件但不自报"的任务误判成探针，从而静默压掉 partial 告警（B4 评审 R4）。
+	const changed = (result.validation?.actualFiles?.length ?? 0) || (result.structured?.changedFiles?.length ?? 0);
 	return result.status === "completed" && commands === 0 && changed === 0 && Boolean(envelope.summary?.trim());
 }
 
@@ -154,20 +156,24 @@ function renderEvidence(result: RunResult, envelope: ReportEnvelope, budget: num
 				});
 		}
 	}
+	// 展示用的改动清单：实际改动优先（git diff），agent 自报只作补充（B4 评审 R4）。
+	const changedPaths = [
+		...new Set([...(result.validation?.actualFiles ?? []), ...(result.structured?.changedFiles ?? []).map((file) => file.path)]),
+	].filter(Boolean);
 	// 沙箱拒网会成片报"Operation not permitted"，看着像 25 个回归——先给一句可操作提示。
 	const sandboxHint = sandboxNetworkHint(
 		[...(result.messages ?? []), result.lastMessage ?? "", String((result as { error?: string }).error ?? "")].join("\n"),
 	);
 	const evidence = [
 		result.structured?.tests ? `验证：${result.structured.tests}` : "",
-		result.structured?.changedFiles?.length ? `改动：${result.structured.changedFiles.map((file) => file.path).join(", ")}` : "",
+		changedPaths.length ? `改动：${changedPaths.slice(0, 20).join(", ")}` : "",
 		// 只报磁盘上真实存在的路径：worktree 会被 prune、patch 可能没生成，
 		// 报一个不存在的路径会让人以为"改动丢了"（实测因此白跑一轮）。
 		worktreeExists ? `worktree ${result.worktree}${result.baselineCommit ? ` @ ${result.baselineCommit.slice(0, 7)}` : ""}` : "",
 		result.patchPath && existsSync(result.patchPath) ? `patch ${result.patchPath}` : "",
 		// 没用 worktree 时改动直接落在主工作区，必须说出来，否则回执看起来像"没有产物"。
 		// 路径不存在时按"没有 worktree"处理：回执必须能回答"改动到底在哪"。
-		!worktreeExists && (result.structured?.changedFiles?.length ?? 0) > 0 ? "改动直接落在主工作区（本轮未使用 worktree）" : "",
+		!worktreeExists && changedPaths.length > 0 ? "改动直接落在主工作区（本轮未使用 worktree）" : "",
 		result.patchStat ?? "",
 		sandboxHint ?? "",
 		countDropHint,

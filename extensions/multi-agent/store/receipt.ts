@@ -73,6 +73,12 @@ export interface Receipt extends RunAudit, Pick<RunResult, "warm" | "handshakeMs
 		/** agent 自报的终态与 blocker：合并门禁要看它（不是我们判的 status）。 */
 		status?: string;
 		blocker?: string;
+		/**
+		 * `status` 的来源（B4 去硬 schema）：`structured` = 它自己按契约声明；`prose` = 我们从散文合成的。
+		 * 合并门禁对 `prose` 的 completed **fail-closed**：散文里说"我被卡住了"会被合成成 completed，
+		 * 直接放行等于把 blocked 当成功合入主干（评审指出，这是去 schema 后最危险的路径）。
+		 */
+		statusSource?: "structured" | "prose";
 	};
 	callId: string;
 	runId: string;
@@ -285,6 +291,7 @@ export function buildReceipt(
 		reportRepairs: result.reportRepairs,
 		injected: result.injected,
 		reportIndex: result.structured && {
+			statusSource: result.structured.provenance === "prose" ? "prose" : "structured",
 			changedFiles:
 				result.structured.changedFiles?.map((file) => ({
 					path: file.path,

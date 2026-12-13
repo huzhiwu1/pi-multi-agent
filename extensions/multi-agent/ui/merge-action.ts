@@ -73,6 +73,7 @@ export async function performMerge(raw: string, ui: MergeUi, state: Partial<Exte
 		ref,
 		// 回执里没有结构化报告的 blocker 时，用终态原因（它本来就是对"为什么没成"的原文归纳）。
 		blocker: String(receipt.reportIndex?.blocker ?? (receipt.status === "done" ? "" : (receipt.reason ?? ""))),
+		statusSource: receipt.reportIndex?.statusSource,
 		force,
 	});
 	if (refusal) {

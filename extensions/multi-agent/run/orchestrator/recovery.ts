@@ -1,9 +1,8 @@
 import type { RunResult } from "../../core/types.js";
 import type { AgentName } from "../../core/types.js";
-import { applyTransportRetryNotice, reportRepairPrompt, retryTransportFailures, waitForTransportRetry } from "../../bridge/termination.js";
+import { applyTransportRetryNotice, retryTransportFailures, waitForTransportRetry } from "../../bridge/termination.js";
 import { appendRetryDetail } from "../../store/logs.js";
-import { readSubmittedReport } from "../../core/report-tool.js";
-import { shouldRepairReport, shouldRetryTransport } from "./policies.js";
+import { shouldRetryTransport } from "./policies.js";
 
 export interface RecoveryContext {
 	signal?: AbortSignal;
@@ -15,8 +14,6 @@ export interface RecoveryContext {
 	setPrompt: (prompt: string) => void;
 	resumeThread?: string;
 	retry: (threadId: string | undefined) => Promise<RunResult>;
-	/** 报告修复是独立的 attempt 类型（只读 + 无工具），不能复用传输重试 */
-	repair: () => Promise<RunResult>;
 }
 
 /**
@@ -48,11 +45,7 @@ export async function recoverTransportAndReport(initial: RunResult, ctx: Recover
 	if (recovery.retries) {
 		current = applyTransportRetryNotice(current, recovery.retries);
 	}
-	// 已经通过 MCP 提交过合法报告 = 终态：正文里再啰嗦几句不值得再烧一轮返工
-	// （实测每条 qoder 任务都多走一次 repair，约 3~5 credits）。
-	if (!readSubmittedReport(ctx.runDir) && shouldRepairReport(current, ctx.agent, ctx.signal, ctx.policy)) {
-		ctx.setPrompt(reportRepairPrompt(current.lastMessage, current.validation!.errors));
-		current = await ctx.repair();
-	}
+	// 这里原先是第二处「报告格式返工」入口（`shouldRepairReport` → ctx.repair）。
+	// B4 去硬 schema 之后形状不再判失败，返工前提消失；实测这一条让每条 qoder 任务多烧 3~5 credits。
 	return current;
 }

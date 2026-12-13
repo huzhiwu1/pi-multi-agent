@@ -12,6 +12,8 @@ export function mergeRefusal(input: {
 	runDir: string;
 	ref?: string;
 	blocker?: string;
+	/** `status` 的来源（回执 `reportIndex.statusSource`）：`prose` 的 completed 不自动放行。 */
+	statusSource?: "structured" | "prose";
 	planOnly?: boolean;
 	force?: boolean;
 }): string | undefined {
@@ -33,6 +35,13 @@ export function mergeRefusal(input: {
 	if (planOnly) return "不合并：这是计划；去合实现那一步，或用 resume 继续实现。";
 	if (input.force) return undefined;
 	const declared = String(input.declared ?? "").trim();
+	// 散文兜底的 `completed` 是我们从正文**合成**的（`proseFallback`）：正文里说"我卡住了""需要你定"
+	// 也会被合成为 completed，直接放行等于把 blocked 当成功合入主干。要合就显式 --force。
+	if (declared === "completed" && input.statusSource === "prose")
+		return (
+			`不合并：这次 run 的终态是**从散文合成的 completed**（不是它的结构化声明），无法据此判断它有没有卡住。
+` + `先读 ${input.runDir}/report.md；确认要合就用 /codex merge ${String(input.ref ?? "").trim() || "latest"} --force（验证门禁仍然生效）。`
+		);
 	if (declared === "completed") return undefined;
 	const blocker = String(input.blocker ?? "").trim();
 	const ref = String(input.ref ?? "").trim() || "latest";

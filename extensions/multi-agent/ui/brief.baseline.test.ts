@@ -23,7 +23,9 @@ import { buildBriefing, compileBriefing } from "./brief.js";
 // 并明确"信息不全不等于任务失败"。这是有意的契约变更，指纹随之更新。
 // 2026-12-10 二次变更：§3 增加「跨仓库/镜像同步属于批次收尾，不是单任务义务」（ISSUES 2026-12-10 条目）。
 // 2026-12-10 三次变更：§6 增加「仓库外条目已内联，读不到就用摘录、不许因此停工」（qoder 审批限制）。
-const BASELINE_SHA256 = "12a2610d55ccc242db9ffa214867b593ca28529b29990f96159db6b07e794dbc";
+// 变更记录（B4 去硬 schema，2026-12-13）：第 7.1 节的报告要求从"必须交 JSON"改成"建议交 +
+// 「要人决策/未完成必须用 submit_report 声明 blocked/partial」是硬要求"。基线随之更新。
+const BASELINE_SHA256 = "a15c3f2c49eba00ab3ec1be076f3fccbd12f22c6b3f289dc0156bb4dc1192411";
 
 function git(cwd: string, args: string[]) {
 	execFileSync("git", args, {

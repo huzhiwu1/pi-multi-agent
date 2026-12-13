@@ -256,5 +256,8 @@ function proseFallback(text: string): AgentReport {
 		summary: summary || report.slice(0, 80),
 		report,
 		changedFiles: [],
+		// 「这个 status 是我们合成的，不是它声明的」（B4 去硬 schema 的前提）：
+		// 合并门禁靠它区分——散文兜底的 completed 不能自动合并（blocked 的散文也会被写成 completed）。
+		provenance: "prose",
 	};
 }

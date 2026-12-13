@@ -168,6 +168,13 @@ export interface AgentReport {
 	tests?: string;
 	blocker?: string;
 	nextStep?: string;
+	/**
+	 * `status` 的来源：`prose` = 我们从散文合成的（不是它声明的）。
+	 *
+	 * 为什么不塞进 schema：这是**我们的**标注，不是 agent 的字段（schema 校验只看原始 JSON）。
+	 * 消费方：回执 `reportIndex.statusSource` → 合并门禁（散文兜底的 completed 不许自动合并）。
+	 */
+	provenance?: "prose";
 }
 
 export interface BoardRow {

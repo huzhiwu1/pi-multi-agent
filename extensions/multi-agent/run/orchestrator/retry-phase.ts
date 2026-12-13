@@ -11,10 +11,8 @@
  * 依赖方向：本模块只依赖 bridge/core/store（纯"修结果"），不反向依赖 orchestrator。
  */
 import { recoverTransportAndReport } from "./recovery.js";
-import { repairReport } from "../../core/report-repair.js";
-import { parseAgentReport, reportContractViolations } from "../../core/report.js";
+import { RETRY_TRANSPORT } from "../../core/config.js";
 import { readSubmittedReport } from "../../core/report-tool.js";
-import { RETRY_TRANSPORT, STRUCTURED } from "../../core/config.js";
 import type { AgentName, PrepOk, RunResult } from "../../core/types.js";
 import type { AttemptKind } from "../../bridge/termination.js";
 import { accepted, verifyResult, writeValidation } from "../validation.js";
@@ -71,27 +69,11 @@ export async function retryAndValidatePhase(options: RetryPhaseOptions): Promise
 			if (staleSession) latest.sessionRecovered = "already-open";
 			return (latest = await runOnce(staleSession ? undefined : threadId, undefined, "transport"));
 		},
-		repair: async () => latest,
 	});
-	const useV2 = STRUCTURED && phase.repairReports;
-	// 已经通过 MCP `submit_report` 提交过合法报告 = 终态：正文只是附带说明，没有"格式待修"这回事
-	// （实测：SDK 传输的返工走的是 repairReport 这条，不是 recoverTransportAndReport）。
-	/* A report rewrite cannot restore a shifted comparison baseline or undo a path violation. */ if (
-		readSubmittedReport(p.runDir) === undefined &&
-		(useV2 || current.validation?.repairable) &&
-		!current.validation?.errors.some(({ code }) => ["escape-repo", "protected-path", "base-drift"].includes(code))
-	)
-		current = await repairReport(
-			current,
-			(candidate) => [
-				...(useV2 ? reportContractViolations(candidate.lastMessage) : []),
-				...(candidate.validation?.repairable ? candidate.validation.errors.map(({ message }) => message) : []),
-			],
-			(threadId, prompt, attempt) => runOnce(threadId, undefined, "repair", { prompt, attempt }),
-			parseAgentReport,
-			signal,
-			useV2 ? undefined : 1,
-		);
+	// 这里曾经是「报告格式返工」相位（`repairReport`）：形状不合格就再跑一轮让 agent 重报。
+	// B4 去硬 schema 之后形状不再判失败，返工的前提消失——一条 qoder 散文任务曾经为此多烧 3~5 credits，
+	// 而且返工轮本身还会撞 `thread … is closing`。删掉，验收（verify）与安全边界仍是硬门。
+
 	// 上游上限（timeout）在传输重试里已不再处理：到这里才决定"续跑同一 thread 还是明确失败"。
 	// 放在返工之后、验收之前——续跑可能带回一份可验收的最终报告，验收必须看的是它。
 	current = (

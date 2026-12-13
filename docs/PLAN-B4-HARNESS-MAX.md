@@ -1,6 +1,7 @@
 # B4 最后两项：会话只存指针 / 去硬报告 schema（先推演，再落地）
 
-> 状态：**A 已落地（2026-12-13）**，B 待做（B1/B2/B3 见 §6）。评审结论见 §8。
+> 状态：**A 与 B 均已落地（2026-12-13）**：A = 会话只存指针；B = 去硬报告 schema（含 merge fail-closed）。
+> 实施细节见 §6 与 DEVLOG；评审结论见 §8。
 > 本文件只写推演与方案，未改代码。评审通过后按 §6 的顺序实现，每步独立提交。
 
 ## 0 两项各是什么（对齐 PROPOSAL §6.8.3 / B4 ①）
@@ -142,9 +143,10 @@ c) `questions.finish` 增确定性判据：completed 且没有显式 submit_repo
 1. ~~**A**~~ ✅（`b4a`: 新增 `store/session-index.ts`；`resolveSessionResume`/`/codex runs` 改日志投影；
    删 `store/threads.ts`、`THREADS_FILE`、两处写端、`ThreadRecord`/`resumeRecord`；README 与错误文案；
    用例 `20261213-session-pointer.test.ts` 四条含两条反向）。
-2. **B1**：把 `validateReport` 的 code 分成三组（安全 / 验收 / 形状），形状组**不再进 `accepted()`**（但保留写进 `validation.errors` 作诊断）。
-3. **B2**：删 repai 相位与 `report-repair.ts`、`reportContractViolations`、schema 校验；brief/回执文案改"建议"。
-4. **B3**：`structured` 缺省时 merge/memory/ledger/receipt 的降级对账用例。
+2. ~~**B1**~~ ✅ 形状组不再进 `ok`/`accepted()`（只留诊断）；`changed-files-mismatch` 按来源分流；回执加 `statusSource`；合并门对散文 completed fail-closed；4 处改 `actualFiles` 口径。
+3. ~~**B2**~~ ✅ 删返工相位（`report-repair.ts`、`reportRepairPrompt`、`shouldRepairReport`、两处 ctx.repair、prompt 追加）；brief 7.1 改"建议 + 状态声明是硬要求"。
+4. **B3**（部分随 B1 完成）：4 处口径已改 actualFiles；`memory.ts` 原本就是并集；`receipt` 走 artifacts。
+   剩余：`questions.finish` 的"completed 但零产物/无显式报告"确定性判据（见 §3④c），单列。
 
 ## 7 影响面 / 默认值 / 怎么关 / 跨环境
 

@@ -200,7 +200,7 @@ delegate({
 | 大范围搜索 / 通读摘要 | `qoder`（`qoder-fe` 是 1M 上下文） | 便宜且窗口大 |
 | 并行批次里边界清楚的小任务（一两个文件） | `qoder` | 订阅额度，不烧 ChatGPT 额度 |
 | 要第二个模型的独立意见（同题各跑一次比对） | 两个都派 | 同源模型看不到自己的盲区 |
-| 报告格式要求严格的实现任务 | `codex` | 实测 DeepSeek-V4-Pro 会把 JSON 写成散文，重报 3 次仍失败 |
+| 需要逐字段结构化报告的任务 | `codex` | qoder 常把 JSON 写成散文；B4 之后**形状不再判失败**，但结构化字段（changedFiles/blocker）缺了就少一层保障 |
 
 账户/模型用 `profile` 选（`/agent profile` 看本机清单）；qoder 首次失败（未登录、额度、daemon 起不来）
 就换 `codex` 并说明，不要在同一 profile 上连试三次。
@@ -249,7 +249,7 @@ codex 一侧直接读 app-server 的 `account/rateLimits/read`（与交互式 `/
 |---|---|---|
 | `questions` | **true** | 交互式提问通道：外部 agent 停下来问人时进 `?N 待答` 列表、讨论的待裁决可 `alt+a` 作答。装完即可用，没有常驻成本（没人提问就不写盘）。`PI_CODEX_QUESTIONS=0/1` 可强制覆盖（排障/迁移用）。 |
 | `PI_MULTI_AGENT_QUESTIONS_FROM_JOURNAL` | **false** | 设为 `1` 时，待答列表优先读取已通过一致性对账的编排日志快照；默认关闭，关闭时与既有 `questions.json` 文件读端完全一致。日志缺失、损坏、读取失败或文件纪元变化都会自动回退文件源。 |
-| `reportTool` | **true** | 报告提交通道：给 qoder 挂一个 `submit_report` 的 MCP 工具，字段由函数调用强制（`status` 只能是 completed/partial/blocked…），不再靠提示词祈祷。只读任务不挂；关掉即回到"散文解析 + 返工"。`PI_REPORT_MCP=0` 可临时关（排障用）。 |
+| `reportTool` | **true** | 报告提交通道：给 qoder 挂一个 `submit_report` 的 MCP 工具，字段由函数调用强制（`status` 只能是 completed/partial/blocked…），不再靠提示词祈祷。只读任务不挂；关掉即回到"散文解析"（形状不判失败，但会失去结构化字段）。`PI_REPORT_MCP=0` 可临时关（排障用）。 |
 | `discuss.enabled` | false | 多 agent 讨论（成本 = 参与方数 × 轮数 次派发，默认关）。开启后功能是完整的：立场、裁决、待裁决、磁盘产物、恢复都在。 |
 
 审批已没有策略档位或环境开关：qoder / app-server 收到审批请求就放行，并逐条写入回执 `approvalDecisions`
@@ -565,7 +565,7 @@ node scripts/diagnose-codex-model.mjs --model gpt-6.2-sol
 | `/codex steer <run-id\|latest> <text>` | 实时追加指示；已收工时写入消息队列，下次 resume 注入 |
 | `/codex messages [run-id] [--unanswered]` | 查看 agent 与 Pi 的消息时间线 |
 | `/codex answer <id> <答复>` | 回答 agent 的追问（`awaiting` 状态）；需 `PI_CODEX_QUESTIONS=1` |
-| `/codex merge` | 把 worktree 补丁合回工作区（过三门：状态/验证/漂移） |
+| `/codex merge`（散文答复的 `completed` 是合成的，门禁会要求 `--force`） | 把 worktree 补丁合回工作区（过三门：状态/验证/漂移） |
 | `/codex budget [n\|reset]` | 本会话派发上限 |
 | `/codex cost` | 成本统计；需 `PI_CODEX_COST=1` |
 

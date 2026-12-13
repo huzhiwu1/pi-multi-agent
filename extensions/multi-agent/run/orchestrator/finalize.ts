@@ -98,7 +98,9 @@ export async function finalizeSpawnPhase(
 				type: "TaskCompleted",
 				runId: prepared.runId,
 				summary: String(result.structured?.summary ?? ""),
-				changedFiles: (result.structured?.changedFiles ?? []).map((file) => file.path).filter(Boolean),
+				// 口径是**盘上实际改动**（git diff），不是 agent 自报：散文答复没有 structured.changedFiles，
+				// 用自报口径会让 TaskCompleted 的消费者看到"零改动"（B4 评审 R4）。
+				changedFiles: result.validation?.actualFiles ?? [],
 				// 工作区根必须一起给：报告里的 changedFiles 是**相对仓库**的路径，
 				// 而 Pi 的 process.cwd() 常常不是那个仓库（评审 P2，修消费端不传等于没修）。
 				// worktree 场景改动落在 worktree 里，不是原始 cwd（评审 P2：否则新建文件全被误报缺失）
