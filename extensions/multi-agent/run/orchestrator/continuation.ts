@@ -93,7 +93,18 @@ export async function continueAfterCeiling(initial: RunResult, ctx: Continuation
 			return finish("no-progress", `第 ${continuations} 次续跑没有产生新的工具调用，停止续跑`);
 		}
 	}
-	if (current.status !== "timeout" || ctx.submittedReport()) return { result: current, continuations };
+	// **报告已提交 = 这轮其实干完了**：上游的 780s 上限打在 daemon 侧残留会话上，
+	// 而 agent 早已把报告交回来（实测 2026-12-13：board-awaiting 任务交完报告后
+	// 仍被记成 timeout，产物齐全却整轮判废，只能人工重派）。
+	// 判据用"有没有交报告"而不是"传输说什么"：报告是 agent 的交付物，它比退出码更可信。
+	// 真正的失败（没交报告、也没 threadId）仍走下面两条路径。
+	if (current.status === "timeout" && ctx.submittedReport()) {
+		current.status = "completed";
+		current.error = undefined;
+		ctx.updateMeta({ status: current.status, error: undefined });
+		return { result: current, continuations };
+	}
+	if (current.status !== "timeout") return { result: current, continuations };
 	if ((current.threadId ?? ctx.resumeThread) === undefined) {
 		// 拿不到 threadId 时不许假装续跑，也不许退回从头重派（重派=把已完成的工作再跑一遍）：
 		// 直接失败，回执靠 endReason 与普通失败区分。

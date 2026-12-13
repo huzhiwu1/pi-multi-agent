@@ -180,7 +180,7 @@ test("达到 PI_AGENT_MAX_CONTINUATIONS 后停止（env 设成 1），error 写�
 	assert.match(outcome.result.error ?? "", /连续续跑 1 次仍未完成/);
 });
 
-test("反向断言：报告已提交（终态）就不续跑——timeout 但有 report.json 时直接收尾", async (context) => {
+test("反向断言：报告已提交（终态）就不续跑——timeout 但有 report.json 时收敛成 completed", async (context) => {
 	const runDir = mkdtempSync(join(tmpdir(), "continuation-"));
 	context.after(() => rmSync(runDir, { recursive: true, force: true }));
 	const ctx: ContinuationContext = {
@@ -193,5 +193,9 @@ test("反向断言：报告已提交（终态）就不续跑——timeout 但有
 	context.after(holdEventLoop());
 	const outcome = await continueAfterCeiling(timeoutResult(runDir, { threadId: "th-1" }), ctx);
 	assert.equal(outcome.continuations, 0);
-	assert.equal(outcome.result.status, "timeout");
+	// 契约变更（2026-12-13）：以前这里断言 status 仍是 "timeout"——结果是"报告交了却整轮判废"，
+	// 现场实测（run mxlfvt60-board-awaiting）：agent 交完报告后 daemon 残留会话撞 780s 上限，
+	// 产物齐全却只能人工重派。现在"报告已提交 + 上游上限"直接收敛为 completed。
+	assert.equal(outcome.result.status, "completed", "报告交了就是干完了，上游上限打的是残留会话");
+	assert.equal(outcome.result.error, undefined);
 });
