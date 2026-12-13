@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { captureWorkspace, changedSince, validateReport } from "../../extensions/multi-agent/run/validation.js";
-import type { RunResult, TaskSpec } from "../../extensions/multi-agent/core/types.js";
+import type { TaskSpec } from "../../extensions/multi-agent/core/types.js";
 
 const baseReport = {
 	status: "completed",
