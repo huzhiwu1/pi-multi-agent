@@ -17,8 +17,15 @@ concurrency:
 
 jobs:
     verify:
-        runs-on: ubuntu-latest
-        timeout-minutes: 20
+        # 多平台矩阵：**只有加平台，才能证明"别的机器也能用"**。Linux 是主战场（真实 spawn/定时器用例），
+        # macOS 是家用场景（用户 2026-12-13 明确要在 mac 上用）。macOS 上跑同一套闸门，
+        # 任何 `/proc` 依赖、GNU-only 参数、路径大小写/符号链接假设都会在这里现形。
+        strategy:
+            fail-fast: false
+            matrix:
+                os: [ubuntu-latest, macos-latest]
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 25
         steps:
             - uses: actions/checkout@v4
 
@@ -52,6 +59,8 @@ jobs:
             - name: 格式
               run: pnpm run format:check
 
+            # macOS 的 /tmp 是 /private/tmp 的符号链接：用例里凡是拿 realpath 比对的地方要能过，
+            # 这也是把 macOS 放进矩阵的原因（Linux 上永远发现不了）。
             - name: 测试（按用例名判定）
               run: node scripts/verify-by-name.mjs
               env:

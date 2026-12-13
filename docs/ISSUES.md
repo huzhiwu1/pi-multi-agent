@@ -2571,3 +2571,18 @@ AgentReport 必填校验，只做安全边界校验（越界/只读）；同时�
   且 run 已死（无回执、没跑过任何闸门）→ **整批回退**，重构仍留在账本 `pending`：
   未经验证的"纯重构"不许进主干（回退比调试便宜，而且没人能证明它没改行为）。
 
+
+## I-085 · macOS 上的三处降级（不是缺陷，但必须写清楚）（2026-12-13）
+
+**背景**：用户要在家里 macOS 上用。代码里 `/proc` 相关的读取**大多**已包 try/catch，
+且 `core/sys.ts::readProcessStart` 在非 Linux 上走 `ps -p <pid> -o lstart=` 兜底；但有三处行为会退化：
+
+| 项 | 位置 | macOS 上实际行为 | 影响 |
+|---|---|---|---|
+| 孤儿 daemon 全量扫描 | `core/reap-daemons.ts::qoderPids`（读 `/proc`） | 返回空 → **只认 registry 登记过的 daemon** | `/agent cleanup` 扫不到"没登记的裸 daemon"；不会误杀，但会漏收（daemon 可能累积） |
+| 内存闸 | `core/memory-guard.ts`（`/proc/meminfo`） | 读不到 → 不限制并发 | 低内存机器不会被自动节流 |
+| 进程组保护 | `core/sys.ts::readProcessGroup`（`/proc/self/stat`） | try/catch 兜底后改走"身份校验 + `kill(-pgid)`" | 行为等价，仅少一层"这是我自己进程组"的快速判断 |
+
+**已做**：CI 加 `macos-latest` 到矩阵（`.github/workflows/verify.yml`），README 写明平台支持表。
+**未做**：macOS 的 daemon 扫描等价实现（`ps -A -o pid,comm` + 父进程链）；等 mac 机器上真出现 daemon 堆积再做。
+**判据**：在 mac 上连跑 10 次 `/reload` 后 `ps aux | grep qoderclicn | wc -l` 是否单调增长。

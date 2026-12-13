@@ -59,6 +59,18 @@ Pi 是主控台，`codex` / `qoder` 是干活的手。框架负责三件事：
   - Codex：运行 `npm i -g @openai/codex` 安装，再运行 `codex login` 登录。
   - Qoder：中国版 CLI `qoderclicn` 装好后，在 Pi 里运行 `/agent setup qoder-cn`，按提示登录。
 
+### 平台支持（2026-12-13）
+
+| 能力 | Linux / WSL | macOS |
+|---|---|---|
+派发、评审、验收、合并、看板、运行卡 | ✅ 完整 | ✅ 完整 |
+会话租约 / 关闭屏障 / 进程身份（PID 复用防护） | ✅ 读 `/proc` | ✅ 走 `ps -p <pid> -o lstart=` 兜底 |
+孤儿 daemon 扫描（`/agent cleanup`、`/reload` 回收） | ✅ 全量扫描 | ⚠️ **只认已登记的 daemon**：macOS 没有 `/proc`，未知 daemon 扫不到（不会漏杀，也不会误杀） |
+内存闸（并发上限按可用内存） | ✅ 读 `/proc/meminfo` | ⚠️ 关闭（读不到就"不限制"，与旧行为一致） |
+
+CI 现在同时跑 **ubuntu-latest 与 macos-latest**；上面两处 ⚠️ 是设计取舍，不是缺陷——
+真要补 macOS 的 daemon 扫描，等价物是 `ps -A -o pid,comm` + `lsof`（未做，需要时再开）。
+
 ## 安装
 
 **一行装（推荐）：**
