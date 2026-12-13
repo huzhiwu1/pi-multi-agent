@@ -8,7 +8,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { createSharedLeases, processAlive, processStart, repositoryKey } from "./leases.js";
 import { createScheduler } from "./scheduler.js";
-import { createRunRecovery, writeRunningMeta } from "../store/runs.js";
+import { createRunRecovery } from "../store/runs.js";
 import { loadAgentsConfig, saveAgentsConfig } from "../core/agents-config.js";
 import { AGENTS_FILE } from "../core/config.js";
 import { createExtensionState } from "../app/state.js";
@@ -16,7 +16,7 @@ import { createOrchestrator } from "./orchestrator.js";
 import { APP_SERVER_FIXTURE_PRELUDE } from "../../../test/helpers/app-server-fixture.js";
 import { registerCommands } from "../ui/commands.js";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { Job, SpawnArgs } from "../core/types.js";
+import type { Job } from "../core/types.js";
 import type { JournalRun } from "../orchestration/journal.js";
 
 // Inject OS start tokens for lock tests: the macOS execution sandbox can deny ps.
@@ -378,11 +378,13 @@ test("shared config records metadata and reloads /codex-jobs；无租约实例�
 		jobId: "reloaded-job",
 	});
 	assert.equal(result.status, "completed", result.error);
-	const m = JSON.parse(readFileSync(join(result.runDir, "meta.json"), "utf8"));
-	assert.equal(m.ownerPid, process.pid);
-	assert.equal(m.ownerStart, testStart(process.pid));
-	assert.equal(m.hostname, hostname());
-	assert.ok(m.leaseId && m.startedAt);
+	// 契约变更（C2 / meta 退役）：派发期不再写 meta.json。身份在 attempt.json（owner + jobId），
+	// 跨进程互斥在共享租约记录里——这两处才是判活与接管的真源，run 目录不该再有第三份。
+	const identity = JSON.parse(readFileSync(join(result.runDir, "attempt.json"), "utf8"));
+	assert.equal(identity.ownerPid, process.pid);
+	assert.equal(identity.jobId, "reloaded-job");
+	assert.ok(identity.startedAt);
+	assert.equal(existsSync(join(result.runDir, "meta.json")), false, "meta.json 已无写者");
 	// Reload from the dispatch directory because recovery is scoped to the Pi working directory.
 	const previousCwd = process.cwd();
 	process.chdir(f.root);
@@ -423,9 +425,11 @@ test("shared config records metadata and reloads /codex-jobs；无租约实例�
 	assert.equal(notices.pop(), "（没有后台任务）");
 	const dir = join(f.root, "legacy-run");
 	mkdirSync(dir);
-	writeRunningMeta({ runDir: dir, argv: [], label: "legacy", agent: "codex", cwd: f.root } as unknown as SpawnArgs, "legacy", false);
-	const original = JSON.parse(readFileSync(join(dir, "meta.json"), "utf8"));
-	for (const key of ["ownerPid", "ownerStart", "hostname", "leaseId"]) assert.equal(key in original, false);
+	// meta.json 退役（C2）：一个裸 run 目录既不是作业快照也没有日志事实，`/codex jobs` 不许凭它
+	// 编出一条后台任务，更不许为了让列表好看而新建派生文件（租约字段更不该出现在任何地方）。
+	await commands.get("codex").handler("jobs", ctx);
+	assert.equal(notices.pop(), "（没有后台任务）");
+	assert.equal(existsSync(join(dir, "meta.json")), false, "meta.json 已无写者：任何路径都不许再创建它");
 });
 
 test("native process identity probe is stable, or shared admission refuses unverifiable identity", async (t) => {

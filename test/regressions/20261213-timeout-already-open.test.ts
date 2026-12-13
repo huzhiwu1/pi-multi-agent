@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { RunResult } from "../../extensions/multi-agent/core/types.js";
 import { continueAfterCeiling, freshSessionPrompt } from "../../extensions/multi-agent/run/orchestrator/continuation.js";
+import { buildReceipt } from "../../extensions/multi-agent/store/receipt.js";
 
 function result(runDir: string, patch: Partial<RunResult> = {}): RunResult {
 	return {
@@ -48,12 +49,10 @@ test("续跑撞 already open → 丢掉 resume 换新会话再试一次，产物
 	context.after(() => rmSync(runDir, { recursive: true, force: true }));
 	const threads: (string | undefined)[] = [];
 	const prompts: string[] = [];
-	const meta: Record<string, unknown>[] = [];
 	const outcome = await continueAfterCeiling(result(runDir, { threadId: "th-1" }), {
 		runDir,
 		submittedReport: () => false,
 		setPrompt: (prompt) => prompts.push(prompt),
-		updateMeta: (patch) => meta.push(patch),
 		continueAttempt: async (threadId) => {
 			threads.push(threadId);
 			// 第一次带 threadId 续跑：daemon 说会话还开着（现场原话）
@@ -67,9 +66,12 @@ test("续跑撞 already open → 丢掉 resume 换新会话再试一次，产物
 	assert.deepEqual(threads, ["th-1", undefined], "必须先带 resume，撞墙后换新会话");
 	assert.equal(outcome.result.status, "completed", "换会话后完成就是完成，不许整轮判废");
 	assert.equal(outcome.continuations, 2, "换新会话也算一次续跑（额度必须可数）");
-	assert.ok(
-		meta.some((patch) => patch.sessionRecovered === "already-open"),
-		"会话失效要落到 meta，事后能查",
+	// 契约变更（C2 / meta 退役）：会话失效不再写 meta.json（已无写者），改记在结果上并进回执证据。
+	assert.equal(outcome.result.sessionRecovered, "already-open", "会话失效要留在结果上，事后能查");
+	assert.equal(
+		buildReceipt(outcome.result.id, outcome.result)?.evidence?.sessionRecovered,
+		"already-open",
+		"回执是唯一真相：换会话这件事必须能从磁盘回答",
 	);
 	// 新会话没有上文：prompt 必须指向 brief，否则它只能凭空猜
 	assert.ok(prompts.at(-1)?.includes(join(runDir, "briefing.md")), "换会话时必须给出 brief 路径");
@@ -85,7 +87,6 @@ test("反向断言：普通失败（非 already open）不触发换会话，也�
 		runDir,
 		submittedReport: () => false,
 		setPrompt: () => {},
-		updateMeta: () => {},
 		continueAttempt: async (threadId) => {
 			threads.push(threadId);
 			return result(runDir, { status: "failed", error: "模型拒绝了这次请求" });

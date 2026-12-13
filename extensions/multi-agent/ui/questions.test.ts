@@ -4,7 +4,7 @@ import type { TestContext } from "node:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createQuestions, questionJobStatus, registerAskUserTool } from "./questions.js";
 import { createMemoryQuestionJournal } from "../../../test/helpers/question-journal-memory.js";
@@ -37,6 +37,25 @@ function temp(t: TestContext) {
 	t.after(() => rmSync(root, { recursive: true, force: true }));
 	return root;
 }
+/**
+ * 会话归属现在只写在 `attempt.json`（meta.json 已退役，C2）：提问的 `current()` 读它判断
+ * 「这条问题还对得上当前会话吗」。fixture 必须写这份文件，否则一切提问都判「会话已变」。
+ */
+function plantIdentity(runDir: string, threadId: string | undefined, extra: Record<string, unknown> = {}) {
+	mkdirSync(runDir, { recursive: true });
+	writeFileSync(
+		join(runDir, "attempt.json"),
+		JSON.stringify({
+			ownerPid: process.pid,
+			attemptId: `${basename(runDir)}@1`,
+			startedAt: Date.now(),
+			status: "done",
+			...(threadId === undefined ? {} : { threadId }),
+			...extra,
+		}),
+	);
+}
+
 function flags(t: TestContext, values: Record<string, string>) {
 	for (const [key, value] of Object.entries(values)) {
 		const previous = process.env[key];
@@ -64,11 +83,7 @@ async function fixture(t: TestContext, report = blocked) {
 		lastMessage: JSON.stringify(report),
 	};
 	const args = { agent: "codex", cwd: root, questionTask: { task: "original goal", cwd: root, sandbox: "read" } } as SpawnArgs;
-	const persist = () =>
-		writeFileSync(
-			join(runDir, "meta.json"),
-			JSON.stringify({ status: result.status, threadId: result.threadId, questionRevision: result.questionRevision }),
-		);
+	const persist = () => plantIdentity(runDir, result.threadId);
 	await questions.finish(result, args);
 	persist();
 	return { root, runDir, questions, result, args, persist, journal };
@@ -114,7 +129,12 @@ test("restart rebuilds open questions; answer is one line, same thread, same run
 	assert.ok(!spec.answer!.prompt.includes("original goal"));
 	assert.equal(restarted.open().length, 0);
 	await assert.rejects(() => restarted.consume(f.result.questionId!, "again"), /answered.*可用 questionId/s);
-	assert.equal(JSON.parse(readFileSync(join(f.runDir, "meta.json"), "utf8")).status, "enqueued");
+	// 契约变更（C2）：答复被消费时不再往 run 目录写 "enqueued" 标记（meta 已无写者），
+	// 消费事实落在账本里——"答复只允许消费一次"靠的就是它。
+	assert.ok(
+		f.journal.entries.some((entry) => entry.data.kind === "answered"),
+		"答复必须落进提问账本（这是唯一的消费证据）",
+	);
 });
 
 test("rejects expired, stale revision, missing thread, unknown and cancelled questions with available IDs", async (t) => {
@@ -123,7 +143,10 @@ test("rejects expired, stale revision, missing thread, unknown and cancelled que
 	for (const [change, expected] of [
 		[{ expiresAt: 0 }, /过期/],
 		[{ threadId: "" }, /缺 threadId/],
-		[{ revision: 9 }, /revision/],
+		// 契约变更（C2）：revision 只有一处真源（提问账本），"账本说 9、run 只知道 1"这种
+		// 双份字段互相对不上的场景已不存在。真正该拒的是**会话对不上**：这条问题属于另一个会话，
+		// 拿它去 resume 等于把答案塞进别人的上下文。
+		[{ threadId: "another-thread" }, /revision 已过期/],
 		[{ kind: "cancelled" }, /cancelled/],
 	] as const) {
 		Object.assign(f.journal.entries[0].data, structuredClone(original), change);
@@ -147,25 +170,28 @@ test("new question cancels the previous revision; two runs cannot consume answer
 	assert.equal(f.questions.open()[0].revision, 2);
 	await assert.rejects(() => f.questions.consume(oldId, "old answer"), /cancelled/);
 	const otherDir = join(f.root, "other");
-	mkdirSync(otherDir);
-	writeFileSync(join(otherDir, "meta.json"), JSON.stringify({ status: "enqueued", threadId }));
+	// 同 thread 已被另一个**还活着**的 run 占用：判据换成 attempt.json（running + 活进程）
+	plantIdentity(otherDir, threadId, { status: "running" });
 	await assert.rejects(() => f.questions.consume(f.result.questionId!, "yes"), /同 thread/);
 	assert.equal(f.questions.open().length, 1);
 });
 
-test("recovery marks dead running processes orphaned without replaying and preserves live processes", async (t) => {
+test("recover 不再回写 run 目录：判活是读时投影，提问仍按会话归属可答", async (t) => {
 	const f = await fixture(t);
-	for (const [id, extra] of [
-		["dead", {}],
-		["live", { pid: process.pid }],
+	for (const [id, ownerPid] of [
+		["dead", 2147483647],
+		["live", process.pid],
 	] as const) {
-		mkdirSync(join(f.root, id));
-		writeFileSync(join(f.root, id, "meta.json"), JSON.stringify({ status: "running", ...extra }));
+		plantIdentity(join(f.root, id), threadId, { ownerPid, status: "running" });
 	}
+	const before = readdirSync(join(f.root, "dead"));
 	await f.questions.recover();
-	assert.equal(JSON.parse(readFileSync(join(f.root, "dead", "meta.json"), "utf8")).status, "orphaned");
-	assert.equal(JSON.parse(readFileSync(join(f.root, "live", "meta.json"), "utf8")).status, "running");
-	assert.equal(f.questions.open().length, 1);
+	// 契约变更（meta 退役 C2）：原先 recover 会把死进程的 run 回写成 orphaned。
+	// 现在 orphaned 是 store/runs.ts 的读时投影——回写等于新增写者与覆盖风险，
+	// 而"这条 run 死没死"与提问无关：threadId 还对得上就能答。
+	assert.deepEqual(readdirSync(join(f.root, "dead")), before, "recover 不许碰 run 目录");
+	assert.equal(readFileSync(join(f.root, "dead", "attempt.json"), "utf8").includes("orphaned"), false);
+	assert.equal(f.questions.open().length, 1, "提问列表不因进程死活而变（过期只看 expiresAt）");
 });
 
 function fakeCli(t: TestContext) {
@@ -298,9 +324,9 @@ test("flag disabled preserves blocked posterior report, creates no file and does
 	assert.equal(result.status, "failed");
 	assert.equal(result.structured!.status, "blocked");
 	assert.equal(existsSync(join(result.runDir, "questions.json")), false);
-	const meta = JSON.parse(readFileSync(join(result.runDir, "meta.json"), "utf8"));
-	assert.equal("questionRevision" in meta, false);
-	assert.equal("ownerPid" in meta, false);
+	// 契约变更（C2）：不再有 meta.json 可以"没有字段"——这份派生文件整体消失，
+	// 提问身份任何情况下都不许写进 run 目录。
+	assert.equal(existsSync(join(result.runDir, "meta.json")), false, "开关关闭时连 meta.json 都不该被创建");
 });
 
 test("missing thread is explicitly refused and cannot become a transport retry", async (t) => {
@@ -656,11 +682,9 @@ test("无参数 /codex answer 走交互：选中问题-输入答复后派发，�
 test("awaiting 的问题在 recover 后仍可回答（搁置不丢）", async (t) => {
 	flags(t, { PI_CODEX_QUESTIONS: "1" });
 	const f = await fixture(t);
-	// 模拟「run 的进程早已退出」：awaiting 不是 running，不应该被回收
-	writeFileSync(
-		join(f.runDir, "meta.json"),
-		JSON.stringify({ status: "awaiting", threadId, questionRevision: f.result.questionRevision, pid: 2147483647 }),
-	);
+	// 模拟「run 的进程早已退出」：归属仍指向同一会话（attempt.json 的 status=done、pid 已死），
+	// 判活是读时投影，不会再变成可清掉的 orphaned。
+	plantIdentity(f.runDir, threadId, { ownerPid: 2147483647 });
 	await f.questions.recover();
 	assert.equal(f.questions.open().length, 1, "awaiting 不能被 recover 清掉");
 	const spec = await f.questions.consume(f.result.questionId!, "迟到的答复");
@@ -688,7 +712,7 @@ test("待答列表按等待时间排序，最久的在最前", async (t) => {
 				resumeSpec: { task: "t", cwd: root },
 			},
 		]);
-		writeFileSync(join(root, runId, "meta.json"), JSON.stringify({ status: "awaiting", threadId, questionRevision: 1 }));
+		plantIdentity(join(root, runId), threadId);
 	};
 	await make("newer", Date.now());
 	await make("older", Date.now() - 7_200_000);
@@ -741,9 +765,8 @@ test("cwd 已不存在的问题不出现在待答列表，且被 recover 回收"
 	flags(t, { PI_CODEX_QUESTIONS: "1" });
 	const root = temp(t);
 	const deadCwd = join(root, "gone");
-	mkdirSync(join(root, "run-dead"), { recursive: true });
 	mkdirSync(deadCwd, { recursive: true });
-	writeFileSync(join(root, "run-dead", "meta.json"), JSON.stringify({ status: "awaiting", threadId, questionRevision: 1 }));
+	plantIdentity(join(root, "run-dead"), threadId);
 	const journal = createMemoryQuestionJournal();
 	await journal.deps.write([
 		{

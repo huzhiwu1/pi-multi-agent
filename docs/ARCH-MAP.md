@@ -22,6 +22,7 @@ flowchart LR
   app --> run
   app --> store
   bridge --> core
+  core --> store
   root --> core
   prompt --> core
   run --> prompt
@@ -31,6 +32,8 @@ flowchart LR
   run --> bridge
   run --> root
   store --> core
+  store --> root
+  store --> run
   ui --> core
   ui --> store
   ui --> bridge
@@ -43,45 +46,58 @@ flowchart LR
 ## 反向依赖（必须修）
 
 - `app` → `(root)`（不允许）
+- `core` → `store`（不允许）
 - `run` → `ui`（不允许）
 - `run` → `(root)`（不允许）
+- `store` → `(root)`（不允许）
+- `store` → `run`（不允许）
 - `ui` → `(root)`（不允许）
 
 ## 目录环
 
-- ui → run → ui
+- core → store → core
+- (root) → core → store → (root)
+- core → store → run → prompt → core
+- core → store → run → core
+- store → run → store
+- core → store → run → ui → core
+- store → run → ui → store
+- core → store → run → ui → bridge → core
+- run → ui → run
+- (root) → core → store → run → ui → (root)
+- (root) → core → store → run → (root)
 
 ## 规模 Top 10（>300 行需要评估拆分）
 
 | 文件 | 行数 |
 |---|---|
-| `run/orchestrator.ts` | 605 |
-| `core/types.ts` | 604 |
+| `core/types.ts` | 619 |
+| `run/orchestrator.ts` | 599 |
+| `bridge/sdk-qoder.ts` | 595 |
 | `orchestration/port.ts` | 590 |
-| `bridge/sdk-qoder.ts` | 584 |
-| `ui/questions.ts` | 540 |
-| `bridge/app-server.ts` | 538 |
-| `ui/tools.ts` | 517 |
-| `ui/follow-view.ts` | 516 |
-| `run/orchestrator/sdk-attempt.ts` | 503 |
+| `bridge/app-server.ts` | 535 |
+| `ui/follow-view.ts` | 523 |
+| `ui/tools.ts` | 519 |
+| `ui/questions.ts` | 498 |
 | `run/discussion.ts` | 496 |
+| `ui/agent-commands.ts` | 491 |
 
 ## 枢纽（被依赖最多，改动影响面最大）
 
 | 文件 | 被依赖次数 |
 |---|---|
 | `core/config.ts` | 57 |
-| `core/agents-config.ts` | 22 |
-| `store/runs.ts` | 17 |
+| `core/agents-config.ts` | 19 |
 | `core/sys.ts` | 17 |
 | `core/shell.ts` | 15 |
-| `bridge/termination.ts` | 10 |
+| `store/runs.ts` | 13 |
+| `store/receipt.ts` | 12 |
 | `bridge/git.ts` | 9 |
+| `core/run-identity.ts` | 9 |
 | `core/report.ts` | 8 |
-| `core/model-catalog.ts` | 7 |
-| `run/validation.ts` | 7 |
+| `orchestration/journal.ts` | 8 |
 
 ## 文件数 / 总行数
 
-- 文件 212 个，总行数 30642
-- 目录分布：(root) 16 · app 1 · bridge 25 · core 58 · prompt 7 · run 35 · store 23 · ui 47
+- 文件 204 个，总行数 29984
+- 目录分布：(root) 18 · app 1 · bridge 18 · core 57 · prompt 7 · run 33 · store 23 · ui 47

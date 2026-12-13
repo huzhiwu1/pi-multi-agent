@@ -109,8 +109,8 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-  Runner["bridge/app-server.ts / sdk-qoder.ts"] --> Meta["meta.json<br/>pid / status / threadId"]
-  Runs["store/runs.ts · updateMeta"] --> Meta
+  Runner["bridge/app-server.ts / sdk-qoder.ts"] --> Identity["attempt.json<br/>ownerPid / attemptId / jobId / threadId"]
+  Runs["store/runs.ts · judgeLiveness"] --> Identity
   Runner --> Events["events.jsonl<br/>逐行追加，可轮转"]
   Runner --> HB["heartbeat.json<br/>phase / 最后活动"]
   Runner --> Prog["progress.log<br/>人看的阶段摘要"]
@@ -118,14 +118,14 @@ flowchart LR
   Rec --> Receipt["receipt.json<br/>五态 + 产物 + 命令 + next"]
   Final --> Led["store/ledger.ts"]
   Led --> Md["ledger/<仓库>.md<br/>人读的台账；JSONL 双写【计划】"]
-  Meta --> Readers["ui/commands.ts · store/job-query.ts"]
+  Identity --> Readers["store/runs.ts 判活 · core/resume-run.ts"]
   Receipt --> Reader2["readReceipt / 合并消费者【计划】"]
   Md --> Brief["下一次 brief 的上下文"]
 ```
 
 | 文件 | 谁写 | 谁读 | 一句话 |
 |---|---|---|---|
-| `meta.json` | runner（启动时）、`updateMeta`（收尾） | 看板、`/codex log` | 这次跑的"身份证"（argv、pid、threadId、终态） |
+| `attempt.json` | `core/run-identity.ts`（**唯一写者**：fencing、会话 id、结算状态） | 判活、`/codex resume`、提问归属 | 这次 attempt 的运行时身份（ownerPid / attemptId / jobId / threadId）；`meta.json` 已在 C2 删除 |
 | `events.jsonl` | runner 逐行追加 | 人（排障）、诊断【计划】 | 过程流水，只追加不改写 |
 | `heartbeat.json` | runner | 停滞判定、看板 | 还活着的证据（phase 分档，`finalizing` 静默不算卡死） |
 | `progress.log` | runner | 人 | 阶段摘要，模型不看 |
@@ -1240,7 +1240,7 @@ flowchart TD
 | 文件/记录 | 写入者 | 写入时机 | 读取者 | 生命周期 |
 |---|---|---|---|---|
 | `call.json`【计划】 | 派发层 | spawn 前 | reconciler、UI、receipt builder | 每次调用固定一份 |
-| `meta.json`【已实现】 | runner 与调用 `updateMeta` 的组件 | 启动跟踪、收尾及后续更新 | jobs board、恢复逻辑 | 兼容快照，不作唯一结果 |
+| `attempt.json`【已实现】 | `core/run-identity.ts`（单写者） | fencing 登记、拿到会话 id 时、结算 | 判活三态、`/codex resume`、提问归属 | 运行时身份；`done` 后仍保留（续跑要读） |
 | `receipt.json`【部分】 | `finalize.ts` → `store/receipt.ts` | 到达收尾的终态 | 回执读取器和操作者；恢复与合并统一消费【计划】 | 派发收尾结论 |
 | `events.jsonl`【已实现】 | runner 与 event-log | 事件产生时 | 日志视图、故障分析 | 追加事实，按策略归档 |
 | `heartbeat.json` | bridge | 活跃期周期更新 | stalled 检查 | 最新状态快照，可覆盖 |

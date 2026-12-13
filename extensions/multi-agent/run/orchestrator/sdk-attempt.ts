@@ -25,7 +25,7 @@ import {
 	type TransportOptions,
 } from "../../bridge/transport.js";
 import { approvalCollectorFor } from "../../bridge/approval-wiring.js";
-import { loadThreads, saveThreads, updateMeta, writeReportArtifact, writeRunningMeta } from "../../store/runs.js";
+import { loadThreads, saveThreads, writeReportArtifact } from "../../store/runs.js";
 import { parseAgentReport } from "../../core/report.js";
 import { skipResult } from "../report.js";
 import { readFinalMessage } from "../validation.js";
@@ -319,9 +319,8 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 			switch (event.kind) {
 				case "session.started":
 					result.threadId = event.id;
-					updateMeta(runDir, { threadId: event.id });
 					// 身份文件是唯一在派发期就存在的载体：run 被 kill/上限打断时没有回执，
-					// `/codex resume` 只能从这里拿到会话 id（meta 在 C2 退役）。
+					// `/codex resume` 只能从这里拿到会话 id（meta 已在 C2 退役）。
 					updateIdentity(runDir, { threadId: event.id, ...(options.configDir ? { configDir: options.configDir } : {}) });
 					// 有了 threadId 就更新登记：Pi 退出时才能写出"续跑用哪个 id"
 					noteRunResumeId(runDir, event.id);
@@ -381,7 +380,8 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 			transport,
 		);
 		mkdirSync(runDir, { recursive: true });
-		writeRunningMeta(options, result.id, false);
+		// 不再写 meta.json 的 running 快照：派发期的身份由 fenceRun 写入的 attempt.json 承担
+		// （它才是判活与 fencing 的真源）。
 		log.eventBytes = statSync(join(runDir, "events.jsonl"), { throwIfNoEntry: false })?.size ?? 0;
 		if (signal?.aborted) abort();
 		stop.signal.throwIfAborted();
@@ -451,19 +451,8 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 		}
 		result.durationMs = Date.now() - started;
 		options.board?.boardDone(boardId, result.status, result.durationMs);
-		updateMeta(runDir, {
-			status: result.status,
-			threadId: result.threadId,
-			exitCode: result.exitCode,
-			durationMs: result.durationMs,
-			usage: result.usage,
-			credits: result.credits,
-			commands: result.commands,
-			error: result.error,
-			...(result.cancelReason === undefined ? {} : { cancelReason: result.cancelReason }),
-			finishedAt: new Date().toISOString(),
-			truncated: result.truncated,
-		});
+		// 终态不再落盘到 run 目录：状态/用量/命令都在 RunResult → finalize 写回执，
+		// 日志 settled 写入单独的展示字段。原先这一大块 meta 写入是第二个真相（C2 删除）。
 	}
 	// 单独记录目录回退，因为请求的模型名可能未被服务端接受。
 	if (appServerConnection) result.modelCatalog = appServerConnection.sawFallbackMetadata() ? "fallback" : "ok";

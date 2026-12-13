@@ -12,6 +12,15 @@ import type { QuestionState } from "../../extensions/multi-agent/orchestration/q
 import { createQuestions, type QuestionDependencies } from "../../extensions/multi-agent/ui/questions.js";
 import type { RunResult, SpawnArgs } from "../../extensions/multi-agent/core/types.js";
 
+/** 会话归属只写在 attempt.json（meta.json 已退役，C2）：提问的 current() 靠它判断会话是否还一致。 */
+function plantIdentity(runDir: string, threadId: string) {
+	mkdirSync(runDir, { recursive: true });
+	writeFileSync(
+		join(runDir, "attempt.json"),
+		JSON.stringify({ ownerPid: process.pid, attemptId: "run-contract@1", startedAt: Date.now(), status: "done", threadId }),
+	);
+}
+
 function realDependencies(port: OrchestrationPort): QuestionDependencies {
 	return {
 		ensure: async () => {},
@@ -57,10 +66,7 @@ async function questionFixture(t: TestContext) {
 	const args = { agent: "codex", cwd: runsDir, questionTask: { task: "原任务", cwd: runsDir } } as SpawnArgs;
 	await questions.finish(result, args);
 	assert.equal(result.status, "awaiting");
-	writeFileSync(
-		join(runDir, "meta.json"),
-		JSON.stringify({ status: "awaiting", threadId: result.threadId, questionRevision: result.questionRevision }),
-	);
+	plantIdentity(runDir, result.threadId!);
 	return { runsDir, storageRoot, port, deps, questions, result, args, runDir };
 }
 
@@ -161,10 +167,7 @@ test("finish 原子性：取消旧题与新增同批提交，失败时两者都�
 	f.result.status = "completed";
 	f.result.lastMessage = JSON.stringify({ status: "blocked", blocker: "新的问题", nextStep: "继续", summary: "需要输入" });
 	await questions.finish(f.result, f.args);
-	writeFileSync(
-		join(f.runDir, "meta.json"),
-		JSON.stringify({ status: "awaiting", threadId: f.result.threadId, questionRevision: f.result.questionRevision }),
-	);
+	plantIdentity(f.runDir, f.result.threadId!);
 	assert.deepEqual(batches.at(-1), ["cancelled", "asked"]);
 	const folded = await f.port.journalQuestions();
 	const states = (folded.status === "ok" ? folded.questions : ([] as readonly QuestionState[])).map((question) => question.state);

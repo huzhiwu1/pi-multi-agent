@@ -2584,3 +2584,44 @@ verify/integrity；`reportIndex` 补 agent 自报的 status/blocker（合并门�
 `structured` 报告不再随证据块恢复（回执只存 reportIndex），已改注释说明。
 
 **下一步**：C2（19 处写端 + 删 `run-meta.ts`）；I-079 剩余那处（`respondWith` 任务不跑 AgentReport 校验）。
+
+## 2026-12-13 meta.json 退役收口（C2）
+
+**意图**：删掉最后一处 `meta.json` 写者（19 处 `updateMeta` + `writeRunningMeta`/`writeSettledMeta`），
+让 `store/run-meta.ts` 能整体删除——否则"回执是唯一真相"这句话在终态这一环始终是假的。
+
+**改了什么**：
+- `store/run-meta.ts`（+ 同名 `run-meta.test.ts`）删除，`store/runs.ts:27` 的 re-export 删除。
+- `run/orchestrator/{continuation,recovery,retry-phase,finalize,mcp-trace,result-post,sdk-attempt}.ts`：
+  19 处 `updateMeta` 全部移除；会话失效改记 `RunResult.sessionRecovered`；idle 秒数改记 `progress.log`。
+- `core/run-identity.ts`：新增 `ensureIdentity()`（结算期补 threadId 的唯一入口），`promptHash` 整链删除。
+- `store/receipt.ts`：`evidence` 补 `attempts`/`sessionRecovered`；`recordSkippedReceipt`/`ensureSessionMetadata`
+  改写 `attempt.json`，且**身份写失败就不写回执**。
+- `ui/questions.ts`：8 处读 + 2 处写 meta 迁走（`current()` 改账本 revision + `attempt.json` threadId，
+  同 thread 占用改判活，`recover()` 不再回写 orphaned，"enqueued" 标记删除）。
+- 文档：`SPEC-RUN-STATE.md §5.5`（落地记录 + 新裁决 + old→new 表）、`TRACEABILITY`、`PLAN-META-RETIRE`、
+  `TECHNICAL-DESIGN §3.3`、`ARCH-MAP.md`（重跑）、`README` rotate 说明改日志口径。
+
+**验证**：
+- `node scripts/quick-check.mjs` 全绿（tsc + lint + 注释守门 + README 守门 + prettier）
+- `PI_TEST_OUT=$HOME/.cache/pi-test-c2 node scripts/verify-by-name.mjs` → **0 新增失败**（全量 0 失败）
+- `bash scripts/smoke.sh` → 10 tools + 29 commands
+- 新增 `test/regressions/20261213-meta-retire-c2.test.ts`：真派发结束后目录里没有 `meta.json`，
+  名称/时长/命令/用量/threadId 全部能从回执与 `attempt.json` 恢复；提前结算同契约。
+
+**偏离与裁决**：
+1. `automaticRetries` **没进** `evidence`（零读者；次数在 `applyTransportRetryNotice` 文案里，
+   总次数由 `evidence.attempts` 回答）——不合的话就是又造一份平行字段表。
+2. `ui/questions.ts` 不在原 C2 清单里，**必须同批迁移**：删掉 `writeSettledMeta` 之后
+   所有答复都会报"revision 已过期"。这条按原清单做就会变成半迁移。
+3. 契约变更（用例 old→new 见 SPEC §5.5 表）：meta 计数/activity/lastActivity 断言改到回执、
+   结论文案与 `progress.log`；`questions.test.ts` 的"revision 双份对不上"用例换成"会话对不上"。
+4. `ARCH-MAP.md` 重跑后列出若干**反向依赖**（`core→store`、`store→run`、`ui→(root)`）——
+   逐条核对都是**本次之前就有的**（`merge-gate`/`resume-run` 读回执、`run-liveness` 读 presence），
+   本次只删不增；已如实记在 ARCH-MAP，不在本轮修。
+
+**影响面 / 默认值 / 怎么关 / 跨环境**：用户可见行为只有一处——提问的"会话已变"判定改看身份文件，
+不再看 meta（`/reload` 后生效，旧会话内存里的判断口径会随 reload 消失，不做迁移，原则 2）。
+无新增开关；两传输共用同一批写者删除，codex/qoder 行为一致。
+
+**下一步**：I-078 会话级租约（先出 A/B/C/D 方案待拍板）；`as any` 18 处分批清；讨论真实端到端复跑。

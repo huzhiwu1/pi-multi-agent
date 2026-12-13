@@ -138,13 +138,16 @@ test("原子写 + 可读回；不残留 .tmp", (context) => {
 	assert.ok(existsSync(join(dir, "receipt.json")));
 });
 
-test("skipped receipt is never written when writing meta.json throws", (context) => {
+test("skipped receipt is never written when writing attempt.json throws", (context) => {
 	const runsDirectory = mkdtempSync(join(tmpdir(), "skipped-receipt-meta-"));
 	context.after(() => rmSync(runsDirectory, { recursive: true, force: true }));
-	const result = run("skipped", { runDir: "", error: "Blocked before spawn" });
+	// 必须带 threadId：否则 ensureIdentity 无事可做，这段"写不进去就别写回执"的护栏根本不会被触发。
+	const result = run("skipped", { runDir: "", error: "Blocked before spawn", threadId: "th-skipped" });
 	const originalWrite = fs.writeFileSync;
 	const write = context.mock.method(fs, "writeFileSync", (...args: Parameters<typeof fs.writeFileSync>) => {
-		if (String(args[0]).endsWith("/meta.json")) throw new Error("metadata write failed");
+		// 提前结算的 run 只写身份文件（C2：meta.json 已无写者），身份写不进去就不许写回执——
+		// 否则磁盘上会出现一条"没有身份、也续不上"的结论。
+		if (String(args[0]).includes("attempt.json")) throw new Error("identity write failed");
 		return originalWrite(...args);
 	});
 	syncBuiltinESMExports();

@@ -2,7 +2,6 @@ import { hostname } from "node:os";
 import type { ExtensionState, PrepOk, RunResult, TaskSpec } from "../../core/types.js";
 import { appendLedger } from "../../store/ledger.js";
 import { makePatch } from "../../bridge/git.js";
-import { updateMeta } from "../../store/runs.js";
 import { buildReceipt, receiptStatusOf, writeReceipt } from "../../store/receipt.js";
 import { submitPlan } from "../plan-approval.js";
 import { mirrorSettled } from "../../orchestration/mirror.js";
@@ -28,7 +27,7 @@ export async function finalizeSpawnPhase(
 		result.patchStat = patch?.stat;
 		// 导出失败是**桥的问题**，不是"没改动"：必须写进回执，否则合并阶段会静默丢产物。
 		if (patch && "error" in patch && patch.error) result.bridgeError = patch.error;
-		updateMeta(prepared.runDir, { worktree, patch: result.patchPath ?? "", patchStat: result.patchStat ?? "" });
+		// worktree/patch/patchStat 直接进回执 evidence（C1 已落）。meta.json 不再写。
 	}
 	if (services.memory) await appendLedger(prepared.cwd, result, services.memory);
 	// 调用契约（SPEC-001）：终态必写回执——失败/阻塞/取消也是回执，不是抛错。

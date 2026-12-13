@@ -51,12 +51,12 @@
 | `ui/follow-view.ts:271` | status（判断是否终态、停定时器） | 日志 settled 或 `attempt.json.status` | ⏳ |
 | `ui/commands.ts:254,270` | agent/status/durationMs/verify/error/configDir/threadId | 日志 settled（configDir/threadId 需补进 settled） | ⏳ |
 | `ui/commands.ts:376` | 同上（历史 run 列表） | 同上 | ⏳ |
-| `ui/questions.ts:89,90,238,354` | status/threadId/**questionRevision** | 日志 + 提问账本自身 | ⏳ **有语义依赖** |
-| `store/runs.ts:151,256,269` | status/ownerPid（判活 + prune 保护） | `attempt.json` + 日志相位 + 在场标记 | ⏳ |
-| `core/resume-run.ts`（3 处） | threadId/cwd 等恢复字段 | `attempt.json` | ⏳ |
+| `ui/questions.ts:89,90,238,354` | status/threadId/**questionRevision** | 提问账本自身（revision）+ `attempt.json`（threadId，回执兜底） | ✅ C2 |
+| `store/runs.ts:151,256,269` | status/ownerPid（判活 + prune 保护） | `attempt.json` + 日志相位 + 在场标记 | ✅ B |
+| `core/resume-run.ts`（3 处） | threadId/cwd 等恢复字段 | `attempt.json`（+ 回执 evidence） | ✅ C1 |
 | `ui/merge-action.ts`（2 处） | patch/verify/worktree 等 | 日志 settled | ⏳ |
-| `store/run-meta.ts` | 写端 + RMW | 删除（并入 `attempt.json` 单写者） | ⏳ 最后一步 |
-| `orchestration/b3-audit.ts:36` | `DERIVED_FILES = ["meta.json"]` | 清空该常量 | ⏳ 最后一步 |
+| `store/run-meta.ts` | 写端 + RMW | 删除（并入 `attempt.json` 单写者） | ✅ C2（文件与 `run-meta.test.ts` 均已删除） |
+| `orchestration/b3-audit.ts:36` | `DERIVED_FILES = ["meta.json"]` | 清空该常量 | ✅ C1（已清空） |
 
 ### 两个真实的语义阻塞（必须先解决，否则只能"看起来 migrated"）
 

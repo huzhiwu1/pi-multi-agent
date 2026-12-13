@@ -6,6 +6,7 @@ import type { Handoff, HandoffInput } from "../core/handoff.js";
 import { compactSteeringReceipt, type SteeringReceiptEntry } from "../core/steering.js";
 import { classifySteerEffect, type SteerObservation } from "../core/steer-effect.js";
 import { agentDir } from "../core/config.js";
+import { ensureIdentity } from "../core/run-identity.js";
 import { foldJournal } from "../orchestration/journal.js";
 import { readAllJournalRootsSync } from "../orchestration/journal-days.js";
 
@@ -51,6 +52,10 @@ export interface ReceiptEvidence {
 	threadId?: string;
 	configDir?: string;
 	planOnly?: boolean;
+	/** 这次任务一共跑了几个 attempt（含传输重试）：看板/页脚回答「它重做了多少」。 */
+	attempts?: number;
+	/** 续跑撞 `already open` 后换了新会话：事后能回答「上下文为什么丢了」。 */
+	sessionRecovered?: "already-open";
 	/** worktree 运行：补丁文件与隔离目录，合并门禁要看它们。 */
 	patch?: string;
 	worktree?: string;
@@ -356,6 +361,8 @@ export function buildReceipt(
 			...(result.truncated !== undefined ? { truncated: result.truncated } : {}),
 			...(result.lastMessage ? { lastMessage: result.lastMessage.slice(0, MAX_EVIDENCE_TEXT) } : {}),
 			...(result.threadId ? { threadId: result.threadId } : {}),
+			...(result.attempts !== undefined && result.attempts > 1 ? { attempts: result.attempts } : {}),
+			...(result.sessionRecovered ? { sessionRecovered: result.sessionRecovered } : {}),
 			...(spec?.planOnly ? { planOnly: true } : {}),
 			...(result.patchPath ? { patch: result.patchPath } : {}),
 			...(result.worktree ? { worktree: result.worktree } : {}),
@@ -404,10 +411,11 @@ export function recordSkippedReceipt(result: RunResult, runsDirectory: string, s
 	const persisted = { ...result, id: runId, runDir };
 	try {
 		mkdirSync(runDir, { recursive: true });
-		writeFileSync(
-			join(runDir, "meta.json"),
-			JSON.stringify({ id: runId, name: result.name, status: result.status, error: result.error }),
-		);
+		// 提前结算的 run 也要有身份文件：判活（attempt.running/done）与 `/codex resume` 都读它。
+		// 原先这里写 meta.json，meta 退役后由 attempt.json 的单写者承担。
+		// 身份写不进去就**不写回执**：回执承诺"这条 run 可追溯"，而没有身份的结论既续不上也判不了活。
+		// （没有 threadId 时 ensureIdentity 本来就无事可做，返回 false 不算失败。）
+		if (result.threadId !== undefined && !ensureIdentity(runDir, { threadId: result.threadId })) return result;
 		writeReceipt(runDir, buildReceipt(runId, persisted, spec)!);
 		return persisted;
 	} catch {
@@ -431,24 +439,15 @@ export function readSteeringHistory(runDir: string): { turns: number; steering: 
 	};
 }
 
-/** A cancelled or unadmitted session can settle before the runner creates metadata. */
+/**
+ * 结算时补登记会话身份（meta 退役 C2）。
+ *
+ * 为什么不写 results/status：那些事实在回执与编排日志里，写第二份就是平行字段表（原则 4）。
+ * 唯一必须落在 run 目录的是 threadId——被取消/未获准的 run 没有回执，续跑只能靠它。
+ */
 export function ensureSessionMetadata(result: RunResult): void {
-	try {
-		mkdirSync(result.runDir, { recursive: true });
-		writeFileSync(
-			join(result.runDir, "meta.json"),
-			JSON.stringify({
-				id: result.id,
-				name: result.name,
-				status: result.status,
-				error: result.error,
-				turns: result.turns,
-			}),
-			{ flag: "wx" },
-		);
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-	}
+	if (!result.threadId) return;
+	ensureIdentity(result.runDir, { threadId: result.threadId });
 }
 
 /** Keep the pointer valid across retries and question continuation of the same run. */

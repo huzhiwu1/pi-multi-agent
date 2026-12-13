@@ -83,7 +83,7 @@ export function fenceRun(runDir: string, attemptId: string, jobId?: string): str
 	const written = writeIdentity(runDir, identity);
 	if (!written) {
 		spawnHook(runDir, `identity-write-failed: attempt=${attemptId}`, null, 0);
-		return `无法登记本次 attempt 的身份（meta.json 写不进去）：fencing 依赖它保证单一写者。先修好 ${runDir}/meta.json 的权限或磁盘，再派发。`;
+		return `无法登记本次 attempt 的身份（attempt.json 写不进去）：fencing 依赖它保证单一写者。先修好 ${runDir}/attempt.json 的权限或磁盘，再派发。`;
 	}
 	return undefined;
 }

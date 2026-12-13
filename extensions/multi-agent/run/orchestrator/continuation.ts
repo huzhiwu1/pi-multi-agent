@@ -8,8 +8,9 @@
  * 边界：本模块只做"要不要续、续几次、怎么收尾"的判定与编排，不碰进程与传输；
  * 续跑复用调用方注入的 `continueAttempt(threadId)`（即 orchestrator 里既有的
  * `runOnce(threadId)` 路径，不新造重试）。与 retry-phase 的契约：它先跑（传输自愈 +
- * 报告返工），本相位接它的结果；与 store 的契约：progress.log（logs.ts）、
- * meta.json（updateMeta）、回执（RunResult.continuations / endReason）各留一行痕。
+ * 报告返工），本相位接它的结果；与 store 的契约：progress.log（logs.ts）留一行痕，
+ * 其余结论全部写在 RunResult 上（continuations / sessionRecovered / endReason）——
+ * meta.json 已退役，本模块不再有写盘副作用。
  */
 import { statSync } from "node:fs";
 import { join } from "node:path";
@@ -46,7 +47,6 @@ export interface ContinuationContext {
 	readonly setPrompt: (prompt: string) => void;
 	/** 复用既有 retry(threadId) 路径：同一 runOnce，只是换 threadId 与 prompt。传 undefined = 新会话。 */
 	readonly continueAttempt: (threadId?: string) => Promise<RunResult>;
-	readonly updateMeta: (patch: Record<string, unknown>) => void;
 }
 
 export interface ContinuationOutcome {
@@ -71,7 +71,6 @@ export async function continueAfterCeiling(initial: RunResult, ctx: Continuation
 		current.status = "failed";
 		current.error = error;
 		current.endReason = endReason;
-		ctx.updateMeta({ status: current.status, error, endReason });
 		return { result: current, continuations };
 	};
 	// 判据三件套（任务口径）：上游上限 + 回执未提交 + 有可续的 thread。已提交报告 = 终态，不再续。
@@ -82,7 +81,6 @@ export async function continueAfterCeiling(initial: RunResult, ctx: Continuation
 		continuations < maxContinuations
 	) {
 		const detailLastActivityAt = lastActivityAt();
-		ctx.updateMeta({ detailLastActivityAt });
 		const idleFor = now() - detailLastActivityAt;
 		if (idleMs > 0 && idleFor > idleMs) {
 			return finish("idle-stalled", `跨 attempt 已连续 ${Math.round(idleFor / 1000)}s 没有任何事件，停止续跑`);
@@ -90,7 +88,7 @@ export async function continueAfterCeiling(initial: RunResult, ctx: Continuation
 		// 循环条件刚判过"两者至少有一个"，这里只是把并集收窄成单个值。
 		const threadId = (current.threadId ?? ctx.resumeThread)!;
 		continuations += 1;
-		appendContinuationDetail(ctx.runDir, continuations, threadId);
+		appendContinuationDetail(ctx.runDir, continuations, threadId, Math.round(idleFor / 1000));
 		ctx.setPrompt(CONTINUATION_PROMPT);
 		current = await ctx.continueAttempt(threadId);
 		current.continuations = continuations;
@@ -98,21 +96,20 @@ export async function continueAfterCeiling(initial: RunResult, ctx: Continuation
 		// 带 resume 再试只会 10ms 撞回同一个错误，而这一轮已经是最后一次续跑机会。
 		// 换新会话是唯一出路：上下文丢了，但工作区里的产物还在。
 		if (current.status !== "timeout" && /already open/i.test(current.error ?? "")) {
-			ctx.updateMeta({ sessionRecovered: "already-open", error: current.error });
+			current.sessionRecovered = "already-open";
 			if (continuations < maxContinuations) {
 				continuations += 1;
 				appendContinuationDetail(ctx.runDir, continuations, "fresh-session");
 				ctx.setPrompt(freshSessionPrompt(join(ctx.runDir, "briefing.md")));
 				current = await ctx.continueAttempt(undefined);
 				current.continuations = continuations;
-				ctx.updateMeta({ status: current.status, error: current.error, sessionRecovered: "already-open" });
+				current.sessionRecovered = "already-open";
 			}
 		}
 		const toolCountBefore = toolCount;
 		// runSdkAttempt 每次都新建 RunResult，commands 只含本 attempt；累计后才能比较续跑前后总量。
 		toolCount += current.commands.length;
-		// 每次续跑都留痕：进程死在循环中间时，meta 也能回答"续到第几次了"与最后事件时间。
-		ctx.updateMeta({ continuations, status: current.status, detailLastActivityAt: lastActivityAt() });
+		current.continuations = continuations;
 		// 正常完成即使没有新工具也有效；只有仍卡在上游上限时，零工具增量才说明续跑没有进展。
 		if (current.status === "timeout" && !ctx.submittedReport() && toolCount <= toolCountBefore) {
 			return finish("no-progress", `第 ${continuations} 次续跑没有产生新的工具调用，停止续跑`);
@@ -126,7 +123,6 @@ export async function continueAfterCeiling(initial: RunResult, ctx: Continuation
 	if (current.status === "timeout" && ctx.submittedReport()) {
 		current.status = "completed";
 		current.error = undefined;
-		ctx.updateMeta({ status: current.status, error: undefined });
 		return { result: current, continuations };
 	}
 	if (current.status !== "timeout") return { result: current, continuations };

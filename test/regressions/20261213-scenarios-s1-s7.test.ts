@@ -19,7 +19,6 @@ import { createOrchestrator } from "../../extensions/multi-agent/run/orchestrato
 import { continueAfterCeiling } from "../../extensions/multi-agent/run/orchestrator/continuation.js";
 import { runSelectedAttempt } from "../../extensions/multi-agent/run/orchestrator/sdk-attempt.js";
 import { threadLeaseHolder } from "../../extensions/multi-agent/run/thread-lease.js";
-import { updateMeta } from "../../extensions/multi-agent/store/run-meta.js";
 import { buildReceipt, readReceipt } from "../../extensions/multi-agent/store/receipt.js";
 import { preflightParameters } from "../../extensions/multi-agent/ui/delegate-schema.js";
 import { APP_SERVER_FIXTURE_PRELUDE } from "../helpers/app-server-fixture.js";
@@ -224,7 +223,6 @@ console.log(JSON.stringify({type:"turn.completed"}));`,
 				timeoutMs: 5000,
 			});
 		},
-		updateMeta: (patch) => updateMeta(runDir, patch),
 	});
 	assert.equal(outcome.continuations, 1);
 	assert.equal(outcome.result.status, "completed", outcome.result.error);
@@ -247,12 +245,12 @@ test("S3 卡死：跨 attempt 空闲判 idle-stalled，续跑零工具增量判 
 		submittedReport: () => false,
 		setPrompt: () => assert.fail("idle-stalled 不应再设置续跑提示词"),
 		continueAttempt: async () => assert.fail("idle-stalled 不应再发起续跑"),
-		updateMeta: (patch) => updateMeta(idleRunDir, patch),
 	});
 	assert.equal(idle.result.status, "failed");
 	assert.equal(idle.result.endReason, "idle-stalled");
 	assert.equal(idle.continuations, 0);
-	assert.equal(JSON.parse(readFileSync(join(idleRunDir, "meta.json"), "utf8")).detailLastActivityAt, 7_000);
+	// meta 退役（C2）：活动时间不再落盘，但必须能在结论里读到（now 10_000 − 活动 7_000 = 3s）
+	assert.match(idle.result.error ?? "", /已连续 3s 没有任何事件/);
 
 	const noProgressRunDir = join(directory, "no-progress");
 	let continuations = 0;
@@ -267,7 +265,6 @@ test("S3 卡死：跨 attempt 空闲判 idle-stalled，续跑零工具增量判 
 			continuations += 1;
 			return attemptResult(noProgressRunDir, "timeout", "thread-no-progress");
 		},
-		updateMeta: (patch) => updateMeta(noProgressRunDir, patch),
 	});
 	assert.equal(continuations, 1, "零工具增量后不许继续烧续跑预算");
 	assert.equal(noProgress.result.status, "failed");
@@ -285,7 +282,6 @@ test("S4 无 threadId：直接失败 upstream-ceiling，error 写明无法续跑
 			continuations += 1;
 			return attemptResult(runDir, "completed", "unexpected-thread");
 		},
-		updateMeta: (patch) => updateMeta(runDir, patch),
 	});
 	assert.equal(continuations, 0);
 	assert.equal(outcome.continuations, 0);

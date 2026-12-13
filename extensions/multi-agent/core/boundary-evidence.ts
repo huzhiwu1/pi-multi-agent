@@ -8,7 +8,7 @@
  * 三个钩子都在框架层——不是"记得加"，是不用加：orchestrator 在 spawn 之前调、connect 之后调、report 到达时调。
  * 失败不抛错：取证失败不阻塞派发（派发本身的成败更重要）。
  *
- * 边界：只写 meta.json 的 `boundary` 命名空间；不与 report.json / receipt.json 重叠。
+ * 边界：只写 `boundary-events.jsonl`（追加、单行一个钩子）；不与回执/报告/编排日志重叠。
  */
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";

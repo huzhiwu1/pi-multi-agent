@@ -4,7 +4,7 @@
  * 为什么单独成模块：`/codex log` 是一次性快照（渲染完就结束），follow 是**定时器 + 增量读盘**，
  * 生命周期完全不同；把 offset、渲染、定时器放在一起才能被单测覆盖（用例只需要一个临时目录）。
  *
- * 边界：只读 events.jsonl / progress.log / heartbeat.json / meta.json，不碰传输、不写派发产物。
+ * 边界：只读 events.jsonl / progress.log / heartbeat.json / attempt.json，不碰传输、不写派发产物。
  * 与 ui/board.ts 的分工：board 画「内存里所有在跑的任务」，follow 画「一个 run 的磁盘事件流」——
  * detach 出去的 run 在 board 上没有行，但 follow 仍然能跟。
  * 与 ui/log-view.ts 的分工：log-view 每次全量读 events.jsonl（一次性命令付得起），
@@ -37,7 +37,7 @@ export const FOLLOW_THINKING_CHARS = 60;
 export const ATTEMPT_CEILING = 3;
 export const FOLLOW_WIDGET_KEY = "follow";
 
-/** meta.json 里这些状态不会再产生新事件：跟它们等于跟一具尸体，定时器必须停。 */
+/** attempt.json / 日志里的这些状态不会再产生新事件：跟它们等于跟一具尸体，定时器必须停。 */
 const TERMINAL_STATUSES = new Set(["completed", "failed", "timeout", "aborted", "capped", "stalled", "blocked", "orphaned"]);
 
 /** SDK 传输的 thinking.delta 不带正文（见 bridge/transport.ts），与其空着不如说清为什么没有。 */
@@ -195,7 +195,7 @@ export interface FollowTracker {
 /**
  * 一个 run 的跟随状态：跨帧累积事件，每帧只读新增字节。
  *
- * heartbeat.json / meta.json 每帧全量读：它们是**被整体覆写的单个小 JSON**（不是追加日志），
+ * heartbeat.json / attempt.json 每帧全量读：它们是**被整体覆写的单个小 JSON**（不是追加日志），
  * 增量读没有意义；只有 events.jsonl / progress.log 这两个追加型文件需要 offset。
  */
 export function createFollowTracker(runDir: string): FollowTracker {
@@ -267,7 +267,7 @@ export function createFollowTracker(runDir: string): FollowTracker {
 	}
 
 	/**
-	 * 终态从 `attempt.json` 读（不再读 meta.json：它正在退役）。
+	 * 终态从 `attempt.json` 读（meta.json 已于 C2 退役，没有读端也没有写端）。
 	 *
 	 * 为什么 attempt.json 够用：它由 `core/run-identity.ts` 单写者维护（fencing 也依赖它），
 	 * 有 status 与 startedAt；这正是"这个 run 还活着没有"的唯一运行时事实。

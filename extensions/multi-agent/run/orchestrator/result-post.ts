@@ -10,25 +10,24 @@ import { join } from "node:path";
 import type { ReportEnvelope, RunResult, TaskSpec } from "../../core/types.js";
 import { parseAgentReport } from "../../core/report.js";
 import { collectFacts } from "../../core/facts.js";
-import { readReportArtifact, updateMeta, writeReportArtifact } from "../../store/runs.js";
+import { readReportArtifact, writeReportArtifact } from "../../store/runs.js";
 import { ensureSessionMetadata } from "../../store/receipt.js";
+import { ensureIdentity } from "../../core/run-identity.js";
 
 export interface ResultPostProcessInput {
 	result: RunResult;
 	spec: TaskSpec;
 	sandboxMode: string;
 	runCwd: string;
-	runDir: string;
 	/** baseline 校验上下文；缺失表示本次没开严格验收 */
 	validation?: { baseline: { root?: string; error?: unknown } };
-	promptHash?: string;
 	/** 由调用方算好传入：nativeInventory 依赖 profile 与 configDir，不适合在这里重算 */
 	nativeInventory: RunResult["nativeInventory"];
 }
 
-/** 结果字段 + meta 的一次性补齐。调用点必须仍在 finalize 之前。 */
+/** 结果字段的一次性补齐。调用点必须仍在 finalize 之前。 */
 export function applyResultPostProcess(input: ResultPostProcessInput): void {
-	const { result, spec, sandboxMode, runCwd, runDir, validation, promptHash, nativeInventory } = input;
+	const { result, spec, sandboxMode, runCwd, validation, nativeInventory } = input;
 	result.nativeInventory = nativeInventory;
 	// withMcp 授予留痕：codex 只审计不投递（没有 --mcp-config），回执靠它回答「当时到底给没给」。
 	if (spec.withMcp?.length) result.capability = { granted: [...spec.withMcp] };
@@ -42,7 +41,6 @@ export function applyResultPostProcess(input: ResultPostProcessInput): void {
 			: undefined;
 		result.unauditedRoots = [...new Set([...(auditedRoot ? [] : [runCwd]), ...spec.roots])].filter((root) => root !== auditedRoot);
 	}
-	if (promptHash) updateMeta(runDir, { promptHash });
 	// attemptId 只在开了验收时分配：它标识"这次尝试的校验产物"，没有校验就没有身份。
 	if (validation) result.attemptId ??= randomUUID();
 }
@@ -100,27 +98,16 @@ export function persistProtocolReportArtifacts(result: RunResult): ReportEnvelop
 	return envelope;
 }
 
-/** 终态 meta 的单一写入点：回执/看板都读它，散在调用点会出现"结果有、磁盘没有"的窗口。 */
-export function writeSettledMeta(runDir: string, res: RunResult, injected: unknown, handoffId?: string, baseline?: string): void {
+/** 终态收尾：把只活在内存里的展示字段补进结果，并补登记会话身份。
+ *
+ * meta.json 退役（C2）后这里不再落盘任何状态：状态/错误/展示字段都在 RunResult → 回执里，
+ * 唯一必须进 run 目录的是 threadId（被取消/未获准的 run 没有回执，续跑只能靠它）。
+ */
+export function writeSettledMeta(runDir: string, res: RunResult, injected: unknown, handoffId?: string, _baseline?: string): void {
 	if (res.turns !== undefined) ensureSessionMetadata(res);
 	res.injected = injected as RunResult["injected"];
 	if (handoffId) res.handoffId = handoffId;
-	updateMeta(runDir, {
-		injected,
-		reportRepairs: res.reportRepairs,
-		structured: res.structured,
-		...(res.turns === undefined ? {} : { turns: res.turns }),
-		...(res.status === "awaiting" && res.steering?.length ? { steering: res.steering } : {}),
-		integrity: res.integrity,
-		reportRef: res.reportRef,
-		status: res.status,
-		error: res.error,
-		// 基线 commit 进 meta：排错时能回答"改动相对哪个 HEAD"，也是 I-026 的代码侧止血。
-		...(baseline ? { baseline } : {}),
-		// 提问身份必须落盘：恢复时 `current()` 用它判断「这个问题还对得上当前 run」。
-		// 漏了这两个字段，awaiting 会立刻被判过期（实测：回答时报 revision 已过期）。
-		...(res.questionId ? { questionId: res.questionId, questionRevision: res.questionRevision } : {}),
-	} as Parameters<typeof updateMeta>[1]);
+	if (res.threadId) ensureIdentity(runDir, { threadId: res.threadId });
 }
 
 /**

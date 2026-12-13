@@ -17,7 +17,6 @@ import { readSubmittedReport } from "../../core/report-tool.js";
 import { RETRY_TRANSPORT, STRUCTURED } from "../../core/config.js";
 import type { AgentName, PrepOk, RunResult } from "../../core/types.js";
 import type { AttemptKind } from "../../bridge/termination.js";
-import { updateMeta } from "../../store/runs.js";
 import { accepted, verifyResult, writeValidation } from "../validation.js";
 import { continueAfterCeiling } from "./continuation.js";
 
@@ -68,11 +67,11 @@ export async function retryAndValidatePhase(options: RetryPhaseOptions): Promise
 		// （实测 2026-12-13：连续 6 个长任务都死在 already open，全是整轮报废）。
 		retry: async (threadId) => {
 			const staleSession = /already open/i.test(latest.error ?? "");
-			if (staleSession) updateMeta(p.runDir, { sessionRecovered: "already-open" });
+			// 会话失效必须留在**结果**上：回执是唯一真相，写 meta 的旧做法已经随 C2 删除。
+			if (staleSession) latest.sessionRecovered = "already-open";
 			return (latest = await runOnce(staleSession ? undefined : threadId, undefined, "transport"));
 		},
 		repair: async () => latest,
-		updateMeta: (patch) => updateMeta(p.runDir, patch as Parameters<typeof updateMeta>[1]),
 	});
 	const useV2 = STRUCTURED && phase.repairReports;
 	// 已经通过 MCP `submit_report` 提交过合法报告 = 终态：正文只是附带说明，没有"格式待修"这回事
@@ -102,7 +101,6 @@ export async function retryAndValidatePhase(options: RetryPhaseOptions): Promise
 			submittedReport: () => readSubmittedReport(p.runDir) !== undefined,
 			setPrompt,
 			continueAttempt: (threadId) => runOnce(threadId, undefined, "continuation"),
-			updateMeta: (patch) => updateMeta(p.runDir, patch as Parameters<typeof updateMeta>[1]),
 		})
 	).result;
 	if (phase.validationContext) {
@@ -123,13 +121,6 @@ export async function retryAndValidatePhase(options: RetryPhaseOptions): Promise
 				current.bridgeError ||
 				"validation rejected";
 		}
-		updateMeta(p.runDir, {
-			validation: current.validation,
-			validationRef: current.validationRef,
-			reportRef: current.reportRef,
-			attempts: current.attempts,
-			status: current.status,
-		});
 	}
 	return current;
 }

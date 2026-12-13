@@ -17,7 +17,6 @@ export interface RecoveryContext {
 	retry: (threadId: string | undefined) => Promise<RunResult>;
 	/** 报告修复是独立的 attempt 类型（只读 + 无工具），不能复用传输重试 */
 	repair: () => Promise<RunResult>;
-	updateMeta: (patch: Record<string, unknown>) => void;
 }
 
 /**
@@ -39,15 +38,15 @@ export async function recoverTransportAndReport(initial: RunResult, ctx: Recover
 			await waitForTransportRetry(attempt, detail, ctx.signal);
 		},
 		retry: (candidate: RunResult) => ctx.retry(candidate.threadId ?? ctx.resumeThread),
-		afterRetry: (candidate: RunResult, attempt: number) => {
+		afterRetry: (candidate: RunResult, _attempt: number) => {
+			// 自动重试次数不再单独落盘（没有读者）：它会进 applyTransportRetryNotice 的文案，
+			// 而 candidate.attempts 已随回执 evidence.attempts 回答"一共跑了几次"。
 			candidate.attempts = ctx.attemptCount();
-			ctx.updateMeta({ attempts: candidate.attempts, automaticRetries: attempt });
 		},
 	});
 	let current = recovery.result;
 	if (recovery.retries) {
 		current = applyTransportRetryNotice(current, recovery.retries);
-		ctx.updateMeta({ error: current.error, automaticRetries: recovery.retries });
 	}
 	// 已经通过 MCP 提交过合法报告 = 终态：正文里再啰嗦几句不值得再烧一轮返工
 	// （实测每条 qoder 任务都多走一次 repair，约 3~5 credits）。

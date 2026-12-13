@@ -1,17 +1,16 @@
 /**
  * 跨 attempt 续跑关卡的契约用例。
  *
- * 输入使用真实的 RunResult.commands 与持久化 meta.json，而不是预设关卡结论：
+ * 输入使用真实的 RunResult.commands 与真实的 events.jsonl mtime，而不是预设关卡结论：
  * idle-stalled 由原始时间戳算出，no-progress 由续跑前后的工具数差值算出。
  * 与 attempt-watch.test.ts 的边界：那里只守单次上游上限，这里守整个续跑生命周期。
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { RunResult } from "../../core/types.js";
-import { updateMeta } from "../../store/run-meta.js";
 import { continueAfterCeiling, type ContinuationContext } from "./continuation.js";
 
 function makeAttemptResult(runDir: string, status: "timeout" | "completed", toolCount = 0): RunResult {
@@ -46,7 +45,6 @@ function createGateContext(
 		submittedReport: () => false,
 		setPrompt: () => {},
 		continueAttempt,
-		updateMeta: (patch) => updateMeta(runDir, patch),
 		...overrides,
 	};
 }
@@ -106,9 +104,10 @@ test("跨 attempt 无活动超过阈值：续跑前以 idle-stalled 收尾并持
 	assert.equal(outcome.continuations, 0);
 	assert.equal(outcome.result.status, "failed");
 	assert.equal(outcome.result.endReason, "idle-stalled");
-	const meta = JSON.parse(readFileSync(join(runDir, "meta.json"), "utf8"));
-	assert.equal(meta.detailLastActivityAt, 7_000);
-	assert.equal(meta.endReason, "idle-stalled");
+	// 活动时间不再落盘（meta 的 detailLastActivityAt 从来没有读者，C2 删除）：
+	// 这个数字仍有可查的落点——它就是结论里的那句话，写清了空闲了多少秒。
+	assert.match(outcome.result.error ?? "", /已连续 3s 没有任何事件/);
+	assert.equal(existsSync(join(runDir, "meta.json")), false, "续跑关卡不许写 meta.json（已无写者）");
 });
 
 test("反向断言：续跑有工具进度后正常完成，不误判 no-progress", async (context) => {

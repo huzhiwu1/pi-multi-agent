@@ -1,16 +1,21 @@
 /**
  * 提问通道：编排日志负责持久化，内存缓存负责 footer / 快捷键等同步读端。
  * 所有改变状态的操作都先提交日志再改缓存；答复由端口在锁内认领，避免双会话重复消费。
- * 本模块仍读写 meta.json 与 DAG manifest，但不再创建 questions.json 或自己的文件锁。
+ * 本模块只写 DAG manifest：run 的会话归属与活跃度一律从真源读（attempt.json / 回执），
+ * 不写 meta.json（C2 已退役），也不创建 questions.json 或自己的文件锁。
  */
 import { Type } from "typebox";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { AgentName, ExtensionState, RunResult, SpawnArgs, TaskSpec } from "../core/types.js";
 import { journalStateToQuestionFields, toAskedFacts, type QuestionFacts, type QuestionState } from "../orchestration/question-journal.js";
 import { KEEP_DAYS, RUNS_DIR } from "../core/config.js";
+import { readIdentity } from "../core/run-identity.js";
+import { readReceipt } from "../store/receipt.js";
+import { judgeLiveness } from "../store/run-liveness.js";
 import { lintDelegateTasks } from "../core/brief-lint.js";
 import { classifyQuestionOwner } from "../core/question-owner.js";
 import { answerDecisionQuestion } from "./decision-answer.js";
@@ -84,10 +89,33 @@ export function createQuestions(root = process.env.PI_CODEX_RUNS_DIR ?? RUNS_DIR
 	const cache = new Map<string, Question>();
 	const pendingWrites = new Set<Promise<unknown>>();
 	const notificationClaims = new Set<string>();
-	// meta.json 仍然读：同 thread 的并发冲突判定、以及 awaiting 状态的对外可见性都依赖它。
-	// 但提问本身不再写任何自有文件——旧 questions.json 既不读也不删（存量留在盘上，不迁移）。
-	const meta = (runId: string) => read<Record<string, any>>(join(root, runId, "meta.json"));
-	const patch = (runId: string, extra: Record<string, unknown>) => atomic(join(root, runId, "meta.json"), { ...meta(runId), ...extra });
+	/**
+	 * 这条 run 现在挂的是哪个会话。
+	 *
+	 * 顺序与 `core/resume-run.ts` 一致（同一事实不许两种读法）：attempt.json 是派发期唯一在场的
+	 * 载体，codex 在结算时才知道 threadId，所以回退到回执证据。meta.json 已退役，不再读。
+	 */
+	const sessionId = (runId: string): string | undefined => {
+		const dir = join(root, runId);
+		return readIdentity(dir)?.threadId ?? readReceipt(dir)?.evidence?.threadId;
+	};
+	/**
+	 * 同一个 thread 是否已被一个**还活着**的 run 占用。
+	 *
+	 * 只用身份文件 + pid 判活（不折叠日志）：这里要的只是「另一轮正在写这个会话」这一件事，
+	 * 全量折叠会让每次答复都扫一遍历史。原先还认 meta.status==="enqueued"，而那个标记只由
+	 * 本模块自己写（C2 后无人写也无人读）；真正的并发保护来自端口在锁内 claim。
+	 */
+	const heldByLiveRun = (runId: string): boolean => {
+		const identity = readIdentity(join(root, runId));
+		if (identity?.status !== "running") return false;
+		return (
+			judgeLiveness({
+				host: hostname(),
+				attempt: { status: identity.status, ownerPid: identity.ownerPid },
+			}).state === "alive"
+		);
+	};
 	const track = <T>(work: Promise<T>): Promise<T> => {
 		pendingWrites.add(work);
 		void work.finally(() => pendingWrites.delete(work)).catch(() => undefined);
@@ -120,12 +148,12 @@ export function createQuestions(root = process.env.PI_CODEX_RUNS_DIR ?? RUNS_DIR
 	}
 	const current = (question: Question) => {
 		if (question.kind === "decision") return existsSync(join(question.discussionDir ?? "", "manifest.json"));
-		try {
-			const value = meta(question.runId);
-			return value.status === "awaiting" && value.questionRevision === question.revision && value.threadId === question.threadId;
-		} catch {
-			return false;
-		}
+		// 同一 run 有更晚 revision 的问题（不论它还开着还是已被取消）⇒ 这条已被取代。
+		// 原判据读的是 meta.questionRevision，而它写的正是「这个 run 最后一条提问的 revision」，
+		// 账本本身就是那份事实的真源（meta 退役后不再需要第二份）。
+		const superseded = [...cache.values()].some((other) => other.runId === question.runId && other.revision > question.revision);
+		// 会话没换过才算同一现场：换新会话（already open 恢复）后旧问题的上文已不存在。
+		return !superseded && sessionId(question.runId) === question.threadId;
 	};
 	const usable = (question: Question) => typeof question.resumeSpec?.cwd !== "string" || existsSync(question.resumeSpec.cwd);
 	const open = () =>
@@ -235,9 +263,8 @@ export function createQuestions(root = process.env.PI_CODEX_RUNS_DIR ?? RUNS_DIR
 			if ((expectedRevision !== undefined && selected.revision !== expectedRevision) || !current(selected))
 				throw new Error("revision 已过期或 run 不处于 awaiting");
 			for (const entry of readdirSync(root, { withFileTypes: true })) {
-				if (!entry.isDirectory() || entry.name === selected.runId || !existsSync(join(root, entry.name, "meta.json"))) continue;
-				const other = meta(entry.name);
-				if (other.threadId === selected.threadId && ["running", "enqueued"].includes(other.status))
+				if (!entry.isDirectory() || entry.name === selected.runId) continue;
+				if (sessionId(entry.name) === selected.threadId && heldByLiveRun(entry.name))
 					throw new Error("同 thread 已有运行中/排队的答复");
 			}
 			const oneLine = answer.replace(/\s+/g, " ").trim();
@@ -259,7 +286,8 @@ export function createQuestions(root = process.env.PI_CODEX_RUNS_DIR ?? RUNS_DIR
 			const claim = track(deps.claim(selected.runId, selected.questionId, oneLine));
 			if (!(await claim).claimed) throw new Error("问题已被另一会话答复或取消");
 			cache.set(selected.questionId, { ...selected, state: "answered", answer: oneLine, answeredAt: Date.now() });
-			patch(selected.runId, { status: "enqueued", answerRevision: selected.revision });
+			// 不再往 run 目录补一个 "enqueued" 标记：答复的消费事实在账本（claim 成功即已落盘），
+			// 而"这条 run 正在跑"由 attempt.json 在派发开始后自己说。
 			return spec;
 		} catch (error) {
 			throw new Error(`${error instanceof Error ? error.message : error}；可用 questionId：\n${listing()}`);
@@ -350,22 +378,9 @@ export function createQuestions(root = process.env.PI_CODEX_RUNS_DIR ?? RUNS_DIR
 	async function recover(): Promise<void> {
 		await ready();
 		if (!existsSync(root)) return;
-		for (const entry of readdirSync(root, { withFileTypes: true })) {
-			if (!entry.isDirectory() || !existsSync(join(root, entry.name, "meta.json"))) continue;
-			const value = meta(entry.name);
-			if (value.status !== "running") continue;
-			let alive = false;
-			for (const pid of value.pid ? [value.pid] : [value.ownerPid]) {
-				if (!Number.isInteger(pid) || pid <= 0) continue;
-				try {
-					process.kill(pid, 0);
-					alive = true;
-				} catch (error) {
-					if ((error as NodeJS.ErrnoException).code === "EPERM") alive = true;
-				}
-			}
-			if (!alive) patch(entry.name, { status: "orphaned" });
-		}
+		// 原先这里还扫 run 目录、把"进程已死"的 run 回写成 orphaned。C2 之后 orphaned 是
+		// **读时投影**（store/runs.ts 的 projectStatus）：回写等于新增一个写者与覆盖风险，
+		// 而"这条 run 死没死"与本模块的职责无关——提问只要 threadId 还对得上就能答。
 		const stale = [...cache.values()].filter((question) => question.state === "open" && !usable(question));
 		if (stale.length)
 			await write(

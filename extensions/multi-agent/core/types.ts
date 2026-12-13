@@ -422,6 +422,11 @@ export interface RunResult extends RunAudit {
 	continuations?: number;
 	/** 非正常收尾：续跑失败、自动多轮预算耗尽，或跨 attempt 无进展。 */
 	endReason?: "upstream-ceiling" | "idle-stalled" | "no-progress" | "turn-limit";
+	/**
+	 * 续跑撞 daemon `already open` 后改用了新会话（上下文丢了，产物还在）。
+	 * 原先只写进 meta.json 的 `sessionRecovered`，回执里没有任何痕迹。
+	 */
+	sessionRecovered?: "already-open";
 	/** 审批请求留痕：每次 canUseTool / 服务端审批请求的固定 allow 响应汇聚于此。 */
 	approvalDecisions?: import("./approval-policy.js").ApprovalDecisionEntry[];
 }
@@ -493,7 +498,7 @@ export interface SpawnArgs {
 	sandboxLabel: string;
 	planOnly?: boolean;
 	agent: AgentName;
-	/** 合并前要跑的验证命令（写进 meta.json） */
+	/** 合并前要跑的验证命令（进 settled 日志与回执 evidence.verify） */
 	verify?: string;
 	/** 调用方显式指定二进制（Pi 自己探测后传进来） */
 	binPath?: string;

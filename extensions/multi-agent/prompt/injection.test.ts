@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createExtensionState } from "../app/state.js";
 import { createOrchestrator } from "../run/orchestrator.js";
+import { readReceipt } from "../store/receipt.js";
 import { buildBriefing } from "../ui/brief.js";
 import { applyInjection, resolveInjection } from "./injection.js";
 
@@ -41,7 +42,8 @@ console.log(JSON.stringify({type:"turn.completed"}));
 	context.after(() => {
 		if (run.runDir) rmSync(run.runDir, { recursive: true, force: true });
 	});
-	assert.deepEqual(JSON.parse(readFileSync(join(run.runDir, "meta.json"), "utf8")).injected, resolveInjection("minimal"));
+	// 契约变更（C2）：注入配置原先只写进 meta.json；meta 退役后由回执承担（它是唯一真相）。
+	assert.deepEqual(readReceipt(run.runDir)?.injected, resolveInjection("minimal"));
 	const [blocked] = await runBatch({ task: { ...base, inject: { skills: true, mcp: true } }, baseCwd: process.cwd() });
 	context.after(() => {
 		if (blocked.runDir) rmSync(blocked.runDir, { recursive: true, force: true });

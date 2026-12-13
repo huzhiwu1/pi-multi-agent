@@ -156,7 +156,6 @@ export function discover(
 	};
 }
 
-/** 生成新 attempt 的身份。调用方写进 meta.json（用 updateMeta，保持单一写者）。 */
 /**
  * 生成身份。`startedAt` 记的是**持有进程的启动时间**（不是派发时刻）——
  * PID 复用判定拿它和 /proc 里的真实启动时间比对；记成派发时刻会让长跑进程
@@ -176,6 +175,25 @@ export function updateIdentity(runDir: string, patch: Partial<Pick<RunIdentity, 
 	const current = readIdentity(runDir);
 	if (!current) return false;
 	return writeIdentity(runDir, { ...current, ...patch });
+}
+
+/**
+ * 结算时把会话信息落到身份文件；没有身份就补一份终态身份。
+ *
+ * 为什么需要：被取消/未获准的 run 在 runner 之前就结算了，从来没有人登记过身份，
+ * 而 `/codex resume` 与「这条提问还对不对得上」都要 threadId。原先这一格由 meta.json 的
+ * `ensureSessionMetadata` 兜着；meta 退役后由本模块补写，保证 attempt.json 仍是唯一写者。
+ */
+export function ensureIdentity(runDir: string, patch: Partial<Pick<RunIdentity, "threadId" | "configDir">>): boolean {
+	if (readIdentity(runDir)) return updateIdentity(runDir, patch);
+	if (patch.threadId === undefined && patch.configDir === undefined) return false;
+	return writeIdentity(runDir, {
+		ownerPid: process.pid,
+		attemptId: `settle@${Date.now()}-${process.pid}`,
+		startedAt: Date.now(),
+		status: "done",
+		...patch,
+	});
 }
 
 /** 写身份（独立文件，原子替换）。 */

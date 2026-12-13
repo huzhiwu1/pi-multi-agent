@@ -107,7 +107,6 @@ export function createOrchestrator(
 			resuming: Boolean(questions && spec.answer),
 		});
 	type PreparedSpawnPhaseOk = {
-		promptHash?: string;
 		handoffId?: string;
 		repairReports: boolean;
 		wt: string | undefined;
@@ -132,12 +131,14 @@ export function createOrchestrator(
 		wt: string | undefined,
 		agent: AgentName,
 		role?: LoadedRole,
-	): { prompt: string; continuePrompt: string; promptHash?: string } => {
+	): { prompt: string; continuePrompt: string } => {
 		/* Explicit context takes priority because historical notes may be stale. */ const eff: TaskSpec =
 			spec.handoff || memory || spec.context?.trim() ? spec : { ...spec, context: readLedger(p.cwd) || spec.context };
 		/* Keep recall separate so the brief identifies it as historical material. */ const memoryContext =
 			memory && !spec.handoff && !spec.context?.trim() ? readLedger(p.cwd, 30, memory, p.runId) : undefined;
-		/* An interactive answer already carries the continuation prompt. */ const { brief, promptHash } =
+		// promptHash 不再保留：它当年只写进 meta.json 的 `promptHash`，而那个字段从没有读者
+		// （meta 退役 C2 一并删除）。brief 正文本身就在 run 目录的 briefing.md 里。
+		/* An interactive answer already carries the continuation prompt. */ const { brief } =
 			spec.answer && questions
 				? { brief: "" }
 				: compileBriefing(
@@ -176,7 +177,6 @@ export function createOrchestrator(
 					// 旧措辞会让 agent 把"未列出"当成"不许改"而停工（实测同一晚两次）。
 					`Read the delegation brief at ${briefPath} and follow it exactly. Section 3 lists only forbidden paths, not the allowed ones: you may modify any file inside the repository except those. Report in the section 7 / 7.1 format at the end. If the brief and the repository disagree, trust the repository and say so. (run ${p.runId})`;
 		return {
-			promptHash,
 			// 续跑不再注入「上次已完成」摘要（B3 删派生快照，路线 B）：摘要来自派生文件，
 			// 删除后接受「续跑 agent 可能重做已完成的工具工作」；resumeThread 的传递保持不变。
 			prompt: questions && spec.answer ? spec.answer.prompt : small ? brief : pointer,
@@ -403,10 +403,8 @@ export function createOrchestrator(
 					spec,
 					sandboxMode,
 					runCwd,
-					runDir: p.runDir,
 					validation: validationContext,
 					nativeInventory,
-					promptHash: phase.promptHash,
 				});
 				if (result.runDir) result.integrity = persistProtocolReportArtifacts(result);
 				enforceRepairWorkspace({

@@ -9,6 +9,7 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { buildReceipt } from "../../extensions/multi-agent/store/receipt.js";
 import { continueAfterCeiling } from "../../extensions/multi-agent/run/orchestrator/continuation.js";
 import type { RunResult } from "../../extensions/multi-agent/core/types.js";
 
@@ -26,18 +27,19 @@ const timedOut = (): RunResult =>
 	}) as unknown as RunResult;
 
 test("已交报告 + 上游上限 → 判完成，不再续跑也不判废", async () => {
-	const patches: unknown[] = [];
 	const outcome = await continueAfterCeiling(timedOut(), {
 		runDir: "/tmp/does-not-exist", // submittedReport 由 stub 提供，这里不读盘
 		submittedReport: () => true,
 		setPrompt: () => {},
 		continueAttempt: async () => assert.fail("报告已交，不该再续跑"),
-		updateMeta: (patch) => patches.push(patch),
 	});
 	assert.equal(outcome.result.status, "completed");
 	assert.equal(outcome.result.error, undefined);
 	assert.equal(outcome.continuations, 0, "没续跑");
-	assert.deepEqual(patches.at(-1), { status: "completed", error: undefined }, "磁盘 meta 必须跟着改，否则重启后又变回 timeout");
+	// 契约变更（C2 / meta 退役）：终态不再回写 run 目录，结论只在结果上——它随后进回执。
+	// 旧断言查的是"磁盘 meta 跟着改"，而 meta.json 已没有写者，那条断言保证的东西
+	// 现在由回执承担（见 20261213-meta-retire-c2.test.ts）。
+	assert.equal(buildReceipt(outcome.result.id, outcome.result)?.status, "done", "结果必须能被回执如实写成 done");
 });
 
 test("反向：没交报告 + 有 thread → 仍然续跑（这条不能被上面的宽容吃掉）", async () => {
@@ -53,7 +55,6 @@ test("反向：没交报告 + 有 thread → 仍然续跑（这条不能被上�
 			next.commands = [{ command: "x", ok: true } as never];
 			return next;
 		},
-		updateMeta: () => {},
 	});
 	assert.equal(continued, 1, "没交报告就必须续跑");
 	assert.equal(outcome.continuations, 1);

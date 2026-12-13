@@ -3,7 +3,7 @@
  * The fake query exposes teardown order without installing or launching Qoder.
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -74,8 +74,8 @@ test(
 		assert.equal(result.status, "aborted");
 		assert.equal(result.cancelReason, "user");
 		assert.equal(result.bridgeError, undefined);
-		const metadata = JSON.parse(readFileSync(join(runDir, "meta.json"), "utf8"));
-		assert.equal(metadata.cancelReason, "user");
+		// meta.json 已退役（C2）：取消原因只认回执，不再有第二份落盘。
+		assert.equal(existsSync(join(runDir, "meta.json")), false, "取消路径也不许写 meta.json");
 		const receipt = buildReceipt(result.id, result);
 		assert.equal(receipt?.status, "cancelled");
 		assert.equal(receipt?.cancelReason, "user");

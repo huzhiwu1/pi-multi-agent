@@ -6,7 +6,7 @@
  * 真 attempt-watch 到点 abort），而不是手搓 `feedback.quotaExhausted` 式的假输入。
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -122,12 +122,12 @@ test("假 CLI 出事件后挂住超过上限 → 自动续跑同一 thread，con
 	assert.ok(prompts[0].includes("继续"), `第二次 prompt 必须含『继续』，实际：${prompts[0]}`);
 	assert.equal(prompts[0], CONTINUATION_PROMPT);
 	assert.equal(finalResult.continuations, 1, "continuations 与 automaticRetries 分开计，这里只有 1 次续跑");
-	// 留痕对账：发起 1 次续跑 ⇒ progress.log 1 行 + meta 计数 1，缺一即 bug
+	// 留痕对账：发起 1 次续跑 ⇒ progress.log 1 行 + 回执 continuations=1，缺一即 bug。
+	// 旧断言还查了 meta.json 的计数；meta 退役（C2）后那个字段没有读者，计数以回执为准。
 	const progress = readFileSync(join(runDir, "progress.log"), "utf8");
 	assert.match(progress, /\[continuation 1\]/);
 	assert.match(progress, /fixture-thread/);
-	const meta = JSON.parse(readFileSync(join(runDir, "meta.json"), "utf8"));
-	assert.equal(meta.continuations, 1);
+	assert.equal(existsSync(join(runDir, "meta.json")), false, "续跑相位不许再写 meta.json（已无写者）");
 	const receipt = buildReceipt(finalResult.id, finalResult);
 	assert.equal(receipt?.continuations, 1, "回执必须能回答『续跑了几次』");
 });
@@ -141,7 +141,6 @@ test("拿不到 threadId：不续跑、直接失败，endReason=upstream-ceiling
 		submittedReport: () => false,
 		setPrompt: () => assert.fail("拿不到 threadId 就不该换续跑 prompt"),
 		continueAttempt: async () => assert.fail("拿不到 threadId 不许假装续跑"),
-		updateMeta: () => {},
 	});
 	assert.equal(outcome.continuations, 0);
 	assert.equal(outcome.result.status, "failed", "拿不到 threadId = 直接失败，不许退回从头重派");
@@ -172,7 +171,6 @@ test("达到 PI_AGENT_MAX_CONTINUATIONS 后停止（env 设成 1），error 写�
 			// 本用例验的是次数上限；给这次续跑一个工具增量，避免先命中 no-progress 关卡。
 			return timeoutResult(runDir, { threadId: "th-1", commands: [{ command: "make progress", exitCode: 0 }] });
 		},
-		updateMeta: () => {},
 	});
 	assert.equal(calls, 1, "上限 1：续跑一次后必须停，不许无限续");
 	assert.equal(outcome.continuations, 1);
@@ -188,7 +186,6 @@ test("反向断言：报告已提交（终态）就不续跑——timeout 但有
 		submittedReport: () => true,
 		setPrompt: () => assert.fail("已提交报告就不该换 prompt"),
 		continueAttempt: async () => assert.fail("已提交报告是终态，不许续跑"),
-		updateMeta: () => {},
 	};
 	context.after(holdEventLoop());
 	const outcome = await continueAfterCeiling(timeoutResult(runDir, { threadId: "th-1" }), ctx);

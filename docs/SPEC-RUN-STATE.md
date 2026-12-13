@@ -154,6 +154,44 @@
   `continuation`/`recovery` 的 `updateMeta` 注入契约（它们的用例断言的就是这些 patch，需要 old→new）；⑥ 删
   `receipt.ts` 里两处 `meta.json` 写（`recordSkippedReceipt`/`ensureSessionMetadata` → 改写 `attempt.json`）。
 
+### 5.5 C2 落地记录（2026-12-13，第三轮）
+
+**结论**：`store/run-meta.ts` 已删除，`meta.json` **既无写者也无读者**（`grep meta.json` 只剩注释）。
+六步逐条：
+
+| 步 | 结果 |
+|---|---|
+| ① evidence 补字段 | 补了 `attempts`、`sessionRecovered`；**`automaticRetries` 没加**（见下） |
+| ② 19 处 `updateMeta(` | 全部删除：状态/错误/endReason/continuations 本来就在 `RunResult`；worktree/patch/verify 在 evidence；threadId 在身份文件；`detailLastActivityAt`/`mcpServers`/`promptHash`/`patchStat` 无读者，直接删 |
+| ③ `writeRunningMeta`/`writeSettledMeta` | 落盘删除；`writeSettledMeta` 只保留"把注入配置/handoffId 补进结果"与 `ensureIdentity(threadId)` |
+| ④ `run-meta.ts` + re-export | 已删（含 `run-meta.test.ts`），`runs.ts:27` 的 re-export 一并删除 |
+| ⑤ continuation/recovery 注入契约 | `updateMeta` 字段从两个 ctx 接口移除；会话失效改 `result.sessionRecovered` |
+| ⑥ `receipt.ts` 两处 | 改写 `attempt.json`，走新加的 `core/run-identity.ts::ensureIdentity()`（仍是单写者） |
+| ⑦ 回归用例 | `test/regressions/20261213-meta-retire-c2.test.ts`（真派发 → 目录里没有 meta.json + 证据全可从回执/身份恢复；提前结算同契约） |
+
+**本轮新裁决（原 C2 清单没写，但删写者必然牵出）**：
+
+| 项 | 裁决 | 依据 |
+|---|---|---|
+| `automaticRetries` 是否进 evidence | **不进**：零读者。次数已经在 `applyTransportRetryNotice` 的文案里（"已自动重试 N 次"），而总次数由 `evidence.attempts` 回答 | "有读者才加"；两份计数（attempts / automaticRetries）会再次变成平行字段表 |
+| `ui/questions.ts` 的 8 处读 + 2 处写 meta（原清单没列） | **必须同批迁移**，否则删掉 `writeSettledMeta` 之后所有答复都报"revision 已过期"（它读的 `status/questionRevision` 只有 meta 有）。新判据：`current()` = 账本里没有更晚 revision + `attempt.json`（回执兜底）的 threadId 与问题一致；同 thread 占用改问 `attempt.json.running` + `judgeLiveness`；`recover()` **不再回写 orphaned**（那是读时投影），"enqueued" 标记删除（真正的一次性消费保证在账本 claim） | 原则 4 单一源；spec §6"不新增派生文件" |
+| `promptHash` | **整链删除**（orchestrator 里算完只为写 meta，没有读者） | 同上 |
+| `detailLastActivityAt` | 改记进 `progress.log`（`[continuation N] … · 距上次事件 Ns`），idle-stalled 的秒数本来就在结论文案里 | 删字段不等于丢诊断 |
+
+**契约变更（old → new，同步改的用例）**：
+
+| 用例 | old | new | 理由 |
+|---|---|---|---|
+| `continuation.test.ts` 留痕对账 | `progress.log` 1 行 + `meta.continuations===1` | `progress.log` 1 行 + **目录里没有 meta.json** + 回执 `continuations===1` | meta 计数无读者，回执才是"续跑了几次"的答案 |
+| `continuation-gates.test.ts` idle-stalled | `meta.detailLastActivityAt===7000` | 结论里 `已连续 3s 没有任何事件` + 目录里没有 meta.json | 数值仍在结论里，删的只是无读者的落盘 |
+| `20261213-timeout-already-open.test.ts` | `meta` 收到 `sessionRecovered` patch | `result.sessionRecovered` + `receipt.evidence.sessionRecovered` | 回执是唯一真相 |
+| `run-identity.test.ts` | `updateMeta(status)` 不影响 identity | `updateIdentity(threadId)` 只合并字段、目录里只有 attempt.json | meta 已不存在；要锁的是"合并写不许换掉 attemptId" |
+| `receipt.test.ts` skipped | meta 写失败 → 不写回执 | attempt.json 写失败 → 不写回执 | 身份写不进去的回执等于"续不上"的结论 |
+| `ui/questions.test.ts` `current()`/冲突/recover | 读 `meta.status/questionRevision/threadId`、recover 回写 orphaned | 账本 revision + attempt.json threadId；占用判活；recover 不碰 run 目录 | 见上表 |
+| `store/runs.test.ts`、`recovery-cwd.test.ts` | 用 meta 夹具 | **保持不变**：它们锁的是"判活结论不回写"，meta 现在确实不会被写，断言更强了 | 断言未削弱 |
+
+**没做**：`/codex runs purge`（本来就有）；老目录回填（原则 2：不为老数据写迁移）。
+
 ## 6 不做
 
 - 不引入 `run-state.json` 之类的新派生文件（那只是给 meta 改名）。

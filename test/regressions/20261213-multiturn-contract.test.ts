@@ -169,7 +169,6 @@ test("多轮：turn 内 timeout 先 continuation，completed 无报告才进入�
 			runDir,
 			submittedReport: () => readSubmittedReport(runDir) !== undefined,
 			setPrompt: () => {},
-			updateMeta: () => {},
 			continueAttempt: async (threadId) => {
 				sequence.push(`continuation:${threadId}`);
 				return completedResult(run.runId, runDir, threadId);

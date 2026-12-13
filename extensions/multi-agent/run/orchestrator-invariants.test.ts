@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 import { createExtensionState } from "../app/state.js";
 import { createOrchestrator } from "./orchestrator.js";
 import { createWorktree } from "../bridge/git.js";
+import { readReceipt } from "../store/receipt.js";
 import type { TaskSpec } from "../core/types.js";
 import { APP_SERVER_FIXTURE_PRELUDE } from "../../../test/helpers/app-server-fixture.js";
 
@@ -163,13 +164,13 @@ test("onResult 每个任务结算即回调一次（并行批次）", async (t) =
  * 那次改动相对哪个基线——冲突排查全靠猜。基线必须在派发时取：等 agent 跑完再取，
  * 结果里已经包含它自己的改动了。
  */
-test("meta 记录派发瞬间的基线 commit（不是跑完后的 HEAD）", async (t) => {
+test("回执记录派发瞬间的基线 commit（不是跑完后的 HEAD）", async (t) => {
 	const f = setup(t);
 	const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: f.cwd, encoding: "utf8" }).stdout.trim();
 	const result = await f.orchestrator.runBatch({ tasks: [f.base()], baseCwd: f.cwd });
 	assert.equal(result.length, 1);
-	const meta = JSON.parse(readFileSync(join(result[0].runDir!, "meta.json"), "utf8"));
-	assert.equal(meta.baseline, head, "meta.baseline 必须是派发时的 HEAD");
+	// 契约变更（C2）：基线不再写 meta.json，回执带上 baselineCommit（同一事实只留一处）。
+	assert.equal(readReceipt(result[0].runDir!)?.baselineCommit, head, "回执必须回答「改动相对哪个 HEAD」");
 	assert.equal(result[0].baselineCommit, head, "结果里也要带上，回执才回答得了「相对哪个基线」");
 });
 
