@@ -562,13 +562,15 @@ node scripts/diagnose-codex-model.mjs --model gpt-6.2-sol
 | `/agent config <key> ...` | 低频配置：`bin` `profile` `quota` `mem` `transport` `sync-skills` `mount` `parallel` |
 | `/agent cleanup [--yes]` | 回收孤儿 daemon（Pi 被强杀后留下的） |
 | `/codex` | 无参数列出全部子命令：`watch` `focus` `card` `runs` `jobs` `tasks` `messages` `steer` `answer` `resume` `merge` `orchestration` `cost` `budget` |
-| `/codex watch [run\|latest\|off]` | 实时跟随某个 run（底部就地重绘）；快捷键 **`alt+w`** 在在跑的 agent 间循环 |
-| `/codex focus` | 与 `alt+w` 等价：切换底部实时视图的焦点（终端把 alt+w 吃掉时的可靠入口） |
+| `/codex watch [run\|latest\|off]` | 实时跟随某个 run（底部就地重绘）；快捷键 **`alt+w`** 在面板与各 run 之间循环 |
+| `/codex focus` | 与 `alt+w` 等价：底部在「面板 ↔ 各个 run 的实时流」之间循环（终端把 alt+w 吃掉时的可靠入口） |
 | `/codex card [run\|latest]` | 把某个 run 的快照存进对话（可回看、Ctrl+O 展开） |
 
-**运行卡**（对话里那张会跟着跑的车）：派发时自动插入，折叠显示最近几条动作（`→ Bash …` / `→ Read …`），
-`Ctrl+O` 展开看工具结果与文本；每批最多插 3 张，其余用 `alt+w` 看或用 `/codex card` 手动存档。
-`PI_CODEX_CARDS=0` 关闭自动插卡（卡片是自定义条目，不进模型上下文，不花 token）。
+**运行中看底部，不看对话**：底部面板 = `agents N 个在跑` + 每个 run 一行；按 `alt+w` 进入某个 run 的
+实时事件流（`→ Bash …`，最多 6 行），再按换下一个、走完回到面板。`/codex focus` 与 `alt+w` 等价（终端吞键时用）。
+
+**运行卡**只做存档：run **结束后**才插进对话（折叠显示动作、`Ctrl+O` 展开、每批最多 3 张），
+`/codex card` 可手动补存。卡片是自定义条目，不进模型上下文、不花 token；`PI_CODEX_CARDS=0` 关闭。
 
 ## 传输：app-server / sdk-qoder
 

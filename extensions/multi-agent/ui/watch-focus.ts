@@ -26,7 +26,6 @@ export function registerWatchFocus(
 	state: ExtensionState,
 	notify: (text: string) => void = () => {},
 ): () => Promise<void> {
-	let cursor = 0;
 	/**
 	 * 每次按键先留一行痕迹——因为"按了没反应"到底是键没到 Pi、还是到了但 handler 死掉，
 	 * 两者从外面看完全一样（2026-12-13 实测：用户在 iTerm2 里按 alt+w 完全无反应）。
@@ -40,31 +39,37 @@ export function registerWatchFocus(
 			/* 排障日志写不进去不影响按键本身 */
 		}
 	};
+	/**
+	 * 焦点循环：**面板(overview) → run1 → run2 → … → 面板**。
+	 *
+	 * 为什么把"面板"当成循环里的一格（2026-12-13 用户裁决）：观察只有一个表面（底部 widget），
+	 * 人要能"看某个 agent 的细节"和"看整体几个在跑"之间来回；只做单向循环就回不去了。
+	 * `state.following === undefined` 就代表面板模式（board 自己重绘摘要行）。
+	 */
 	const cycle = async () => {
-		// 候选 = 内存里在跑的 run（看板数据的同一来源），按启动时间排序，聚焦顺序稳定。
 		const live = [...state.boardRows.values()].filter((row) => !row.done).sort((left, right) => left.startedAt - right.startedAt);
+		const showPanel = () => {
+			controller.stop(); // 停跟随 → onIdleStop 之外由这里显式清焦点，否则面板会一直让位
+			state.following = undefined;
+			notify(live.length ? `回到面板视图（${live.length} 个在跑）。再按一次看第一个。` : "现在没有在跑的 agent。");
+		};
 		if (!live.length) {
-			// 静默收起会让人以为"按键坏了"（2026-12-13 用户实测反馈）：必须始终给一句回话。
-			controller.stop();
-			state.following = undefined;
-			notify("现在没有在跑的 agent。派发后底部会自动出现；再按一次切换焦点。");
+			showPanel();
 			return;
 		}
-		const pick = live[cursor % live.length];
-		// 只有一个在跑、且已经在跟它 → 这一次按键是"收起"（注释与产品口径都这么写，
-		// 之前实现只会重复聚焦同一个，人只能等 30s 空闲超时或敲 /codex watch off 才能回面板）。
-		if (live.length === 1 && state.following === pick.id) {
-			controller.stop();
-			state.following = undefined;
-			notify("已收起跟随，底部交还给面板。再按一次重新聚焦。");
+		const focused = state.following === undefined ? -1 : live.findIndex((row) => row.id === state.following);
+		const next = focused + 1;
+		if (next >= live.length) {
+			showPanel();
 			return;
 		}
-		cursor = (cursor + 1) % live.length;
+		const pick = live[next];
 		state.following = pick.id;
 		controller.follow(join(state.runsDir, pick.id));
-		// 序号报"当前焦点是第几个"：cursor 已经前进过一格，所以用 (cursor-1) 回到刚选中的位置。
-		const position = ((cursor - 1 + live.length) % live.length) + 1;
-		const more = live.length > 1 ? `（${position}/${live.length}，再按一次换下一个）` : "（再按一次收起）";
+		const more =
+			live.length > 1
+				? `（${next + 1}/${live.length}，再按一次${next + 1 === live.length ? "回到面板" : "换下一个"}）`
+				: "（再按一次回到面板）";
 		notify(`聚焦 ${pick.label || pick.id}${more}`);
 	};
 	// 两个绑定：`alt+w` 在部分终端/复用器里会被吞掉（与 alt+q 同一类问题），`ctrl+shift+w` 是兜底。

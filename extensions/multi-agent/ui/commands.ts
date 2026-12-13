@@ -93,21 +93,20 @@ export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
 		const started = Date.now();
 		ctx.ui.setStatus(AGENT_RUN_STATUS_KEY, `▶ ${agent} · …`);
 		let counted = false;
-		// 每次派发一个新预算：这一批 run 共享计数（与工具派发同一套上限/开关）
-		const insertCard = createCardInserter(pi);
 		const results = await runBatch({
-			onStarted: (run) => {
+			onStarted: () => {
 				if (state.scheduler && !counted) {
 					counted = true;
 					state.delegations++;
 				}
-				// 派发即插卡：为何插、上限在哪、超了怎么办都写在 createCardInserter 里
-				insertCard(run);
 			},
 			task: spec,
 			baseCwd,
 			onProgress: (t) => ctx.ui.setStatus(AGENT_RUN_STATUS_KEY, `▶ ${agent} · ${t.slice(0, 40)}`),
 		});
+		// 存档卡：run 结束后才插（运行中插会被新消息顶出视野；实时看底部面板）
+		const insertCard = createCardInserter(pi);
+		for (const result of results) insertCard({ runId: result.id, runDir: result.runDir });
 		ctx.ui.setStatus(AGENT_RUN_STATUS_KEY, undefined);
 		ctx.ui.notify(
 			`${[state.questions?.claimNotifications(results), summarize(results)].filter(Boolean).join("\n")}\n(${((Date.now() - started) / 1000).toFixed(0)}s)`,

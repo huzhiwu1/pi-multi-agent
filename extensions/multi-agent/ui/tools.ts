@@ -230,16 +230,12 @@ export function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, 
 		if (!state.scheduler) state.delegations++;
 		const startedAt = Date.now();
 		let counted = false;
-		// 每次派发一个新预算：同一批 tasks/chain 共享计数（上限按"批"算，不按 run 算）
-		const insertCard = createCardInserter(pi);
 		const opts = {
-			onStarted: (run: { runId: string; runDir: string }) => {
+			onStarted: () => {
 				if (state.scheduler && !counted) {
 					counted = true;
 					state.delegations++;
 				}
-				// 派发即插卡：预算/上限/开关全在 run-card.ts 的 createCardInserter（超出的用 alt+w / /codex card 手动补）
-				insertCard(run);
 			},
 			task: taskSpec,
 			tasks: normalizedTasks,
@@ -258,7 +254,20 @@ export function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, 
 		};
 		// 前台与后台共用同一份派发依赖（含 runOptions 里的 onStarted/插卡）：两处各写一遍时
 		// 漏一个字段就变成"某种派发形态没有卡"，而这种缺口只会在用户抱怨时才被发现。
-		const detachDeps = { pi, state, agent, startedAt, hasTask, hasTasks, runBatch, runOptions: opts, summarize, questionJobStatus };
+		// archiveCard 由 ui 侧注入：detach 的终态在 run 层，但"往对话里存卡"属于 ui（ARCH-MAP 分层）。
+		const detachDeps = {
+			pi,
+			state,
+			agent,
+			startedAt,
+			hasTask,
+			hasTasks,
+			runBatch,
+			runOptions: opts,
+			summarize,
+			questionJobStatus,
+			archiveCard: createCardInserter(pi),
+		};
 		const runDetached = (detachOpts: DelegateParams) => startDetachedJob({ ...detachDeps, opts: detachOpts });
 		// A detached job keeps the same normalized specs and preflight warnings as a foreground run.
 		if (p.detach) return withWarnings(await runDetached(p));
@@ -319,6 +328,9 @@ export function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, 
 		}
 		// ↓ 仅测试路径（PI_ALLOW_FOREGROUND=1 且显式 detach:false）：同步拿结果的旧行为
 		const results = (await runBatch(opts)).map((result) => (detail === "full" ? result : recordSkippedReceipt(result, RUNS_DIR)));
+		// 存档卡：run 结束后才往对话里插（运行中插会被新消息顶出视野，见 run-card.ts 模块头）。
+		const insertCard = createCardInserter(pi);
+		for (const result of results) insertCard({ runId: result.id, runDir: result.runDir });
 		rememberRejectedModels(results);
 		rememberQuota(results);
 		pruneRuns(pruneWorktrees);

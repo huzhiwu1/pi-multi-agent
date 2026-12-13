@@ -4,7 +4,7 @@ import type { BridgeEvents } from "../bridge/bridge-events.js";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { AgentName, Board, BoardRow, BoardState, RunResult } from "../core/types.js";
 import type { CostVector } from "../store/cost.js";
-import { RUNS_DIR, WIDGET_ON, WIDGET_ROWS } from "../core/config.js";
+import { PANEL_TAIL_LINES, RUNS_DIR, WIDGET_ON, WIDGET_ROWS } from "../core/config.js";
 import { readCardEvents } from "./run-card.js";
 import { formatAgentTarget } from "../core/agents-config.js";
 
@@ -210,7 +210,7 @@ export function createBoard(getCtx: () => ExtensionContext | undefined, store: B
 			// 折叠口径与卡片一致：只看动作行（结果行常常是整段文件内容）。
 			const actions = readCardEvents(eventsPath)
 				.filter((event) => event.kind === "tool" || event.kind === "command")
-				.slice(-3);
+				.slice(-PANEL_TAIL_LINES);
 			tailCache = { key, lines: actions.map((event) => paint("dim", `   → ${event.text.slice(0, 68)}`)) };
 		}
 		return tailCache.lines;

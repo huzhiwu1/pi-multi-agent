@@ -3175,3 +3175,20 @@ W3 `ui/tools.ts` + `ui/commands.ts`（接 `onStarted`）。文件不相交，各
 
 同时修掉的两个真 bug（同日，见提交 ddf8f33）：`alt+w` 在没有 `/codex watch` 过的会话里是死的
 （`uiCtx` 从未赋值 → notify/setWidget 静默 return）；底部面板此前只画摘要行，没有动作流。
+
+## 2026-12-13 观察面重构（用户改判 A）：卡片只存档，实时全在底部
+
+用户原话：「那还在消息里插入卡片干嘛呀，直接底部显示信息更多一些，能按 alt+w 看下一个 agent 在干嘛，
+然后能回退到正常的几个 agents 在跑就行，我选择之前说的 A」。
+
+- **卡片**：不再在运行中插。前台/`runBatch` 结果回来后插一张存档；detach 由 `detach-job` 的 `finish()` 插
+  （入口拿不到结果）。分层：`run/detach-job.ts` 通过注入的 `archiveCard` 回调插卡，不 import `ui/`
+  （ARCH-MAP：ui → run → {core,bridge,store}）。
+- **底部面板**：焦点 run 的动作尾部 3 → 6 行（`config.PANEL_TAIL_LINES`），面板本身仍是"谁在跑"的队列。
+- **alt+w / /codex focus**：循环里把**面板**当成一格 —— 面板 → run1 → run2 → … → 面板。
+  `state.following === undefined` 就是面板模式，回到面板时必须 `controller.stop()` 并清空焦点，
+  否则面板会一直让位、底部空着（旧实现只有单向循环，出不去）。
+
+验证：tsc 0 错 / quick-check 全绿 / verify-by-name 0 失败 / watch-focus 4 条（含"回到面板"与"单 run 来回"）。
+一次抖动：`test/regressions/20261213-message-relay-wiring.test.ts` 在满负载那次全量里红过一次，
+单独跑 3 次全绿、全量重跑 0 失败，未加进 baseline（下次复现再登记并写理由）。

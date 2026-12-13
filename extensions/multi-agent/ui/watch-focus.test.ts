@@ -58,14 +58,17 @@ test("alt+w：有在跑的 agent 时循环切换并报出聚焦对象", async ()
 	assert.match(notes[1], /beta.*2\/2/);
 });
 
-test("只有一个在跑：再按一次是「收起」，不是重复聚焦同一个", async () => {
+test("循环含「面板」这一格：面板 → agent1 → agent2 → 面板", async () => {
 	const shortcuts: { key: string; handler: () => Promise<void> }[] = [];
 	const notes: string[] = [];
 	const followed: string[] = [];
 	let stopped = 0;
 	const state = {
 		runsDir: "/runs",
-		boardRows: new Map([["r1", { id: "r1", label: "alpha", startedAt: 1, done: undefined }]]),
+		boardRows: new Map([
+			["r1", { id: "r1", label: "alpha", startedAt: 1, done: undefined }],
+			["r2", { id: "r2", label: "beta", startedAt: 2, done: undefined }],
+		]),
 	} as { runsDir: string; boardRows: Map<string, unknown>; following?: string };
 	registerWatchFocus(
 		{
@@ -75,10 +78,35 @@ test("只有一个在跑：再按一次是「收起」，不是重复聚焦同�
 		state as never,
 		(text: string) => notes.push(text),
 	);
+	await shortcuts[0].handler(); // 面板 → r1
+	await shortcuts[0].handler(); // r1 → r2
+	await shortcuts[0].handler(); // r2 → 面板
+	await shortcuts[0].handler(); // 面板 → r1（能再进去）
+	assert.deepEqual(followed, ["/runs/r1", "/runs/r2", "/runs/r1"], "遍历所有在跑的 run 再回到面板");
+	assert.equal(stopped, 1, "回到面板时必须停跟随，否则面板会一直让位");
+	assert.match(notes[2], /回到面板/);
+});
+
+test("只有一个在跑：面板 ↔ 它 之间来回（不会卡在某一侧）", async () => {
+	const shortcuts: { key: string; handler: () => Promise<void> }[] = [];
+	const notes: string[] = [];
+	const followed: string[] = [];
+	const state = {
+		runsDir: "/runs",
+		boardRows: new Map([["r1", { id: "r1", label: "alpha", startedAt: 1, done: undefined }]]),
+	} as { runsDir: string; boardRows: Map<string, unknown>; following?: string };
+	registerWatchFocus(
+		{
+			registerShortcut: (key: string, options: { handler: () => Promise<void> }) => shortcuts.push({ key, handler: options.handler }),
+		} as never,
+		{ follow: (dir: string) => followed.push(dir), stop: () => {} } as never,
+		state as never,
+		(text: string) => notes.push(text),
+	);
 	await shortcuts[0].handler();
 	await shortcuts[0].handler();
-	assert.deepEqual(followed, ["/runs/r1"], "只聚焦一次");
-	assert.equal(stopped, 1, "第二次按键要收起跟随");
-	assert.equal(state.following, undefined, "收起后焦点必须清空，否则面板一直被让位");
-	assert.match(notes[1], /收起/);
+	await shortcuts[0].handler();
+	assert.deepEqual(followed, ["/runs/r1", "/runs/r1"], "进/出/再进");
+	assert.equal(state.following, "r1", "第三次按键后应回到聚焦状态");
+	assert.match(notes[1], /回到面板/);
 });

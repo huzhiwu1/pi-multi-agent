@@ -218,6 +218,13 @@ export const STRUCTURED = process.env.PI_CODEX_STRUCTURED !== "0";
 /** 实时看板：Pi TUI 编辑器下方的 agent 活动面板 */
 export const WIDGET_ON = process.env.PI_CODEX_WIDGET !== "0";
 export const WIDGET_ROWS = 5;
+/**
+ * 面板第二段显示几行动作（焦点 run 的事件流）。
+ *
+ * 为什么是 6 而不是 3（2026-12-13 用户裁决）：底部是**唯一不滚动**的观察面，
+ * 3 行看不清"它在干嘛"的序列，人还是得往上翻；6 行大约一屏能扫完又不至于把编辑器挤出视野。
+ */
+export const PANEL_TAIL_LINES = 6;
 /** 跨 run 台账（CrewAI memory 的最小实现：同仓库历史结论，后续任务直接命中，省一轮探索） */
 export const LEDGER_MAX_LINES = num(process.env.PI_CODEX_LEDGER_LINES, 200);
 /** brief 超过这个字符数才落盘让 agent 自己 read（落盘=多一轮；小 brief 直接内联更快） */
