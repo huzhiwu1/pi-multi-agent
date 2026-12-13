@@ -75,6 +75,8 @@ type BatchOptions = {
 	onProgress?: (t: string) => void;
 	onStarted?: () => void;
 	onResult?: (result: RunResult) => void;
+	/** 后台作业（detach）：排队不设墙钟上限，见 scheduler 的 queueTimeoutMs=0 语义。 */
+	detached?: boolean;
 };
 
 export function createOrchestrator(
@@ -249,6 +251,7 @@ export function createOrchestrator(
 		onProgress?: (t: string) => void,
 		onStarted?: () => void,
 		batchId?: string,
+		detached?: boolean,
 	) => {
 		if (spec.steer && spec.steer.length > MAX_STEERING_MESSAGES)
 			return skipResult(spec.name ?? "run", `steer accepts at most ${MAX_STEERING_MESSAGES} messages`);
@@ -415,7 +418,16 @@ export function createOrchestrator(
 			};
 			try {
 				return scheduler
-					? await scheduler.run({ cwd: p.cwd, quotaGroup, threadKey: forkFrom ? undefined : resumeThread, signal }, execute)
+					? await scheduler.run(
+							{
+								cwd: p.cwd,
+								quotaGroup,
+								threadKey: forkFrom ? undefined : resumeThread,
+								signal,
+								queueTimeoutMs: detached ? 0 : undefined,
+							},
+							execute,
+						)
 					: await execute();
 			} catch (error) {
 				if (!(error instanceof AdmissionError)) throw error;
@@ -494,12 +506,12 @@ export function createOrchestrator(
 		);
 	};
 	const runBatch = async (opts: BatchOptions): Promise<RunResult[]> => {
-		const { task, tasks, chain, baseCwd, name, jobId, signal, onProgress, serialize, onStarted, onResult } = opts;
+		const { task, tasks, chain, baseCwd, name, jobId, signal, onProgress, serialize, onStarted, onResult, detached } = opts;
 		const batchId = bridgeEvents ? randomUUID() : undefined;
 		const tagged = (sp: TaskSpec): TaskSpec => (jobId ? { ...sp, jobId } : sp);
 		// 四条派发路径共用这一出口：结算即上报（detach 靠它逐个落盘）。
 		const runOne = async (sp: TaskSpec, id?: string): Promise<RunResult> => {
-			const result = await spawnOne(tagged(sp), baseCwd, signal, onProgress, onStarted, id);
+			const result = await spawnOne(tagged(sp), baseCwd, signal, onProgress, onStarted, id, detached);
 			try {
 				onResult?.(result);
 			} catch {

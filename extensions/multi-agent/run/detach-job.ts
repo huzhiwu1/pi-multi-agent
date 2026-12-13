@@ -101,7 +101,7 @@ export function startDetachedJob({
 		job.runDirs = job.results.map((r) => r.id).filter((id) => id && id !== "n/a");
 		persistJobSnapshot(join(AGENT_DIR, "codex-jobs"), job, job.runDirs);
 	};
-	void runBatch({ ...opts, signal: controller.signal, jobId, onResult })
+	void runBatch({ ...opts, signal: controller.signal, jobId, onResult, detached: true })
 		.then((results) => {
 			finish(
 				state.questions ? questionJobStatus(results) : results.every((r) => r.status === "completed") ? "done" : "failed",

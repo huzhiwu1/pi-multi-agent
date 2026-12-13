@@ -259,3 +259,29 @@ test("failureFeedback 同时识别 OpenAI 与 qoder 的额度措辞", async () =
 	// 反向：普通失败不该被当成额度问题（否则会把正常任务放进冷却）
 	assert.equal(failureFeedback("tests failed: 3 assertions").quotaExhausted, false);
 });
+
+test("后台作业排队不限时：queueTimeoutMs=0 时等再久也不抛 queue-timeout", async () => {
+	const scheduler = createScheduler({ maxParallel: 1 });
+	let release = () => {};
+	const blocker = scheduler.run({ cwd: "/tmp", quotaGroup: "default" }, () => new Promise<void>((resolve) => (release = resolve)));
+	const queued = scheduler.run({ cwd: "/tmp", quotaGroup: "default", queueTimeoutMs: 0 }, async () => "ok");
+	// 超过默认 300s 的墙钟不该影响判定：这里只验证"0 = 不设定时器"，用 30ms 代表任意等待
+	await new Promise((resolve) => setTimeout(resolve, 30));
+	assert.equal(scheduler.snapshot().queued, 1, "排队中，且没有被超时移除");
+	release();
+	assert.equal(await blocker, undefined);
+	assert.equal(await queued, "ok");
+	scheduler.stop();
+});
+
+test("前台仍按墙钟超时（0 才是例外）", async () => {
+	const scheduler = createScheduler({ maxParallel: 1 });
+	let release = () => {};
+	void scheduler.run({ cwd: "/tmp", quotaGroup: "default" }, () => new Promise<void>((resolve) => (release = resolve)));
+	await assert.rejects(
+		scheduler.run({ cwd: "/tmp", quotaGroup: "default", queueTimeoutMs: 5 }, async () => "never"),
+		/queue-timeout/,
+	);
+	release();
+	scheduler.stop();
+});

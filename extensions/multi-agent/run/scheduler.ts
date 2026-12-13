@@ -220,7 +220,11 @@ export function createScheduler(opts: { maxParallel?: number; now?: () => number
 					})().then(resolve, reject);
 				},
 			};
-			expiry = setTimeout(() => remove("queue-timeout"), request.queueTimeoutMs ?? 300_000);
+			// `0` = 不限排队时长。后台作业本来就是异步的，把它按墙钟杀掉只会制造"突然消失"，
+			// 而真正的活性问题由 attempt 级 stalled/no-progress 判（那才是"卡住"的定义）。
+			// 前台调用仍给显式上限：用户正盯着屏幕等，沉默比失败更糟。
+			const waitLimit = request.queueTimeoutMs ?? 300_000;
+			if (waitLimit > 0) expiry = setTimeout(() => remove("queue-timeout"), waitLimit);
 			request.signal?.addEventListener("abort", abort, { once: true });
 			queue.push(entry);
 			pump();
