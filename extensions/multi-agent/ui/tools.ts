@@ -127,7 +127,14 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 		const exclusive = hasResume ? Number(hasTasks) + Number(hasChain) : Number(hasTask) + Number(hasTasks) + Number(hasChain);
 		if (hasResume ? exclusive > 0 : exclusive !== 1) {
 			return {
-				content: [{ type: "text", text: "参数错误：task / tasks / chain / resumeRun 必须且只能给一个。" }],
+				content: [
+					{
+						type: "text",
+						// 两行：先说冲突，再说怎么改。**不列 agent/profile 清单**——那是答非所问
+						// （评审 2026-12-13）：用户遇到的是"形态互斥"，不是"不知道有哪些 agent"。
+						text: `参数错误：task / tasks / chain 只能给一个${hasResume ? "；resumeRun 自己会派生任务，不能再叠加 tasks/chain。" : "。"}\n怎么改：单任务用 task；并行多条用 tasks: [{task:…}, …]；要接着上次干用 resumeRun。`,
+					},
+				],
 				details: {},
 				isError: true,
 			};

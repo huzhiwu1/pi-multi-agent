@@ -183,7 +183,8 @@ export interface BoardRow {
 	warm?: boolean;
 	/** 这一行正在等人回答（面板用 ❓ 标出；页脚只给总数） */
 	waiting?: boolean;
-	done?: { status: string; ms: number };
+	/** 终态结算：cost 只在传输真回报了用量时存在（缺失 ≠ 0，面板据此决定要不要显示） */
+	done?: { status: string; ms: number; cost?: CostVector };
 }
 export type Status =
 	"running" | "orphaned" | "awaiting" | "completed" | "failed" | "timeout" | "aborted" | "skipped" | "stalled" | "capped";
@@ -556,7 +557,7 @@ export interface Board {
 	boardFlush(): void;
 	boardAdd(id: string, agent: AgentName, label: string, target?: string, transport?: RunResult["transport"]): void;
 	boardAction(id: string, text: string, tools?: number, lastOutputAt?: number): void;
-	boardDone(id: string, status: string, ms: number): void;
+	boardDone(id: string, status: string, ms: number, cost?: import("../store/cost.js").CostVector): void;
 }
 export interface ExtensionState extends BoardState {
 	/**

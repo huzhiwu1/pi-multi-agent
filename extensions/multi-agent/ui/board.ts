@@ -1,6 +1,7 @@
 import type { BridgeEvents } from "../bridge/bridge-events.js";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { AgentName, Board, BoardState, RunResult } from "../core/types.js";
+import type { CostVector } from "../store/cost.js";
 import { WIDGET_ON, WIDGET_ROWS } from "../core/config.js";
 import { formatAgentTarget } from "../core/agents-config.js";
 
@@ -47,6 +48,30 @@ function paintAccount(palette: Map<string, string>, name: string, text: string):
 	if (!COLOR) return text;
 	const code = palette.get(name) ?? "34";
 	return `\x1b[${code}m${text}\x1b[0m`;
+}
+
+/**
+ * 终态行的用量串：**只在真的有数时出现**，缺失或全 0 一律不写。
+ *
+ * 为什么不补 0：传输没回报 usage 时写 `↑0 ↓0` 会被读成"这次没花钱"，而真相是"未知"——
+ * 面板宁缺不编（同一事实在回执里由 run/report.ts 的 renderHeader 负责，两处都遵守这条）。
+ * credits 是 qoder 的计费单位，codex 侧恒为 0，所以 0 在这里等于"这家不按 credits 计费"，同样不显示。
+ */
+function usageBits(cost?: CostVector): string[] {
+	if (!cost) return [];
+	const bits: string[] = [];
+	if (cost.tokens.input > 0) bits.push(`↑${compactTokens(cost.tokens.input)}`);
+	if (cost.tokens.output > 0) bits.push(`↓${compactTokens(cost.tokens.output)}`);
+	if (cost.credits > 0) bits.push(`${cost.credits.toFixed(2)} cr`);
+	return bits;
+}
+
+/** 面板一屏只够看两行，所以用量压成 12.3k/45k/1.2M（与 Pi 的 formatTokens 同口径）。 */
+function compactTokens(count: number): string {
+	if (count < 1000) return String(count);
+	if (count < 10_000) return `${(count / 1000).toFixed(1)}k`;
+	if (count < 1_000_000) return `${Math.round(count / 1000)}k`;
+	return `${(count / 1_000_000).toFixed(1)}M`;
 }
 
 export function createBoard(getCtx: () => ExtensionContext | undefined, store: BoardState, isolateErrors = false): Board {
@@ -102,7 +127,12 @@ export function createBoard(getCtx: () => ExtensionContext | undefined, store: B
 				const ok = r.done.status === "completed";
 				// 非 completed 的终态要写出原因（capped/timeout/aborted）——只有一个红叉等于没说清为什么失败
 				const why = ok ? "" : ` · ${paint("fail", r.done.status)}`;
-				return `${paint(ok ? "ok" : "fail", ok ? "✓" : "✗")} ${tag} · ${r.label} · ${paint("dim", `${(r.done.ms / 1000).toFixed(0)}s`)}${why}`;
+				// 顺序：耗时 → 用量 → 失败原因。用量放最后是因为它最常被截断，而"成没成"不能丢。
+				const spent = usageBits(r.done.cost)
+					.map((bit) => paint("dim", bit))
+					.join(" ");
+				const cost = spent ? ` · ${spent}` : "";
+				return `${paint(ok ? "ok" : "fail", ok ? "✓" : "✗")} ${tag} · ${r.label} · ${paint("dim", `${(r.done.ms / 1000).toFixed(0)}s`)}${cost}${why}`;
 			}
 			const secs = ((now - r.startedAt) / 1000).toFixed(0);
 			const silent = Math.round((now - r.lastOutputAt) / 1000);
@@ -205,10 +235,13 @@ export function createBoard(getCtx: () => ExtensionContext | undefined, store: B
 		boardFlush();
 	}
 
-	function boardDone(id: string, status: string, ms: number): void {
+	function boardDone(id: string, status: string, ms: number, cost?: CostVector): void {
 		const r = store.boardRows.get(id);
 		if (!r) return;
-		r.done = { status, ms };
+		// 同一行会被结算两次：runner 直连的 boardDone（只有状态与耗时）与 bridge 的 attempt-ended（带用量）。
+		// 谁带了 cost 就留着，否则后到的那次会把已知用量抹回"未知"（面板上就再也不显示）。
+		const settled = cost ?? r.done?.cost;
+		r.done = settled ? { status, ms, cost: settled } : { status, ms };
 		boardFlush();
 		const t = setTimeout(() => {
 			// A retry can replace this row before the completed attempt's timer expires.
@@ -252,6 +285,6 @@ export function subscribeBoard(board: Board, events: BridgeEvents): () => void {
 				p.transport,
 			);
 		else if (event.type === "progress") board.boardAction(event.runId, p.text ?? "", p.tools);
-		else board.boardDone(event.runId, p.status ?? "failed", p.durationMs ?? 0);
+		else board.boardDone(event.runId, p.status ?? "failed", p.durationMs ?? 0, p.cost);
 	});
 }

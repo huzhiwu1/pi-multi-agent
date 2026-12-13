@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createExtensionState } from "../app/state.js";
 
 /**
  * delegate 入口的参数契约。
@@ -34,4 +35,22 @@ test("任务描违参数互斥：task / tasks / chain / resumeRun 只能给一�
 		properties: Record<string, unknown>;
 	};
 	for (const key of ["task", "tasks", "chain", "resumeRun"]) assert.ok(key in params.properties, `${key} 必须在 schema 里`);
+});
+
+test("形态互斥错误要说清冲突并给可执行动作（不列 agent 清单）", async () => {
+	const { registerTools } = await import("./tools.js");
+	const tools = new Map<string, { execute: (...args: unknown[]) => Promise<{ content: { text?: string }[] }> }>();
+	registerTools(
+		{ registerTool: (def: never) => tools.set((def as { name: string }).name, def as never) } as never,
+		createExtensionState(),
+	);
+	const tool = tools.get("delegate")!;
+	const out = await tool.execute("1", { task: "a", tasks: [{ task: "b" }] } as never, undefined, undefined, {
+		cwd: process.cwd(),
+	} as never);
+	const text = out.content[0]?.text ?? "";
+	assert.match(text, /只能给一个/, "第一行说清冲突");
+	assert.match(text, /怎么改：/, "第二行必须给可执行动作");
+	assert.match(text, /tasks:/, "要指出正确的写法");
+	assert.doesNotMatch(text, /可用 profile|可用 agent/, "不要答非所问地列 agent 清单");
 });
