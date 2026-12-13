@@ -29,7 +29,7 @@ export function registerJobTool(pi: ExtensionAPI, state: ExtensionState) {
 			const want = params.job_id;
 			state.runRecovery?.refresh(state.jobs);
 			if (!want) {
-				const loaded = loadJobSnapshots(join(AGENT_DIR, "codex-jobs"));
+				const loaded = loadJobSnapshots(join(AGENT_DIR, "codex-jobs"), { liveIds: new Set(state.jobs.keys()) });
 				const disk = loaded.jobs;
 				const merged = new Map(disk.map((j) => [j.id, j]));
 				for (const j of state.jobs.values()) merged.set(j.id, j);
@@ -71,7 +71,7 @@ export function registerJobTool(pi: ExtensionAPI, state: ExtensionState) {
 					details: { jobId: "", status: "list" } as { jobId: string; status: string },
 				};
 			}
-			const loaded = loadJobSnapshots(join(AGENT_DIR, "codex-jobs"));
+			const loaded = loadJobSnapshots(join(AGENT_DIR, "codex-jobs"), { liveIds: new Set(state.jobs.keys()) });
 			const disk = loaded.jobs;
 			const found = resolveJobQuery(state.jobs, disk, want, RUNS_DIR);
 			if (found?.matchedBy === "ambiguous")

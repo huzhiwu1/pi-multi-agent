@@ -114,7 +114,7 @@ export function readJobSnapshotStatus(root: string, jobId: string): string | und
 	}
 }
 
-export function loadJobSnapshots(root: string): JobSnapshotLoad {
+export function loadJobSnapshots(root: string, options: { liveIds?: ReadonlySet<string> } = {}): JobSnapshotLoad {
 	const jobs: Job[] = [];
 	let skipped = 0;
 	let names: string[];
@@ -131,6 +131,18 @@ export function loadJobSnapshots(root: string): JobSnapshotLoad {
 			const validStatuses: Job["status"][] = ["orphaned", "running", "done", "failed", "awaiting"];
 			if (!validStatuses.includes(r.status)) throw new Error("invalid snapshot status");
 			let status = r.status as Job["status"];
+			// 本进程自己写下的 running 快照，但内存里已经没有这个作业 → 不可能还在跑。
+			// 这只发生在**会话重载**（/reload）之后：内存态丢了，磁盘快照仍写着 running，
+			// 于是 /codex jobs 会长期显示"12 小时前还在跑"的僵尸作业，让我误判还有活在收尾。
+			// 判据要求同时满足"owner 是本进程"与"内存没有它"，不会误伤别的 Pi 实例。
+			if (
+				status === "running" &&
+				r.ownerPid === process.pid &&
+				options.liveIds &&
+				!options.liveIds.has(r.id) &&
+				identityAlive({ pid: r.ownerPid, processStart: r.ownerStart }) !== false
+			)
+				status = "orphaned";
 			// Only a definitive local identity mismatch is enough to mark a run orphaned.
 			if (
 				status === "running" &&

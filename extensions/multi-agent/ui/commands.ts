@@ -155,7 +155,7 @@ function registerJobsCommand(router: CommandRegistrar, state: ExtensionState) {
 			const statusArg = a0.match(/--status(?:[=\s]+)(\w+)/)?.[1] ?? "";
 			const wantStatus = ["running", "done", "failed", "cancelled"].includes(statusArg) ? statusArg : "";
 			const archived = archiveStaleJobs(join(AGENT_DIR, "codex-jobs"));
-			const loaded = loadJobSnapshots(join(AGENT_DIR, "codex-jobs"));
+			const loaded = loadJobSnapshots(join(AGENT_DIR, "codex-jobs"), { liveIds: new Set(state.jobs.keys()) });
 			const diskJobs = loaded.jobs;
 			const mergedJobs = new Map(diskJobs.map((j) => [j.id, j]));
 			for (const j of state.jobs.values()) mergedJobs.set(j.id, j);
@@ -361,7 +361,7 @@ function showJobLogs(state: ExtensionState, parts: string[], ctx: ExtensionConte
 	if (!jobId) return ctx.ui.notify("用法：/codex log job <job-id>（id 见 /codex jobs）", "warning");
 	const found = state.jobs.get(jobId)
 		? { job: state.jobs.get(jobId)!, matchedBy: "id" as const }
-		: matchSnapshot(loadJobSnapshots(join(AGENT_DIR, "codex-jobs")).jobs, jobId);
+		: matchSnapshot(loadJobSnapshots(join(AGENT_DIR, "codex-jobs"), { liveIds: new Set(state.jobs.keys()) }).jobs, jobId);
 	if (found?.matchedBy === "ambiguous")
 		return ctx.ui.notify(`匹配到 ${found.matches?.length ?? 0} 个，请用完整 id：${found.matches?.join("、")}`, "warning");
 	const selected = found?.job;

@@ -280,3 +280,48 @@ test("persistJobSnapshot 会把 job.results 摘要写进快照（供 orphan 还�
 		f.done();
 	}
 });
+
+test("会话重载后的僵尸 running：本进程写的快照但内存里没有它 → 判孤立", () => {
+	const f = fixture();
+	try {
+		// 模拟 /reload 之后的状态：快照是**本进程**写的（ownerPid 活着），但内存里已经没这个作业。
+		// 不修的话它会永远显示 "running"（实测有 12~15 小时前的僵尸作业挂在那里）。
+		writeFileSync(
+			join(f.root, "job-zombie.json"),
+			JSON.stringify({
+				schemaVersion: 1,
+				id: "job-zombie",
+				label: "zombie",
+				status: "running",
+				startedAt: 100,
+				ownerPid: process.pid,
+				ownerStart: "",
+				hostname: hostname(),
+				runDirs: [],
+			}),
+		);
+		const revived = loadJobSnapshots(f.root, { liveIds: new Set<string>() });
+		assert.equal(revived.jobs.find((j) => j.id === "job-zombie")?.status, "orphaned", "内存无它 = 不可能还在跑");
+
+		// 反向：内存里确实有这个作业时，不许误判成孤立。
+		// 注意第一次调用已把快照回写成 orphaned（设计如此），所以这里要重新写一份 running。
+		writeFileSync(
+			join(f.root, "job-zombie.json"),
+			JSON.stringify({
+				schemaVersion: 1,
+				id: "job-zombie",
+				label: "zombie",
+				status: "running",
+				startedAt: 100,
+				ownerPid: process.pid,
+				ownerStart: "",
+				hostname: hostname(),
+				runDirs: [],
+			}),
+		);
+		const alive = loadJobSnapshots(f.root, { liveIds: new Set(["job-zombie"]) });
+		assert.equal(alive.jobs.find((j) => j.id === "job-zombie")?.status, "running");
+	} finally {
+		rmSync(f.root, { recursive: true, force: true });
+	}
+});
