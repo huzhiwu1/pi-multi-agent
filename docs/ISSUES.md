@@ -2272,3 +2272,20 @@ app-server 握手就会带一个非法枚举值——轻则被忽略退化成设
 **修法**：hydration 先 `await Promise.resolve()` 让出微任务，等 `state` 赋值后再读。
 **回归用例**：按 `app/state.ts` 的真实形状构造（闭包读正在初始化的 `const`），
 断言 `hydrationFailure()` 为空。**已验证该用例在未修复时会红**（报的正是这句话）。
+
+## I-075 · `already open` 连续打废长任务：原文不在传输失败判据里，一次就整轮报废（2026-12-13）
+
+**现象**：一晚 6 个外派任务以 `session … is already open (state=open)` 结尾，全部整轮报废
+（其中 `mxlfvt60`、`mxlgrfah`、`mxlhwgi5` 都是跑满 13~26 分钟后死在续跑）。
+
+**根因两层**：
+1. daemon 侧会话没关干净（上一轮超时/强杀留下的 `state=open`）——已上 `query.close()` 但不够；
+2. **`already open` 的原文不在 `isTransportFailure` 的正则里** → 不被判成可重试的传输失败
+   → 拿到这个错误就直接终态，重试机制根本没被触发。
+
+**修法**：
+- `termination.ts`：`already open` 明确判为可重试的传输问题（额度类仍排除，顺序在它之前）；
+- `retry-phase.ts`：重试时若错误是 `already open`，**丢掉 resume** 用全新会话重来，
+  并在 meta 记 `sessionRecovered: "already-open"`（丢上下文 vs 整轮白跑，选前者）。
+
+**回归用例**：`policies.test.ts`「already open 属于可恢复的传输问题」+ 反向（额度原文不可重试）。

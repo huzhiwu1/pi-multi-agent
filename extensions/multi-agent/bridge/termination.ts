@@ -149,5 +149,9 @@ export function isTransportFailure(r: RunResult): boolean {
 	if (r.status === "stalled") return true;
 	if (r.status !== "failed") return false;
 	if (!r.lastMessage) return true;
+	// `already open` 是 daemon 侧会话没关干净（上一轮超时/强杀留下的 state=open）：
+	// 它属于**可恢复的传输问题**，但重试必须换会话（见 continuation/orchestrator 的 resume 清空逻辑），
+	// 否则重试只会撞同一堵墙（实测 2026-12-13 连续打废 6 个任务）。
+	if (/already open/i.test(r.error ?? "")) return true;
 	return /spawn|ENOENT|EAGAIN|EPIPE|ECONNRESET|ETIMEDOUT|429|rate limit|fetch failed|超时|中止/i.test(r.error ?? "");
 }

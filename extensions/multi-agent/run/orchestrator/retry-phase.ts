@@ -63,7 +63,14 @@ export async function retryAndValidatePhase(options: RetryPhaseOptions): Promise
 		attemptCount: () => (policy.schedulerEnabled ? getAttemptCount() : 1),
 		setPrompt,
 		resumeThread: p.resumeThread,
-		retry: async (threadId) => (latest = await runOnce(threadId, undefined, "transport")),
+		// `already open` 表示 daemon 侧那条会话还没关干净：带着它重试只会撞同一堵墙。
+		// 这时**丢掉 resume**、用全新会话重来一遍——代价是丢上下文，收益是这一轮不白跑
+		// （实测 2026-12-13：连续 6 个长任务都死在 already open，全是整轮报废）。
+		retry: async (threadId) => {
+			const staleSession = /already open/i.test(latest.error ?? "");
+			if (staleSession) updateMeta(p.runDir, { sessionRecovered: "already-open" });
+			return (latest = await runOnce(staleSession ? undefined : threadId, undefined, "transport"));
+		},
 		repair: async () => latest,
 		updateMeta: (patch) => updateMeta(p.runDir, patch as Parameters<typeof updateMeta>[1]),
 	});
