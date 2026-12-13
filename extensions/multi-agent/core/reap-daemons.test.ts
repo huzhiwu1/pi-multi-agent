@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { findOrphanDaemons, orphansFromRecords, reapOrphanDaemons, type ProcessFacts } from "./reap-daemons.js";
+import {
+	findOrphanDaemons,
+	isReloadedChildDaemon,
+	orphansFromRecords,
+	reapOrphanDaemons,
+	type ProcessFacts,
+	type ProcRow,
+} from "./reap-daemons.js";
 import { REGISTRY_INSTANCE_ID, type DaemonRecord } from "./daemon-registry.js";
 
 test("年龄门槛生效：没有跑那么久的孤儿就不返回（不会误杀刚起的 daemon）", () => {
@@ -60,4 +67,14 @@ test("反向：当前实例自己的 daemon 不许回收", () => {
 test("反向：另一个仍活着的 Pi 的 daemon 绝不许碰（它的 owner pid 活着且不是本进程）", () => {
 	const other = record({ ownerPid: process.pid + 1, instanceId: "another-pi-instance" });
 	assert.deepEqual(orphansFromRecords([other], 600, aliveFacts), [], "跨 Pi 误杀是本修复最危险的回归面");
+});
+
+test("/reload 遗留的子 daemon（连登记都没有）：本进程的子进程 + 未登记当前实例 → 可回收", () => {
+	const row = (over: Partial<ProcRow> = {}) => ({ ppid: process.pid, rssMb: 200, elapsedSec: 7200, bare: true, ...over });
+	assert.equal(isReloadedChildDaemon(row(), 4321, new Set()), true, "两档都够不到的残留必须有一条判据");
+	// 反向：刚起的（注册竞态窗口）、当前实例登记过的、别人的子进程、非裸 daemon 都不许动
+	assert.equal(isReloadedChildDaemon(row({ elapsedSec: 5 }), 4321, new Set()), false);
+	assert.equal(isReloadedChildDaemon(row(), 4321, new Set([4321])), false);
+	assert.equal(isReloadedChildDaemon(row({ ppid: 1 }), 4321, new Set()), false);
+	assert.equal(isReloadedChildDaemon(row({ bare: false }), 4321, new Set()), false);
 });

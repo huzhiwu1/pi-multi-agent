@@ -146,12 +146,37 @@ export function orphansFromRecords(records: DaemonRecord[], minAgeSec: number, f
 	return out;
 }
 
+/**
+ * 本进程的子 daemon、但**不是当前模块实例登记的** → 上一个模块实例（/reload）遗留。
+ *
+ * 为什么要这条：/reload 前起的那批 daemon 往往**连登记都没有**（老版本注册失败/注册前就 reload），
+ * 于是既不在 registry 档（没有记录），也不在 heuristic 档（ppid 是本进程而不是 1）——
+ * 两档都够不到，就一直挂着（现场：一个 Pi 名下 19 个）。
+ * 60s 下限避开注册竞态：`startDaemon` 成功后才写登记，刚起的那个可能还来不及登记。
+ */
+export function isReloadedChildDaemon(row: ProcRow | undefined, pid: number, registeredNow: ReadonlySet<number>): boolean {
+	return !!row?.bare && row.ppid === process.pid && !registeredNow.has(pid) && row.elapsedSec >= 60;
+}
+
 /** 扫出"没人管且跑够了年纪"的 qoder daemon；纯读取，不做任何 kill */
 export function findOrphanDaemons(minAgeSec = 3600, records: DaemonRecord[] = listDaemons()): OrphanDaemon[] {
 	const byPid = new Map<number, OrphanDaemon>();
 	for (const entry of orphansFromRecords(records, minAgeSec)) byPid.set(entry.pid, entry);
+	// 当前实例登记过的 daemon：它们的 ppid 也是本进程，必须排除
+	const registeredNow = new Set(records.filter((record) => record.instanceId === REGISTRY_INSTANCE_ID).map((record) => record.pid));
 	for (const pid of qoderPids()) {
 		const row = procRow(pid);
+		if (isReloadedChildDaemon(row, Number(pid), registeredNow)) {
+			byPid.set(Number(pid), {
+				pid: Number(pid),
+				rssMb: row!.rssMb,
+				elapsedSec: row!.elapsedSec,
+				basis: "registry",
+				autoReapable: true,
+				reason: "本进程上一个模块实例（/reload）遗留的子 daemon（连登记都没有，两档原本都够不到）",
+			});
+			continue;
+		}
 		// 只碰裸 daemon：带参数的 qoderclicn 是别人的跑单，杀了就是打断别人的活
 		if (!row?.bare || row.ppid !== 1 || row.elapsedSec < minAgeSec) continue;
 		const numeric = Number(pid);
