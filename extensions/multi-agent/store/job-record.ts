@@ -11,15 +11,14 @@ import type { Job, RunResult } from "../core/types.js";
 export function recoveredJob(input: {
 	id: string;
 	record?: Record<string, any>;
-	runs: { meta: Record<string, any>; result: RunResult }[];
+	runs: { meta: Record<string, any>; result: RunResult; cwd?: string }[];
 	status: Job["status"];
 	scopeCwd: string;
 }): Job | undefined {
 	const { id, record, runs, status, scopeCwd } = input;
-	// record 来自磁盘（可能是旧版本写的、也可能被人改过），当成 unknown 逐字段校验：
-	// 直接 `record.cwd` 会让一个坏字段（比如数字/对象）覆盖掉 run 里的合法 cwd，然后整条任务被判成"目录不匹配"。
-	const recordedCwd = typeof record?.cwd === "string" ? record.cwd : undefined;
-	const cwd = recordedCwd ?? runs.find(({ meta }) => typeof meta.cwd === "string")?.meta.cwd;
+	// cwd 只认 settled 日志（spec §5.4 裁决）：jobSnapshot.cwd 只是历史拷贝，拿它兜底会让
+	// 接管范围随读取顺序漂移。拿不到 = 老数据，按产品规则仍然接管（不丢老任务），但不猜 cwd。
+	const cwd = runs.find(({ cwd }) => typeof cwd === "string")?.cwd;
 	if (typeof cwd === "string" && cwd !== scopeCwd) return undefined;
 	const recordedStart = typeof record?.startedAt === "number" ? record.startedAt : undefined;
 	const startedAt = recordedStart ?? Math.min(...runs.map(({ meta }) => meta.startedAt ?? Date.now()));

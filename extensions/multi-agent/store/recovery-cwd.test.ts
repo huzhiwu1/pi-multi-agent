@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Job } from "../core/types.js";
+import type { JournalRun } from "../orchestration/journal.js";
 import { createRunRecovery } from "./runs.js";
 
 /**
@@ -20,12 +21,45 @@ function runWith(root: string, name: string, meta: Record<string, unknown>) {
 test("recovery adopts runs of the current cwd, skips other directories, keeps legacy without cwd", () => {
 	const root = mkdtempSync(join(tmpdir(), "recovery-cwd-"));
 	try {
-		runWith(root, "run-here", { jobId: "job-here", cwd: "/repo/here" });
-		runWith(root, "run-other", { jobId: "job-other", cwd: "/repo/other" });
-		runWith(root, "run-legacy", { jobId: "job-legacy" }); // 老记录没有 cwd
+		runWith(root, "run-here", {});
+		runWith(root, "run-other", {});
+		runWith(root, "run-legacy", {}); // 老记录：日志里也没有 cwd
+		// cwd 只认 settled 日志（spec §5.4）：meta.cwd / jobSnapshot.cwd 都不再兜底
+		const journalRuns = new Map<string, JournalRun>([
+			[
+				"run-here",
+				{
+					runId: "run-here",
+					phase: "settled",
+					intents: 1,
+					settlings: 1,
+					lastAt: 1,
+					status: "completed",
+					jobId: "job-here",
+					cwd: "/repo/here",
+				},
+			],
+			[
+				"run-other",
+				{
+					runId: "run-other",
+					phase: "settled",
+					intents: 1,
+					settlings: 1,
+					lastAt: 1,
+					status: "completed",
+					jobId: "job-other",
+					cwd: "/repo/other",
+				},
+			],
+			[
+				"run-legacy",
+				{ runId: "run-legacy", phase: "settled", intents: 1, settlings: 1, lastAt: 1, status: "completed", jobId: "job-legacy" },
+			],
+		]);
 
 		const jobs = new Map<string, Job>();
-		createRunRecovery(root, join(root, "jobs"), undefined, "/repo/here").refresh(jobs);
+		createRunRecovery(root, join(root, "jobs"), "/repo/here", journalRuns).refresh(jobs);
 
 		assert.ok(jobs.has("job-here"), "同 cwd 的任务应被接管");
 		assert.equal(jobs.get("job-here")!.cwd, "/repo/here", "接管时应带上 cwd，供 footer 分层显示");

@@ -1,13 +1,14 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { hostname } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { AGENT_DIR, KEEP_DAYS, KEEP_RUNS, MAX_TOTAL_BYTES, RUNS_DIR } from "../core/config.js";
-import { loadAgentsConfig } from "../core/agents-config.js";
 import { dirSize } from "../core/shell.js";
-import { atomicJson, identityAlive, processAlive, processStart, type ProcessIdentity } from "../core/sys.js";
-import type { Job, RunResult, SharedLeases } from "../core/types.js";
+import { atomicJson, identityAlive, processStart, type ProcessIdentity } from "../core/sys.js";
+import type { Job, RunResult, Status } from "../core/types.js";
 import { recoveredJob } from "./job-record.js";
 import { loadJobSnapshots } from "./job-snapshots.js";
+import { loadJournalRuns, presenceKeysFor, readLiveness, type LiveState } from "./run-liveness.js";
+import type { JournalRun } from "../orchestration/journal.js";
 
 // Existing disk readers keep their import paths while each persisted format has one owner.
 export { readReportArtifact, readVerifiedArtifact, writeReportArtifact } from "./report-artifact.js";
@@ -25,7 +26,8 @@ export type { MemoryReceiptFile } from "./merge-receipt.js";
 export { leaseMeta, updateMeta, writeRunningMeta } from "./run-meta.js";
 export { loadThreads, saveThreads } from "./threads.js";
 
-type RecoveredRun = { meta: Record<string, any>; result: RunResult };
+type RecoveredRun = { meta: Record<string, any>; result: RunResult; cwd?: string };
+
 function recoveredJobStatus(
 	record: Record<string, any> | undefined,
 	runs: RecoveredRun[],
@@ -39,18 +41,20 @@ function recoveredJobStatus(
 	// 于是 `identityAlive` 判"活着"，磁盘 meta 也还写着 running，它们就永远显示在跑。
 	// 判据：owner 是本进程、但内存里没有对应的控制器 → 这个作业本会话根本没在跑（内存态随 reload 丢了）。
 	if (record?.ownerPid === process.pid && !ownedInMemory) return terminal ? record.status : "orphaned";
-	const running = runs.some(({ meta }) => meta.status === "running");
+	// run 级状态只读投影结果（refresh 里已把三态判活折成 RunResult.status），不再读 meta.status：
+	// meta 正在退役，回写已删除，读它只会让"unknown 不回写"退化成僵尸 running（评审 F9）。
+	const running = runs.some(({ result }) => result.status === "running");
 	const recordAlive =
 		record?.hostname === host ? identityAlive({ pid: record.ownerPid, processStart: record.ownerStart } as ProcessIdentity) : undefined;
 	return terminal
 		? record!.status
 		: running || (record?.status === "running" && recordAlive !== false)
 			? "running"
-			: runs.some(({ meta }) => meta.status === "orphaned") || record?.status === "running"
+			: runs.some(({ result }) => result.status === "orphaned") || record?.status === "running"
 				? "orphaned"
-				: runs.some(({ meta }) => meta.status === "awaiting")
+				: runs.some(({ result }) => result.status === "awaiting")
 					? "awaiting"
-					: runs.every(({ meta }) => meta.status === "completed")
+					: runs.every(({ result }) => result.status === "completed")
 						? "done"
 						: "failed";
 }
@@ -63,12 +67,14 @@ function recoveredJobStatus(
  * 甚至让 A 窗口看到 B 窗口任务在等回答。跨目录任务留给它自己的窗口，
  * `/codex jobs` 仍然从磁盘快照读全局列表（管理视角不受影响）。
  * 历史记录没有 cwd 字段的按「无法判断」处理，仍然接管，避免老任务变成孤儿。
+ *
+ * `journalRuns` 可注入（测试用）：默认从编排日志全量折叠，那是 run 归属与终态的真源。
  */
 export function createRunRecovery(
 	root = RUNS_DIR,
 	jobsRoot = join(AGENT_DIR, "codex-jobs"),
-	leases?: SharedLeases,
 	scopeCwd: string = process.cwd(),
+	journalRuns?: Map<string, JournalRun>,
 ) {
 	const host = hostname();
 	const owner = { pid: process.pid, processStart: processStart(process.pid) ?? "" };
@@ -105,56 +111,55 @@ export function createRunRecovery(
 				rmSync(join(jobsRoot, item.name), { force: true });
 		}
 	}
-	/**
-	 * 判活：pid 优先，其次看作业。
-	 *
-	 * 为什么加第二层（实测）：SDK 传输的 run 目录里没有 heartbeat.json，
-	 * `meta.pid` 也只在旧路径写，于是"作业还在跑"被误标成 orphaned——
-	 * 用户看到的是"没有 agent 在跑，却有个作业在收尾"。
-	 * 顺序固定：子进程活着就是活着（保持旧语义）；否则问作业（内存 → 磁盘快照，
-	 * 快照让 Pi 重启后仍能判）。
-	 */
-	function runAlive(meta: Record<string, any>): boolean | undefined {
-		if (meta.hostname && meta.hostname !== host) return undefined;
-		if (meta.leaseId && leases) {
-			const live = leases.alive(meta.leaseId);
-			if (live !== false) return live;
-		}
-		// A surviving CLI must keep a run alive after its Pi owner dies.
-		if (meta.pid) {
-			const child = processAlive(meta.pid);
-			if (child !== false || !meta.ownerPid) return child;
-		}
-		const owner = processAlive(meta.ownerPid);
-		if (owner !== false) return owner;
-		if (meta.jobId && jobRunning(meta.jobId)) return true;
-		return owner;
-	}
-	/** 作业是否仍在跑：内存表优先，其次读带校验的磁盘快照（Pi 重启后仍可用）。 */
-	function jobRunning(jobId: string): boolean {
-		for (const job of jobsRef?.values() ?? []) {
-			if (job.id === jobId) return job.status === "running";
-		}
+	/** 作业快照查询（Pi 重启后判活仍可用）：判活第 3 条判据的磁盘侧证据。 */
+	const jobFromDisk = (jobId: string): { status?: Job["status"]; ownerPid?: number } | undefined => {
 		try {
-			// 用实例的 jobsRoot（默认 ~/.pi/agent/codex-jobs），不要写死路径：测试与自定义目录都要能用。
-			return loadJobSnapshots(jobsRoot).jobs.some((snapshot) => snapshot.id === jobId && snapshot.status === "running");
+			const snapshot = loadJobSnapshots(jobsRoot).jobs.find((item) => item.id === jobId);
+			return snapshot ? { status: snapshot.status, ownerPid: snapshot.ownerPid } : undefined;
 		} catch {
-			return false;
+			return undefined;
 		}
-	}
-	let jobsRef: Map<string, Job> | undefined;
+	};
+	/** attempt.json 里的 jobId（A1 写入）：日志还没有 settled 事实时，归属只能从这里拿。 */
+	const attemptJobId = (dir: string): string | undefined => {
+		try {
+			const parsed = JSON.parse(readFileSync(join(dir, "attempt.json"), "utf8")) as { jobId?: unknown };
+			return typeof parsed?.jobId === "string" ? parsed.jobId : undefined;
+		} catch {
+			return undefined;
+		}
+	};
+	/**
+	 * 三态判活 → RunResult.status 的读时投影（spec §3）。
+	 *
+	 * 为什么不在盘上回写：orphaned 可投影，写回就是新增写者与覆盖风险；
+	 * unknown 不投影成死——没证据说它结束了，宁可显示 running，也不许清理路径误删。
+	 */
+	const projectStatus = (state: LiveState, dir: string, journalRun?: JournalRun): Status => {
+		if (state === "alive") return "running";
+		if (state === "terminal")
+			// 终态事实来自 settled 日志；只有 attempt.done 的老 run 查不到具体 status，
+			// 统一按 completed 展示（meta 已不是状态真源，不再回读）。
+			return (journalRun?.status as Status | undefined) ?? "completed";
+		// unknown：新鲜目录显示 running；超过保留期才投影 orphaned（读时投影，不落盘）。
+		try {
+			if (statSync(dir).mtimeMs < Date.now() - KEEP_DAYS * 86400_000) return "orphaned";
+		} catch {
+			/* 目录消失就当新鲜——上层分组自然跳过 */
+		}
+		return "running";
+	};
 	function refresh(jobs: Map<string, Job>) {
-		jobsRef = jobs;
-		const grouped = new Map<string, { meta: Record<string, any>; result: RunResult }[]>();
+		const journalMap = journalRuns ?? loadJournalRuns();
+		const grouped = new Map<string, RecoveredRun[]>();
 		for (const id of entries(root)) {
-			const dir = join(root, id),
-				path = join(dir, "meta.json");
-			const meta = read(path);
-			if (meta.status === "running" && runAlive(meta) === false) {
-				meta.status = "orphaned";
-				atomicJson(path, meta);
-			}
-			if (!meta.jobId) continue;
+			const dir = join(root, id);
+			const meta = read(join(dir, "meta.json"));
+			const journalRun = journalMap.get(id);
+			// 归属真源：settled 日志 → attempt.json（派发期）。meta.jobId 退场。
+			const jobId = journalRun?.jobId ?? attemptJobId(dir);
+			if (!jobId) continue;
+			const verdict = readLiveness(dir, jobs, journalMap, jobFromDisk);
 			const result = {
 				exitCode: null,
 				durationMs: 0,
@@ -164,13 +169,13 @@ export function createRunRecovery(
 				lastMessage: "",
 				truncated: false,
 				...meta,
-				status: meta.status,
+				status: projectStatus(verdict.state, dir, journalRun),
 				id,
-				name: meta.name ?? id,
+				name: meta.name ?? journalRun?.name ?? id,
 				runDir: dir,
 			} as RunResult;
-			if (!grouped.has(meta.jobId)) grouped.set(meta.jobId, []);
-			grouped.get(meta.jobId)!.push({ meta, result });
+			if (!grouped.has(jobId)) grouped.set(jobId, []);
+			grouped.get(jobId)!.push({ meta, result, cwd: journalRun?.cwd });
 		}
 		const records = new Map<string, Record<string, any>>();
 		for (const name of entries(jobsRoot).filter((name) => name.endsWith(".json"))) {
@@ -219,6 +224,17 @@ export function latestRunDir(): string | undefined {
 	}
 }
 
+/**
+ * 清理旧 run。删除候选（超保留期 / 超 KEEP_RUNS / 超 MAX_TOTAL_BYTES）必须过三重 OR 豁免
+ * （alive / unknown / 在场标记，spec §5）：任何一条命中就保留，宁可留垃圾不可误删。
+ *
+ * 不可逆操作的两道闸（§5.1）：
+ * 1. 每个候选写一行 `orchestration/cleanup.jsonl` 判据快照（kept 也记，否则无法复核保护是否生效）；
+ * 2. `rm` 前重读 attempt.json 比对 attemptId（判活与删除之间可能被 resume，TOCTOU）。
+ *
+ * `unknown` 永不 rm：最后证据超过 2×KEEP_DAYS 只 rename 进 `codex-runs-quarantine/`
+ * （原子、可逆、退出配额统计），真删只由人看清单执行。
+ */
 export function pruneRuns(
 	pruneWorktrees: (cwd: string, worktree: string) => void,
 	log?: (msg: string) => void,
@@ -242,41 +258,130 @@ export function pruneRuns(
 	} catch {
 		return { removed: 0, bytes: 0 };
 	}
-
 	const cutoff = Date.now() - KEEP_DAYS * 86400_000;
+	const quarantineCutoff = Date.now() - 2 * KEEP_DAYS * 86400_000;
+	// 一次性排障开关（spec §5）：只打印不删除。默认仍真删，不新增常驻配置。
+	const planOnly = process.env.PI_MULTI_AGENT_CLEANUP === "plan";
+	const journalMap = loadJournalRuns();
+	const readAttempt = (dir: string) => {
+		try {
+			const parsed = JSON.parse(readFileSync(join(dir, "attempt.json"), "utf8")) as {
+				attemptId?: unknown;
+				status?: unknown;
+				startedAt?: unknown;
+			};
+			return {
+				attemptId: typeof parsed?.attemptId === "string" ? parsed.attemptId : undefined,
+				status: typeof parsed?.status === "string" ? parsed.status : undefined,
+				startedAt: typeof parsed?.startedAt === "number" ? parsed.startedAt : undefined,
+			};
+		} catch {
+			return { attemptId: undefined, status: undefined, startedAt: undefined };
+		}
+	};
+	const jobFromDisk = (jobId: string): { status?: Job["status"]; ownerPid?: number } | undefined => {
+		try {
+			const snapshot = loadJobSnapshots(join(AGENT_DIR, "codex-jobs")).jobs.find((item) => item.id === jobId);
+			return snapshot ? { status: snapshot.status, ownerPid: snapshot.ownerPid } : undefined;
+		} catch {
+			return undefined;
+		}
+	};
+	const cleanupLog = join(AGENT_DIR, "orchestration", "cleanup.jsonl");
+	const record = (entry: Record<string, unknown>) => {
+		// plan 模式也要可见：只打印；正常模式落盘，写不进只 warn（清理本身不能因审计失败而停）。
+		if (planOnly) {
+			log?.(`[cleanup-plan] ${JSON.stringify(entry)}`);
+			return;
+		}
+		try {
+			mkdirSync(join(AGENT_DIR, "orchestration"), { recursive: true });
+			appendFileSync(cleanupLog, `${JSON.stringify(entry)}\n`);
+		} catch (error) {
+			log?.(`cleanup.jsonl 写入失败：${String(error)}`);
+		}
+	};
 	let removed = 0;
 	let total = dirs.reduce((a, b) => a + b.size, 0);
-	const dropped: string[] = [];
-
-	// Shared admission means another Pi may still own a run past the local retention limit.
-	const preserveActiveRuns = loadAgentsConfig().sharedLeases === true;
 	dirs.forEach((d, i) => {
-		if (d.mtime >= cutoff && i < KEEP_RUNS && total <= MAX_TOTAL_BYTES) return;
-		try {
-			const meta = JSON.parse(readFileSync(join(d.path, "meta.json"), "utf8"));
-			// Published lease metadata remains authoritative if the config was switched off mid-run.
-			if ((preserveActiveRuns || meta.leaseId) && ["running", "enqueued", "awaiting"].includes(meta.status)) return;
-		} catch {
-			/* Preserve the existing cleanup policy for unreadable historical runs. */
+		// 候选 = 超保留期 **或** 溢出（KEEP_RUNS / MAX_TOTAL_BYTES）。候选只是候选，删除仍要过豁免。
+		const candidate = d.mtime < cutoff || i >= KEEP_RUNS || total > MAX_TOTAL_BYTES;
+		const id = basename(d.path);
+		const journalRun = journalMap.get(id);
+		const attempt = readAttempt(d.path);
+		const verdict = readLiveness(d.path, undefined, journalMap, jobFromDisk);
+		const lastEvidenceAt = Math.max(attempt.startedAt ?? 0, journalRun?.lastAt ?? 0, d.mtime);
+		const snapshot: Record<string, unknown> = {
+			at: Date.now(),
+			host: hostname(),
+			ver: 1,
+			runId: id,
+			path: d.path,
+			bytes: d.size,
+			verdict: {
+				state: verdict.state,
+				rule: verdict.reason,
+				attempt: attempt.status,
+				journalPhase: journalRun?.phase,
+				presenceKeys: presenceKeysFor(id),
+				lastEvidenceAt,
+				cutoff,
+			},
+		};
+		if (!candidate) return;
+		// 三重 OR 豁免（§5）：alive → 保留；unknown → 保留（或超 2×KEEP_DAYS 进隔离区）；
+		// 在场标记已折进判活（presence → alive）。
+		if (verdict.state === "alive") {
+			record({ ...snapshot, action: "kept" });
+			return;
 		}
-		dropped.push(d.path);
+		if (verdict.state === "unknown") {
+			if (lastEvidenceAt < quarantineCutoff) {
+				// kill -9 的产物恰是 unknown：自动路径永不 rm，只 rename 进隔离区（原子、可逆、退出配额统计）。
+				if (!planOnly) {
+					try {
+						const quarantine = join(AGENT_DIR, "codex-runs-quarantine");
+						mkdirSync(quarantine, { recursive: true });
+						renameSync(d.path, join(quarantine, id));
+					} catch (error) {
+						record({ ...snapshot, action: "kept", quarantineError: String(error) });
+						return;
+					}
+				}
+				total -= d.size;
+				removed++;
+				record({ ...snapshot, action: "quarantine", worktreePrune: false });
+				return;
+			}
+			record({ ...snapshot, action: "kept" });
+			return;
+		}
+		// terminal：可删。rm 前二次判活（TOCTOU）：判活与删除之间可能被 resume，
+		// attemptId 变了就说明有新一轮在写，跳过。
+		if (readAttempt(d.path).attemptId !== attempt.attemptId) {
+			record({ ...snapshot, action: "kept", rule: `${verdict.reason}+attempt-changed` });
+			return;
+		}
+		// 拆 worktree 只信 settled 日志的 worktree/cwd；缺失不猜（今天 meta 缺失也跳过）。
+		let worktreePrune = false;
+		if (journalRun?.worktree && journalRun?.cwd) {
+			pruneWorktrees(journalRun.cwd, journalRun.worktree);
+			worktreePrune = true;
+		} else {
+			log?.(`run ${id} worktree 未拆，可能需要手动 git worktree prune`);
+		}
+		if (!planOnly) {
+			try {
+				rmSync(d.path, { recursive: true, force: true });
+			} catch (error) {
+				record({ ...snapshot, action: "kept", rmError: String(error) });
+				return;
+			}
+		}
 		total -= d.size;
 		removed++;
+		record({ ...snapshot, action: "removed", worktreePrune });
 	});
-	for (const p of dropped) {
-		// 先拆掉可能存在的隔离 worktree（否则 git 侧留孤儿条目）
-		try {
-			const meta = JSON.parse(readFileSync(join(p, "meta.json"), "utf8"));
-			if (meta?.worktree && meta?.cwd) pruneWorktrees(meta.cwd, meta.worktree);
-		} catch {
-			/* ignore */
-		}
-		try {
-			rmSync(p, { recursive: true, force: true });
-		} catch {
-			/* ignore */
-		}
-	}
 	if (removed && log) log(`清理了 ${removed} 个旧 run（剩余 ${dirs.length - removed} 个）`);
 	return { removed, bytes: total };
 }

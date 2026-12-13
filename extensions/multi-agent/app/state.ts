@@ -48,7 +48,7 @@ export function createExtensionState(leaseService?: SharedLeases, options: { run
 		appServerPool: createAppServerPool(),
 		metrics: createCostMetrics(),
 		memory: createMemory(readRepositoryFacts),
-		...(leases ? { leases, runRecovery: createRunRecovery(undefined, undefined, leases, process.cwd()) } : {}),
+		...(leases ? { leases, runRecovery: createRunRecovery(undefined, undefined, process.cwd()) } : {}),
 		delegations: 0,
 		// 日志是提问的唯一真源；端口不可用时写端显式失败，不退回内存或文件。
 		questions: questionsOn

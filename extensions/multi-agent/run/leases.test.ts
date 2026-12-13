@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
@@ -17,6 +17,7 @@ import { APP_SERVER_FIXTURE_PRELUDE } from "../../../test/helpers/app-server-fix
 import { registerCommands } from "../ui/commands.js";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { Job, SpawnArgs } from "../core/types.js";
+import type { JournalRun } from "../orchestration/journal.js";
 
 // Inject OS start tokens for lock tests: the macOS execution sandbox can deny ps.
 const testStart = (pid: number) => `test-start-${pid}`;
@@ -199,10 +200,27 @@ test("surviving child retains lease after owner SIGKILL; uncertain launch is fai
 	assert.ok(free);
 	assert.equal(store.acquire(request), undefined);
 	assert.equal(store.alive(child.id), true);
-	// Even without a published CLI pid, startup must consult the lease before declaring an orphan.
-	const dir = meta(f.runs, "spawn-gap", { status: "running", ownerPid: w.child.pid, leaseId: child.id, hostname: hostname() });
-	createRunRecovery(f.runs, f.jobs, store).refresh(new Map());
-	assert.equal(JSON.parse(readFileSync(join(dir, "meta.json"), "utf8")).status, "running");
+	// 租约判据已从判活里删除（spec §5：meta.leaseId 恒空、sharedLeases 恒关，该分支空转）。
+	// 子 CLI 存活改由 settled 日志的 launchedPid 证明（F2）：owner 死了不判死，
+	// 判活三态里这是 alive，投影 running；且结论只投影，不许回写 meta。
+	const dir = meta(f.runs, "spawn-gap", { status: "running", ownerPid: w.child.pid, hostname: hostname() });
+	writeFileSync(
+		join(dir, "attempt.json"),
+		JSON.stringify({
+			ownerPid: w.child.pid,
+			attemptId: "spawn-gap@1",
+			startedAt: Date.now(),
+			status: "running",
+			jobId: "spawn-gap-job",
+		}),
+	);
+	const journalRuns = new Map<string, JournalRun>([
+		["spawn-gap", { runId: "spawn-gap", phase: "settled", intents: 1, settlings: 1, lastAt: Date.now(), launchedPid: child.pid }],
+	]);
+	const jobs = new Map<string, Job>();
+	createRunRecovery(f.runs, f.jobs, undefined, journalRuns).refresh(jobs);
+	assert.equal(jobs.get("spawn-gap-job")?.status, "running", "子 CLI 还活着 → 不许判死");
+	assert.equal(JSON.parse(readFileSync(join(dir, "meta.json"), "utf8")).status, "running", "判活结论只投影到结果，不回写 meta");
 	free.launching();
 	free.release();
 	assert.equal(store.acquire(request), undefined);
@@ -273,20 +291,37 @@ test("startup reconciles only proven dead runs and rebuilds completed, awaiting,
 	const f = fixture(t),
 		deadPid = 2147483647;
 	assert.equal(processAlive(deadPid), false);
-	const recovery = createRunRecovery(f.runs, f.jobs);
-	meta(f.runs, "dead", { status: "running", pid: deadPid, jobId: "old" });
-	meta(f.runs, "live", { status: "running", pid: process.pid, ownerPid: deadPid, jobId: "alive" });
-	meta(f.runs, "remote", { status: "running", pid: deadPid, hostname: "remote", jobId: "remote-job" });
-	meta(f.runs, "unknown", { status: "running", jobId: "unknown-job" });
-	meta(f.runs, "done", { status: "completed", jobId: "legacy" });
+	// 判活三源（spec §2）：attempt.json 管运行期、settled 日志管终态与归属；
+	// meta 只剩执行证据，状态/归属一律不读它（F9：否则"unknown 不回写"会退回僵尸 running）。
+	const attempt = (id: string, jobId: string, extra: Record<string, unknown> = {}) =>
+		writeFileSync(
+			join(meta(f.runs, id, { status: "running", jobId }), "attempt.json"),
+			JSON.stringify({ ownerPid: deadPid, attemptId: `${id}@1`, startedAt: Date.now(), status: "running", jobId, ...extra }),
+		);
+	attempt("dead", "old");
+	attempt("live", "alive", { ownerPid: process.pid });
+	attempt("remote", "remote-job", { ownerPid: process.pid });
+	attempt("unknown", "unknown-job");
+	attempt("done", "legacy", { status: "done" });
+	// 老 run：unknown 且超过保留期 → 投影 orphaned（读时投影，不落盘）
+	utimesSync(join(f.runs, "dead"), new Date(Date.now() - 31 * 86400_000), new Date(Date.now() - 31 * 86400_000));
 	meta(f.runs, "question", { status: "awaiting", jobId: "question-job" });
+	const journalRuns = new Map<string, JournalRun>([
+		// 异机记录：hostname 闸必须挡住本机 pid 复用（B1），unknown → 投影 running
+		["remote", { runId: "remote", phase: "launched", intents: 1, settlings: 0, lastAt: 1, hostname: "remote", jobId: "remote-job" }],
+		[
+			"question",
+			{ runId: "question", phase: "settled", intents: 1, settlings: 1, lastAt: 1, status: "awaiting", jobId: "question-job" },
+		],
+	]);
+	const recovery = createRunRecovery(f.runs, f.jobs, undefined, journalRuns);
 	recovery.save({ id: "complete-job", label: "saved", status: "done", startedAt: 1, finishedAt: Date.now(), results: [] });
 	recovery.save({ id: "queued-job", label: "queued", status: "running", startedAt: 1, results: [] });
 	const pendingPath = join(f.jobs, "queued-job.json");
 	const pending = JSON.parse(readFileSync(pendingPath, "utf8"));
 	writeFileSync(pendingPath, JSON.stringify({ ...pending, ownerPid: deadPid }));
 	const jobs = new Map<string, Job>();
-	createRunRecovery(f.runs, f.jobs).refresh(jobs);
+	createRunRecovery(f.runs, f.jobs, undefined, journalRuns).refresh(jobs);
 	assert.equal(jobs.get("old")?.status, "orphaned");
 	assert.equal(jobs.get("alive")?.status, "running");
 	assert.equal(jobs.get("remote-job")?.status, "running");
@@ -295,7 +330,12 @@ test("startup reconciles only proven dead runs and rebuilds completed, awaiting,
 	assert.equal(jobs.get("question-job")?.status, "awaiting");
 	assert.equal(jobs.get("complete-job")?.label, "saved");
 	assert.equal(jobs.get("queued-job")?.status, "orphaned");
-	assert.equal(JSON.parse(readFileSync(join(f.runs, "dead", "meta.json"), "utf8")).status, "orphaned");
+	// 旧断言（meta 被回写成 orphaned）换成反向契约：结论只投影，磁盘 meta 保持原样
+	assert.equal(
+		JSON.parse(readFileSync(join(f.runs, "dead", "meta.json"), "utf8")).status,
+		"running",
+		"判活结论不许回写 meta（orphaned 是读时投影）",
+	);
 	assert.equal(jobs.get("alive")?.abort, undefined);
 	const local: Job = { id: "alive", label: "local", status: "running", startedAt: 1, results: [], abort() {} };
 	jobs.set(local.id, local);
@@ -414,15 +454,20 @@ test("native process identity probe is stable, or shared admission refuses unver
  * 根因是 refresh() 里 `if (jobs.get(id)?.abort) continue` —— 内存里已有的 job
  * 从此不再同步，而 detach job 天生带 abort。
  */
-test("recovered job 保留 abort 但状态以磁盘 meta 为准", (t) => {
+test("recovered job 保留 abort 但状态以磁盘为准", (t) => {
 	const f = fixture(t);
-	const recovery = createRunRecovery(f.runs, f.jobs);
+	// 状态真源换成 settled 日志（meta.status 退场）：awaiting → failed 都从 journal 投影
+	const journalRuns = new Map<string, JournalRun>([
+		["run-1", { runId: "run-1", phase: "settled", intents: 1, settlings: 1, lastAt: 1, status: "awaiting", jobId: "job-1" }],
+	]);
+	const recovery = createRunRecovery(f.runs, f.jobs, undefined, journalRuns);
 	meta(f.runs, "run-1", { status: "awaiting", jobId: "job-1" });
 	const jobs = new Map<string, Job>();
 	recovery.refresh(jobs);
 	assert.equal(jobs.get("job-1")?.status, "awaiting");
 
 	// 模拟：答复后 run 失败，磁盘已更新，但内存里的 job 还带着 abort。
+	journalRuns.set("run-1", { runId: "run-1", phase: "settled", intents: 2, settlings: 2, lastAt: 2, status: "failed", jobId: "job-1" });
 	meta(f.runs, "run-1", { status: "failed", jobId: "job-1" });
 	const live = jobs.get("job-1")!;
 	const abort = () => {};

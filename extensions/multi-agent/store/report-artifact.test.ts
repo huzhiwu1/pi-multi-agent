@@ -148,11 +148,20 @@ test("recovery retains the same envelope lazily and leaves historical missing ev
 		join(runDir, "meta.json"),
 		JSON.stringify({ name: "persisted", status: "completed", jobId: "report-job", integrity: result.integrity }),
 	);
+	// 归属改由 attempt.json 提供（meta.jobId 退场）
+	writeFileSync(
+		join(runDir, "attempt.json"),
+		JSON.stringify({ ownerPid: process.pid, attemptId: "run@1", startedAt: Date.now(), status: "done", jobId: "report-job" }),
+	);
 	const historicalDir = join(root, "historical");
 	mkdirSync(historicalDir);
 	writeFileSync(join(historicalDir, "meta.json"), JSON.stringify({ name: "historical", status: "completed", jobId: "old-job" }));
+	writeFileSync(
+		join(historicalDir, "attempt.json"),
+		JSON.stringify({ ownerPid: process.pid, attemptId: "historical@1", startedAt: Date.now(), status: "done", jobId: "old-job" }),
+	);
 	const jobs = new Map<string, Job>();
-	createRunRecovery(root, join(root, "jobs")).refresh(jobs);
+	createRunRecovery(root, join(root, "jobs"), undefined, new Map()).refresh(jobs);
 	const recovered = jobs.get("report-job")!.results[0];
 	assert.deepEqual(recovered.integrity, result.integrity);
 	assert.equal(recovered.lastMessage, "");
