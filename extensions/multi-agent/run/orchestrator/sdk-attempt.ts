@@ -15,7 +15,7 @@ import { noteRunEnded, noteRunResumeId, noteRunStarted } from "../../core/active
 import { loadQoderSdk, runQoderSdk } from "../../bridge/sdk-qoder.js";
 import { AppServerExitError, releaseThread, runAppServerTurn, startAppServer, steerTurn } from "../../bridge/app-server.js";
 import { appServerConnectionKey, type AppServerPool } from "../../bridge/app-server-pool.js";
-import { createAttemptReduction, reduceAttemptEvent } from "./attempt-events.js";
+import { eventToolCommand } from "../../bridge/state-machine.js";
 import {
 	appServerLaunch,
 	selectTransport,
@@ -36,6 +36,7 @@ import { localThreadHolder } from "../thread-holder.js";
 import { failureFeedback } from "../scheduler.js";
 
 type SdkLoaders = Pick<TransportOptions, "loadQoder">;
+const turnStatuses = { done: "completed", failed: "failed", blocked: "skipped" } as const;
 type AttemptContext = {
 	spec: TaskSpec & DelegationPreflightOptions;
 	resume?: string;
@@ -199,8 +200,7 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 	 * 另一行永远停在「启动」。前缀是 a5123dc 引入的，但 runId 本身就是 attempt 唯一的，前缀没有区分作用。
 	 */
 	const boardId = result.id;
-	// 事件归约状态在 consume 外声明：pushProgress 也要读 toolCount。
-	const reduction = createAttemptReduction();
+	let toolCount = 0;
 	let lastPushAt = 0;
 	/**
 	 * app-server 没有 exec 那样的 progress 回调，只有事件流。
@@ -210,7 +210,7 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 		const now = Date.now();
 		if (!force && now - lastPushAt < 1000) return;
 		lastPushAt = now;
-		options.board?.boardAction(boardId, text, reduction.toolCount);
+		options.board?.boardAction(boardId, text, toolCount);
 	};
 	const consume = async () => {
 		const sdkSpec: SdkRunSpec = {
@@ -307,6 +307,7 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 			else detachSteering = options.liveSession?.attach({ send: session.deliver });
 			return session.events;
 		};
+		let delta = "";
 		let currentPhase: RunPhase = "spawn";
 		let confirmPrompt = options.onPromptAccepted;
 		for await (const event of await openEvents()) {
@@ -315,39 +316,63 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 			// 于是 run 目录里没有 heartbeat.json，判活与"卡住"判定全部失效（实测）。
 			currentPhase = refreshRunHeartbeat(runDir, currentPhase, JSON.stringify(event));
 			writeRunEvent(log, JSON.stringify(event));
-			// 归约是纯函数（attempt-events.ts）：字段更新在 result/reduction 上就地发生，
-			// 写盘/看板/取消等副作用按返回的指令顺序在这里兑现——顺序即抽出前的行为。
-			const effects = reduceAttemptEvent(result, reduction, event, {
-				transport,
-				transportLabel,
-				reportOnly: options.reportOnly,
-			});
-			for (const effect of effects) {
-				switch (effect.kind) {
-					case "confirm-prompt":
-						confirmPrompt?.();
-						confirmPrompt = undefined;
-						break;
-					case "record-identity":
-						// 身份文件是唯一在派发期就存在的载体：run 被 kill/上限打断时没有回执，
-						// `/codex resume` 只能从这里拿到会话 id（meta 已在 C2 退役）。
-						updateIdentity(runDir, {
-							threadId: effect.threadId,
-							...(options.configDir ? { configDir: options.configDir } : {}),
-						});
-						// 有了 threadId 就更新登记：Pi 退出时才能写出"续跑用哪个 id"
-						noteRunResumeId(runDir, effect.threadId);
-						break;
-					case "push-progress":
-						pushProgress(effect.text, effect.force);
-						break;
-					case "abort-report-tool":
-						// A tool result shows the turn exceeded the report rewrite’s text-only scope.
+			if (
+				event.kind === "turn.started" ||
+				event.kind === "message.delta" ||
+				event.kind === "message.completed" ||
+				event.kind === "tool.result" ||
+				(event.kind === "turn.finished" && event.status === "done")
+			) {
+				confirmPrompt?.();
+				confirmPrompt = undefined;
+			}
+			switch (event.kind) {
+				case "session.started":
+					result.threadId = event.id;
+					// 身份文件是唯一在派发期就存在的载体：run 被 kill/上限打断时没有回执，
+					// `/codex resume` 只能从这里拿到会话 id（meta 已在 C2 退役）。
+					updateIdentity(runDir, { threadId: event.id, ...(options.configDir ? { configDir: options.configDir } : {}) });
+					// 有了 threadId 就更新登记：Pi 退出时才能写出"续跑用哪个 id"
+					noteRunResumeId(runDir, event.id);
+					break;
+				case "message.delta":
+					delta += event.text;
+					pushProgress(`生成中 ${delta.length} 字`);
+					break;
+				case "message.completed":
+					delta = "";
+					result.messages.push(event.text);
+					result.lastMessage = event.text;
+					break;
+				case "tool.result":
+					// A tool result shows the turn exceeded the report rewrite’s text-only scope.
+					if (options.reportOnly) {
 						void cancel?.().catch(() => {});
 						throw new Error("报告修复派发调用了工具");
-				}
+					}
+					toolCount += 1;
+					result.commands.push(eventToolCommand(event, transport));
+					pushProgress(`[tool] ${event.summary ?? "返回"}`, true);
+					break;
+				case "usage":
+					result.usage = {
+						input: event.input ?? result.usage.input,
+						cached: event.cached ?? result.usage.cached,
+						output: event.output ?? result.usage.output,
+						reasoning: event.reasoning ?? result.usage.reasoning,
+					};
+					result.credits = event.costCredits ?? result.credits;
+					break;
+				case "turn.finished":
+					if (delta) {
+						result.messages.push(delta);
+						result.lastMessage = delta;
+					}
+					result.status = turnStatuses[event.status];
+					if (event.status === "done") result.exitCode = 0;
+					result.error = event.status === "done" ? undefined : (event.reason ?? `${transportLabel} turn ${event.status}`);
+					return;
 			}
-			if (reduction.finished) return;
 		}
 		throw new Error(`${transportLabel} event stream ended before turn.finished`);
 	};

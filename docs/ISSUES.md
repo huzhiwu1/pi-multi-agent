@@ -2586,3 +2586,13 @@ AgentReport 必填校验，只做安全边界校验（越界/只读）；同时�
 **已做**：CI 加 `macos-latest` 到矩阵（`.github/workflows/verify.yml`），README 写明平台支持表。
 **未做**：macOS 的 daemon 扫描等价实现（`ps -A -o pid,comm` + 父进程链）；等 mac 机器上真出现 daemon 堆积再做。
 **判据**：在 mac 上连跑 10 次 `/reload` 后 `ps aux | grep qoderclicn | wc -l` 是否单调增长。
+
+**收尾（同日）**：那次重构的产物最终**整批撤掉**——`sdk-attempt.ts` 回退到 `946487f` 的版本，
+`attempt-events.ts` 与其单测删除。原因：它的一条用例（`turn.finished done：残留 delta 补进消息`）
+期望 `confirm-prompt`、实得 `push-progress`，说明**这不是纯重构，行为变了**。
+账本里 `sdk-attempt.ts` 那条仍记 `pending`，等有人真有时间按"先写用例再改"的顺序重做。
+
+**教训（与 I-081 同源，第三次）**：`git add -A` 会把**运行中的 agent 后来写下的文件**一起卷进提交
+（这次卷进了 `attempt-events.ts`，导致 CI 在两个平台同时红）。提交前必须 `git status` 逐个看，
+写任务一律走 worktree，绝不 `add -A`。
+
