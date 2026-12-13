@@ -439,6 +439,7 @@ test("codex-jobs and codex-answer rebuild pending list from disk without in-memo
 		{
 			registerCommand: (name: string, command: any) => handlers.set(name, command.handler),
 			registerEntryRenderer() {},
+			registerShortcut() {},
 		} as unknown as ExtensionAPI,
 		state,
 	);

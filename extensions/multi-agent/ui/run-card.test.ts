@@ -78,3 +78,37 @@ test("读事件流尾部：坏行跳过，保留可读条目（真实 run 目录
 		["tool", "tool-result"],
 	);
 });
+
+test("终态用回执时长，不用 attempt.startedAt（否则会显示 12 万秒这种假数）", () => {
+	const finished: CardHeader = {
+		...header,
+		receiptStatus: "done",
+		durationMs: 402_000,
+		startedAt: Date.now() - 121_648_000, // 上一次 attempt 的残留
+	};
+	const lines = formatRunCard(finished, [], false, theme);
+	assert.ok(
+		lines.some((line) => line.includes("402s")),
+		`要显示回执里的真实时长：${lines.join(" | ")}`,
+	);
+	assert.ok(!lines.some((line) => line.includes("121648s")), "不许拿残留 startedAt 算终态时长");
+});
+
+test("折叠视图只留动作，不把工具输出的整段文件内容刷进来", () => {
+	const mixed: CardEvent[] = [
+		{ kind: "tool", text: "Read a.ts" },
+		{ kind: "tool-result", text: "1 export function foo() {…}".repeat(20) },
+		{ kind: "tool", text: "Bash npm test" },
+	];
+	const collapsed = formatRunCard(header, mixed, false, theme).join("\n");
+	assert.match(collapsed, /→ Read a.ts/);
+	assert.ok(!collapsed.includes("export function foo"), "折叠时结果行必须隐藏");
+	const expanded = formatRunCard(header, mixed, true, theme).join("\n");
+	assert.ok(expanded.includes("export function foo"), "展开时才显示结果");
+});
+
+test("头部：任务名优先，未知账户不再显示两遍 agent", () => {
+	const lines = formatRunCard({ ...header, name: "config-lazy-budget", profile: "agent", agent: "agent" }, [], false, theme);
+	assert.match(lines[0], /config-lazy-budget/, "任务名比 runId 更像人话");
+	assert.equal(lines[0].match(/agent/g)?.length, 1, "同名账户不许写两遍");
+});

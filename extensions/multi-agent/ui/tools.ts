@@ -36,7 +36,6 @@ import { registerAnswerShortcut } from "./answer-ui.js";
 import { createAnswerLauncher } from "./answer-launcher.js";
 import { registerDiscussTools } from "./discuss-decide.js";
 import { registerControlTools } from "./control-tools.js";
-import { appendRunCard } from "./run-card.js";
 import { rememberRejectedModels } from "./model-recovery.js";
 import { attachQualityHooks } from "./quality-hooks.js";
 /** delegate 入参的编译期形状：单一源是 delegateDefinition().parameters（框架执行前已按 schema 校验）；交集 Record<string, unknown> 是因为 mergeDispatchStep 等下游按宽记录消费。 */
@@ -228,14 +227,13 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 		if (!state.scheduler) state.delegations++;
 		const startedAt = Date.now();
 		let counted = false;
-		const cards = { count: 0 };
 		const opts = {
-			onStarted: (run: { runId: string; runDir: string }) => {
+			onStarted: () => {
 				if (state.scheduler && !counted) {
 					counted = true;
 					state.delegations++;
 				}
-				appendRunCard(pi, cards, run);
+				// 不再自动插卡：静态条目会刷屏；实时视图由底部 widget（/codex watch）承担
 			},
 			task: taskSpec,
 			tasks: normalizedTasks,

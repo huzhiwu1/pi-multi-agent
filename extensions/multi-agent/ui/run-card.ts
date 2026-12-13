@@ -83,6 +83,11 @@ export function readCardEvents(path: string): CardEvent[] {
 
 export interface CardHeader {
 	runId: string;
+	/** 任务名（回执 evidence.name 优先）：比 runId 更像人话，头部第一行用它。 */
+	name?: string;
+	/** 回执里的状态：`done` 才是成功（`failed/blocked/stalled/cancelled` 都要标出来）。 */
+	receiptStatus?: string;
+	durationMs?: number;
 	agent?: string;
 	profile?: string;
 	threadId?: string;
@@ -91,6 +96,15 @@ export interface CardHeader {
 	startedAt?: number;
 	usage?: { input?: number; output?: number; cached?: number };
 	credits?: number;
+}
+
+/** 从 CLI 配置根反推账户名：末段是账户，末段本身是 `*-profiles` 时取它的前缀。 */
+function profileFromConfigDir(configDir: string): string | undefined {
+	const segments = configDir.split("/").filter(Boolean);
+	const last = segments.at(-1);
+	if (!last) return undefined;
+	if (!last.endsWith("-profiles")) return last;
+	return last.replace(/-profiles$/, "").replace(/^\./, "");
 }
 
 function readJson(path: string): Record<string, unknown> | undefined {
@@ -108,8 +122,17 @@ export function readCardHeader(runDir: string, runId: string): CardHeader {
 	const evidence = (receipt.evidence ?? {}) as Record<string, unknown>;
 	return {
 		runId,
+		name: (evidence.name as string) ?? undefined,
+		receiptStatus: receipt.status as string | undefined,
+		durationMs: typeof receipt.durationMs === "number" ? receipt.durationMs : undefined,
 		agent: (attempt.agent as string) ?? (evidence.agent as string) ?? undefined,
-		profile: (attempt.profile as string) ?? (evidence.profile as string) ?? undefined,
+		// attempt.json 只记 configDir（`~/.qoder-cn-profiles/be`），账户名就是它的末段——
+		// 不这么反推，卡片头只能显示 "agent <runId>"，等于没说它到底是谁在跑。
+		profile:
+			(attempt.profile as string) ??
+			(evidence.profile as string) ??
+			// `~/.qoder-cn-profiles/be` → `be`；只有 `~/.qoder-cn-profiles` 时退回去掉 `-profiles` 的名字。
+			(typeof attempt.configDir === "string" ? profileFromConfigDir(attempt.configDir) : undefined),
 		threadId: (attempt.threadId as string) ?? undefined,
 		cwd: (attempt.cwd as string) ?? undefined,
 		status: (receipt.status as string) ?? (attempt.status as string) ?? "running",
@@ -164,18 +187,28 @@ export interface CardTheme {
  * 因为人看卡片的第一诉求是"它现在在干嘛"，不是"从头读一遍"。
  */
 export function formatRunCard(header: CardHeader, events: CardEvent[], expanded: boolean, theme: CardTheme): string[] {
-	const glyph = header.status === "running" ? "⏳" : header.status === "done" ? "✓" : "⚠";
+	// 终态用回执的 status（`done` 才算成功）；运行中才用 attempt.status。
+	const final = header.receiptStatus;
+	const glyph = final ? (final === "done" ? "✓" : final === "blocked" || final === "awaiting" ? "◐" : "✗") : "⏳";
+	const state = final ? (final === "done" ? "" : ` ${theme.fg("fail", final)}`) : "";
 	// 账户 + 模型 + 强度：模型是"这次花了什么代价"的直接依据，与底部 widget 同源（都走 formatAgentTarget），
 	// 读不到 CLI 配置时就只写账户，不编造模型名。
 	const target = !header.agent ? undefined : formatAgentTarget(header.agent as AgentName, { profile: header.profile as never });
-	const who = target ?? [header.agent ?? "agent", header.profile].filter(Boolean).join(" · ");
+	// 去重：`agent` 与 `profile` 常常同名（qoder 的账户就叫 agent），写两遍等于噪声。
+	const who = target ?? ([...new Set([header.profile, header.agent].filter(Boolean))].join(" · ") || "agent");
 	const lines: string[] = [];
 	lines.push(
-		`${theme.fg("muted", glyph)} ${theme.bold(who)} ${theme.fg("dim", header.runId)}` +
-			(header.cwd ? `\n  ${theme.fg("dim", header.cwd)}` : ""),
+		`${theme.fg("muted", glyph)} ${theme.bold(header.name ?? header.runId)} · ${who}${state}\n  ${theme.fg("dim", header.runId)}` +
+			(header.cwd
+				? `
+  ${theme.fg("dim", header.cwd)}`
+				: ""),
 	);
+	// 折叠视图只留**动作**（`→ Read x`、`→ Bash y`）：结果行常常是整段文件内容，
+	// 混进来会把"它在干嘛"淹掉（实测折叠 8 行里 6 行是代码片段）。展开时才显示结果与文本。
+	const visible = expanded ? events : events.filter((event) => event.kind === "tool" || event.kind === "command");
 	const limit = expanded ? CARD_EXPANDED_ITEMS : CARD_COLLAPSED_ITEMS;
-	const shown = events.slice(-limit);
+	const shown = visible.slice(-limit);
 	const skipped = events.length - shown.length;
 	if (skipped > 0) lines.push(theme.fg("muted", `… ${skipped} earlier items`));
 	for (const event of shown) {
@@ -186,8 +219,12 @@ export function formatRunCard(header: CardHeader, events: CardEvent[], expanded:
 	}
 	if (!shown.length) lines.push(theme.fg("muted", "（还没有事件）"));
 	const stats: string[] = [];
-	if (header.startedAt) stats.push(`${Math.round((Date.now() - header.startedAt) / 1000)}s`);
-	if (header.usage) stats.push(`↑${header.usage.input ?? 0} ↓${header.usage.output ?? 0}`);
+	// 终态用回执记录的时长；运行中才算"已经跑了多久"。用 attempt.startedAt 算终态会出现
+	// 12 万秒这种数（那是上一次 attempt 的残留），一眼假。
+	const elapsedMs = header.durationMs ?? (header.startedAt ? Date.now() - header.startedAt : undefined);
+	if (elapsedMs !== undefined) stats.push(`${Math.round(elapsedMs / 1000)}s`);
+	const tokens = (header.usage?.input ?? 0) + (header.usage?.output ?? 0);
+	if (tokens > 0) stats.push(`↑${header.usage?.input ?? 0} ↓${header.usage?.output ?? 0}`);
 	if (header.credits) stats.push(`${header.credits} cr`);
 	if (header.threadId) stats.push(`thread ${header.threadId.slice(0, 8)}`);
 	if (stats.length) lines.push(theme.fg("dim", stats.join(" · ")));

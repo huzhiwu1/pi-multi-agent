@@ -333,6 +333,7 @@ test("only accepted and actually applied patches become verified through codex-m
 	registerCommands(
 		{
 			registerEntryRenderer() {},
+			registerShortcut() {},
 			registerCommand(name: string, command: unknown) {
 				commands.set(name, command);
 			},

@@ -1,8 +1,10 @@
 /**
- * 路由的安全边界：**保留字永远不许落到派发路径**。
+ * 路由边界（契约变更 2026-12-13）：**斜杠命令不再派发任何东西**。
  *
- * 现场事故：`/codex orchestration` 没被识别成子命令时落到了派发，起了一个付费 agent
- * 去"执行 orchestration"（它去列文件、跑 --version）。一次误派发 = 白烧额度 + 用户困惑。
+ * 用户原话："用这个扩展就是不想自己给其他 agent 派任务"——所以 `/codex <任意文字>`
+ * （包括曾经长得像命令的名字、也包括真正的任务描述）都只给提示，不派发；
+ * 派发统一由 Pi 的 `delegate` 工具完成。旧用例锁的是"保留字不许派发、真任务照常派发"，
+ * 新契约把两者都收敛成"一律不派发"。
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -44,10 +46,18 @@ test("保留字即使未注册也不许派发（一次误派发就是白烧额�
 	);
 });
 
-test("正向：真正的任务描述仍然派发（不能把用户的任务拦掉）", async () => {
+test("反向（新契约）：任务描述也不许从斜杠命令派发，只提示去找 Pi", async () => {
 	const { calls, handler, ctx } = setup();
 	await handler("修一下 README 的错别字", ctx);
-	assert.deepEqual(calls, ["dispatch:修一下 README 的错别字"]);
+	assert.deepEqual(
+		calls.filter((call) => call.startsWith("dispatch")),
+		[],
+		"派发只走 delegate 工具",
+	);
+	assert.ok(
+		calls.some((call) => call.startsWith("notify")),
+		"要给可读提示",
+	);
 });
 
 test("已注册的子命令优先于派发", async () => {

@@ -551,6 +551,9 @@ node scripts/diagnose-codex-model.mjs --model gpt-6.2-sol
 > 两种写法等价：`/codex-jobs` ⇔ `/codex jobs`、`/agent-setup` ⇔ `/agent setup`，共用同一个 handler。
 > 扁平名在 Pi 的 `/` 命令菜单里输入 `codex` 就能过滤出全部；子命令形式需要再按一次空格才出补全。
 
+> 派发只走**模型**（`delegate` 工具）：斜杠命令只管「看 / 干预 / 配置」，不承担派任务。
+> 2026-12-13 精简：`follow` 合并进 `watch`（并新增 `alt+w` 快捷键）、`board` 删除、`/qoder` 与 `/codex <任务>` 移除。
+
 | 命令 | 作用 |
 |---|---|
 | `/agent` | 列出配置和管理子命令 |
@@ -566,13 +569,10 @@ node scripts/diagnose-codex-model.mjs --model gpt-6.2-sol
 | `/agent model <profile> <model> [<档>]` | 脚本式一条命令设置；`--clear` 清空回落下一层 |
 | `/agent profile set <名> --context-window N` | 单独设上下文窗口（`--clear-context` 清除） |
 | `/agent profile` | 账户/实例注册 |
-| `/codex <任务>` | 直接派发 Codex 任务（首词匹配子命令时执行对应命令） |
-| `/qoder <任务>` | 直接派发 Qoder 任务 |
 | `/codex jobs [--status running\|done\|failed]` | 后台任务；超过 24h 的旧记录自动归档到 `~/.pi/agent/codex-jobs/archive/`。作业中断（owner Pi 退出/被强杀）时，**已完成的任务会逐个列出来并带上 run 目录**，未完成的显示为一条中断说明。每行还带 `a{attempt}/3 续{续跑次数} 空闲剩{秒数}`（收工的 run 显示 `空闲剩—`） |
 | `/codex log` | 查看派发日志 |
-| `/codex follow [run-id\|latest\|on\|off]` | 常驻 widget 实时显示某个 run 在干什么：顶部一行 `阶段 · 空闲 · attempt a/3 · 距空闲上限`，有续跑/重试时第二行红字告警，中间最近 8 条工具事件，底部一条思考片段。250ms 刷新且**只读新增字节**（events.jsonl / progress.log），30s 没有新数据或 run 终结就自动停；无参数跟最新一个，`off` 收起 |
-| `/codex watch [run-id\|latest]` | 往对话里插一张**运行卡**：一条条显示它执行了什么命令/读了哪个文件，Ctrl+O 展开全量，运行期间实时刷新（对标 Pi subagent 的诊断视图） |
-| `/codex board` | 展开**明细快照**（全量、含已结算行）：runId · 账户/模型 · 任务 · 耗时 · 工具数 · 令牌/credits · 最后动作；底部实时面板由派发自动出现（5 行、完成行 8 秒后消失），这个命令补的正是它看不到的那部分 |
+| `/codex watch [run-id\|latest\|off]` | 实时跟随某个 run：顶部 `阶段 · 空闲 · attempt a/3`，中间最近 8 条工具事件，250ms 刷新且只读新增字节；无参数跟最新一个。**命令之外还有快捷键 `alt+w`**：在正在跑的 agent 之间循环 |
+| `/codex card [run-id\|latest]` | 把某个 run 的**快照**存进对话（可回看、Ctrl+O 展开、可贴 issue）；实时视图用 `watch`/`alt+w` |
 | `/codex runs` | 查看历史与运行目录占用 |
 | `/codex orchestration [on\|off\|ack\|backfill [--apply]\|questions]` | 一句话体检（正常/异常）+ 存储路径 + 运行中的 run；`on`/`off` 就地开关并**记住选择**（下次 `/reload` 自动沿用）。优先级：`PI_MULTI_AGENT_ORCHESTRATION=1` 强制开、`=0` 强制关、不设则看记住的选择；`ack` 确认已知缺口（只影响提示，不改日志）；`backfill` 把历史回执与提问事实补进日志（默认只报告，`--apply` 才写；补齐后待答才可能切到日志源）；`questions` 只读对账：现在能不能把待答切到日志，并显示常驻快照来源、条数与前 2 条警告 |存储根用 `PI_MULTI_AGENT_ORCHESTRATION_DIR` 覆盖；进度日志按天分根、保留 `PI_MULTI_AGENT_RETENTION_DAYS`（默认 7）天 |
 | `/codex open` | 查看回执和产物目录 |

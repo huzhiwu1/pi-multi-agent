@@ -401,6 +401,7 @@ test("shared config records metadata and reloads /codex-jobs；无租约实例�
 		notices: string[] = [];
 	const api = {
 		registerEntryRenderer() {},
+		registerShortcut() {},
 		registerCommand(name: string, command: unknown) {
 			commands.set(name, command);
 		},

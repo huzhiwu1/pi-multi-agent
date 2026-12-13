@@ -73,8 +73,7 @@ const names = [...ext.commands.keys()].sort();
 // 否则默认配置与开开关的环境会互相对不上（只读核对任务实测发现）。
 const expected = [
 	"agent", "agent-bin", "agent-cleanup", "agent-mem", "agent-model", "agent-mount", "agent-parallel", "agent-profile", "agent-quota", "agent-setup", "agent-sync-skills", "agent-transport",
-	"codex", "codex-answer", "codex-board", "codex-budget", "codex-discuss", "codex-follow", "codex-jobs", "codex-log", "codex-merge", "codex-messages", "codex-open", "codex-orchestration", "codex-resume", "codex-runs", "codex-steer", "codex-tasks", "codex-watch",
-	"qoder",
+	"codex", "codex-answer", "codex-budget", "codex-card", "codex-discuss", "codex-jobs", "codex-log", "codex-merge", "codex-messages", "codex-open", "codex-orchestration", "codex-resume", "codex-runs", "codex-steer", "codex-tasks", "codex-watch",
 ];
 // 成本开关已删除（2026-12-13）：codex-cost 恒存在，不再由 PI_CODEX_COST 控制
 expected.push("codex-cost");

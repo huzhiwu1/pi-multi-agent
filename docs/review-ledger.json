@@ -1282,6 +1282,48 @@
 					"source": "review-set6"
 				}
 			]
+		},
+		"extensions/multi-agent/bridge/report-mcp.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-13T15:00:00Z",
+			"reviewer": "qoder review-set5/set3",
+			"findings": [
+				{
+					"severity": "medium",
+					"issue": "pi_message 成功硬链接后没删 tmp，每条消息遗留一个临时文件",
+					"status": "fixed",
+					"resolution": "linkSync 成功后 unlink tmp",
+					"source": "review-set5/set3"
+				}
+			]
+		},
+		"extensions/multi-agent/core/active-runs.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-13T15:00:00Z",
+			"reviewer": "qoder review-set5/set3",
+			"findings": [
+				{
+					"severity": "medium",
+					"issue": "interrupted.json 非原子覆盖，退出被 kill 会留半截 JSON",
+					"status": "fixed",
+					"resolution": "改用 core/atomic-write 的 atomicWrite",
+					"source": "review-set5/set3"
+				}
+			]
+		},
+		"extensions/multi-agent/run/position-report.ts": {
+			"status": "reviewed",
+			"reviewedAt": "2026-12-13T15:00:00Z",
+			"reviewer": "qoder review-set5/set3",
+			"findings": [
+				{
+					"severity": "medium",
+					"issue": "顶层空 claim 被当成有效立场，与嵌套分支口径不一致",
+					"status": "fixed",
+					"resolution": "顶层也要求 claim.trim() 非空",
+					"source": "review-set5/set3"
+				}
+			]
 		}
 	}
 }

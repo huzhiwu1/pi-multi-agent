@@ -8,8 +8,8 @@
  * 边界：纯内存 + 退出前落盘 `<runDir>/interrupted.json`；不持有进程句柄、不做回收判定
  * （回收仍归 core/reap-daemons.ts 与 worktree-reap）。
  */
-import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { atomicWrite } from "./atomic-write.js";
 
 export interface ActiveRun {
 	runDir: string;
@@ -48,7 +48,8 @@ export function markInterrupted(now = Date.now()): ActiveRun[] {
 	const marked: ActiveRun[] = [];
 	for (const entry of active.values()) {
 		try {
-			writeFileSync(
+			// 原子写：退出路径随时可能被 kill，半截 JSON 会让 reconcile 读不出来（评审 set3 low）。
+			atomicWrite(
 				join(entry.runDir, "interrupted.json"),
 				`${JSON.stringify({ at: now, agent: entry.agent, resume: entry.resume, profile: entry.profile }, null, 2)}\n`,
 			);

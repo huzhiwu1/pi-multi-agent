@@ -113,6 +113,13 @@ function handle(message) {
 					writeFileSync(tmp, JSON.stringify(msg, null, 2));
 					// 与 core/atomic-write 的 atomicClaim 一致：硬链接让同 id 只有一个写者成功。
 					linkSync(tmp, target);
+					// 链接成功即内容已落到 target：tmp 只是中转，不删就会每条消息在 messages/ 里留一个垃圾文件
+					// （评审 set5 medium，实测一次评审跑了 36 条消息就多 36 个 .tmp-*）。
+					try {
+						unlinkSync(tmp);
+					} catch {
+						/* 删不掉不影响消息本身 */
+					}
 				} catch (writeError) {
 					try { unlinkSync(tmp); } catch { /* best effort */ }
 					throw writeError;

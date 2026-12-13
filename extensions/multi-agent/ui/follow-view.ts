@@ -14,7 +14,7 @@ import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } fr
 import { join } from "node:path";
 import { IDLE_STALL_SEC, RUNS_DIR } from "../core/config.js";
 import { readHeartbeat } from "../store/heartbeat.js";
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { ExtensionState, Job } from "../core/types.js";
 import { paint } from "./board.js";
 import type { CommandRegistrar } from "./command-router.js";
@@ -479,7 +479,32 @@ export function describeJobLoad(job: Job, runsRoot = RUNS_DIR, now = Date.now())
  * （与 state.uiCtx 同思路），并在 setWidget 外面兜一层 try——会话被替换后 Pi 会抛
  * "ctx is stale"，绘制失败不许掀翻定时器回调（board.ts 已经为这件事崩过一次进程）。
  */
-export function registerFollowCommand(router: CommandRegistrar, state: ExtensionState): void {
+/**
+ * 键盘聚焦：`alt+w` 在**正在跑的 agent 之间循环**，底部 widget 随之切到那个 run 的事件流。
+ *
+ * 产品判断（2026-12-13 用户反馈"看别的 agent 要一直往上翻"）：观察实时状态不该靠敲命令，
+ * 也不该靠"往对话里追加卡片"（条目是静态的，追加就是刷屏）。唯一能就地更新的表面是底部 widget，
+ * 所以入口应当是一枚**按键**：按一下换一个 agent，再按一下换下一个，看完按 `alt+w`（只剩一个时）收起。
+ */
+export function registerWatchFocus(pi: ExtensionAPI, controller: FollowController, state: ExtensionState): void {
+	let cursor = 0;
+	pi.registerShortcut("alt+w", {
+		description: "在正在跑的 agent 之间切换实时视图（再按一次换下一个）",
+		handler: async () => {
+			// 候选 = 内存里在跑的 run（看板数据的同一来源），按启动时间排序，聚焦顺序稳定。
+			const live = [...state.boardRows.values()].filter((row) => !row.done).sort((left, right) => left.startedAt - right.startedAt);
+			if (!live.length) {
+				controller.stop();
+				return;
+			}
+			const pick = live[cursor % live.length];
+			cursor = (cursor + 1) % live.length;
+			controller.follow(join(state.runsDir, pick.id));
+		},
+	});
+}
+
+export function registerFollowCommand(pi: ExtensionAPI, router: CommandRegistrar, state: ExtensionState): void {
 	let uiCtx: ExtensionContext | undefined;
 	const controller = createFollowController({
 		setWidget: (lines) => {
@@ -500,23 +525,37 @@ export function registerFollowCommand(router: CommandRegistrar, state: Extension
 			}
 		},
 	});
-	router.addCommand("follow", {
-		description: "常驻显示某个 run 在干什么：/codex follow [run-id|latest|on|off]",
-		handler: async (args, ctx) => {
-			uiCtx = ctx;
-			const want = (args ?? "").trim();
-			if (want === "off") {
-				controller.stop();
-				return ctx.ui.notify("已停止跟随（widget 已收起）", "info");
-			}
-			const isLatest = want === "" || want === "on" || want === "latest";
-			const target = resolveFollowRunDir(state.runsDir, isLatest ? undefined : want);
-			if (!target) return ctx.ui.notify(`没找到可跟随的 run（${state.runsDir}）`, "warning");
-			controller.follow(target);
-			const name = target.split("/").pop();
-			const idleStop = Math.round(FOLLOW_IDLE_STOP_MS / 1000);
-			const how = `${FOLLOW_REFRESH_MS}ms 刷新 · ${idleStop}s 无新数据自动停 · 关闭：/codex follow off`;
-			ctx.ui.notify(`跟随 ${name}：${how}`, "info");
-		},
+	/**
+	 * `follow` 与 `watch` 是**同一个实现的两个名字**。
+	 *
+	 * 为什么要有 `watch`：用户对"运行卡"的期待是 Pi subagent 那种**同步**视图（就地更新、不用往上翻）。
+	 * 静止的会话条目做不到这一点（每次更新都得再 append 一条），所以 `watch` 指向这个 250ms 重绘的 widget；
+	 * `card` 才是"往对话里存一份"的入口。两个名字共用一处实现，避免行为漂移。
+	 */
+	const followHandler = async (
+		args: string,
+		ctx: Parameters<NonNullable<Parameters<CommandRegistrar["addCommand"]>[1]["handler"]>>[1],
+	) => {
+		uiCtx = ctx;
+		const want = (args ?? "").trim();
+		if (want === "off") {
+			controller.stop();
+			return ctx.ui.notify("已停止跟随（widget 已收起）", "info");
+		}
+		const isLatest = want === "" || want === "on" || want === "latest";
+		const target = resolveFollowRunDir(state.runsDir, isLatest ? undefined : want);
+		if (!target) return ctx.ui.notify(`没找到可跟随的 run（${state.runsDir}）`, "warning");
+		controller.follow(target);
+		const name = target.split("/").pop();
+		const idleStop = Math.round(FOLLOW_IDLE_STOP_MS / 1000);
+		const how = `${FOLLOW_REFRESH_MS}ms 刷新 · ${idleStop}s 无新数据自动停 · 关闭：/codex follow off`;
+		ctx.ui.notify(`跟随 ${name}：${how}`, "info");
+	};
+	// 只留一个名字：`follow` 已合并进 `watch`（2026-12-13 产品精简：等价命令不许多存一个）。
+	router.addCommand("watch", {
+		description: "实时跟随某个 run（就地更新，不刷屏）；不带参数=最新：/codex watch [run-id|latest|off]",
+		handler: followHandler,
 	});
+	// 命令之外再给一枚按键：观察"别的 agent 在干嘛"不该需要打字。
+	registerWatchFocus(pi, controller, state);
 }

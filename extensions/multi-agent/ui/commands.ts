@@ -15,8 +15,7 @@ import { readIdentity } from "../core/run-identity.js";
 import { renderTimeline, unansweredCount } from "./messages-view.js";
 import { renderLogTimeline } from "./log-view.js";
 import { describeJobLoad, registerFollowCommand } from "./follow-view.js";
-import { registerBoardCommand } from "./board-command.js";
-import { appendRunCard, createRunCardComponent } from "./run-card.js";
+import { createRunCardComponent } from "./run-card.js";
 import { registerDiscussCommand } from "./discuss-view.js";
 import { registerOrchestrationCommand } from "./orchestration-command.js";
 
@@ -100,15 +99,14 @@ export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
 		const started = Date.now();
 		ctx.ui.setStatus(AGENT_RUN_STATUS_KEY, `▶ ${agent} · …`);
 		let counted = false;
-		const cards = { count: 0 };
 		const results = await runBatch({
-			onStarted: (run: { runId: string; runDir: string }) => {
+			onStarted: () => {
 				if (state.scheduler && !counted) {
 					counted = true;
 					state.delegations++;
 				}
 				// 斜杠派发与工具派发共用同一条插卡路径（单一源：上限、去重、失败吞掉都在那里）
-				appendRunCard(pi, cards, run);
+				// 不再自动插卡：静态条目每轮更新都要新 append 一条，用户得一直往上翻；实时视图走 /codex watch
 			},
 			task: spec,
 			baseCwd,
@@ -127,23 +125,25 @@ export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
 	registerDiscussCommand(codex, state);
 	registerRunsCommand(codex);
 	registerLogCommand(codex, state);
-	registerFollowCommand(codex, state);
-	registerBoardCommand(codex, state);
-	// 会话里插一张"运行卡"：事件流实时可见 + Ctrl+O 展开。这就是 Pi subagent 那种诊断视图，
-	// 与底部 widget（结论式摘要）分工不同：这里回答"它一条条在干什么"。
-	codex.addCommand("watch", {
-		description: "把某个 run 的运行卡插进对话（实时 + Ctrl+O 展开）：/codex watch [run-id|latest]",
+	registerFollowCommand(pi, codex, state);
+	/**
+	 * `/codex card [run-id|latest]` —— 把某个 run 的**快照**存进对话（可回看、可贴进 issue、Ctrl+O 展开）。
+	 *
+	 * 与 `/codex watch` 的分工（用户 2026-12-13 反馈后定的）：
+	 * - watch = 实时跟随（widget 就地重绘，不用往上翻）；
+	 * - card  = 那一刻的存档（静态文本，适合事后复盘；更新不会自己来）。
+	 */
+	codex.addCommand("card", {
+		description: "把某个 run 的快照存进对话（可回看 + Ctrl+O 展开）：/codex card [run-id|latest]",
 		handler: async (args, ctx) => {
 			const want = (args ?? "").trim();
-			// `latestRunDir()` 只认最新一个；指定 run-id 时按前缀自己找（与 /codex follow 同口径）。
 			const runDir =
 				want === "" || want === "latest"
 					? latestRunDir()
 					: (() => {
 							try {
-								const prefix = want;
 								const hit = readdirSync(state.runsDir)
-									.filter((name) => name.startsWith(prefix))
+									.filter((name) => name.startsWith(want))
 									.sort()
 									.at(-1);
 								return hit ? join(state.runsDir, hit) : undefined;
@@ -154,7 +154,7 @@ export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
 			if (!runDir) return ctx.ui.notify(`没找到 run（${state.runsDir}）`, "warning");
 			const runId = runDir.split("/").pop() ?? runDir;
 			pi.appendEntry("agent-run", { runId, runDir });
-			ctx.ui.notify(`已插入运行卡：${runId}（Ctrl+O 展开全部事件）`, "info");
+			ctx.ui.notify(`已存入运行快照：${runId}（实时视图用 /codex watch ${runId}）`, "info");
 		},
 	});
 	registerSteerCommand(codex, state.liveSessions, state);
@@ -165,6 +165,7 @@ export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
 	registerAgentCommands(agent, state);
 	registerTransportCommand(agent);
 	registerMountCommand(agent);
+	// 派发不再走斜杠命令（2026-12-13）：`delegate` 工具是唯一入口。
 	register(
 		pi,
 		(args, ctx) => dispatchCommand("codex", args, ctx),

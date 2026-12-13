@@ -61,17 +61,17 @@ function nearestName(name: string, keys: string[]): string | undefined {
 }
 
 /**
- * 永远不会被当成任务描述的名字。
+ * 命令名 → "你是不是想输入"提示用的候选集。
  *
- * 为什么不是"先查是否注册"：注册失败（开关关闭、模块加载出错）时更要安全——
- * 那时落到派发路径就会起一个付费 agent 去执行一个它根本不该执行的名字。
+ * 曾经它是"保留字黑名单"，用于阻止未知子命令落到派发路径（那时 `/codex orchestration` 会被当成任务派出去，
+ * 白烧额度）。2026-12-13 起斜杠命令不再派发，黑名单失去意义——只剩"相近名字纠错"这一用途。
  */
-const RESERVED = new Set([
-	"orchestration",
-	"jobs",
+const KNOWN_SUBCOMMANDS = [
+	"watch",
+	"card",
 	"runs",
+	"jobs",
 	"log",
-	"follow",
 	"steer",
 	"merge",
 	"resume",
@@ -82,7 +82,8 @@ const RESERVED = new Set([
 	"discuss",
 	"cost",
 	"answer",
-]);
+	"orchestration",
+];
 
 export function createCommandRouter() {
 	const commands = { codex: new Map<string, Command>(), agent: new Map<string, Command>() };
@@ -94,7 +95,11 @@ export function createCommandRouter() {
 	return {
 		codex: registrar("codex"),
 		agent: registrar("agent"),
-		register(pi: Pick<ExtensionAPI, "registerCommand">, dispatchCodex: CommandHandler, dispatchQoder: CommandHandler) {
+		/**
+		 * `dispatchCodex` / `dispatchQoder` 保留形参只为兼容调用点：2026-12-13 起斜杠命令不再派发，
+		 * 派发统一由 Pi 的 `delegate` 工具负责（用户原话："用这个扩展就是不想自己给其他 agent 派任务"）。
+		 */
+		register(pi: Pick<ExtensionAPI, "registerCommand">, _dispatchCodex?: CommandHandler, _dispatchQoder?: CommandHandler) {
 			const route =
 				(namespace: CommandNamespace, dispatch?: CommandHandler): CommandHandler =>
 				async (input, ctx) => {
@@ -107,18 +112,17 @@ export function createCommandRouter() {
 							[
 								`/${namespace} 子命令`,
 								...[...table].map(([sub, command]) => `  /${namespace} ${sub} — ${command.description}`),
-								...(dispatch ? [`  /${namespace} <任务描述> — 直接派发`] : []),
+								...(dispatch ? [`  /${namespace} <任务描述> — 直接派发（已弃用，见 README）`] : []),
 							].join("\n"),
 							"info",
 						);
 					}
 					const command = table.get(name);
 					if (command) return command.handler(args, ctx);
-					// 保留字：这些名字**永远**不许落到派发路径。一次误派发 = 白烧额度 + 用户看到
-					// 莫名其妙的任务（实测：`/codex orchestration` 被当成任务，agent 去列文件、跑 --version）。
-					// 判据是"名字长得像我们的子命令"，而不是"当前是否注册成功"——注册失败也必须安全。
-					if (dispatch && !RESERVED.has(name)) return dispatch(input, ctx);
-					const suggestion = nearestName(name, [...table.keys()]);
+					// 斜杠命令**不再承担派发**（2026-12-13 用户裁决）：用这个扩展的人本来就不想手派任务，
+					// 派发由 Pi 通过 `delegate` 工具完成；命令面只留"看、干预、配置"。
+					// 于是这里也不再需要"保留字防误派"那套（RESERVED 仍用于给相近名字提示）。
+					const suggestion = nearestName(name, [...new Set([...table.keys(), ...KNOWN_SUBCOMMANDS])]);
 					return ctx.ui.notify(
 						`未知子命令 ${name}，可用：${[...table.keys()].join("、")}${suggestion ? `\n你是不是想输入 ${suggestion}？` : ""}`,
 						"warning",
@@ -126,13 +130,9 @@ export function createCommandRouter() {
 				};
 			pi.registerCommand("codex", {
 				// 子命令列表按实际注册生成：`cost` / `answer` 随开关开关，写死会让菜单列出不存在的命令。
-				description: `派发 Codex 任务；子命令 ${[...commands.codex.keys()].join(" ")}`,
-				handler: route("codex", dispatchCodex),
+				description: `看 / 干预 / 配置（派发由 Pi 负责）；子命令 ${[...commands.codex.keys()].join(" ")}`,
+				handler: route("codex"),
 				getArgumentCompletions: argumentCompletions(commands.codex),
-			});
-			pi.registerCommand("qoder", {
-				description: "把任务派给本机 qoderclicn（credits 计费；--read 只读）",
-				handler: dispatchQoder,
 			});
 			pi.registerCommand("agent", {
 				description: `配置外部 agent；子命令 ${[...commands.agent.keys()].join(" ")}`,

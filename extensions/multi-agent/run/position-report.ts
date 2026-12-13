@@ -40,7 +40,8 @@ function structuredPosition(text: string, depth = 0): Position | undefined {
 			if (typeof value !== "object" || value === null) continue;
 			// 类型系统表达不了"JSON.parse 的结果里有字符串 claim"这个运行时判断，所以在判断之后才收窄类型。
 			const outer = value as { claim?: unknown; report?: unknown };
-			if (typeof outer.claim === "string") found = value as Position;
+			// 空 claim 不是立场：与下面嵌套分支的 `&& inner.claim` 同口径（评审 set3 low）。
+			if (typeof outer.claim === "string" && outer.claim.trim()) found = value as Position;
 			// 信封里的立场：`report` 是对象就直接取，是字符串就再扫一层（最多两层，避免自引用文本无限递归）。
 			else if (depth < 2 && outer.report !== undefined) {
 				const inner =
