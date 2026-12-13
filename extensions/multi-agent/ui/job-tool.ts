@@ -5,6 +5,7 @@
  * 内存里的 state.jobs（本进程刚起的）与磁盘上的 job 快照（上次进程、其他会话起的）。
  * 合并这两处再排序，比让模型自己 tail progress.log 既快又不会读到半行。
  */
+import { engineFreshness } from "../core/engine-version.js";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { ExtensionState } from "../core/types.js";
 import { Type } from "typebox";
@@ -55,7 +56,17 @@ export function registerJobTool(pi: ExtensionAPI, state: ExtensionState) {
 					.join("\n");
 				return {
 					content: [
-						{ type: "text", text: [rows ? `后台任务：\n${rows}` : "（没有后台任务）", notices].filter(Boolean).join("\n") },
+						{
+							type: "text",
+							text: [
+								rows ? `后台任务：\n${rows}` : "（没有后台任务）",
+								// 代码落后提示放最后：它解释"为什么这次跑出来不对"，比任何一行状态都关键
+								engineFreshness().hint,
+								notices,
+							]
+								.filter(Boolean)
+								.join("\n"),
+						},
 					],
 					details: { jobId: "", status: "list" } as { jobId: string; status: string },
 				};
