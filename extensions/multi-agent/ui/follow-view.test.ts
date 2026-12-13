@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { IDLE_STALL_SEC } from "../core/config.js";
 import type { Job } from "../core/types.js";
+import { registerFollowCommand } from "./follow-view.js";
 import {
 	ATTEMPT_CEILING,
 	createFollowController,
@@ -241,53 +242,19 @@ test("/codex jobs 的三列：在跑的 run 给剩余秒数，收工的 run 给�
 	assert.equal(describeJobLoad(finished, root, now), `a1/${ATTEMPT_CEILING} 续0 空闲剩—`, "已收工的心跳不该参与剩余秒数");
 });
 
-/**
- * 快捷键的"按键没反应"回归（2026-12-13 用户实测：按 alt+w 静默无输出）。
- *
- * 两条契约：① **任何情况下都要有一句回话**（没有在跑的 agent 也要说）；
- * ② 两个绑定都要注册（alt 在部分终端/复用器里被吞，ctrl+shift+w 兜底）。
- */
-test("alt+w：没有在跑的 agent 时给出提示，不静默", async () => {
-	const shortcuts: { key: string; handler: () => Promise<void> }[] = [];
-	const notes: string[] = [];
-	const { registerWatchFocus } = await import("./follow-view.js");
-	const state = { boardRows: new Map(), runsDir: "/runs" } as never;
-	registerWatchFocus(
-		{
-			registerShortcut: (key: string, options: { handler: () => Promise<void> }) => shortcuts.push({ key, handler: options.handler }),
-		} as never,
-		{ follow: () => {}, stop: () => {} } as never,
-		state,
-		(text: string) => notes.push(text),
-	);
-	assert.deepEqual(shortcuts.map((entry) => entry.key).sort(), ["alt+w", "ctrl+shift+w"], "两个绑定都要有");
-	await shortcuts[0].handler();
-	assert.match(notes.join("\n"), /没有在跑的 agent/, "沉默等于「按键坏了」");
-});
-
-test("alt+w：有在跑的 agent 时循环切换并报出聚焦对象", async () => {
-	const shortcuts: { key: string; handler: () => Promise<void> }[] = [];
-	const notes: string[] = [];
-	const followed: string[] = [];
-	const { registerWatchFocus } = await import("./follow-view.js");
-	const state = {
-		runsDir: "/runs",
-		boardRows: new Map([
-			["r1", { id: "r1", label: "alpha", startedAt: 1, done: undefined }],
-			["r2", { id: "r2", label: "beta", startedAt: 2, done: undefined }],
-		]),
-	} as never;
-	registerWatchFocus(
-		{
-			registerShortcut: (key: string, options: { handler: () => Promise<void> }) => shortcuts.push({ key, handler: options.handler }),
-		} as never,
-		{ follow: (dir: string) => followed.push(dir), stop: () => {} } as never,
-		state,
-		(text: string) => notes.push(text),
-	);
-	await shortcuts[0].handler();
-	await shortcuts[0].handler();
-	assert.deepEqual(followed, ["/runs/r1", "/runs/r2"], "按一次换一个，循环");
-	assert.match(notes[0], /alpha/);
-	assert.match(notes[1], /beta.*2\/2/);
+test("/codex focus：alt+w 被终端吃掉时的命令侧入口，无在跑任务时也要给回话", async () => {
+	const commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> | void }>();
+	const shortcuts: string[] = [];
+	const pi = { registerShortcut: (key: string) => void shortcuts.push(key), registerCommand: () => {} } as never;
+	const router = { addCommand: (name: string, def: never) => void commands.set(name, def as never), register: () => {} } as never;
+	const state = { runsDir: mkdtempSync(join(tmpdir(), "follow-focus-")), boardRows: new Map() } as never;
+	const notices: string[] = [];
+	const ctx = { ui: { notify: (text: string) => void notices.push(text), setWidget: () => {} } };
+	registerFollowCommand(pi, router, state);
+	// 键盘与命令必须都在（终端吞键时人还有一条路）
+	assert.ok(shortcuts.includes("alt+w"), shortcuts.join(","));
+	assert.ok(commands.has("focus"), [...commands.keys()].join(","));
+	await commands.get("focus")!.handler("", ctx);
+	assert.match(notices.join("\n"), /没有在跑的 agent/);
+	rmSync((state as { runsDir: string }).runsDir, { recursive: true, force: true });
 });

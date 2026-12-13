@@ -561,8 +561,9 @@ node scripts/diagnose-codex-model.mjs --model gpt-6.2-sol
 | `/agent model` | 选账户 → 模型 → 强度（影响成本与质量） |
 | `/agent config <key> ...` | 低频配置：`bin` `profile` `quota` `mem` `transport` `sync-skills` `mount` `parallel` |
 | `/agent cleanup [--yes]` | 回收孤儿 daemon（Pi 被强杀后留下的） |
-| `/codex` | 无参数列出全部子命令：`watch` `card` `runs` `jobs` `tasks` `messages` `steer` `answer` `resume` `merge` `orchestration` `cost` `budget` |
+| `/codex` | 无参数列出全部子命令：`watch` `focus` `card` `runs` `jobs` `tasks` `messages` `steer` `answer` `resume` `merge` `orchestration` `cost` `budget` |
 | `/codex watch [run\|latest\|off]` | 实时跟随某个 run（底部就地重绘）；快捷键 **`alt+w`** 在在跑的 agent 间循环 |
+| `/codex focus` | 与 `alt+w` 等价：切换底部实时视图的焦点（终端把 alt+w 吃掉时的可靠入口） |
 | `/codex card [run\|latest]` | 把某个 run 的快照存进对话（可回看、Ctrl+O 展开） |
 
 **运行卡**（对话里那张会跟着跑的车）：派发时自动插入，折叠显示最近几条动作（`→ Bash …` / `→ Read …`），

@@ -14,6 +14,9 @@ import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } fr
 import { join } from "node:path";
 import { IDLE_STALL_SEC, RUNS_DIR } from "../core/config.js";
 import { readHeartbeat } from "../store/heartbeat.js";
+import { registerWatchFocus } from "./watch-focus.js";
+// 兼容旧引用（测试与历史导入都从这里取）：实现已搬到 watch-focus.ts，避免 follow-view 顶到行数上限。
+export { registerWatchFocus };
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { ExtensionState, Job } from "../core/types.js";
 import { paint } from "./board.js";
@@ -490,48 +493,6 @@ export function describeJobLoad(job: Job, runsRoot = RUNS_DIR, now = Date.now())
  * （与 state.uiCtx 同思路），并在 setWidget 外面兜一层 try——会话被替换后 Pi 会抛
  * "ctx is stale"，绘制失败不许掀翻定时器回调（board.ts 已经为这件事崩过一次进程）。
  */
-/**
- * 键盘聚焦：`alt+w` 在**正在跑的 agent 之间循环**，底部 widget 随之切到那个 run 的事件流。
- *
- * 产品判断（2026-12-13 用户反馈"看别的 agent 要一直往上翻"）：观察实时状态不该靠敲命令，
- * 也不该靠"往对话里追加卡片"（条目是静态的，追加就是刷屏）。唯一能就地更新的表面是底部 widget，
- * 所以入口应当是一枚**按键**：按一下换一个 agent，再按一下换下一个，看完按 `alt+w`（只剩一个时）收起。
- */
-export function registerWatchFocus(
-	pi: ExtensionAPI,
-	controller: FollowController,
-	state: ExtensionState,
-	notify: (text: string) => void = () => {},
-): void {
-	let cursor = 0;
-	const cycle = async () => {
-		// 候选 = 内存里在跑的 run（看板数据的同一来源），按启动时间排序，聚焦顺序稳定。
-		const live = [...state.boardRows.values()].filter((row) => !row.done).sort((left, right) => left.startedAt - right.startedAt);
-		if (!live.length) {
-			// 静默收起会让人以为"按键坏了"（2026-12-13 用户实测反馈）：必须始终给一句回话。
-			controller.stop();
-			state.following = undefined;
-			notify("现在没有在跑的 agent。派发后底部会自动出现；再按一次切换焦点。");
-			return;
-		}
-		const pick = live[cursor % live.length];
-		cursor = (cursor + 1) % live.length;
-		state.following = pick.id;
-		controller.follow(join(state.runsDir, pick.id));
-		// 序号报"当前焦点是第几个"：cursor 已经前进过一格，所以用 (cursor-1) 回到刚选中的位置。
-		const position = ((cursor - 1 + live.length) % live.length) + 1;
-		const more = live.length > 1 ? `（${position}/${live.length}，再按一次换下一个）` : "（只剩这一个）";
-		notify(`聚焦 ${pick.label || pick.id}${more}`);
-	};
-	// 两个绑定：`alt+w` 在部分终端/复用器里会被吞掉（与 alt+q 同一类问题），`ctrl+shift+w` 是兜底。
-	for (const key of ["alt+w", "ctrl+shift+w"] as const) {
-		pi.registerShortcut(key, {
-			description: "在正在跑的 agent 之间切换实时视图（再按一次换下一个）",
-			handler: cycle,
-		});
-	}
-}
-
 export function registerFollowCommand(pi: ExtensionAPI, router: CommandRegistrar, state: ExtensionState): void {
 	let uiCtx: ExtensionContext | undefined;
 	const controller = createFollowController({
@@ -592,11 +553,20 @@ export function registerFollowCommand(pi: ExtensionAPI, router: CommandRegistrar
 		handler: followHandler,
 	});
 	// 命令之外再给一枚按键：观察"别的 agent 在干嘛"不该需要打字。
-	registerWatchFocus(pi, controller, state, (text) => {
+	const cycle = registerWatchFocus(pi, controller, state, (text) => {
 		try {
 			(uiCtx?.ui ?? state.uiCtx?.ui)?.notify(text, "info");
 		} catch {
 			/* ctx 失效：回话发不出去不影响切换 */
 		}
+	});
+	// 命令侧入口：终端把 `alt+w` 吃掉时（iTerm2 未把 Option 设成 Esc+、tmux、SSH 都可能），
+	// 人总得有一条能用的路。命令与按键共用同一个 cycle，避免两份实现漂移。
+	router.addCommand("focus", {
+		description: "切换底部实时视图的焦点（等价于按 alt+w）：/codex focus",
+		handler: async (_args, ctx) => {
+			uiCtx = ctx;
+			await cycle();
+		},
 	});
 }
