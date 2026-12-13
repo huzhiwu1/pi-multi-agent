@@ -12,7 +12,7 @@ import { createControlService } from "../run/control-service.js";
 import { readDagManifest, renderTaskBoard, summarizeTaskBoard } from "./tasks-view.js";
 import { renderTimeline, unansweredCount } from "./messages-view.js";
 import { describeJobLoad, registerFollowCommand } from "./follow-view.js";
-import { createRunCardComponent } from "./run-card.js";
+import { createCardInserter, createRunCardComponent } from "./run-card.js";
 import { registerOrchestrationCommand } from "./orchestration-command.js";
 
 /** 按前缀找 run 目录（与 /codex merge 的匹配口径一致：包含即命中，取最新一个）。 */
@@ -51,8 +51,8 @@ import { orderAndLimitJobSnapshots } from "../store/job-query.js";
 
 // 命令层共享同一个 orchestrator 实例：它是"派发"的唯一入口，重复创建会让调度/租约各算各的。
 export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
-	// 运行卡渲染器：条目是静态的，但组件**不缓存**——每次重绘重读事件流尾部，
-	// 于是运行期间（底部 widget 每 400ms 重绘一次）卡片会跟着跑。
+	// 运行卡渲染器：组件按事件文件的 size+mtime 缓存解析结果（见 run-card.ts），
+	// 文件没变就不重读；变了才重读，所以运行期间它仍然跟着跑。
 	pi.registerEntryRenderer("agent-run", (entry, options, theme) => {
 		const data = entry.data as { runId?: string; runDir?: string } | undefined;
 		if (!data?.runDir || !data.runId) return undefined;
@@ -93,14 +93,16 @@ export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
 		const started = Date.now();
 		ctx.ui.setStatus(AGENT_RUN_STATUS_KEY, `▶ ${agent} · …`);
 		let counted = false;
+		// 每次派发一个新预算：这一批 run 共享计数（与工具派发同一套上限/开关）
+		const insertCard = createCardInserter(pi);
 		const results = await runBatch({
-			onStarted: () => {
+			onStarted: (run) => {
 				if (state.scheduler && !counted) {
 					counted = true;
 					state.delegations++;
 				}
-				// 斜杠派发与工具派发共用同一条插卡路径（单一源：上限、去重、失败吞掉都在那里）
-				// 不再自动插卡：静态条目每轮更新都要新 append 一条，用户得一直往上翻；实时视图走 /codex watch
+				// 派发即插卡：为何插、上限在哪、超了怎么办都写在 createCardInserter 里
+				insertCard(run);
 			},
 			task: spec,
 			baseCwd,

@@ -9,6 +9,7 @@ import { PROVIDERS } from "../core/providers.js";
 import { questionJobStatus } from "./questions.js";
 import { startDetachedJob } from "../run/detach-job.js";
 import { createDelegateRenderers } from "./delegate-render.js";
+import { createCardInserter } from "./run-card.js";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { ExtensionState, RunResult, TaskSpec } from "../core/types.js";
 import { planDag } from "../run/dag.js";
@@ -65,7 +66,9 @@ const refuse = (text: string) => ({
 	content: [{ type: "text" as const, text }],
 	details: { skipped: true },
 });
-function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatch: ReturnType<typeof createOrchestrator>["runBatch"]) {
+type BatchRunner = ReturnType<typeof createOrchestrator>["runBatch"];
+/** 导出只为让用例注入 stub runBatch（生产调用方只有 `registerTools` 里的 registerTool）。 */
+export function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatch: BatchRunner) {
 	const execute: Parameters<ExtensionAPI["registerTool"]>[0]["execute"] = async (_toolCallId, params, signal, onUpdate, ctx) => {
 		state.lastCtx = ctx;
 		state.uiCtx = ctx;
@@ -227,13 +230,16 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 		if (!state.scheduler) state.delegations++;
 		const startedAt = Date.now();
 		let counted = false;
+		// 每次派发一个新预算：同一批 tasks/chain 共享计数（上限按"批"算，不按 run 算）
+		const insertCard = createCardInserter(pi);
 		const opts = {
-			onStarted: () => {
+			onStarted: (run: { runId: string; runDir: string }) => {
 				if (state.scheduler && !counted) {
 					counted = true;
 					state.delegations++;
 				}
-				// 不再自动插卡：静态条目会刷屏；实时视图由底部 widget（/codex watch）承担
+				// 派发即插卡：预算/上限/开关全在 run-card.ts 的 createCardInserter（超出的用 alt+w / /codex card 手动补）
+				insertCard(run);
 			},
 			task: taskSpec,
 			tasks: normalizedTasks,
@@ -250,24 +256,12 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 						})
 				: undefined,
 		};
+		// 前台与后台共用同一份派发依赖（含 runOptions 里的 onStarted/插卡）：两处各写一遍时
+		// 漏一个字段就变成"某种派发形态没有卡"，而这种缺口只会在用户抱怨时才被发现。
+		const detachDeps = { pi, state, agent, startedAt, hasTask, hasTasks, runBatch, runOptions: opts, summarize, questionJobStatus };
+		const runDetached = (detachOpts: DelegateParams) => startDetachedJob({ ...detachDeps, opts: detachOpts });
 		// A detached job keeps the same normalized specs and preflight warnings as a foreground run.
-		if (p.detach) {
-			return withWarnings(
-				await startDetachedJob({
-					pi,
-					state,
-					opts: p,
-					agent,
-					startedAt,
-					hasTask,
-					hasTasks,
-					runBatch,
-					runOptions: opts,
-					summarize,
-					questionJobStatus,
-				}),
-			);
-		}
+		if (p.detach) return withWarnings(await runDetached(p));
 		const detail = (p.detail ?? (p.maxOutputChars === undefined ? "brief" : "full")) as ReceiptDetail;
 		// codex 的额度可以直接查（app-server 的 account/rateLimits/read，与 /status 同源）：
 		// 已用尽就先拒派——省掉整轮 0 token 失败，也不再产生"重试 3 次"的噪音。
@@ -319,23 +313,9 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 					};
 				warnings.push(parallel.note ?? "");
 			}
-			return withWarnings(
-				await startDetachedJob({
-					pi,
-					state,
-					// 后台完成就**主动唤醒**（而不是躺在 nextTurn 里等用户下次说话）：
-					// 空等几分钟 vs 多 1 次请求唤醒——后者永远更划算。
-					opts: { ...p, detach: true, wakeOn: p.wakeOn ?? "done" },
-					agent,
-					startedAt,
-					hasTask,
-					hasTasks,
-					runBatch,
-					runOptions: opts,
-					summarize,
-					questionJobStatus,
-				}),
-			);
+			// 后台完成就**主动唤醒**（而不是躺在 nextTurn 里等用户下次说话）：
+			// 空等几分钟 vs 多 1 次请求唤醒——后者永远更划算。
+			return withWarnings(await runDetached({ ...p, detach: true, wakeOn: p.wakeOn ?? "done" }));
 		}
 		// ↓ 仅测试路径（PI_ALLOW_FOREGROUND=1 且显式 detach:false）：同步拿结果的旧行为
 		const results = (await runBatch(opts)).map((result) => (detail === "full" ? result : recordSkippedReceipt(result, RUNS_DIR)));

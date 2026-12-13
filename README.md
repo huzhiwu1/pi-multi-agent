@@ -551,11 +551,9 @@ node scripts/diagnose-codex-model.mjs --model gpt-6.2-sol
 
 ## 命令速查
 
-> 两种写法等价：`/codex-jobs` ⇔ `/codex jobs`、`/agent-setup` ⇔ `/agent setup`，共用同一个 handler。
-> 扁平名在 Pi 的 `/` 命令菜单里输入 `codex` 就能过滤出全部；子命令形式需要再按一次空格才出补全。
-
-> **派发只走模型**（`delegate` 工具）；**观察不用命令**（底部面板自动出现，`alt+w` 换 agent）。
-> `/` 里只有两个入口：`/agent` 与 `/codex`。
+> **派发只走模型**（`delegate` 工具）；**观察不用命令**：派发即自动往对话里插运行卡（最多 3 张/批），
+> 底部面板常显“谁在跑”，`alt+w` 在在跑的 agent 间循环。
+> `/` 里只有两个入口：`/agent` 与 `/codex`（扁平别名 `codex-*` / `agent-*` 已删除）。
 
 | 入口 | 作用 |
 |---|---|
@@ -566,6 +564,10 @@ node scripts/diagnose-codex-model.mjs --model gpt-6.2-sol
 | `/codex` | 无参数列出全部子命令：`watch` `card` `runs` `jobs` `tasks` `messages` `steer` `answer` `resume` `merge` `orchestration` `cost` `budget` |
 | `/codex watch [run\|latest\|off]` | 实时跟随某个 run（底部就地重绘）；快捷键 **`alt+w`** 在在跑的 agent 间循环 |
 | `/codex card [run\|latest]` | 把某个 run 的快照存进对话（可回看、Ctrl+O 展开） |
+
+**运行卡**（对话里那张会跟着跑的车）：派发时自动插入，折叠显示最近几条动作（`→ Bash …` / `→ Read …`），
+`Ctrl+O` 展开看工具结果与文本；每批最多插 3 张，其余用 `alt+w` 看或用 `/codex card` 手动存档。
+`PI_CODEX_CARDS=0` 关闭自动插卡（卡片是自定义条目，不进模型上下文，不花 token）。
 
 ## 传输：app-server / sdk-qoder
 

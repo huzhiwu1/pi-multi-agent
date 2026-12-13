@@ -8,8 +8,9 @@
  *
  * 实现要点：
  * - 用 Pi 的 `appendEntry` + `registerEntryRenderer`（条目不进模型上下文，纯 TUI）；
- * - 条目是**静态**的，所以组件不缓存：每次 `render()` 重新读事件流尾部。运行期间底部 widget
- *   每 400ms 触发一次重绘，卡片因此是"跟着跑"的（实测这就是 subagent 那种观感）；
+ * - 每次 `render()` 都要反映最新事件（运行期间底部 widget 每 400ms 重绘，卡片因此"跟着跑"），
+ *   但每帧重读 + 重解析尾部 96KB 在并行会话里是纯浪费：因此组件按事件文件的 `size+mtimeMs` 缓存解析结果，
+ *   文件没变就连 read 都不做（见 `createRunCardComponent`）；
  * - 数据源只有一个：`events.jsonl`（+ `attempt.json` 的状态）。不再维护第二份进度。
  *
  * 边界：只读；读不到就显示"（还没有事件）"，不猜。展开与否由 Pi 的 Ctrl+O 决定。
@@ -145,8 +146,14 @@ export function readCardHeader(runDir: string, runId: string): CardHeader {
 	};
 }
 
-/** 一次派发最多自动插几张卡：6 路并行全插会把对话刷满，其余的用 `/codex watch <runId>` 手动补。 */
-export const AUTO_CARDS_PER_BATCH = 8;
+/**
+ * 一次派发最多自动插几张卡。
+ *
+ * 从 8 收到 3：上限 8 是按"6 路并行也全都插"定的，实测一张卡折叠后仍有 4~6 行，
+ * 6 路并排插进来等于把对话刷满屏，人反而找不到自己的提问。留 3 张够看清主线的并行度，
+ * 其余用 alt+w / `/codex card` 手动补——需要看的卡会自己去看，不需要的别塞给别人。
+ */
+export const AUTO_CARDS_PER_BATCH = 3;
 
 /** 派发预算：调用方每次派发传一个，跨 run 计数（同一批共享）。 */
 export interface CardBudget {
@@ -156,8 +163,8 @@ export interface CardBudget {
 /**
  * 派发时自动在会话里插一张运行卡（用户 2026-12-13：不许让人自己敲 `/codex watch`）。
  *
- * 为什么放在这里而不是各调用点：工具派发与斜杠派发是两条入口，各写一份必然漂
- * （一条改了上限另一条没改，用户就会遇到"有时有卡有时没有"）。
+ * 开关与上限都只在这里判一次：调用点（工具 / 斜杠）只管把 run 传进来。
+ * 两处各写一份判据必然漂——实测已经出现过"tools.ts 判开关、run-card 又判一次"的双真源。
  * 失败一律吞掉：非 TUI 模式没有自定义条目，插不进去不该影响派发。
  */
 export function appendRunCard(
@@ -165,7 +172,9 @@ export function appendRunCard(
 	budget: CardBudget,
 	run: { runId: string; runDir: string },
 ): boolean {
-	if (!pi?.appendEntry || budget.count >= AUTO_CARDS_PER_BATCH) return false;
+	// `PI_CODEX_CARDS=0` 关掉自动插卡（默认开）：非 TUI / 纯脚本场景不想要这些条目。
+	// 每次调用现读 env，不缓存成模块常量——用户可能在同一进程里先试再关，快照会让人以为开关失灵。
+	if (process.env.PI_CODEX_CARDS === "0" || !pi?.appendEntry || budget.count >= AUTO_CARDS_PER_BATCH) return false;
 	budget.count += 1;
 	try {
 		pi.appendEntry("agent-run", { runId: run.runId, runDir: run.runDir });
@@ -178,6 +187,17 @@ export function appendRunCard(
 export interface CardTheme {
 	bold(text: string): string;
 	fg(color: string, text: string): string;
+}
+
+/**
+ * 每条派发入口建一个 inserter：它持有**本次派发**的预算，同一批 tasks/chain 共享同一份计数。
+ *
+ * 为什么要有这一层：预算必须“按批”算而不是“按 run”算，但调用方（工具/斜杠）不应该知道上限具体是多少。
+ * 两条入口各写一份预算与上限，结果就是“有时有卡有时没有”，而这只能等用户抱怨才发现。
+ */
+export function createCardInserter(pi: { appendEntry?: (customType: string, data?: unknown) => void } | undefined) {
+	const budget: CardBudget = { count: 0 };
+	return (run: { runId: string; runDir: string }) => appendRunCard(pi, budget, run);
 }
 
 /**
@@ -206,7 +226,11 @@ export function formatRunCard(header: CardHeader, events: CardEvent[], expanded:
 	);
 	// 折叠视图只留**动作**（`→ Read x`、`→ Bash y`）：结果行常常是整段文件内容，
 	// 混进来会把"它在干嘛"淹掉（实测折叠 8 行里 6 行是代码片段）。展开时才显示结果与文本。
-	const visible = expanded ? events : events.filter((event) => event.kind === "tool" || event.kind === "command");
+	let visible = expanded ? events : events.filter((event) => event.kind === "tool" || event.kind === "command");
+	// 折叠兜底：事件流里只有 `message.delta` 时（codex 早期版本、或纯回答类任务压根没有工具调用），
+	// 上面的动作过滤会得到空表，于是卡上只剩「（还没有事件）」——那是**骗人**的，它明明在说话。
+	// 取最后 2 条 message 当"它正在说什么"；强行限制 2 条是因为兜底是补充信息，不是第二份全量视图。
+	if (!expanded && !visible.length) visible = events.filter((event) => event.kind === "message").slice(-2);
 	const limit = expanded ? CARD_EXPANDED_ITEMS : CARD_COLLAPSED_ITEMS;
 	const shown = visible.slice(-limit);
 	const skipped = events.length - shown.length;
@@ -217,6 +241,9 @@ export function formatRunCard(header: CardHeader, events: CardEvent[], expanded:
 		else if (event.kind === "tool-result") lines.push(theme.fg("dim", `  ${text}`));
 		else lines.push(theme.fg("dim", `  ${text}`));
 	}
+	// 走到这里仍为空，只有两种可能：确实一条事件都没抽出来，或事件流里只有 tool-result
+	// （尾部 96KB 的窗口把对应的 call 行切掉了）。两种情况都"没有可看的"，一律走空态，
+	// 而不是让卡片 body 空着——空 body 会让人以为渲染坏了。
 	if (!shown.length) lines.push(theme.fg("muted", "（还没有事件）"));
 	const stats: string[] = [];
 	// 终态用回执记录的时长；运行中才算"已经跑了多久"。用 attempt.startedAt 算终态会出现
@@ -232,15 +259,47 @@ export function formatRunCard(header: CardHeader, events: CardEvent[], expanded:
 	return lines;
 }
 
-/** 卡片组件：不缓存，每次 render 重读事件流（运行期间随 widget 重绘自动"跟着跑"）。 */
+/**
+ * 事件文件的"内容版本"：`size:mtimeMs`。
+ *
+ * 为什么两个都要：同一毫秒内的两次 append 会让 mtime 相同（文件系统时钟粒度），但 size 必然不同；
+ * 反过来轮转截断后 size 可能回到旧值，mtime 一定变。只取一个都会漏掉一类"文件其实变了"。
+ * 取不到（文件还不存在）时返回空串——与组件的初始版本相同，免得首帧白读一次。
+ */
+function eventFileVersion(path: string): string {
+	try {
+		const stat = statSync(path);
+		return `${stat.size}:${stat.mtimeMs}`;
+	} catch {
+		return "";
+	}
+}
+
+/**
+ * 卡片组件：按事件文件版本缓存解析结果。
+ *
+ * 为什么要缓存：`render()` 原本每帧重读尾部 96KB 并逐行 `JSON.parse`。运行期间底部 widget 每 400ms
+ * 重绘一次，6 路并行 = 每 400ms 6×96KB 的读 + 解析，而绝大多数帧事件流根本没动过。
+ * 命中缓存时**连 read 都不做**（不是"读了再比较"），代价只剩一次 `statSync`。
+ *
+ * 反直觉处：`invalidate()` 故意空着。新鲜度由文件版本判定，不靠 Pi 的通知；
+ * 在这里清缓存只会让下一次重绘白读 96KB，属于为"看起来更安全"付真实成本。
+ */
 export function createRunCardComponent(runDir: string, runId: string, expanded: boolean, theme: CardTheme) {
+	const eventsPath = join(runDir, "events.jsonl");
+	let cachedVersion = "";
+	let cachedEvents: CardEvent[] = [];
 	return {
 		render(_width: number): string[] {
-			const header = readCardHeader(runDir, runId);
-			return formatRunCard(header, readCardEvents(join(runDir, "events.jsonl")), expanded, theme);
+			const version = eventFileVersion(eventsPath);
+			if (version !== cachedVersion) {
+				cachedEvents = readCardEvents(eventsPath);
+				cachedVersion = version;
+			}
+			return formatRunCard(readCardHeader(runDir, runId), cachedEvents, expanded, theme);
 		},
 		invalidate(): void {
-			/* 本组件不缓存：每次 render 都重读，因此无需失效缓存 */
+			/* 见上：缓存由文件版本自行失效，这里刻意什么都不做 */
 		},
 	};
 }

@@ -12,6 +12,7 @@ import { createAppServerPool } from "./app-server-pool.js";
 import { releaseThread, runAppServerTurn, startAppServer, steerTurn, interruptTurn } from "./app-server.js";
 import { consumeAgentEvents } from "./state-machine.js";
 import { selectTransport } from "./transport.js";
+import type { AgentEvent } from "./transport.js";
 import type { DelegationPreflightOptions } from "../core/brief-lint.js";
 import type { TaskSpec } from "../core/types.js";
 import { createApprovalCollector } from "../core/approval-policy.js";
@@ -72,6 +73,15 @@ readline.createInterface({ input: process.stdin }).on("line", line => {
 				}
 			}
 			if (${JSON.stringify(mode)} === "model-rejected-in-turn" && params.threadId !== "thread") process.exit(4);
+			if (${JSON.stringify(mode)} === "tool-call") {
+				// 同一个 item：started 先到（UI 靠它看到"正在跑什么"），completed 后到（只补结果）
+				write({ method: "item/started", params: { ...target, item: { id: "call-1", type: "commandExecution", command: "npm test", name: "bash" } } });
+				write({ method: "item/completed", params: { ...target, item: { id: "call-1", type: "commandExecution", command: "npm test", status: "completed" } } });
+			}
+			if (${JSON.stringify(mode)} === "tool-call-ignored") {
+				// agentMessage 是消息不是工具：即使带 id 也不许产出 tool.call
+				write({ method: "item/started", params: { ...target, item: { id: "msg-1", type: "agentMessage" } } });
+			}
 			// A completion from another turn and a completion before the reply
 			// expose adapters that subscribe too late or fail to match both IDs.
 			write({ method: "turn/completed", params: { threadId: "thread", turn: { id: "old", status: "failed" } } });
@@ -149,6 +159,54 @@ test("app-server 任何审批请求都 allow，原始命令与 no-permission-con
 		category: "allow-all",
 		transport: "app-server",
 	});
+});
+
+/**
+ * item/started → tool.call 三条契约（UI 的"正在跑什么"完全靠它）。
+ * codex 只在 `item/completed` 发结果，所以 started 是唯一的"已开始"信号；
+ * 反过来 completed 就不能再补一条 call，否则一个动作会被画两遍。
+ */
+test("item/started 产出 tool.call：带 command 的 commandExecution → Bash + 那条命令", async (context) => {
+	const { cwd } = fixture(context, "tool-call");
+	const server = await startAppServer({ bin: join(cwd, "codex"), cwd });
+	context.after(() => server.close());
+	const events: AgentEvent[] = [];
+	for await (const event of runAppServerTurn(server, { cwd, prompt: "Reply OK", sandbox: "read" })) events.push(event);
+	const callAt = events.findIndex((event) => event.kind === "tool.call");
+	assert.deepEqual(events[callAt], { kind: "tool.call", id: "call-1", name: "Bash", summary: "npm test" });
+	// 必须早于同 id 的结果，否则 UI 还是只能看到"已经跑完了"。
+	assert.ok(callAt < events.findIndex((event) => event.kind === "tool.result"), "tool.call 要先于 tool.result 到达");
+});
+
+test("同 id 的 item/completed 仍只产 tool.result，call 的条数不增加", async (context) => {
+	const { cwd } = fixture(context, "tool-call");
+	const server = await startAppServer({ bin: join(cwd, "codex"), cwd });
+	context.after(() => server.close());
+	const events: AgentEvent[] = [];
+	for await (const event of runAppServerTurn(server, { cwd, prompt: "Reply OK", sandbox: "read" })) events.push(event);
+	const resultAt = events.findIndex((event) => event.kind === "tool.result");
+	assert.deepEqual(events[resultAt], { kind: "tool.result", id: "call-1", ok: true, summary: "npm test" });
+	assert.equal(events.slice(0, resultAt).filter((event) => event.kind === "tool.call").length, 1);
+	assert.deepEqual(
+		events.slice(resultAt).filter((event) => event.kind === "tool.call"),
+		[],
+		"completed 之后不许再冒出一条 call",
+	);
+});
+
+test("item/started 但 type 不在白名单（agentMessage）时一条工具事件都不产", async (context) => {
+	const { cwd } = fixture(context, "tool-call-ignored");
+	const server = await startAppServer({ bin: join(cwd, "codex"), cwd });
+	context.after(() => server.close());
+	const events: AgentEvent[] = [];
+	for await (const event of runAppServerTurn(server, { cwd, prompt: "Reply OK", sandbox: "read" })) events.push(event);
+	assert.deepEqual(
+		events.filter((event) => event.kind === "tool.call" || event.kind === "tool.result"),
+		[],
+	);
+	// 帧确实被消费过：它之后的标准事件照常抵达，否则"没有工具事件"可能只是没跑到。
+	assert.ok(events.some((event) => event.kind === "message.completed"));
+	assert.equal(events.at(-1)?.kind, "turn.finished");
 });
 
 test("app-server abort rejects an in-flight request and closes the connection", async (context) => {

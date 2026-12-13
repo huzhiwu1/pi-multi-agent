@@ -301,8 +301,44 @@ export async function interruptTurn(connection: Pick<AppServerConnection, "reque
 	await connection.request("turn/interrupt", target);
 }
 
+/**
+ * Codex 的 item.type → 展示用的工具名，同时充当"这算一次工具调用"的白名单。
+ *
+ * 名字与白名单共用一张表（而不是各写一份）：started 认不出名字的类型，completed 也不该产结果，
+ * 两处判定必须永远一致，否则 UI 会看到"有结果的工具从没开始过"或反过来。
+ */
+const toolItemTypes = new Map<string, string>([
+	["commandExecution", "Bash"],
+	["fileChange", "Edit"],
+	["mcpToolCall", "MCP"],
+	["dynamicToolCall", "Tool"],
+	["webSearch", "WebSearch"],
+]);
+
+/**
+ * 把一条 Codex item 折成 tool.call 的展示字段；不在白名单（或没有非空 id）就返回 undefined。
+ *
+ * 为什么 name 分两种来源：commandExecution 的 `item.name` 是 shell 名（"bash"），展示成 "Bash"
+ * 才有定位价值；MCP/动态工具的 name 才是真工具名，优先用它。
+ * 摘要只取"跑什么/改哪里"，不取 output/入参——摘要会进 UI，不能带出文件正文与密钥。
+ */
+function toolCallOf(item: Record<string, unknown>): { id: string; name: string; summary?: string } | undefined {
+	const id = string(item.id);
+	const category = toolItemTypes.get(String(item.type));
+	if (!id || category === undefined) return undefined;
+	const named = string(item.name);
+	const namedTool = item.type === "mcpToolCall" || item.type === "dynamicToolCall";
+	return { id, name: (namedTool && named) || category, summary: string(item.command) || string(item.path) || named };
+}
+
 function mapNotification({ method, params }: Notification): AgentEvent | undefined {
 	switch (method) {
+		case "item/started": {
+			// codex 只在 item/completed 发结果，没有 started 这一段，长命令/长文件改动在跑的那几分钟
+			// 事件流里什么都没有——UI 看不到"正在跑什么"，只能等它结束。这里纯做展示，不参与结算。
+			const call = toolCallOf(record(params.item));
+			return call === undefined ? undefined : { kind: "tool.call", ...call };
+		}
 		case "item/agentMessage/delta": {
 			const text = string(params.delta);
 			return text === undefined ? undefined : { kind: "message.delta", text };
@@ -312,7 +348,10 @@ function mapNotification({ method, params }: Notification): AgentEvent | undefin
 			const text = string(item.text);
 			if (item.type === "agentMessage" && text !== undefined) return { kind: "message.completed", text };
 			const id = string(item.id);
-			if (id && ["commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall", "webSearch"].includes(String(item.type))) {
+			// 刻意**只**产 tool.result，不再补一条 tool.call：同一个动作会因此落两遍——
+			// run-card 按事件追加行（多出一行"调用"），follow 对同一 id 追加文本（命令重复一遍）。
+			// 约定：call 归 item/started，result 归 item/completed，一个动作各一条。
+			if (id && toolItemTypes.has(String(item.type))) {
 				const ok = item.success === true || item.status === "completed" || item.type === "webSearch";
 				return { kind: "tool.result", id, ok, summary: string(item.command) };
 			}

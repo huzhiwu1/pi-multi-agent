@@ -3,13 +3,27 @@
  *
  * 为什么要这些用例：这张卡的唯一价值是"人能看出它一条条在干什么"，
  * 所以断言必须落在**折叠/展开**与**事件抽取**上，而不是"能渲染出字符串"。
+ *
+ * 两类容易退化、必须有断言的地方：① 事件流只有 message.delta 时折叠视图不能是空的（那是骗人）；
+ * ② 解析缓存不能让卡片"停止跟着跑"（追加事件后必须看到新行）。
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { CARD_COLLAPSED_ITEMS, describeEvent, formatRunCard, readCardEvents, type CardEvent, type CardHeader } from "./run-card.js";
+import {
+	AUTO_CARDS_PER_BATCH,
+	appendRunCard,
+	CARD_COLLAPSED_ITEMS,
+	createCardInserter,
+	createRunCardComponent,
+	describeEvent,
+	formatRunCard,
+	readCardEvents,
+	type CardEvent,
+	type CardHeader,
+} from "./run-card.js";
 
 const theme = { bold: (text: string) => text, fg: (_color: string, text: string) => text };
 const header: CardHeader = { runId: "mxm0ugn1-state-machine", agent: "qoder", profile: "qoder-agent", status: "running" };
@@ -111,4 +125,135 @@ test("头部：任务名优先，未知账户不再显示两遍 agent", () => {
 	const lines = formatRunCard({ ...header, name: "config-lazy-budget", profile: "agent", agent: "agent" }, [], false, theme);
 	assert.match(lines[0], /config-lazy-budget/, "任务名比 runId 更像人话");
 	assert.equal(lines[0].match(/agent/g)?.length, 1, "同名账户不许写两遍");
+});
+
+test("折叠兜底：事件流只有 message.delta 时，折叠视图要能看出「它正在说什么」", (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "run-card-msg-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	writeFileSync(
+		join(dir, "events.jsonl"),
+		[
+			'{"kind":"message.delta","text":"我先读一下 "}',
+			'{"kind":"thinking.delta","text":"嗯……这段挺绕的"}',
+			'{"kind":"message.delta","text":"run-card.ts 的实现"}',
+		].join("\n"),
+	);
+	const events = readCardEvents(join(dir, "events.jsonl"));
+	const collapsed = formatRunCard(header, events, false, theme).join("\n");
+	assert.ok(collapsed.includes("run-card.ts 的实现"), `纯回答类任务也要有内容：${collapsed}`);
+	assert.ok(!collapsed.includes("还没有事件"), "明明在说话时不许说没事件");
+	assert.ok(!collapsed.includes("嗯……"), "思考片段仍然不进卡片");
+
+	// 兜底只补 message：结果行是整段文件内容，混进来会把「它正在说什么」淹掉
+	const mixed: CardEvent[] = [
+		{ kind: "message", text: "我确认一下这个导出" },
+		{ kind: "tool-result", text: "128 export function foo() { return 1 }" },
+	];
+	const mixedCollapsed = formatRunCard(header, mixed, false, theme).join("\n");
+	assert.ok(mixedCollapsed.includes("我确认一下这个导出"));
+	assert.ok(!mixedCollapsed.includes("export function foo"), "兜底不许把结果行带进折叠视图");
+});
+
+test("真空态：事件文件是空的，仍然说「还没有事件」", (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "run-card-empty-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	writeFileSync(join(dir, "events.jsonl"), "");
+	const lines = formatRunCard(header, readCardEvents(join(dir, "events.jsonl")), false, theme);
+	assert.ok(lines.some((line) => line.includes("还没有事件")));
+});
+
+test("自动插卡上限：一批只插 3 张（6 路并行全插会把对话刷满）", () => {
+	assert.equal(AUTO_CARDS_PER_BATCH, 3);
+});
+
+test("上限按常量判定：填满预算后一张都不再插，后续派发靠手动补卡", () => {
+	const calls: string[] = [];
+	const pi = { appendEntry: (customType: string) => void calls.push(customType) };
+	const budget = { count: 0 };
+	const runs = Array.from({ length: AUTO_CARDS_PER_BATCH + 2 }, (_, index) => ({
+		runId: `run-${index}`,
+		runDir: `/tmp/pma-cards/${index}`,
+	}));
+	const inserted = runs.filter((run) => appendRunCard(pi, budget, run));
+	assert.equal(inserted.length, AUTO_CARDS_PER_BATCH, "预算内每张 run 各插一次");
+	assert.equal(calls.length, AUTO_CARDS_PER_BATCH);
+	assert.equal(calls[0], "agent-run", "条目类型是渲染器注册的那个 customType");
+	assert.equal(appendRunCard(pi, budget, runs[0]), false, "超限必须返回 false，调用方好判断");
+	assert.equal(calls.length, AUTO_CARDS_PER_BATCH, "超限时不许静默多插一张");
+});
+
+test("开关：PI_CODEX_CARDS=0 时 appendRunCard 返 false 且不插条目", (t) => {
+	const previous = process.env.PI_CODEX_CARDS;
+	t.after(() => {
+		if (previous === undefined) delete process.env.PI_CODEX_CARDS;
+		else process.env.PI_CODEX_CARDS = previous;
+	});
+	const calls: string[] = [];
+	const pi = { appendEntry: (customType: string) => void calls.push(customType) };
+	process.env.PI_CODEX_CARDS = "0";
+	assert.equal(appendRunCard(pi, { count: 0 }, { runId: "run-off", runDir: "/tmp/pma-cards/off" }), false);
+	assert.deepEqual(calls, [], "关掉之后一条都不许插");
+	// 开关是**每次调用现读**的（不是模块加载快照）：同一进程里改回来必须立即生效，
+	// 否则用户"先关再开"时会以为开关失灵。
+	delete process.env.PI_CODEX_CARDS;
+	assert.equal(appendRunCard(pi, { count: 0 }, { runId: "run-on", runDir: "/tmp/pma-cards/on" }), true);
+	assert.deepEqual(calls, ["agent-run"]);
+});
+
+test("inserter 持有一批的预算：同一批共享计数，超出上限后安静地不插", (t) => {
+	const previous = process.env.PI_CODEX_CARDS;
+	t.after(() => {
+		if (previous === undefined) delete process.env.PI_CODEX_CARDS;
+		else process.env.PI_CODEX_CARDS = previous;
+	});
+	delete process.env.PI_CODEX_CARDS;
+	const calls: string[] = [];
+	const insertCard = createCardInserter({ appendEntry: (customType: string) => void calls.push(customType) });
+	for (let index = 0; index < AUTO_CARDS_PER_BATCH + 2; index++) insertCard({ runId: `run-${index}`, runDir: `/tmp/pma-cards/${index}` });
+	assert.equal(calls.length, AUTO_CARDS_PER_BATCH, "一批里最多插 AUTO_CARDS_PER_BATCH 张");
+});
+
+test("组件按事件文件版本缓存：没变时两次渲染一致，追加后能看到新行", (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "run-card-cache-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const eventsPath = join(dir, "events.jsonl");
+	writeFileSync(eventsPath, '{"kind":"tool.call","name":"Read","summary":"a.ts"}\n');
+	const card = createRunCardComponent(dir, "cache-run", false, theme);
+	const first = card.render(80).join("\n");
+	const second = card.render(80).join("\n");
+	assert.equal(second, first, "事件流没变时两次渲染必须一致");
+	assert.ok(first.includes("Read a.ts"), `首帧就要有内容：${first}`);
+
+	// 追加后 size/mtime 都变 → 必须重读，否则缓存会把运行卡变成一张定格的截图
+	appendFileSync(eventsPath, '{"kind":"tool.call","name":"Bash","summary":"npm test"}\n');
+	const third = card.render(80).join("\n");
+	assert.ok(third.includes("Bash npm test"), `追加事件后下一次 render 必须看到新行：${third}`);
+	assert.ok(!third.includes("还没有事件"));
+});
+
+test("组件缓存不许骗人：事件文件从不存在变成有内容时也要跟上", (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "run-card-late-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const card = createRunCardComponent(dir, "late-run", false, theme);
+	assert.ok(card.render(80).join("\n").includes("还没有事件"), "文件还没创建时是空态");
+	writeFileSync(join(dir, "events.jsonl"), '{"kind":"tool.call","name":"Bash","summary":"ls -la"}\n');
+	assert.ok(card.render(80).join("\n").includes("Bash ls -la"), "事件文件出现后必须读到");
+});
+
+test("缓存真的短路：size+mtime 没变时绝不重读（删掉缓存这条会红）", (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "run-card-frozen-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const eventsPath = join(dir, "events.jsonl");
+	// 把 mtime 钉在整秒上，才能构造"内容变了、版本键却没变"——这是同一毫秒内两次 append 的极端形态，
+	// 也是唯一能观察"命中时不 read"的手段（否则只能测到"结果一样"，删掉缓存照样绿）。
+	const freeze = () => utimesSync(eventsPath, 1_700_000_000, 1_700_000_000);
+	writeFileSync(eventsPath, '{"kind":"tool.call","name":"Read","summary":"a.ts"}\n');
+	freeze();
+	const card = createRunCardComponent(dir, "frozen-run", false, theme);
+	assert.ok(card.render(80).join("\n").includes("Read a.ts"), "首帧照常读");
+	writeFileSync(eventsPath, '{"kind":"tool.call","name":"Read","summary":"b.ts"}\n'); // 同字节长度
+	freeze();
+	const frozen = card.render(80).join("\n");
+	assert.ok(frozen.includes("Read a.ts"), `版本没变就必须用上次的解析结果：${frozen}`);
+	assert.ok(!frozen.includes("b.ts"), "这一帧不该重读");
 });
