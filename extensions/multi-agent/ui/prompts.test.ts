@@ -36,9 +36,12 @@ test("判据只写一次：不在 section 里重复描述", async () => {
 	const hits = section.match(/≥3 个文件/g) ?? [];
 	assert.equal(hits.length, 1, "判据在 section 里只该出现一次");
 });
-test("section 写明提问不阻塞、可搁置", async () => {
+test("section 写明提问不阻塞、可搁置；且不许把 agent 的问题甩给用户", async () => {
 	const section = await readSection();
 	assert.match(section, /不阻塞|一直搁置|放很久/, "必须告诉模型：等待答复不阻塞它继续干活");
+	// 契约变更（2026-12-13 用户裁决）：agent 的问题一律 Pi 答；要人拍板的由 Pi 用 ask_user 重写后再问。
+	assert.match(section, /不许直接推给用户/, "要明写这条规矩，否则模型会照着旧行为转发");
+	assert.match(section, /必须你自己重写/, "问人时必须由 Pi 补背景，不许转发原话");
 });
 /**
  * 选路小节只能列「本机有什么」，不能带任何偏向或机器特定的事实。

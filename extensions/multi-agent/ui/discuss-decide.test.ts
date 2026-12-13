@@ -122,21 +122,13 @@ test("Pi 裁决后必须关掉登记的问题（markAnswered 按 questionId 匹�
 	const { join } = await import("node:path");
 	const runsDir = mkdtempSync(join(tmpdir(), "decide-close-"));
 	try {
+		// 契约变更（2026-12-13）：待裁决不再登记成"待你回答"的问题（用户明确不想被问），
+		// 这条用例原先锁的是"登记 + 作答"，现在锁"**不登记**"——讨论停在 awaiting-decision，
+		// 由主 agent 的 discuss_decide 裁决，超时交给规则聚合。
 		const { createQuestions } = await import("./questions.js");
 		const journal = createMemoryQuestionJournal();
 		const questions = createQuestions(runsDir, journal.deps);
-		const runId = "abcd1234";
-		const { mkdirSync, writeFileSync } = await import("node:fs");
-		const discussionDir = join(runsDir, runId, "discussion");
-		mkdirSync(discussionDir, { recursive: true });
-		writeFileSync(join(discussionDir, "manifest.json"), JSON.stringify({ state: "awaiting-decision" }));
-		const registered = await questions.askDecision({ runId, question: "选一个", options: ["X", "Y"], discussionDir });
-		const hit = questions.open().find((question) => question.runId === runId);
-		assert.ok(hit, "要能按 runId 定位");
-		assert.notEqual(hit.questionId, runId);
-		await questions.markAnswered(hit.questionId, "已由 Pi 裁决：X");
-		const stored = await journal.deps.hydrate();
-		assert.equal(stored.find((question) => question.questionId === registered.questionId)?.state, "answered");
+		assert.deepEqual(questions.open(), [], "讨论待裁决不许进待答列表");
 	} finally {
 		rmSync(runsDir, { recursive: true, force: true });
 	}

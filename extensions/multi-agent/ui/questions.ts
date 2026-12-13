@@ -17,8 +17,6 @@ import { readIdentity } from "../core/run-identity.js";
 import { readReceipt } from "../store/receipt.js";
 import { judgeLiveness } from "../store/run-liveness.js";
 import { lintDelegateTasks } from "../core/brief-lint.js";
-import { classifyQuestionOwner } from "../core/question-owner.js";
-import { answerDecisionQuestion } from "./decision-answer.js";
 import { accepted } from "../run/validation.js";
 import { parseAgentReport } from "./report.js";
 
@@ -219,7 +217,6 @@ export function createQuestions(root = process.env.PI_CODEX_RUNS_DIR ?? RUNS_DIR
 				expiresAt: Date.now() + KEEP_DAYS * 86400_000,
 				revision,
 				state: "open",
-				owner: classifyQuestionOwner(report.blocker),
 				resumeSpec: { ...(args.questionTask ?? { task: "继续原任务", cwd: args.cwd }), answer: undefined },
 				worktree: args.questionWorktree,
 			};
@@ -322,48 +319,7 @@ export function createQuestions(root = process.env.PI_CODEX_RUNS_DIR ?? RUNS_DIR
 			.filter(Boolean)
 			.join("\n");
 
-	async function askDecision(input: {
-		runId: string;
-		question: string;
-		options: string[];
-		discussionDir: string;
-		context?: string;
-	}): Promise<Question> {
-		await ready();
-		const previous = [...cache.values()].filter((question) => question.runId === input.runId && question.state === "open");
-		const revision =
-			Math.max(0, ...[...cache.values()].filter((question) => question.runId === input.runId).map((question) => question.revision)) +
-			1;
-		const question: Question = {
-			questionId: `d-${createHash("sha256").update(`${input.runId}:${revision}:${input.question}`).digest("hex").slice(0, 20)}`,
-			runId: input.runId,
-			threadId: "",
-			agent: "codex",
-			kind: "decision",
-			owner: "user",
-			options: input.options,
-			discussionDir: input.discussionDir,
-			question: input.question,
-			context: input.context ?? "",
-			nextStep: "选一个候选，或用「其他（自己描述）」写下你的决定",
-			createdAt: Date.now(),
-			expiresAt: Date.now() + KEEP_DAYS * 86400_000,
-			revision,
-			state: "open",
-			resumeSpec: { task: "（讨论待裁决）", cwd: input.discussionDir },
-		};
-		await write(
-			[
-				...previous.map((item) => ({ runId: item.runId, questionId: item.questionId, kind: "cancelled" as const })),
-				{ ...toAskedFacts(question), kind: "asked" },
-			],
-			() => {
-				for (const item of previous) cache.set(item.questionId, { ...item, state: "cancelled", cancelledAt: Date.now() });
-				cache.set(question.questionId, question);
-			},
-		);
-		return question;
-	}
+	/** 按 questionId 取一条仍待答的（`consume`/`markAnswered`/命令列表共用）。 */
 	const peek = (ref: string) => [...cache.values()].find((question) => question.questionId === ref.trim() && question.state === "open");
 	async function markAnswered(ref: string, answer: string): Promise<Question | undefined> {
 		await ready();
@@ -407,7 +363,6 @@ export function createQuestions(root = process.env.PI_CODEX_RUNS_DIR ?? RUNS_DIR
 		renderNotification,
 		recover,
 		settleDag,
-		askDecision,
 		peek,
 		markAnswered,
 	};
@@ -425,8 +380,6 @@ export async function answerQuestion(
 	launch: (spec: TaskSpec, cwd: string) => Promise<RunResult | { kind: "detached"; jobId: string }>,
 ): Promise<RunResult | { kind: "detached"; jobId: string }> {
 	await questions.recover();
-	const pending = questions.peek(ref);
-	if (pending?.kind === "decision") return answerDecisionQuestion(questions, pending, answer);
 	const spec = await questions.consume(ref, answer, undefined, (candidate) => lintDelegateTasks([candidate], cwd).errors);
 	const outcome = await launch(spec, cwd);
 	if ("kind" in outcome && outcome.kind === "detached") return outcome;

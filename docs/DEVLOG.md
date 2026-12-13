@@ -2826,3 +2826,20 @@ G13 跨进程并发协商 ✅。
 
 **教训**：能力做了但**没有入口、没有写进提示词**，等于没做。以后每加一个能力，同时回答三问：
 谁说得出它？在哪看得到？我在提示词里读到过吗？
+
+## 2026-12-13 裁决：外部 agent 的问题不再推给用户（I-083）
+
+用户反馈被一条讨论问题问住（「编排状态真相层该用哪种：pi-durable / 自建 / 混合」），上下文不足答不了。
+
+根因两处都是"把人当默认回答者"：`classifyQuestionOwner` 用正则把"取舍/选哪个"划给人；
+`askDecision` 把讨论待裁决登记成 `owner:"user"` 并催 `?N 待你回答`。
+
+改动（连带删掉整套"归人"的机制，不做兼容）：
+- `Question.owner` 字段与 `classifyQuestionOwner` 删除（外部 agent 的问题一律 Pi 答）；
+- `askDecision` / `ui/decision-answer.ts` / `discuss-decide` 的登记与告警删除 ——
+  讨论待裁决由主 agent `discuss_decide` 完成，超时交规则聚合；
+- 页脚去掉「?N 待你回答」桶，`⚖` 改成「待 Pi 裁决 · discuss_decide」；
+- 提示词写死：agent 的问题不许直接推给用户；要人拍板的必须 Pi 重写（背景 + 选项）后用 `ask_user` 问。
+
+验证：quick-check 全绿；verify-by-name 0 新增失败；smoke 10 tools + 30 commands。
+5 个用例文件按新契约更新（旧断言锁的正是"把人拉进来"，已换成反向断言）。

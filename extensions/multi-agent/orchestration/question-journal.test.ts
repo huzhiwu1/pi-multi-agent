@@ -162,7 +162,6 @@ test("asked 带全字段时 fold 保留（过期/修订号/续跑规格，迁移
 				revision: 3,
 				threadId: "t-1",
 				resumeSpec: { task: "继续", cwd: "/repo" },
-				owner: "user",
 			},
 		},
 	]);
@@ -171,7 +170,6 @@ test("asked 带全字段时 fold 保留（过期/修订号/续跑规格，迁移
 	assert.equal(question?.revision, 3);
 	assert.equal(question?.threadId, "t-1");
 	assert.equal(question?.resumeSpec?.cwd, "/repo");
-	assert.equal(question?.owner, "user");
 });
 
 test("字段映射只有一处：toAskedFacts 覆盖读端要用的全部字段（防手写漏）", async () => {
@@ -187,7 +185,6 @@ test("字段映射只有一处：toAskedFacts 覆盖读端要用的全部字段�
 		agent: "codex",
 		context: "ctx",
 		nextStep: "step",
-		owner: "user",
 		worktree: "/repo-wt",
 		kind: "decision",
 		discussionDir: "/repo/.pi/discussion/run-1",
@@ -200,7 +197,6 @@ test("字段映射只有一处：toAskedFacts 覆盖读端要用的全部字段�
 		"expiresAt",
 		"nextStep",
 		"options",
-		"owner",
 		"prompt",
 		"questionId",
 		"resumeSpec",

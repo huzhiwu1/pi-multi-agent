@@ -13,24 +13,12 @@ test("footer 在无事发生时保持空——不摆永远不变的配置行", (
 	assert.equal(attentionFooter(state(), {} as never, cfg), undefined);
 });
 
-test("待回答 / 未登录 / 冷却 三类需要注意的状态都会被显示", () => {
-	// 提示 alt+a：alt+o 在多数终端里是 XON 流控，按键根本到不了 Pi（实测"按了没反应"）。
-	// 措辞/范围变更（2026-12-10）：只统计"该人回答"的（owner=user），并给出**问题预览**，
-	// 否则人只看到计数、不知道在问什么（要像思考块那样能看见内容）。
-	const open = [
-		{ owner: "user", question: "要不要删掉这三个历史 run？" },
-		{ owner: "user", question: "生产发布时间选哪个" },
-	];
-	const footer = attentionFooter(state({ questions: { open: () => open } as never }), {} as never, cfg);
-	assert.match(String(footer), /\?2 待你回答/);
-	assert.match(String(footer), /↳ 要不要删掉这三个历史 run/, "要显示第一条提问的内容");
-	// 归 Pi 的问题不进页脚（它自己答，不该打扰人）
-	const mine = attentionFooter(
-		state({ questions: { open: () => [{ owner: "pi", question: "请 Pi 核对提交 7768dc4" }] } as never }),
-		{} as never,
-		cfg,
-	);
-	assert.equal(mine, undefined);
+test("未登录 / 冷却 仍会显示；但不再有「待你回答」这一桶（契约变更）", () => {
+	// 契约变更（2026-12-13 用户裁决）：外部 agent 的问题一律 Pi 答；真要人拍板的由 Pi 用
+	// `ask_user` 重新表述后去问（走 Pi 自己的 UI）。所以页脚不再统计/催促 owner=user 的问题——
+	// 旧断言（`?2 待你回答` + 问题预览）锁的是「把人拉进来」的行为，已按裁决删除。
+	const open = [{ question: "要不要删掉这三个历史 run？" }, { question: "生产发布时间选哪个" }];
+	assert.equal(attentionFooter(state({ questions: { open: () => open } as never }), {} as never, cfg), undefined);
 	assert.match(
 		attentionFooter(state(), {} as never, { profiles: { codex: { agent: "codex", loginSkipped: true } } } as never)!,
 		/未登录/,
@@ -132,10 +120,11 @@ test("讨论待裁决出现在页脚（决定整场讨论能否收尾）", async
 		]),
 	} as never;
 	const footer = attentionFooter(state);
-	assert.match(String(footer), /⚖1 待裁决/);
-	// 入口提示是 alt+a：alt+q / ctrl+q 与 Pi 自己的消息队列键位（dequeue / followUp）冲突。
-	assert.match(String(footer), /alt\+a/, "要给出终端里真能按到的入口");
-	assert.match(String(footer), /\/codex answer/, "没有快捷键习惯的人走命令");
+	assert.match(String(footer), /⚖1 待 Pi 裁决/);
+	// 契约变更（2026-12-13）：入口是**主 agent 的 discuss_decide**，不再提示人去 alt+a 作答
+	// （现场：人被问"编排状态真相层用哪种"，上下文不足答不了）。
+	assert.match(String(footer), /discuss_decide/);
+	assert.ok(!/alt\+a|待你回答/.test(String(footer)), "不许再把人拉进讨论裁决");
 });
 
 test("页脚只在静默过久时提示作业（运行态归 agents 面板，页脚不重复报）", async () => {

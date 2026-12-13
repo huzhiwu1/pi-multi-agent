@@ -144,36 +144,13 @@ function dispatchPosition(
 }
 
 /**
- * 进入待裁决就登记一条 Question：重启后它还在待答列表里，用户可以用 ctrl+q / /codex answer 作答，
- * 作答会直接写决策卡（decidedBy=user），不必等主 agent 回来。
+ * 工具返回给主 agent 的文字：待裁决时给 L1 纪要 + 判据 + 证据清单 + 裁决入口，绝不给完整转录。
+ *
+ * 契约变更（2026-12-13 用户裁决）：待裁决**不再**登记成"待你回答"的问题、也不进 ctrl+q 列表。
+ * 外部 agent 的疑问一律由 Pi 处理；真正需要人拍板的，由 Pi 自己用 `ask_user` 重新表述后去问。
+ * 所以这里也不再有"未开提问通道时会消失在列表里"的告警——它本来就不该在那个列表里。
  */
-async function registerDecisionQuestion(state: ExtensionState, run: DiscussionRun): Promise<void> {
-	if (run.manifest.state !== "awaiting-decision" || !state.questions?.askDecision) return;
-	try {
-		await state.questions.askDecision({
-			runId: run.runId,
-			question: run.manifest.agenda.problem,
-			options: run.manifest.agenda.options,
-			discussionDir: run.dir,
-			context: run.digest ?? "",
-		});
-	} catch {
-		/* 登记失败不影响讨论本身：主 agent 仍可用 discuss_decide 裁决 */
-	}
-}
-
-/** 工具返回给主 agent 的文字：待裁决时给 L1 纪要 + 判据 + 证据清单 + 裁决入口，绝不给完整转录。 */
-/**
- * 本机没开提问通道时，待裁决**无法**进 ctrl+q 列表——必须说出来。
- * 实测：`PI_CODEX_QUESTIONS` 未设置时 questions 通道整体为 undefined，
- * 讨论会静静地停在 awaiting-decision，用户以为"点了没反应"。
- */
-function decisionChannelNotice(state: ExtensionState): string {
-	if (state.questions) return "";
-	return "⚠ 本机未开启提问通道（PI_CODEX_QUESTIONS=1），这条待裁决不会出现在 ctrl+q 列表里：请直接调 discuss_decide 裁决，或等超时由规则聚合接管。";
-}
-
-function renderDiscussionRun(run: DiscussionRun, state: ExtensionState): string {
+function renderDiscussionRun(run: DiscussionRun, _state: ExtensionState): string {
 	const head = `讨论 ${run.runId}（${run.dir}）`;
 	if (run.decision) return [head, `状态：${run.manifest.state}`, projectDecision(run.decision)].join("\n");
 	if (run.aborted)
@@ -188,7 +165,6 @@ function renderDiscussionRun(run: DiscussionRun, state: ExtensionState): string 
 		`判据：${run.manifest.agenda.criteria.join("；")}`,
 		`证据清单：${evidence}`,
 		`下一步：调用 discuss_decide({ run_id: "${run.runId}", decision, rationale: [{ text, evidence_id }], disagreements: [{ agent_id, point, needs_human }], flip_conditions }) 落盘裁决。超过 ${run.manifest.limits.decideDeadlineSec} 秒未裁决，将由规则聚合接任。`,
-		decisionChannelNotice(state),
 	].join("\n");
 }
 
@@ -244,7 +220,6 @@ export function registerDiscussTools(
 					});
 				if (params.detach === false && process.env.PI_ALLOW_FOREGROUND === "1") {
 					const resumed = await resume(signal);
-					await registerDecisionQuestion(state, resumed);
 					return {
 						content: [{ type: "text" as const, text: renderDiscussionRun(resumed, state) }],
 						details: { runId: resumed.runId, state: resumed.manifest.state },
@@ -258,7 +233,6 @@ export function registerDiscussTools(
 					cwd: ctx.cwd ?? process.cwd(),
 					execute: resume,
 					render: renderDiscussionRun,
-					onSettled: (run) => registerDecisionQuestion(state, run),
 				});
 				return {
 					content: [
@@ -313,7 +287,6 @@ export function registerDiscussTools(
 				});
 			if (params.detach === false && process.env.PI_ALLOW_FOREGROUND === "1") {
 				const run = await start(signal);
-				await registerDecisionQuestion(state, run);
 				return {
 					content: [{ type: "text" as const, text: renderDiscussionRun(run, state) }],
 					details: { runId: run.runId, state: run.manifest.state },
@@ -327,7 +300,6 @@ export function registerDiscussTools(
 				cwd: ctx.cwd ?? process.cwd(),
 				execute: start,
 				render: renderDiscussionRun,
-				onSettled: (run) => registerDecisionQuestion(state, run),
 			});
 			return {
 				content: [

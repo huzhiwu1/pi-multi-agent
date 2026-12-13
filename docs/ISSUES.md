@@ -2509,3 +2509,32 @@ AgentReport 必填校验，只做安全边界校验（越界/只读）；同时�
 
 **仍未做**：确认 CLI 内部是否会在同 configDir 上因第二个 daemon 起会话而掐断旧 turn
 （E1/E2 未复现；需要更长的双进程实验或 CLI 侧日志）。
+
+## I-083 · 外部 agent 的问题被推给用户，而他上下文不足答不了（2026-12-13）
+
+**现场**：一条一天前发起的讨论（codex · `74f514ba`）停在待裁决，UI 直接把 agent 的选项摊给用户：
+「编排状态的真相层该用哪种：直接依赖 Pi 的 pi-durable / 自建同构最小层 / 还是混合？下一步：选一个候选」。
+
+**用户原话**：「我感觉很不好……其他 agent 问我，我上下文不足，很难回答。」
+
+**根因（两处，都是"把人当默认回答者"）**：
+1. `core/question-owner.ts::classifyQuestionOwner` 用正则把"取舍/选哪个/凭据/删数据"划给**人**——
+   讨论的议题文本天然含这些词，于是一条本该系统内部决定的问题被路由到了人。
+2. `ui/questions.ts::askDecision` 把讨论待裁决登记成 `owner:"user"` 的 Question，
+   `nextStep` 直接写「选一个候选，或用「其他（自己描述）」写下你的决定」→ 页脚 `?N 待你回答` + 选项列表。
+
+**裁决（用户 2026-12-13）**：
+- 外部 agent 的问题**一律由 Pi 回答**（Pi 有仓库与上下文，人没有）；
+- 只有真正需要人拍板的（产品取舍 / 凭据 / 删数据 / 发布），由 **Pi 自己用 `ask_user` 重述后**去问——
+  带背景与选项，**不许转发 agent 原话**；
+- 讨论的待裁决是 **Pi 的活**（`discuss_decide`），不进"待你回答"列表。
+
+**改动**：删 `classifyQuestionOwner`（连同 `Question.owner` 字段与持久化映射）、删 `askDecision`
+与 `ui/decision-answer.ts`、删 `discuss-decide.ts` 里的登记与告警、页脚去掉「待你回答」桶
+（`⚖N` 改成「待 Pi 裁决 · discuss_decide」）、提示词写死这条规矩。
+
+**验证**：quick-check 全绿；verify-by-name 0 新增失败；smoke 10 tools + 30 commands。
+用例：`question-owner.test.ts`（只剩预览）、`questions.test.ts`（讨论待裁决**不进**待答列表）、
+`discuss-decide.test.ts`（同上）、`agent-status.test.ts`（页脚不再有「待你回答」）、
+`prompts.test.ts`（写死"不许直接推给用户 / 必须你自己重写"）。
+
