@@ -21,7 +21,8 @@
 					"severity": "medium",
 					"line": 151,
 					"issue": "事件归约与写盘/取消顺序耦合，应把纯归约提出来",
-					"status": "pending"
+					"status": "fixed",
+					"resolution": "归约抽成 run/orchestrator/attempt-events.ts 纯函数（副作用以指令序列交回），单测喂原始事件序列；turn.finished done + 残留 delta 的 confirm-prompt 指令序由用例锁死"
 				}
 			]
 		},
