@@ -16,6 +16,8 @@
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { formatAgentTarget } from "../core/agents-config.js";
+import type { AgentName } from "../core/types.js";
 
 /** 折叠时显示最近几条、展开时显示多少条。数值取"一屏能读完、又不至于看不出趋势"。 */
 export const CARD_COLLAPSED_ITEMS = 8;
@@ -120,6 +122,36 @@ export function readCardHeader(runDir: string, runId: string): CardHeader {
 	};
 }
 
+/** 一次派发最多自动插几张卡：6 路并行全插会把对话刷满，其余的用 `/codex watch <runId>` 手动补。 */
+export const AUTO_CARDS_PER_BATCH = 8;
+
+/** 派发预算：调用方每次派发传一个，跨 run 计数（同一批共享）。 */
+export interface CardBudget {
+	count: number;
+}
+
+/**
+ * 派发时自动在会话里插一张运行卡（用户 2026-12-13：不许让人自己敲 `/codex watch`）。
+ *
+ * 为什么放在这里而不是各调用点：工具派发与斜杠派发是两条入口，各写一份必然漂
+ * （一条改了上限另一条没改，用户就会遇到"有时有卡有时没有"）。
+ * 失败一律吞掉：非 TUI 模式没有自定义条目，插不进去不该影响派发。
+ */
+export function appendRunCard(
+	pi: { appendEntry?: (customType: string, data?: unknown) => void } | undefined,
+	budget: CardBudget,
+	run: { runId: string; runDir: string },
+): boolean {
+	if (!pi?.appendEntry || budget.count >= AUTO_CARDS_PER_BATCH) return false;
+	budget.count += 1;
+	try {
+		pi.appendEntry("agent-run", { runId: run.runId, runDir: run.runDir });
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 export interface CardTheme {
 	bold(text: string): string;
 	fg(color: string, text: string): string;
@@ -133,7 +165,10 @@ export interface CardTheme {
  */
 export function formatRunCard(header: CardHeader, events: CardEvent[], expanded: boolean, theme: CardTheme): string[] {
 	const glyph = header.status === "running" ? "⏳" : header.status === "done" ? "✓" : "⚠";
-	const who = [header.agent ?? "agent", header.profile].filter(Boolean).join(" · ");
+	// 账户 + 模型 + 强度：模型是"这次花了什么代价"的直接依据，与底部 widget 同源（都走 formatAgentTarget），
+	// 读不到 CLI 配置时就只写账户，不编造模型名。
+	const target = !header.agent ? undefined : formatAgentTarget(header.agent as AgentName, { profile: header.profile as never });
+	const who = target ?? [header.agent ?? "agent", header.profile].filter(Boolean).join(" · ");
 	const lines: string[] = [];
 	lines.push(
 		`${theme.fg("muted", glyph)} ${theme.bold(who)} ${theme.fg("dim", header.runId)}` +

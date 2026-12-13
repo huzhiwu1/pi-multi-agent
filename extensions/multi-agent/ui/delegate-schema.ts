@@ -80,6 +80,17 @@ export const preflightParameters = {
 		]),
 	),
 	allowNonGit: Type.Optional(Type.Boolean()),
+	/**
+	 * 在隔离 worktree 里跑。
+	 *
+	 * 为什么必须放进 `preflightParameters`：它同时用于顶层与 `tasks[]` 每一项，
+	 * 而框架在 execute 前按 schema 裁剪参数——先前只有顶层有这个字段，于是 item 级的
+	 * `worktree: true` 被**静默丢弃**，三个"并行写"任务直接在主工作区跑并在宿主提交时判 base-drift（I-084）。
+	 * 安全相关的入参不许只在一个分支里存在。
+	 */
+	worktree: Type.Optional(
+		Type.Boolean({ description: "在隔离 git worktree 里跑（≥2 个写任务默认开启），产出 changes.patch 供 /codex merge" }),
+	),
 	transport: Type.Optional(Type.Unsafe({ type: "string", enum: ["app-server", "sdk-qoder"] })),
 	// 续跑：用上次那个 run 的会话标识重新派发（不要从 0 开始）。
 	// 与 task/tasks/chain 互斥，由 ui/tools.ts 统一校验。

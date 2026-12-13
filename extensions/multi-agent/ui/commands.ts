@@ -16,7 +16,7 @@ import { renderTimeline, unansweredCount } from "./messages-view.js";
 import { renderLogTimeline } from "./log-view.js";
 import { describeJobLoad, registerFollowCommand } from "./follow-view.js";
 import { registerBoardCommand } from "./board-command.js";
-import { createRunCardComponent } from "./run-card.js";
+import { appendRunCard, createRunCardComponent } from "./run-card.js";
 import { registerDiscussCommand } from "./discuss-view.js";
 import { registerOrchestrationCommand } from "./orchestration-command.js";
 
@@ -100,12 +100,15 @@ export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
 		const started = Date.now();
 		ctx.ui.setStatus(AGENT_RUN_STATUS_KEY, `▶ ${agent} · …`);
 		let counted = false;
+		const cards = { count: 0 };
 		const results = await runBatch({
-			onStarted: () => {
+			onStarted: (run: { runId: string; runDir: string }) => {
 				if (state.scheduler && !counted) {
 					counted = true;
 					state.delegations++;
 				}
+				// 斜杠派发与工具派发共用同一条插卡路径（单一源：上限、去重、失败吞掉都在那里）
+				appendRunCard(pi, cards, run);
 			},
 			task: spec,
 			baseCwd,

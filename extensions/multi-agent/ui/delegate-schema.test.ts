@@ -29,3 +29,12 @@ test("没有配置时退回历史默认 codex（不改既有行为）", () => {
 	const description = (delegateDefinition().parameters as any).properties.agent.description as string;
 	assert.match(description, /不填时默认 codex/);
 });
+
+test("回归（I-084）：`worktree` 必须在 tasks[] item 的 schema 里，否则会被静默裁剪", async () => {
+	const { delegateDefinition } = await import("./delegate-schema.js");
+	const def = delegateDefinition();
+	const item = def.parameters.properties.tasks.items;
+	assert.ok("worktree" in item.properties, "item 级也要能要求隔离：安全相关入参不许只存在于顶层");
+	// 反向：顶层当然也要有（两条路径同源）
+	assert.ok("worktree" in def.parameters.properties);
+});

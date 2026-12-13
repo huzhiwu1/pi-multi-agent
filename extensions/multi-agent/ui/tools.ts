@@ -1,12 +1,7 @@
-/**
- * The delegate tool owns admission from Pi, where malformed requests can be
- * corrected before the runner spends a slot or creates a worktree.
- * Foreground and detached calls share this boundary so they accept the same brief.
- */
+/** `delegate` 的准入边界：前台与 detach 共用，坏请求在花掉 slot / 建 worktree 之前就纠正。 */
 import { lintDelegateTasks } from "../core/brief-lint.js";
 import { modelCatalogRefusal } from "../core/model-guard.js";
 import { parallelBudget } from "../core/memory-guard.js";
-import { markModelUnavailable } from "../core/model-catalog.js";
 import { availableProfiles, coolingUntil, markQuotaExhausted, parseResetAt } from "../core/quota-cooldown.js";
 import { isExhausted, probeCodexQuotaCached } from "../bridge/quota-probe.js";
 import { loadAgentsConfig, pickProfile } from "../core/agents-config.js";
@@ -41,6 +36,8 @@ import { registerAnswerShortcut } from "./answer-ui.js";
 import { createAnswerLauncher } from "./answer-launcher.js";
 import { registerDiscussTools } from "./discuss-decide.js";
 import { registerControlTools } from "./control-tools.js";
+import { appendRunCard } from "./run-card.js";
+import { rememberRejectedModels } from "./model-recovery.js";
 import { attachQualityHooks } from "./quality-hooks.js";
 /** delegate 入参的编译期形状：单一源是 delegateDefinition().parameters（框架执行前已按 schema 校验）；交集 Record<string, unknown> 是因为 mergeDispatchStep 等下游按宽记录消费。 */
 type DelegateParams = import("typebox").Static<ReturnType<typeof delegateDefinition>["parameters"]> & Record<string, unknown>;
@@ -231,12 +228,14 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 		if (!state.scheduler) state.delegations++;
 		const startedAt = Date.now();
 		let counted = false;
+		const cards = { count: 0 };
 		const opts = {
-			onStarted: () => {
+			onStarted: (run: { runId: string; runDir: string }) => {
 				if (state.scheduler && !counted) {
 					counted = true;
 					state.delegations++;
 				}
+				appendRunCard(pi, cards, run);
 			},
 			task: taskSpec,
 			tasks: normalizedTasks,
@@ -340,7 +339,7 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 				}),
 			);
 		}
-		// ↓ 仅测试路径（PI_ALLOW_FOREGROUND=1 且显式 detach:false）：同步拿结果的旧行为。
+		// ↓ 仅测试路径（PI_ALLOW_FOREGROUND=1 且显式 detach:false）：同步拿结果的旧行为
 		const results = (await runBatch(opts)).map((result) => (detail === "full" ? result : recordSkippedReceipt(result, RUNS_DIR)));
 		rememberRejectedModels(results);
 		rememberQuota(results);
@@ -350,7 +349,7 @@ function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, runBatc
 	return execute;
 }
 function checkDelegationGuards(p: any, state: ExtensionState, hasTask: boolean) {
-	// The permission override and the value guard both require explicit caller intent.
+	// 权限覆盖与取值守卫都要求调用方显式声明意图。
 	if (p.sandbox === "full" && !p.force) {
 		return refuse("sandbox=full（danger-full-access）需要 force:true 显式确认；默认请用 workspace。");
 	}
@@ -414,26 +413,12 @@ function rememberQuota(results: RunResult[]): void {
 		if (!result.feedback?.quotaExhausted) continue;
 		const profile = result.profile ?? pickProfile(result.agent ?? "codex").name;
 		if (!profile) continue;
-		// 冷却期优先用 provider 给的 retryAfterMs（有就说明它知道什么时候恢复），否则用默认 30 分钟。
 		const text = `${result.error ?? ""} ${result.lastMessage ?? ""}`;
-		// 恢复时间优先用 provider 原文（`try again at ...`），其次才是 header 的 retryAfterMs，最后默认 30 分钟。
+		// 恢复时间优先 provider 原文（`try again at ...`），其次 header 的 retryAfterMs（有就说明它知道何时恢复），
+		// 都没有就用默认 30 分钟。
 		const resetAt = parseResetAt(text);
 		const retryAfterMs = resetAt ? resetAt - Date.now() : result.feedback.retryAfterMs;
 		markQuotaExhausted(profile, { ...(retryAfterMs ? { retryAfterMs } : {}), reason: text.trim().slice(0, 200) });
-	}
-}
-
-function rememberRejectedModels(results: RunResult[]): void {
-	for (const result of results) {
-		const text = `${result.lastMessage ?? ""} ${(result.messages ?? []).join(" ") ?? ""}`;
-		if (!/model_not_in_accessible_catalog|Model metadata for .* not found/i.test(text)) continue;
-		// 模型名只能从错误文本里取（RunResult 不记录"请求的模型"）；取不到就不写，别瞎记
-		const model =
-			text.match(/['"`]([\w.-]+)['"`] model is not supported/i)?.[1] ?? text.match(/model metadata for `?([\w.-]+)`?/i)?.[1];
-		if (!model) continue;
-		const agent = result.agent === "qoder" ? "qoder" : "codex";
-		const picked = pickProfile(agent);
-		markModelUnavailable(agent, picked.profile.configDir, model, text.slice(0, 160));
 	}
 }
 
@@ -474,8 +459,7 @@ function delegateResult(
 		maxOutputChars: p.maxOutputChars,
 		guardNote,
 		questions: state.questions,
-		footer: `
-派发 #${state.delegations}/${getMaxDelegations()} · 产物 ${results.find((result) => result.runDir)?.runDir ?? RUNS_DIR}`,
+		footer: `\n派发 #${state.delegations}/${getMaxDelegations()} · 产物 ${results.find((result) => result.runDir)?.runDir ?? RUNS_DIR}`,
 	});
 	return {
 		content: [{ type: "text" as const, text: rendered.text }],
@@ -488,6 +472,7 @@ function delegateResult(
 				...(r.handoffId ? { handoffId: r.handoffId } : {}),
 				...(r.questionId ? { questionId: r.questionId, questionRevision: r.questionRevision } : {}),
 				...(state.scheduler ? { admissionCode: r.admissionCode, retryable: r.retryable } : {}),
+
 				...(r.validation || r.blockedBy || r.dagManifestRef
 					? {
 							validation: r.validation,

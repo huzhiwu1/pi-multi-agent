@@ -2940,3 +2940,20 @@ widget 只留 5 行、完成行 8 秒后消失 | **全量**，含已结算行（
 
 **下一步**：派发（detach）时自动插入一张卡（现在要手敲 `/codex watch`）；
 以及把卡片底部补上 `ctx` 与模型名（subagent 那行有，我们现在有 model 但没 ctx）。
+
+## 2026-12-13 自动插卡 + I-084（隔离没生效，是我的派单形态被 schema 吃掉）
+
+**做了什么**：`/codex watch` 之外，派发时**自动插卡**（工具派发与斜杠派发共用 `appendRunCard`，
+每批上限 8 张）；卡片头补模型/强度（走 `formatAgentTarget`，与底部面板同源）。
+`orchestrator.onStarted` 改成带 `{runId, runDir}`，第一次真正起进程时才插卡（不是排队时）。
+
+**发现的问题（I-084）**：这一批我派了 3 个 `worktree: true` 的写任务，结果**一个 worktree 都没开**：
+`ui/delegate-schema.ts` 的 `preflightParameters`（`tasks[]` item 共用）没有 `worktree` 字段，
+框架按 schema 裁剪参数 → item 级的 `worktree: true` 被静默丢掉 → 三个任务直接改主工作区。
+我在它们运行期间提交 → 两个 run 判 `base-drift`（第三次踩同一个坑，但这次根因是隔离没生效）。
+
+**处置**：不删产物（`attempt-events.ts` 等已在主工作区）、先记账本；修法三条写进 I-084：
+schema 补字段 + 自动隔离补集成用例 + "声明 worktree 却没开"直接失败（不许静默降级）。
+
+**教训**：`worktree: true` 这种"安全相关"的入参，**必须有一条用例断言它真的生效**
+（receipt.worktree 非空 + 主工作区干净）。只写进 schema 的一个分支不算数。

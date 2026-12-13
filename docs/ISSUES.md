@@ -2538,3 +2538,36 @@ AgentReport 必填校验，只做安全边界校验（越界/只读）；同时�
 `discuss-decide.test.ts`（同上）、`agent-status.test.ts`（页脚不再有「待你回答」）、
 `prompts.test.ts`（写死"不许直接推给用户 / 必须你自己重写"）。
 
+
+## I-084 · `tasks[]` 里的 `worktree: true` 被 schema 静默丢弃 → 三个"并行写"任务全在主工作区跑（2026-12-13）
+
+**现场**：3 个写任务用 `delegate({tasks:[{...},{...},{...}]})` 派发，每个 item 都写了 `worktree: true`。
+结果：**没有一个开 worktree**（`~/.pi/agent/codex-worktrees/` 无新目录、三个 receipt 的 `worktree` 都是
+`undefined`），其中两个任务直接改了主工作区（`run/orchestrator/attempt-events.ts` 新增、`sdk-attempt.ts`/`orchestrator.ts` 被改）。
+
+**后果**：我在它们跑的时候提交了代码 → 两个 run 被判 `base-drift`（结论作废）。这是我第三次踩同一个坑，
+但这次根因不在我提交，而在**隔离没生效**。
+
+**根因（已定位第一层）**：`ui/delegate-schema.ts` 的 `preflightParameters`（顶层与 `tasks[]` item 共用）
+**没有 `worktree` 字段**，只有顶层 `properties.worktree` 存在。框架在 execute 前按 schema 校验/裁剪参数，
+于是 item 级的 `worktree: true` 直接被丢掉，任务以默认（非 worktree）形态派发。
+
+**待查第二层**：`runBatch` 的批量路径本该因为"3 个写任务 → contended"自动开 worktree
+（`run/isolation.ts::decideIsolation`），但实际没有。要么 `gitRepo` 判定失败，要么这条自动决定没走到
+`pool`。**下次派发前必须先查清这一层**，否则"自动隔离"这句话是假的。
+
+**修法（待做）**：
+1. `preflightParameters` 加 `worktree`（item 能显式要求隔离）；
+2. 给 `tasks` 的自动隔离补一条集成用例：3 个写任务 → 每个 receipt 的 `worktree` 非空、主工作区 `git status` 干净；
+3. 派发边界再加一道硬保护：**任务声明 `worktree: true` 而最终没有 worktree 时直接失败**（不许静默降级）。
+
+**验证口径**：修完后用同样形态派 3 个写任务，断言 `git -C <repo> status --porcelain` 为空、
+每个 receipt 带 `worktree`、`codex-worktrees/` 下 3 个新目录。
+
+**后续（同日）**：那三个任务的产物核对结果——
+- `state-machine` / `config`：`base-drift` 判死，且**主工作区没有它们的改动**（session-loop 与 config 均未变）→ 产物为空，重派即可。
+- `orchestrator-split`：它把归约抽成 `run/orchestrator/attempt-events.ts` 并改了 `sdk-attempt.ts`，
+  但**它自己的新用例是红的**（`turn.finished done：残留 delta 补进消息` 期望 `confirm-prompt`、实得 `push-progress`），
+  且 run 已死（无回执、没跑过任何闸门）→ **整批回退**，重构仍留在账本 `pending`：
+  未经验证的"纯重构"不许进主干（回退比调试便宜，而且没人能证明它没改行为）。
+

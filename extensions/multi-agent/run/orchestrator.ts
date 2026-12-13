@@ -73,7 +73,8 @@ type BatchOptions = {
 	jobId?: string;
 	signal?: AbortSignal;
 	onProgress?: (t: string) => void;
-	onStarted?: () => void;
+	/** 第一次真正起进程时触发：带 runId/runDir，调用方据此在会话里插一张运行卡。 */
+	onStarted?: (run: { runId: string; runDir: string }) => void;
 	onResult?: (result: RunResult) => void;
 	/** 后台作业（detach）：排队不设墙钟上限，见 scheduler 的 queueTimeoutMs=0 语义。 */
 	detached?: boolean;
@@ -245,7 +246,7 @@ export function createOrchestrator(
 		baseCwd: string,
 		signal?: AbortSignal,
 		onProgress?: (t: string) => void,
-		onStarted?: () => void,
+		onStarted?: (run: { runId: string; runDir: string }) => void,
 		batchId?: string,
 		detached?: boolean,
 	) => {
@@ -329,7 +330,7 @@ export function createOrchestrator(
 				attemptCount++;
 				if (!didStart) {
 					didStart = true;
-					onStarted?.();
+					onStarted?.({ runId: p.runId, runDir: p.runDir });
 				}
 				const attemptArgs = {
 					// prettier-ignore
