@@ -2,11 +2,11 @@ import { withUpstreamDetail } from "./qoder-errors.js";
 import { importSdk } from "../core/sdk-install.js";
 import type { MountedMcpServers } from "../core/mount.js";
 import { reportServerMount } from "./report-mcp.js";
-import { createHash } from "node:crypto";
-import { delimiter, dirname } from "node:path";
 import { registerDaemon, unregisterDaemons } from "../core/daemon-registry.js";
 import { bareQoderPids } from "../core/reap-daemons.js";
 import { createApprovalCollector, type ApprovalDecisionEntry } from "../core/approval-policy.js";
+import { trackSessionClose, waitForSessionClose } from "./session-close-barrier.js";
+import { credentialFingerprint, daemonEnv, envFingerprint } from "./daemon-env.js";
 import type { AgentEvent, SdkRunSpec } from "./transport.js";
 
 const permissionModes = {
@@ -73,11 +73,8 @@ function toolResultEvent(block: QoderBlock): AgentEvent {
 interface QoderQuery extends AsyncIterable<QoderMessage> {
 	interrupt(): Promise<unknown>;
 	/**
-	 * 关掉这次 query 并释放 daemon 侧会话。
-	 *
-	 * 为什么必须有：上游到点（约 800s）或被取消时只调 `interrupt()`，daemon 里的 session
-	 * 会停在 `state=open`；紧接着的续跑用同一 sessionId resume 就拿到
-	 * `session ... is already open (state=open)`——长任务永远续不上（实测 2026-12-13）。
+	 * 关掉这次 query 并释放 daemon 侧会话。缺了它，超时/取消后 session 停在 `state=open`，
+	 * 续跑用同一 id resume 就报 `already open`（实测 2026-12-13）。
 	 */
 	close?: () => Promise<unknown>;
 }
@@ -244,23 +241,6 @@ export async function loadQoderSdk(): Promise<QoderSdkLike> {
 	return sdk as QoderSdkLike;
 }
 
-/**
- * daemon 级环境：configDir 是显式声明的隔离根，优先级最高（先铺继承项，再盖 envExtra，最后压 configDir）。
- * 反过来的顺序会让调用方传一个同名环境变量就悄悄换掉隔离目录——事后极难查。
- *
- * PATH 用 dirname(process.execPath) 打头是反直觉但必要：Pi 自己的 PATH 里未必有 node，
- * 用"Pi 正在用的那个 node 的目录"兜底，`node scripts/*.mjs` 才一定可解（P1 探针：node -v 127）。
- * 只传 PATH/HOME/LANG + 调用方自己的 envExtra，不整包 process.env——避免把 Pi 的其它密钥带进 agent。
- */
-function daemonEnv(options: QoderRunOptions): Record<string, string> {
-	const home = process.env.HOME ?? process.env.USERPROFILE;
-	const inherited: Record<string, string> = {};
-	if (process.env.PATH) inherited.PATH = `${dirname(process.execPath)}${delimiter}${process.env.PATH}`;
-	if (home) inherited.HOME = home;
-	if (process.env.LANG) inherited.LANG = process.env.LANG;
-	return { ...inherited, ...(options.envExtra ?? {}), ...(options.configDir ? { QODERCN_CONFIG_DIR: options.configDir } : {}) };
-}
-
 interface DaemonSlot {
 	sdk: QoderSdkLike;
 	entry: Promise<DaemonHandle>;
@@ -301,28 +281,6 @@ async function startDaemonTracked(sdk: QoderSdkLike, options: QoderRunOptions): 
 		unregisterDaemons([...bareQoderPids()].filter((candidate) => !before.has(candidate)));
 		throw error;
 	}
-}
-
-/**
- * 凭据指纹：daemon 只能绑定一份 token，而 token 可能在同一个 profile 下被换掉。
- * 用 sha256 前 8 位做键的后缀——足够区分，也不会把 token 写进任何地方。
- */
-function credentialFingerprint(options: QoderRunOptions): string {
-	const token = options.envExtra?.QODERCN_PERSONAL_ACCESS_TOKEN ?? options.envExtra?.QODER_PERSONAL_ACCESS_TOKEN ?? "";
-	return token ? createHash("sha256").update(token).digest("hex").slice(0, 8) : "notoken";
-}
-
-/**
- * env 指纹：daemon 只在首启时吃 env，复用键必须感知 PATH/HOME 变化——否则换 node 版本
- * 或换 HOME 后仍会连上绑着旧 env 的 daemon（E1 分支）。sha1 前 8 位足够区分，
- * 也不会把完整 env 写进任何地方。
- */
-function envFingerprint(options: QoderRunOptions): string {
-	const env = daemonEnv(options);
-	return createHash("sha1")
-		.update(`${env.PATH ?? ""}|${env.HOME ?? ""}`)
-		.digest("hex")
-		.slice(0, 8);
 }
 
 interface BorrowedDaemon {
@@ -456,26 +414,36 @@ function createPrompt(initial: string) {
 }
 
 export async function runQoderSdk(sdk: QoderSdkLike, spec: SdkRunSpec, options: QoderRunOptions) {
+	// 上一次关闭还没结束就 resume = 必然撞打开态（屏障的来由见 session-close-barrier.ts）。
+	await waitForSessionClose(options.resume);
 	const borrowed = await getDaemon(sdk, options);
 	const daemon = borrowed.daemon;
 	const prompt = createPrompt(spec.prompt);
 	// 权限控制已删除：每个 canUseTool 审批请求都放行，并统一汇入回执留痕。
 	const approvalDecisions = createApprovalCollector("sdk-qoder");
 	const query = sdk.query({ prompt, options: buildQoderQueryOptions(spec, options, daemon, approvalDecisions) });
+	// 会话 id 由事件流首次出现时告知；cancel 需要它来登记关闭屏障。
+	const sessionRef: { id?: string } = {};
 	const cancel = async () => {
-		try {
-			await query.interrupt();
-		} finally {
-			// 关键：先关会话再返回，否则续跑 resume 同一 thread 会被 daemon 拒绝（already open）。
+		const closing = (async () => {
 			try {
-				await query.close?.();
+				await query.interrupt();
 			} finally {
-				prompt.close();
+				// 关键：先关会话再返回，否则续跑 resume 同一 thread 会被 daemon 拒绝（already open）。
+				try {
+					await query.close?.();
+				} finally {
+					prompt.close();
+				}
 			}
-		}
+		})();
+		trackSessionClose(sessionRef.id, closing);
+		await closing;
 	};
 	return {
-		events: mapQoderMessages(query, prompt.close),
+		events: mapQoderMessages(query, prompt.close, (id) => {
+			sessionRef.id = id;
+		}),
 		steer: prompt.push,
 		deliver: prompt.deliver,
 		cancel,
@@ -486,13 +454,19 @@ export async function runQoderSdk(sdk: QoderSdkLike, spec: SdkRunSpec, options: 
 	};
 }
 
-export async function* mapQoderMessages(query: AsyncIterable<QoderMessage>, close: () => void): AsyncIterable<AgentEvent> {
+export async function* mapQoderMessages(
+	query: AsyncIterable<QoderMessage>,
+	close: () => void,
+	/** 会话 id 首次确定时回调：调用方用它把"取消中"登记进关闭屏障。 */
+	onSession?: (id: string) => void,
+): AsyncIterable<AgentEvent> {
 	// sessionId 出现在**每条**消息上（实测 2026-12-11），所以只发一次：
 	// 旧实现按 `type:"system"` 判定，一个会话会重复发出 9 条 session.started。
 	let announcedSession: string | undefined;
 	const announce = (id: string | undefined): AgentEvent | undefined => {
 		if (!id || id === announcedSession) return undefined;
 		announcedSession = id;
+		onSession?.(id);
 		return { kind: "session.started", id };
 	};
 	try {

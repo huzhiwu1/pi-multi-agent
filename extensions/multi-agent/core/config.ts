@@ -143,6 +143,18 @@ export function readAgentMaxContinuations(): number {
 	return Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : 30;
 }
 
+/**
+ * 同一 thread 被另一个活跃 run 持有时，最多排队等多久（默认 30s，0 = 不排队直接失败）。
+ *
+ * 为什么需要一个上限而不是"一直等"：持有者可能是一具假活进程（pid 被复用），
+ * 无限等待会把一次派发挂死；而有界等待能把"对方其实马上就收工"的常见情况救回来
+ * （实测：续跑撞上刚超时的那一轮，等 1~3s 就成功，比直接换新会话省掉一次完整重读 brief）。
+ */
+export function readThreadLeaseWaitMs(): number {
+	const raw = Number(process.env.PI_MULTI_AGENT_THREAD_LEASE_WAIT_MS ?? 30_000);
+	return Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : 30_000;
+}
+
 export const AGENT_MAX_TURNS = readAgentMaxTurns();
 
 /**

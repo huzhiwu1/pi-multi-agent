@@ -8,13 +8,14 @@ import { resolve } from "node:path";
 import type { LiveSession, LiveSessions } from "../bridge/live-sessions.js";
 import type { SteeringReceiptEntry } from "../core/steering.js";
 import { cancellationReason } from "../bridge/termination.js";
-import { UUID_RE } from "../core/config.js";
+import { readThreadLeaseWaitMs, UUID_RE } from "../core/config.js";
 import { loadThreads } from "../store/runs.js";
 import type { PrepOk, RunResult, ThreadRecord } from "../core/types.js";
 import { skipResult } from "./report.js";
 import { prepareAttemptId } from "../core/run-identity.js";
 import { acquireThreadLease, releaseThreadLease, type ThreadLease } from "./thread-lease.js";
 import { compileTurnPrompt, createSteeringQueue, needsAnotherTurn, type SteeringQueue } from "./session.js";
+import { appendRetryDetail } from "../store/logs.js";
 
 export const MAX_STEERING_MESSAGES = 8;
 const MAX_SESSION_TURNS = 4;
@@ -46,12 +47,32 @@ export async function runSessionTurns(options: {
 	let unsteeredResult = result;
 	let turns = 0;
 	let dropReason = "session reached the turn limit";
-	const leaseAttemptId = options.maxTurns !== undefined && options.maxTurns > 1 ? prepareAttemptId(run.runId) : undefined;
+	/**
+	 * 租约键取 runId（不是 threadId）：acquire 对**同一 attempt 幂等**，所以续跑/多轮里
+	 * 反复进入这个会话不会自己把自己挡住。
+	 *
+	 * 以前这里只在 `maxTurns>1` 时才取租约——单次 resume / 续跑 / 答案恢复于是完全没有保护：
+	 * qoder 同进程并发会硬撞 `SESSION_ALREADY_OPEN`，codex 跨进程则会被我们自己的兜底抢走 writer
+	 * （I-078 P1/P2/P4）。现在**每条拿到 threadId 的路径都取**。
+	 */
+	const leaseAttemptId = prepareAttemptId(run.runId);
 	let heldThreadLease: ThreadLease | undefined;
-	const claimRunThread = (threadId: string): boolean => {
-		if (!leaseAttemptId || heldThreadLease?.threadId === threadId) return true;
-		heldThreadLease = acquireThreadLease({ threadId, attemptId: leaseAttemptId, runDir: run.runDir });
-		return heldThreadLease !== undefined;
+	/**
+	 * 拿租约；拿不到时按 `waitMs` 有界排队（默认 30s，见 readThreadLeaseWaitMs）。
+	 * 为什么排队而不是立刻失败：持有者常常是"刚刚超时、正在收尾"的那一轮，等 1~3s 就能续上；
+	 * 立刻换新会话要整轮重读 brief，代价大得多。
+	 */
+	const claimRunThread = async (threadId: string, waitMs = 0): Promise<boolean> => {
+		if (heldThreadLease?.threadId === threadId) return true;
+		const deadline = Date.now() + Math.max(0, waitMs);
+		for (;;) {
+			heldThreadLease = acquireThreadLease({ threadId, attemptId: leaseAttemptId, runDir: run.runDir });
+			if (heldThreadLease) return true;
+			if (Date.now() >= deadline) return false;
+			// 持有者信息写进 progress.log：事后能回答"这次为什么等了/为什么换了会话"
+			appendRetryDetail(run.runDir, 0, `thread ${threadId.slice(0, 36)} 被另一个活跃 run 持有，排队等待`);
+			await new Promise<void>((resolve) => setTimeout(resolve, Math.min(500, Math.max(50, deadline - Date.now()))).unref?.());
+		}
 	};
 	const liveEntries: SteeringReceiptEntry[] = [];
 	const liveSession = liveSessions?.open(
@@ -81,7 +102,7 @@ export async function runSessionTurns(options: {
 					}
 				: undefined;
 			let candidate: RunResult;
-			if (resume && !claimRunThread(resume)) {
+			if (resume && !(await claimRunThread(resume, turns === 1 ? readThreadLeaseWaitMs() : 0))) {
 				candidate = { ...skipResult(run.name, `thread ${resume} 仍被另一个活跃 run 持有`), status: "failed" };
 			} else {
 				try {
@@ -100,9 +121,11 @@ export async function runSessionTurns(options: {
 					candidate = { ...skipResult(run.name, failure), status: signal?.aborted ? "aborted" : "failed" };
 				}
 			}
-			if (candidate.threadId && !claimRunThread(candidate.threadId)) {
-				candidate = { ...candidate, status: "failed", error: `thread ${candidate.threadId} 仍被另一个活跃 run 持有` };
-			}
+			// 这一轮跑完后才拿到 threadId（全新会话）：租约只是"后续 turn 与别的进程"的保护，
+			// 拿不到**不能**把已经干完的活判废——那会变成"活干完了却记 failed"。
+			// 真正的拦截在 loop 顶部：resume 之前先拿租约，拿不到才排队/失败。
+			if (candidate.threadId && !(await claimRunThread(candidate.threadId)))
+				appendRetryDetail(run.runDir, 0, `thread ${candidate.threadId.slice(0, 36)} 已被另一活跃 run 持有，本轮不再续用该会话`);
 			await liveSession?.settle();
 			unsteeredResult = candidate;
 			// continuation 发生在一个 turn 内，turns 发生在会话层；跨 turn 时必须累加而不是被新结果覆盖。
@@ -165,8 +188,10 @@ export async function runSessionTurns(options: {
 		// Ordinary runs keep their existing result shape unless steering actually took place.
 		return !steering.length && options.preserveUnsteeredResult ? unsteeredResult : { ...result, turns: turns + offset, steering };
 	} finally {
-		if (heldThreadLease) releaseThreadLease(heldThreadLease.threadId, heldThreadLease.attemptId);
+		// 先关会话再放租约：反过来会让下一个 run 拿到租约却撞上仍在打开的会话槽
+		// （SDK 只对 state==="closing" 排队，"cancel 还没跑到 close"它管不到）。
 		liveSession?.close();
+		if (heldThreadLease) releaseThreadLease(heldThreadLease.threadId, heldThreadLease.attemptId);
 	}
 }
 

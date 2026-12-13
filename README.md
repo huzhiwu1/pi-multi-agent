@@ -132,6 +132,8 @@ Codex app-server 的当前轮或 Qoder SDK 的输入流可接收实时指示；�
 每条指示同时写入该 run 的 `messages/`。实时投递成功才写 `.sent`；已收工的 run 返回 `queued`，消息在下次 resume 时注入一次，不会自动重启。
 agent 可用 MCP 工具 `pi_message` 发送 question / blocker / discovery；用 `/codex messages [run-id]` 查看。运行中的下游会通过同一 steer 通道收到发给它的 discovery。
 
+同一 `threadId` 在任一时刻只允许一个 run 使用（跨进程也一样：租约在 `~/.pi/agent/thread-leases/`）。续跑/答案恢复撞上"另一轮还在用这条会话"时，会先排队等它收工，最多等 `PI_MULTI_AGENT_THREAD_LEASE_WAIT_MS` 毫秒（默认 `30000`，设 `0` 表示不排队直接失败），等待会在 `progress.log` 留一行痕迹。
+
 需要 agent 在正常结束一轮但未提交报告时自动继续，可在启动 Pi 前设置 `PI_AGENT_MAX_TURNS=N`（默认 `1`，即不自动续轮）。开启后，每轮 `completed` 且没有 `report.json` 就 resume 同一 thread；提交报告立即收尾，达到 N 轮仍未提交则以 `endReason: "turn-limit"` 收尾。上游超时仍先走 `PI_AGENT_MAX_CONTINUATIONS` 控制的 continuation，回执的 `continuations` 与 `turns` 分开计数。
 
 ### 4. 引用原文事实（避免"凭记忆复述"）

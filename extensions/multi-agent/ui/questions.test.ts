@@ -32,6 +32,8 @@ const blocked = {
 	nextStep: "Continue with the selected option",
 };
 const threadId = "11111111-1111-4111-8111-111111111111";
+/** 供"独立分支 resume 一条没人持有的 thread"用：不参与任何并发冲突。 */
+const spareThread = "00000000-0000-4000-8000-000000000000";
 function temp(t: TestContext) {
 	const root = mkdtempSync(join(tmpdir(), "bridge-questions-"));
 	t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -186,9 +188,7 @@ test("recover 不再回写 run 目录：判活是读时投影，提问仍按会�
 	}
 	const before = readdirSync(join(f.root, "dead"));
 	await f.questions.recover();
-	// 契约变更（meta 退役 C2）：原先 recover 会把死进程的 run 回写成 orphaned。
-	// 现在 orphaned 是 store/runs.ts 的读时投影——回写等于新增写者与覆盖风险，
-	// 而"这条 run 死没死"与提问无关：threadId 还对得上就能答。
+	// 契约变更（C2）：recover 不再回写 orphaned（那是读时投影）；threadId 对得上就能答。
 	assert.deepEqual(readdirSync(join(f.root, "dead")), before, "recover 不许碰 run 目录");
 	assert.equal(readFileSync(join(f.root, "dead", "attempt.json"), "utf8").includes("orphaned"), false);
 	assert.equal(f.questions.open().length, 1, "提问列表不因进程死活而变（过期只看 expiresAt）");
@@ -217,7 +217,7 @@ process.stdin.on('end', () => {
  fs.appendFileSync(${JSON.stringify(inputs)}, JSON.stringify({args, prompt}) + '\\n');
  const report = resume ? {...${JSON.stringify(blocked)}, status: 'completed', blocker: '', nextStep: '', summary: 'answered'} : ${JSON.stringify(blocked)};
  fs.writeFileSync(args[args.indexOf('-o')+1], JSON.stringify(report));
- if (!args.includes('--missing-thread')) console.log(JSON.stringify({type:'thread.started',thread_id:${JSON.stringify(threadId)}}));
+ if (!args.includes('--missing-thread')) console.log(JSON.stringify({type:'thread.started',thread_id: resume ? args[args.indexOf('resume')+1] : ${JSON.stringify(threadId)}}));
  console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:JSON.stringify(report)}}));
  console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:1, output_tokens:1}}));
 });
@@ -282,7 +282,9 @@ test("strict validation keeps awaiting distinct from failed and lets independent
 		baseCwd: repoCwd,
 		tasks: [
 			{ id: "a", task: "ask A", sandbox: "read", transport: "app-server", binPath: f.bin },
-			{ id: "b", task: "independent", sandbox: "read", transport: "app-server", binPath: f.bin, resume: threadId },
+			// b 的 resume 换成一条**没人持有**的 thread：原先它复用 fixture 的固定 threadId，
+			// 而 a 正持有那条会话，按 I-078 的租约契约 b 必须排队/失败（那是 P1/P2，另有用例守）。
+			{ id: "b", task: "independent", sandbox: "read", transport: "app-server", binPath: f.bin, resume: spareThread },
 			{ id: "c", needs: ["a"], task: "dependent", sandbox: "read", transport: "app-server", binPath: f.bin },
 		],
 	});
