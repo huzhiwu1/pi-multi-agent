@@ -536,8 +536,11 @@ export function registerFollowCommand(pi: ExtensionAPI, router: CommandRegistrar
 	let uiCtx: ExtensionContext | undefined;
 	const controller = createFollowController({
 		setWidget: (lines) => {
-			// setWidget 只在 TUI 模式存在：没有 widget 面（json/print 或 ctx 已失效）时这一帧直接返回。
-			const ui = uiCtx?.ui;
+			// 为什么要有 state.uiCtx 兜底（2026-12-13 用户实测“alt+w 没反应”）：
+			// 这里的 uiCtx 只在 `/codex watch` 的 handler 里赋过值，从没跑过该命令的会话里它是空的，
+			// 于是 alt+w 每次都在“静默 return”上死掉——按键看着像坏的。工具调用会持续更新
+			// state.uiCtx，直接回落到它即可。
+			const ui = uiCtx?.ui ?? state.uiCtx?.ui;
 			if (!ui || typeof ui.setWidget !== "function") return;
 			try {
 				ui.setWidget(FOLLOW_WIDGET_KEY, lines, { placement: "belowEditor" });
@@ -550,7 +553,7 @@ export function registerFollowCommand(pi: ExtensionAPI, router: CommandRegistrar
 		},
 		notify: (text) => {
 			try {
-				uiCtx?.ui.notify(text, "info");
+				(uiCtx?.ui ?? state.uiCtx?.ui)?.notify(text, "info");
 			} catch {
 				/* 同上：通知失败不影响执行 */
 			}
@@ -591,7 +594,7 @@ export function registerFollowCommand(pi: ExtensionAPI, router: CommandRegistrar
 	// 命令之外再给一枚按键：观察"别的 agent 在干嘛"不该需要打字。
 	registerWatchFocus(pi, controller, state, (text) => {
 		try {
-			uiCtx?.ui.notify(text, "info");
+			(uiCtx?.ui ?? state.uiCtx?.ui)?.notify(text, "info");
 		} catch {
 			/* ctx 失效：回话发不出去不影响切换 */
 		}

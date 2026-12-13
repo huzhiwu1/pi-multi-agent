@@ -1,8 +1,11 @@
+import { statSync } from "node:fs";
+import { join } from "node:path";
 import type { BridgeEvents } from "../bridge/bridge-events.js";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { AgentName, Board, BoardRow, BoardState, RunResult } from "../core/types.js";
 import type { CostVector } from "../store/cost.js";
-import { WIDGET_ON, WIDGET_ROWS } from "../core/config.js";
+import { RUNS_DIR, WIDGET_ON, WIDGET_ROWS } from "../core/config.js";
+import { readCardEvents } from "./run-card.js";
 import { formatAgentTarget } from "../core/agents-config.js";
 
 /**
@@ -180,6 +183,39 @@ export function boardLines(allRows: readonly BoardRow[], now = Date.now(), visib
 }
 
 export function createBoard(getCtx: () => ExtensionContext | undefined, store: BoardState, isolateErrors = false): Board {
+	/**
+	 * 当前焦点 run 的事件尾部（底部面板的第二段）。
+	 *
+	 * 为什么放这里：对话里的运行卡是条目，新消息会把它们顶上去——人真正想看“它现在在干嘛”时
+	 * 不该往上翻。能就地重绘的表面只有底部 widget，所以面板除了“谁在跑”还要给一截动作流。
+	 *
+	 * 只保留 1 个缓存位：面板只有一个焦点，而模块级无界缓存是禁止的（AGENTS.md）。
+	 */
+	let tailCache: { key: string; lines: string[] } = { key: "", lines: [] };
+	function focusTail(rows: readonly BoardRow[]): string[] {
+		const running = rows.filter((row) => !row.done);
+		// 焦点 = 最新启动的那个：默认盯“刚派出去的”，而不是随机一个。
+		const focus = running.length ? running.reduce((left, right) => (right.startedAt > left.startedAt ? right : left)) : undefined;
+		if (!focus) return [];
+		const eventsPath = join(RUNS_DIR, focus.id, "events.jsonl");
+		let version = "";
+		try {
+			const stat = statSync(eventsPath);
+			version = `${stat.size}:${stat.mtimeMs}`;
+		} catch {
+			return tailCache.lines;
+		}
+		const key = `${eventsPath}:${version}`;
+		if (key !== tailCache.key) {
+			// 折叠口径与卡片一致：只看动作行（结果行常常是整段文件内容）。
+			const actions = readCardEvents(eventsPath)
+				.filter((event) => event.kind === "tool" || event.kind === "command")
+				.slice(-3);
+			tailCache = { key, lines: actions.map((event) => paint("dim", `   → ${event.text.slice(0, 68)}`)) };
+		}
+		return tailCache.lines;
+	}
+
 	function boardDraw(): void {
 		// setWidget 只在 TUI 里存在：非 TUI 模式（json/print）或注入层没带 ui 时这一帧不画。
 		const ui = getCtx()?.ui;
@@ -195,6 +231,8 @@ export function createBoard(getCtx: () => ExtensionContext | undefined, store: B
 		const now = Date.now();
 		// 截断与计数都在 boardLines 里做一次（单一源）：这里只把全部行交出去。
 		const lines = boardLines([...store.boardRows.values()], now);
+		// 第二段：当前焦点 run 的动作流（底部就地更新，不跟着对话滚动）。
+		const tail = focusTail([...store.boardRows.values()]);
 		// 讨论块：缩进两级与"执行"区分；只在有活跃/刚裁决的讨论时出现。
 		const discussionLines = [...(store.discussions?.values() ?? [])].flatMap((progress) => {
 			if (progress.state === "decided" && progress.headline) return [paint("ok", `⚖ ${progress.headline}`)];
@@ -207,7 +245,7 @@ export function createBoard(getCtx: () => ExtensionContext | undefined, store: B
 			return [`${title} · 一致 ${progress.agree}/${progress.total}`, ...rows, ...undecided];
 		});
 		// 不再单独渲染图例：一行符号已经够挤，用户明确说"显示太拥挤"。
-		ui.setWidget("agents", [...lines, ...discussionLines], { placement: "belowEditor" });
+		ui.setWidget("agents", [...lines, ...tail, ...discussionLines], { placement: "belowEditor" });
 	}
 
 	function boardFlush(): void {

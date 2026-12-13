@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createBoard } from "./board.js";
+import { RUNS_DIR } from "../core/config.js";
 import { formatAgentTarget } from "../core/agents-config.js";
 import { createExtensionState } from "../app/state.js";
 import type { BoardState } from "../core/types.js";
@@ -283,6 +284,44 @@ test("没有 profile 也读不到 CLI 配置时，看板行仍要写出是哪个
 	} finally {
 		if (before === undefined) delete process.env.CODEX_HOME;
 		else process.env.CODEX_HOME = before;
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("底部面板带焦点 run 的动作尾部：实时流在底部就地更新，不用往上翻", () => {
+	const calls: any[][] = [];
+	let ctx: ExtensionContext | undefined;
+	const store: BoardState = { boardRows: new Map() };
+	const board = createBoard(() => ctx, store);
+	ctx = { ui: { setWidget: (...args: any[]) => calls.push(args) } } as unknown as ExtensionContext;
+	const id = `focus-${Date.now()}`;
+	const dir = join(RUNS_DIR, id);
+	mkdirSync(dir, { recursive: true });
+	try {
+		writeFileSync(
+			join(dir, "events.jsonl"),
+			[
+				JSON.stringify({ kind: "tool.call", id: "c1", name: "Bash", summary: "rg --files" }),
+				JSON.stringify({ kind: "tool.result", id: "c1", ok: true, summary: "一整段文件内容（不该出现在折叠视图）" }),
+				JSON.stringify({ kind: "tool.call", id: "c2", name: "Read", summary: "README.md" }),
+			].join("\n"),
+		);
+		board.boardAdd(id, "codex", "扫目录");
+		board.boardDraw();
+		const [key, lines] = calls.pop()!;
+		assert.equal(key, "agents");
+		const body = lines.map(stripAnsi);
+		assert.ok(
+			body.some((line: string) => line.includes("→ Bash rg --files")),
+			body.join("\n"),
+		);
+		assert.ok(
+			body.some((line: string) => line.includes("→ Read README.md")),
+			body.join("\n"),
+		);
+		// 结果行不进底部（大段原文会把面板淹掉）——与卡片的折叠口径一致
+		assert.ok(!body.some((line: string) => line.includes("一整段文件内容")));
+	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
