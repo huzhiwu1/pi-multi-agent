@@ -51,12 +51,20 @@ export function registerWatchFocus(
 			return;
 		}
 		const pick = live[cursor % live.length];
+		// 只有一个在跑、且已经在跟它 → 这一次按键是"收起"（注释与产品口径都这么写，
+		// 之前实现只会重复聚焦同一个，人只能等 30s 空闲超时或敲 /codex watch off 才能回面板）。
+		if (live.length === 1 && state.following === pick.id) {
+			controller.stop();
+			state.following = undefined;
+			notify("已收起跟随，底部交还给面板。再按一次重新聚焦。");
+			return;
+		}
 		cursor = (cursor + 1) % live.length;
 		state.following = pick.id;
 		controller.follow(join(state.runsDir, pick.id));
 		// 序号报"当前焦点是第几个"：cursor 已经前进过一格，所以用 (cursor-1) 回到刚选中的位置。
 		const position = ((cursor - 1 + live.length) % live.length) + 1;
-		const more = live.length > 1 ? `（${position}/${live.length}，再按一次换下一个）` : "（只剩这一个）";
+		const more = live.length > 1 ? `（${position}/${live.length}，再按一次换下一个）` : "（再按一次收起）";
 		notify(`聚焦 ${pick.label || pick.id}${more}`);
 	};
 	// 两个绑定：`alt+w` 在部分终端/复用器里会被吞掉（与 alt+q 同一类问题），`ctrl+shift+w` 是兜底。
