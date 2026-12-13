@@ -40,6 +40,31 @@
 | 2 | **`attempt.json` 只允许一个写者模块** | 它现在由 `core/run-identity.ts` 写（fencing），而 `updateMeta` 的调用点有 4+ 个（mcp-trace / finalize / recovery / retry-phase）。两边各自 read-modify-write 必然互相覆盖——这正是当初 attempt.json 从 meta 独立出来的原因。合并写入必须收进同一模块 |
 | 3 | **prune 的活 run 保护用三重 OR** | `attempt.json.status==="running"` 或 存在场标记 或 日志相位 launched。删目录不可逆，三者任一缺失（老目录、重启瞬间、标记未落盘）都不该导致误删 |
 
+## 2.2 真实清单（grep 实测，比原估的多）
+
+原估"剩 3 处读端"，实测是 **10 个模块**。逐处列出，谁接手都别再自己 grep：
+
+| 模块:行 | 读什么字段 | 替代来源 | 状态 |
+|---|---|---|---|
+| `store/recent-runs.ts:40,77` | name/status/startedAt/profile | 日志 settled | ✅ 已改（`959cfb6`） |
+| `store/job-query.ts` / `metrics.ts` / `receipt.ts(turns/steering)` | 见各自注释 | 日志 settled | ✅ 上一批 |
+| `ui/follow-view.ts:271` | status（判断是否终态、停定时器） | 日志 settled 或 `attempt.json.status` | ⏳ |
+| `ui/commands.ts:254,270` | agent/status/durationMs/verify/error/configDir/threadId | 日志 settled（configDir/threadId 需补进 settled） | ⏳ |
+| `ui/commands.ts:376` | 同上（历史 run 列表） | 同上 | ⏳ |
+| `ui/questions.ts:89,90,238,354` | status/threadId/**questionRevision** | 日志 + 提问账本自身 | ⏳ **有语义依赖** |
+| `store/runs.ts:151,256,269` | status/ownerPid（判活 + prune 保护） | `attempt.json` + 日志相位 + 在场标记 | ⏳ |
+| `core/resume-run.ts`（3 处） | threadId/cwd 等恢复字段 | `attempt.json` | ⏳ |
+| `ui/merge-action.ts`（2 处） | patch/verify/worktree 等 | 日志 settled | ⏳ |
+| `store/run-meta.ts` | 写端 + RMW | 删除（并入 `attempt.json` 单写者） | ⏳ 最后一步 |
+| `orchestration/b3-audit.ts:36` | `DERIVED_FILES = ["meta.json"]` | 清空该常量 | ⏳ 最后一步 |
+
+### 两个真实的语义阻塞（必须先解决，否则只能"看起来 migrated"）
+
+1. **`questionRevision`**：`ui/questions.ts` 用它判断"这条提问是否已被新提问取代"。
+   日志与 `attempt.json` 目前都没有这个字段 → 要么补进 settled，要么改成由提问账本自身维护。
+2. **`configDir` / `threadId` 在 `commands.ts` 的用途**：`/codex log` 要指向 qoder 原生会话文件。
+   `threadId` 日志里有，`configDir` 没有 → 需补，或由 profile 反查。
+
 ## 3 不做什么
 
 - 不引入 `state.json` / `run.json` 之类的新派生文件（只是把 meta 改名）
