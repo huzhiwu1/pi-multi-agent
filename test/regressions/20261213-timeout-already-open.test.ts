@@ -95,3 +95,43 @@ test("反向断言：普通失败（非 already open）不触发换会话，也�
 	assert.equal(outcome.result.status, "failed");
 	assert.equal(outcome.continuations, 1);
 });
+
+test("自定义答复契约（respondWith）不再套通用 AgentReport 校验：讨论立场不被判 failed", async () => {
+	// 现场：讨论参与方按 respondWith 交了一份立场 JSON，却被通用契约校验成
+	// invalid-field(report/blocker) → 判 failed → 去"修报告" → 撞 thread closing → 整场降级。
+	// 锁住：respondWith 任务只做安全边界校验（越界/只读），不校验答复形状。
+	const { validateReport, captureWorkspace } = await import("../../extensions/multi-agent/run/validation.js");
+	const { mkdtempSync, rmSync } = await import("node:fs");
+	const { tmpdir } = await import("node:os");
+	const { join } = await import("node:path");
+	const { spawnSync } = await import("node:child_process");
+	const cwd = mkdtempSync(join(tmpdir(), "respond-with-"));
+	// 基线快照要求真仓库：非 git 目录会得到 diff-unavailable，那是另一条判据（fail-closed）。
+	spawnSync("git", ["init", "-q"], { cwd });
+	// 空仓库没有 HEAD：基线快照会判 diff-unavailable，所以先落一个提交。
+	spawnSync("git", ["-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "base"], { cwd });
+	try {
+		const envelope = JSON.stringify({
+			status: "completed",
+			summary: "建议采纳 A",
+			report: { claim: "A 现状收口", evidence: ["e1"], risks: [], verdict: "agree", confidence: 0.8, answered: [] },
+		});
+		const position = validateReport(envelope, {
+			spec: { task: "给个立场", sandbox: "read", respondWith: "只输出立场 JSON", profile: "codex" } as never,
+			cwd,
+			baseline: captureWorkspace(cwd),
+		});
+		assert.deepEqual(position.validation.errors, [], "立场形状由 respondWith 定义，通用契约不该判它");
+		assert.equal(position.report?.status, "completed", "解析出的 report 仍保留（调用方要读它）");
+
+		// 反向断言：没有 respondWith 时通用契约照旧生效（否则等于把契约校验整体关掉）
+		const plain = validateReport(envelope, {
+			spec: { task: "实现", sandbox: "read", profile: "codex" } as never,
+			cwd,
+			baseline: captureWorkspace(cwd),
+		});
+		assert.ok(plain.validation.errors.length > 0, "无 respondWith 时仍要按通用契约判错");
+	} finally {
+		rmSync(cwd, { recursive: true, force: true });
+	}
+});

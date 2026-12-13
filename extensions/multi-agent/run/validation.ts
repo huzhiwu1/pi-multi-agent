@@ -228,6 +228,14 @@ export function validateReport(
 		actualFiles: changedSince(context.baseline, after),
 	};
 	const error = (code: string, message: string) => validation.errors.push({ code, message });
+	/**
+	 * 调用方自定义了答复契约（`spec.respondWith`，讨论的立场 JSON 就是这个）：
+	 * 通用 AgentReport 契约（status/summary/report/blocker…）**不再适用**。
+	 * 实测 2026-12-13：讨论参与方被套上通用契约 → invalid-field(report/blocker) → 判 failed →
+	 * 又去"修报告"并撞上 app-server 的 `thread … is closing`，一个正确答案两次判废。
+	 * 只读与越界校验照旧——那些是安全边界，和答复形状无关。
+	 */
+	const customContract = Boolean(context.spec.respondWith);
 	let report: AgentReport | undefined;
 	const start = text.indexOf("{");
 	const end = text.lastIndexOf("}");
@@ -238,7 +246,7 @@ export function validateReport(
 		report = parseAgentReport(candidate);
 		const fields = { ...(parsed as Record<string, unknown>) };
 		if (!Object.hasOwn(fields, "tests")) fields.tests = "";
-		validateReportFields(fields, error);
+		if (!customContract) validateReportFields(fields, error);
 	} catch (e) {
 		if (!(e instanceof SyntaxError)) {
 			error("invalid-json", "最终答复须为一个合法 JSON 对象");
@@ -255,8 +263,10 @@ export function validateReport(
 				const fields = { ...(salvaged as Record<string, unknown>) };
 				// 只补 `tests`：blocker/nextStep 缺省会影响 DAG 的父失败传播判定
 				// （实测补全部默认值让 4 条 dag/validation 用例红）。**不要顺手补别的**。
-				if (!Object.hasOwn(fields, "tests")) fields.tests = "";
-				validateReportFields(fields, error);
+				if (!customContract) {
+					if (!Object.hasOwn(fields, "tests")) fields.tests = "";
+					validateReportFields(fields, error);
+				}
 			}
 		}
 	}
@@ -274,8 +284,12 @@ export function validateReport(
 			"base-drift",
 			"执行期间 git HEAD 或仓库根变了（多半是别的任务/你自己刚提交）。本次结论作废，但产物通常仍有效：检查改动后重新派发即可，不需要改代码",
 		);
-	validateChangedFiles(report, context, validation, error);
-	if (report?.status === "partial" || report?.status === "blocked") error("report-not-completed", report.status);
+	// 自定义契约的答复里没有 changedFiles 字段，也不带 status/partial 语义（那是通用契约的概念）：
+	// 对它跑这两项等于用错标尺量长度。
+	if (!customContract) {
+		validateChangedFiles(report, context, validation, error);
+		if (report?.status === "partial" || report?.status === "blocked") error("report-not-completed", report.status);
+	}
 	// concurrent-change* 是「留痕不判死」的观察项（见 validateChangedFiles 的归因说明），
 	// 不能把它们算成失败，否则豁免等于没做。
 	validation.ok = validation.errors.every((e) => e.code.startsWith("concurrent-change") || e.code === "scope-drift");
