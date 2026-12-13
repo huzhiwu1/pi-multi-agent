@@ -57,6 +57,17 @@ export interface Receipt extends RunAudit, Pick<RunResult, "warm" | "handshakeMs
 	loginSkipped?: boolean;
 	cancelReason?: string;
 	steering?: { turn: number; status: "applied" | "dropped"; reason?: string }[];
+	/**
+	 * **这次到底用的什么**（G15）：一项一块，不再散在三个平级字段里。
+	 * 缺哪项就不写哪项——不许用请求值冒充实际值（那正是 I-012/016 的静默回退）。
+	 */
+	actual?: {
+		readonly binVersion?: string;
+		readonly model?: string;
+		readonly effort?: string;
+		/** 实际值与请求值不一致时的原因（例如模型目录拉取失败回落）。 */
+		readonly fallbackReason?: string;
+	};
 	/** 可见效果粗判：applied 只表示插话后工具数增加，不是服从性判定。 */
 	steerEffect?: SteerEffectSummary;
 	artifacts: ReceiptArtifact[];
@@ -170,6 +181,21 @@ function describeArtifact(path: string, kind: ReceiptArtifact["kind"], baseDir: 
 }
 
 /** 由一次 attempt 的结果构造回执；非终态返回 undefined */
+/**
+ * 把"实际用的东西"收成一个块。
+ * 三项都可能缺（探测不到就宁可缺，不编造）；全缺且无回落原因时连 actual 都不出现，
+ * 这样回执字节不会因为空对象而变化。
+ */
+function actualOf(result: Parameters<typeof buildReceipt>[1]): { actual?: NonNullable<Receipt["actual"]> } {
+	const actual = {
+		...(result.agentVersion && { binVersion: result.agentVersion }),
+		...(result.modelResolved && { model: result.modelResolved }),
+		...(result.effortResolved && { effort: result.effortResolved }),
+		...(result.modelFallback && { fallbackReason: result.modelFallback }),
+	};
+	return Object.keys(actual).length ? { actual } : {};
+}
+
 export function buildReceipt(
 	runId: string,
 	result: RunResult,
@@ -235,7 +261,6 @@ export function buildReceipt(
 		...(result.unauditedRoots && { unauditedRoots: result.unauditedRoots }),
 		...(result.controlLevel && { controlLevel: result.controlLevel }),
 		...(result.factsDigest?.length && { factsDigest: result.factsDigest }),
-		...(result.modelFallback && { modelFallback: result.modelFallback }),
 		...(result.modelCatalog && { modelCatalog: result.modelCatalog }),
 		// 暖启动证据：复用命中（warm）与首次握手成本（handshakeMs）
 		...(result.warm !== undefined && { warm: result.warm }),
@@ -247,9 +272,7 @@ export function buildReceipt(
 		model: spec?.model,
 		effort: spec?.effort,
 		// 请求值 vs 实际值分开记：用户要的是"实际哪一版/哪个模型跑的"，只有请求值回答不了
-		...(result.modelResolved && { modelResolved: result.modelResolved }),
-		...(result.effortResolved && { effortResolved: result.effortResolved }),
-		...(result.agentVersion && { agentVersion: result.agentVersion }),
+		...actualOf(result),
 		artifacts,
 		artifactsEmptyReason: emptyReason,
 		noArtifactByDesign: status === "done" && artifacts.length === 0,

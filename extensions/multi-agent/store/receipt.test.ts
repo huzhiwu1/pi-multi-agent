@@ -174,9 +174,11 @@ test("G15：回执区分请求值与实际值，并记录 CLI 版本", () => {
 	} as unknown as Parameters<typeof buildReceipt>[1];
 	const receipt = buildReceipt("r1", result, { task: "t", structured: false } as never);
 	assert.ok(receipt);
-	assert.equal(receipt.modelResolved, "gpt-6.2-sol");
-	assert.equal(receipt.effortResolved, "high");
-	assert.equal(receipt.agentVersion, "codex-cli 1.2.3");
+	assert.deepEqual(receipt.actual, {
+		binVersion: "codex-cli 1.2.3",
+		model: "gpt-6.2-sol",
+		effort: "high",
+	});
 });
 
 test("G15 反向：没解析出来时不写这几个字段（不许编造）", () => {
@@ -185,8 +187,7 @@ test("G15 反向：没解析出来时不写这几个字段（不许编造）", (
 	>[1];
 	const receipt = buildReceipt("r2", result, { task: "t", structured: false } as never);
 	assert.ok(receipt);
-	assert.equal(receipt.modelResolved, undefined);
-	assert.equal(receipt.agentVersion, undefined);
+	assert.equal(receipt.actual, undefined, "探测不到就整块不写，不许留空对象");
 });
 
 test("G15 反向（评审 F1）：请求 model 与解析 model 不同时，两个字段必须各说各的", () => {
@@ -202,7 +203,7 @@ test("G15 反向（评审 F1）：请求 model 与解析 model 不同时，两�
 	const receipt = buildReceipt("r3", result, { task: "t", structured: false, model: "luna" } as never);
 	assert.ok(receipt);
 	assert.equal(receipt.model, "luna", "请求值保持原样");
-	assert.equal(receipt.modelResolved, "deepseek-v4-pro", "实际值是别名展开后的模型名");
+	assert.equal(receipt.actual?.model, "deepseek-v4-pro", "实际值是别名展开后的模型名");
 });
 
 test("G15 反向（评审 F2）：app-server 回退时不许把请求模型写成实际模型", () => {
@@ -217,6 +218,6 @@ test("G15 反向（评审 F2）：app-server 回退时不许把请求模型写�
 	} as unknown as Parameters<typeof buildReceipt>[1];
 	const receipt = buildReceipt("r4", result, { task: "t", structured: false, model: "gpt-6.2-sol" } as never);
 	assert.ok(receipt);
-	assert.equal(receipt.modelResolved, undefined, "回退后真实模型未知，不许拿请求值冒充");
-	assert.equal(receipt.modelFallback, "model not in catalog", "回退原因要保留");
+	assert.equal(receipt.actual?.model, undefined, "回退后真实模型未知，不许拿请求值冒充");
+	assert.equal(receipt.actual?.fallbackReason, "model not in catalog", "回退原因要保留");
 });
