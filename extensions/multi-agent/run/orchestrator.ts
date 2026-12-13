@@ -8,6 +8,7 @@ import { prepareOutputSchema, type DelegationPreflightOptions } from "../core/br
 import type { TransportName } from "../bridge/transport.js";
 import { randomUUID } from "node:crypto";
 import type { Lease } from "./leases.js";
+import { announceWriter, foreignWriters as countForeignWriters, retireWriter } from "./presence.js";
 import type { AgentName, Board, ExtensionState, PrepOk, RunResult, TaskSpec } from "../core/types.js";
 import { AdmissionError } from "./scheduler.js";
 import {
@@ -84,7 +85,6 @@ export function createOrchestrator(
 	services?: Pick<
 		ExtensionState,
 		| "scheduler"
-		| "leases"
 		| "bridgeEvents"
 		| "costs"
 		| "questions"
@@ -97,7 +97,7 @@ export function createOrchestrator(
 		| "lifecycle"
 	>,
 ) {
-	const { scheduler, leases, bridgeEvents, questions, memory, liveSessions, refreshAgentStatus, lastCtx } = services ?? {};
+	const { scheduler, bridgeEvents, questions, memory, liveSessions, refreshAgentStatus, lastCtx } = services ?? {};
 	const runsDir = services?.runsDir ?? RUNS_DIR; // 装配根注入优先；老测试退回模块常量
 	const validationEnabled = process.env.PI_CODEX_VALIDATE === "1";
 
@@ -272,6 +272,10 @@ export function createOrchestrator(
 		} as TaskSpec;
 		const p = prepareSpec(spec, baseCwd);
 		if ("error" in p) return skipResult(spec.name ?? "run", p.error);
+		// 在场标记：让**别的 Pi 会话**知道"这个仓库有人在写"，从而自动开 worktree 而不是互踩。
+		// 只读任务不登记（它不改盘，登记会让并发只读任务把对方误判成写冲突）。
+		const presence = (spec.sandbox ?? "workspace") === "read" ? undefined : announceWriter(baseCwd, p.runId);
+		const touchPresence = () => presence?.touch();
 		const steeringHistory = spec.answer ? readSteeringHistory(p.runDir) : undefined;
 		const phase = prepareSpawnPhase(spec, p, config.permissions);
 		// 空 brief 等于让 agent 在黑暗里跑：宁可当场失败，也不留一个 0 字节的目录骗人
@@ -361,7 +365,11 @@ export function createOrchestrator(
 					sandboxLabel: repairing ? SANDBOX.read : sandboxMode,
 					planOnly: !repairing && p.planOnly,
 					signal,
-					onProgress,
+					// 进度即心跳：不刷就会在第 10 分钟过期，别的会话便以为没人写
+					onProgress: (t: string) => {
+						touchPresence();
+						onProgress?.(t);
+					},
 				};
 				const bridgeAttempt = bridgeEvents?.start({
 					runId: p.runId,
@@ -513,6 +521,8 @@ export function createOrchestrator(
 		// 四条派发路径共用这一出口：结算即上报（detach 靠它逐个落盘）。
 		const runOne = async (sp: TaskSpec, id?: string): Promise<RunResult> => {
 			const result = await spawnOne(tagged(sp), baseCwd, signal, onProgress, onStarted, id, detached);
+			// 收工立刻撤掉在场标记：留着会让别的会话在 10 分钟内白开一棵 worktree
+			retireWriter(result.id);
 			try {
 				onResult?.(result);
 			} catch {
@@ -573,7 +583,9 @@ export function createOrchestrator(
 		// 跨进程协商（G13）：`writers` 只数本批任务，两个 Pi 各派 1 个写任务时双方都算出 1，
 		// 于是都不开 worktree，最终同 cwd 互写（谁也看不见谁）。把"别的进程正在同仓库写"也算进来，
 		// 第二个实例就会自动升级成 worktree（非 git 仓库则退化为串行）。
-		const foreignWriters = leases?.countForeignWriters(baseCwd) ?? 0;
+		// 在场标记（run/presence.ts）而不是共享租约：租约是准入闸门，启用就会把 qoder 挡住
+		// （bridge/transport.ts 明确要求 qoder 未绑定租约），拿它探测跨会话写冲突代价太大。
+		const foreignWriters = countForeignWriters(baseCwd);
 		const contended = writers > 1 || (writers > 0 && foreignWriters > 0);
 		const useWorktree = !serialize && contended && isGitRepo(baseCwd);
 		const limit = serialize ? 1 : contended ? (useWorktree ? MAX_PARALLEL : 1) : MAX_PARALLEL;
