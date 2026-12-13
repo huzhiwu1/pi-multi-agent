@@ -45,6 +45,7 @@ import { resolveDelegationRole, type LoadedRole } from "../prompt/role-loader.js
 import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import { checkAgentsConfig, pickProfile, resolveModelSpec } from "../core/agents-config.js";
 import { updateIdentity } from "../core/run-identity.js";
+import { spawnHook } from "../core/boundary-evidence.js";
 import { withModelFixHint } from "../core/model-guard.js";
 import { readNativeInventory } from "../core/native-inventory.js";
 import { homedir } from "node:os";
@@ -290,8 +291,11 @@ export function createOrchestrator(
 		}
 		const { wt, runCwd, validationContext, prof, agent, configDir, sandboxMode, outputSchema, model, effort, contextWindow } = phase;
 		// 把"这次到底谁在跑、用什么模型"写进身份文件：运行卡/排障都只能从它读（meta.json 已退役）。
-		// 写失败不拦派发：它是展示/排查用的事实，不是 fencing 的前提。
-		updateIdentity(p.runDir, { agent, profile: prof.name, ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
+		// 写失败不拦派发，但必须留痕——否则卡片会安静地回落到 CLI 默认模型去显示一个没用的模型名
+		// （2026-12-13 实测：显示 gpt-6.3-astra、实际 gpt-6.2-sol），这正是这次要消除的那类谎言。
+		if (!updateIdentity(p.runDir, { agent, profile: prof.name, ...(model ? { model } : {}), ...(effort ? { effort } : {}) })) {
+			spawnHook(p.runDir, `identity-model-write-failed: agent=${agent} profile=${prof.name}`, null, 0);
+		}
 		let budget = phase.budget;
 		let prompt = phase.prompt,
 			didStart = false,
@@ -499,6 +503,9 @@ export function createOrchestrator(
 		if (res.modelFallback) {
 			res.modelResolved = undefined;
 			res.effortResolved = undefined;
+			// 身份文件里的 model/effort 是"请求值"，这一刻已经不代表实际——必须删掉并标记，
+			// 否则运行卡会继续把请求模型当实际模型显示（回执这边已经按"未知"处理了，两边口径要一致）。
+			updateIdentity(p.runDir, { model: undefined, effort: undefined, modelFallback: res.modelFallback });
 		}
 		if (res.agentVersion === undefined) {
 			// 只读缓存，不为了一个字段多起一个进程（版本在能力探测时就记下了）

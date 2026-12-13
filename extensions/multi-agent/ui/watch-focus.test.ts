@@ -53,9 +53,10 @@ test("alt+w：有在跑的 agent 时循环切换并报出聚焦对象", async ()
 	);
 	await shortcuts[0].handler();
 	await shortcuts[0].handler();
-	assert.deepEqual(followed, ["/runs/r1", "/runs/r2"], "按一次换一个，循环");
-	assert.match(notes[0], /alpha/);
-	assert.match(notes[1], /beta.*2\/2/);
+	// 最新启动的先看（与面板第二段"盯最新那个"一致），再往旧的走
+	assert.deepEqual(followed, ["/runs/r2", "/runs/r1"], "按一次换一个，最新优先");
+	assert.match(notes[0], /beta/);
+	assert.match(notes[1], /alpha.*2\/2/);
 });
 
 test("循环含「面板」这一格：面板 → agent1 → agent2 → 面板", async () => {
@@ -82,7 +83,7 @@ test("循环含「面板」这一格：面板 → agent1 → agent2 → 面板",
 	await shortcuts[0].handler(); // r1 → r2
 	await shortcuts[0].handler(); // r2 → 面板
 	await shortcuts[0].handler(); // 面板 → r1（能再进去）
-	assert.deepEqual(followed, ["/runs/r1", "/runs/r2", "/runs/r1"], "遍历所有在跑的 run 再回到面板");
+	assert.deepEqual(followed, ["/runs/r2", "/runs/r1", "/runs/r2"], "最新优先遍历完再回到面板");
 	assert.equal(stopped, 1, "回到面板时必须停跟随，否则面板会一直让位");
 	assert.match(notes[2], /回到面板/);
 });

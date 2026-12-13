@@ -7,9 +7,10 @@
  * 边界：只读 state.boardRows / state.following，渲染全部交给注入的 controller。
  * 与 follow-view 的契约：controller.stop()/follow(runDir) 负责画，本模块只决定"画谁"。
  */
-import { appendFileSync } from "node:fs";
+import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { AGENT_DIR } from "../core/config.js";
 import type { ExtensionState } from "../core/types.js";
 import type { FollowController } from "./follow-view.js";
 
@@ -34,7 +35,9 @@ export function registerWatchFocus(
 	const trace = (key: string, note: string) => {
 		if (process.env.PI_CODEX_DEBUG_SHORTCUT !== "1") return;
 		try {
-			appendFileSync(join(state.runsDir, "shortcut-debug.log"), `${new Date().toISOString()} ${key} ${note}\n`);
+			// 写到 AGENT_DIR 而不是 runs 根：runs 根只放 run 目录，混进一个文件会让 latest/遍历类逻辑多一次误判。
+			mkdirSync(join(AGENT_DIR, "logs"), { recursive: true });
+			appendFileSync(join(AGENT_DIR, "logs", "shortcut-debug.log"), `${new Date().toISOString()} ${key} ${note}\n`);
 		} catch {
 			/* 排障日志写不进去不影响按键本身 */
 		}
@@ -47,7 +50,9 @@ export function registerWatchFocus(
 	 * `state.following === undefined` 就代表面板模式（board 自己重绘摘要行）。
 	 */
 	const cycle = async () => {
-		const live = [...state.boardRows.values()].filter((row) => !row.done).sort((left, right) => left.startedAt - right.startedAt);
+		// 顺序必须与面板一致（最新启动的排最前）：面板第二段画的就是"最新那个"的动作流，
+		// 若这里按升序，第一次按 alt+w 会跳到最旧那个，人看到的是"面板显示 A、按键却聚焦 B"。
+		const live = [...state.boardRows.values()].filter((row) => !row.done).sort((left, right) => right.startedAt - left.startedAt);
 		const showPanel = () => {
 			controller.stop(); // 停跟随 → onIdleStop 之外由这里显式清焦点，否则面板会一直让位
 			state.following = undefined;
@@ -72,9 +77,9 @@ export function registerWatchFocus(
 				: "（再按一次回到面板）";
 		notify(`聚焦 ${pick.label || pick.id}${more}`);
 	};
-	// 两个绑定：`alt+w` 在部分终端/复用器里会被吞掉（与 alt+q 同一类问题），`ctrl+shift+w` 是兜底。
-	// 注意：传统终端根本分不出 ctrl+shift+w 与 ctrl+w（都是 0x17），所以这条兜底在 iTerm2/Terminal 上
-	// 实际无效，真正可靠的入口是命令侧 `/codex focus`（见 registerFollowCommand）。
+	// `alt+w` 是主绑定（终端把 Option 配成 Esc+ 时可用）。`ctrl+shift+w` 只在支持 kitty keyboard
+	// protocol 的终端（kitty/wezterm/ghostty）里能被区分；传统终端把它和 ctrl+w 编成同一个 0x17，
+	// 那条路是无效的——所以真正可靠的兜底是命令 `/codex focus`，不是第二个键。
 	for (const key of ["alt+w", "ctrl+shift+w"] as const) {
 		pi.registerShortcut(key, {
 			description: "在正在跑的 agent 之间切换实时视图（再按一次换下一个）",

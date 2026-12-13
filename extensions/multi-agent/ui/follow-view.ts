@@ -15,8 +15,6 @@ import { join } from "node:path";
 import { IDLE_STALL_SEC, RUNS_DIR } from "../core/config.js";
 import { readHeartbeat } from "../store/heartbeat.js";
 import { registerWatchFocus } from "./watch-focus.js";
-// 兼容旧引用（测试与历史导入都从这里取）：实现已搬到 watch-focus.ts，避免 follow-view 顶到行数上限。
-export { registerWatchFocus };
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { ExtensionState, Job } from "../core/types.js";
 import { paint } from "./board.js";
@@ -535,12 +533,17 @@ export function registerFollowCommand(pi: ExtensionAPI, router: CommandRegistrar
 		const want = (args ?? "").trim();
 		if (want === "off") {
 			controller.stop();
+			// 必须同时清焦点：面板靠 `state.following` 判断"是否让位"，只停 controller 会让底部永久空着
+			// （2026-12-13 评审 M1：off 之后面板再也不画，只能等下一次派发把它救回来）。
+			state.following = undefined;
 			return ctx.ui.notify("已停止跟随（widget 已收起）", "info");
 		}
 		const isLatest = want === "" || want === "on" || want === "latest";
 		const target = resolveFollowRunDir(state.runsDir, isLatest ? undefined : want);
 		if (!target) return ctx.ui.notify(`没找到可跟随的 run（${state.runsDir}）`, "warning");
-		state.following = target;
+		// 统一存 runId（不是目录）：`state.following` 是"谁在占底部"的唯一真源，
+		// 存目录会让 watch-focus 的 findIndex(row.id === following) 永远 -1，按键于是从头开始。
+		state.following = target.split("/").filter(Boolean).pop();
 		controller.follow(target);
 		const name = target.split("/").pop();
 		const idleStop = Math.round(FOLLOW_IDLE_STOP_MS / 1000);

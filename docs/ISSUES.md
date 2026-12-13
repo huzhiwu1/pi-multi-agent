@@ -2661,3 +2661,29 @@ env -u NODE_PATH PI_CODEX_RUNS_DIR=/tmp/pma-runs node --test "$F"       # 2 条�
 2. 产物对账要能区分"agent 写的"与"宿主并行改的"：`artifacts` 里"文件不存在"这种矛盾状态就该直接
    判"归因不可信"，而不是既写进报告又留着 completed。**待做**：`artifacts` 校验失败时把
    `provenance="host-concurrent"` 之类的标记写进回执，报告里不再写"改动"。
+
+## I-088 · 观察面重构评审的遗留债（2026-12-13，两轮只读评审产出）
+
+两轮评审（代码质量 / 架构）结论：**可以合并**，High 已在本批修完；下列为已确认但未修的债，
+每条都有 文件:行 与判据，不许当"以后再说"消化。
+
+已修（本批）：模型回退时不再编造模型名（`orchestrator` 清 `attempt.json` 的 model/effort + 写 `modelFallback`，
+卡片显示"模型未知（已回退服务端默认）"）；`state.following` 统一存 runId 且 `/codex watch off` 清焦点
+（否则面板永久让位）；焦点顺序与面板一致（最新优先）；占位结果（`id="n/a"`/空 runDir）不再吃卡片预算；
+`events.jsonl` 缺失时不沿用上一个 run 的尾部（串台）；`archiveCard` 改成必填并接到 `answer-launcher`；
+`/codex card` 走同一个 `appendRunCard(force)`；面板读 `state.runsDir` 而不是模块常量；`detach-job` 的分层注入保留。
+
+未修（按影响排序）：
+
+1. **`readCardEvents` 不是"只读尾部"**：`ui/run-card.ts` 用 `readFileSync` 整文件读再切 96KB，切的是字符不是字节；
+   面板每 400ms 调一次 → 反复 O(文件大小)。修法：复用 `follow-view.ts:81-110` 的 `openSync+readSync` 定位读。
+2. **动作行渲染有三份实现**：`run-card.ts`（过滤 tool/command + 160 字符）、`board.ts`（同规则手抄 + 68 字符硬编码）、
+   `follow-view.ts`（call+result 都进 + 96 字符）。改一处不会让另两处红。修法：`run-card` 导出
+   `actionEvents()` / `formatActionRow(theme, event, width)`，宽度进 config。
+3. **卡片每帧仍读 `attempt.json`+`receipt.json`**，`formatAgentTarget` 在无 model 时还会同步读 CLI 配置且无缓存。
+   6 张卡 × 每帧 ≈ 十几次同步读。修法：header 也按 `size:mtime` 缓存，或给 `readCliDefaultModel` 加带上限的缓存。
+4. **`run → ui` 反向依赖仍在**：`run/control-service.ts` 静态 import `ui/merge-action.js`（ARCH-MAP 已列为"必须修"）；
+   本批新增的 `archiveCard` 用的是注入回调，方向是对的，不要把这条当成"已经执行"。
+5. **`follow-view.ts` 仍注册 `ctrl+shift+w`**：传统终端分不出它与 ctrl+w（同一个 0x17），注释已改口径
+   （只对 kitty keyboard protocol 终端有效），绑定保留；可靠入口是 `/codex focus`。
+6. **`tools.ts` 的 `createDelegateExecutor` 为测试导出**：更干净的做法是把 `runBatch` 变成 `registerTools` 的注入项。

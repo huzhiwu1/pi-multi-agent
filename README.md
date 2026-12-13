@@ -566,8 +566,10 @@ node scripts/diagnose-codex-model.mjs --model gpt-6.2-sol
 | `/codex focus` | 与 `alt+w` 等价：底部在「面板 ↔ 各个 run 的实时流」之间循环（终端把 alt+w 吃掉时的可靠入口） |
 | `/codex card [run\|latest]` | 把某个 run 的快照存进对话（可回看、Ctrl+O 展开） |
 
-**运行中看底部，不看对话**：底部面板 = `agents N 个在跑` + 每个 run 一行；按 `alt+w` 进入某个 run 的
-实时事件流（`→ Bash …`，最多 6 行），再按换下一个、走完回到面板。`/codex focus` 与 `alt+w` 等价（终端吞键时用）。
+**运行中看底部，不看对话**：
+- 底部**面板**（常驻）= `agents N 个在跑` + 每个 run 一行 + **最新那个 run 的 6 行动作**（`→ Bash …`）；
+- 按 `alt+w` 进入**跟随视图** = 某个 run 的完整事件流（最多 12 行，含结果行）；再按换下一个，走完回到面板。
+- `/codex focus` 与 `alt+w` 等价（终端吞键时用）。
 
 **运行卡**只做存档：run **结束后**才插进对话（折叠显示动作、`Ctrl+O` 展开、每批最多 3 张），
 `/codex card` 可手动补存。卡片是自定义条目，不进模型上下文、不花 token；`PI_CODEX_CARDS=0` 关闭。

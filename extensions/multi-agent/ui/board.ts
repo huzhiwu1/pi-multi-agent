@@ -195,14 +195,19 @@ export function createBoard(getCtx: () => ExtensionContext | undefined, store: B
 	function focusTail(rows: readonly BoardRow[]): string[] {
 		const running = rows.filter((row) => !row.done);
 		// 焦点 = 最新启动的那个：默认盯“刚派出去的”，而不是随机一个。
-		const focus = running.length ? running.reduce((left, right) => (right.startedAt > left.startedAt ? right : left)) : undefined;
+		const focus = running.length ? running.reduce((left, right) => (right.startedAt >= left.startedAt ? right : left)) : undefined;
 		if (!focus) return [];
-		const eventsPath = join(RUNS_DIR, focus.id, "events.jsonl");
+		// 目录必须与 follow-view 同源（state.runsDir）：board 自己读模块常量时，
+		// 走覆盖根的调用方（测试/嵌入）会看到"跟随说有 run、面板却空着"。
+		const eventsPath = join(store.runsDir ?? RUNS_DIR, focus.id, "events.jsonl");
 		let version = "";
 		try {
 			const stat = statSync(eventsPath);
 			version = `${stat.size}:${stat.mtimeMs}`;
 		} catch {
+			// 换焦点后新 run 的事件流还没建（派发后几百毫秒）或已被 prune：
+			// 这里若沿用缓存，会把**上一个 run** 的动作贴到新焦点下面（评审实测的串台）。
+			tailCache = { key: `missing:${eventsPath}`, lines: [] };
 			return tailCache.lines;
 		}
 		const key = `${eventsPath}:${version}`;

@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createBoard } from "./board.js";
-import { RUNS_DIR } from "../core/config.js";
 import { formatAgentTarget } from "../core/agents-config.js";
 import { createExtensionState } from "../app/state.js";
 import type { BoardState } from "../core/types.js";
@@ -291,11 +290,12 @@ test("没有 profile 也读不到 CLI 配置时，看板行仍要写出是哪个
 test("底部面板带焦点 run 的动作尾部：实时流在底部就地更新，不用往上翻", () => {
 	const calls: any[][] = [];
 	let ctx: ExtensionContext | undefined;
-	const store: BoardState = { boardRows: new Map() };
+	const runsRoot = mkdtempSync(join(tmpdir(), "board-tail-"));
+	const store: BoardState = { boardRows: new Map(), runsDir: runsRoot };
 	const board = createBoard(() => ctx, store);
 	ctx = { ui: { setWidget: (...args: any[]) => calls.push(args) } } as unknown as ExtensionContext;
 	const id = `focus-${Date.now()}`;
-	const dir = join(RUNS_DIR, id);
+	const dir = join(runsRoot, id);
 	mkdirSync(dir, { recursive: true });
 	try {
 		writeFileSync(
@@ -322,6 +322,27 @@ test("底部面板带焦点 run 的动作尾部：实时流在底部就地更新
 		// 结果行不进底部（大段原文会把面板淹掉）——与卡片的折叠口径一致
 		assert.ok(!body.some((line: string) => line.includes("一整段文件内容")));
 	} finally {
-		rmSync(dir, { recursive: true, force: true });
+		rmSync(runsRoot, { recursive: true, force: true });
 	}
+});
+
+test("焦点切到文件还没建的 run 时不许沿用上一个 run 的动作（串台）", () => {
+	const runsRoot = mkdtempSync(join(tmpdir(), "board-swap-"));
+	const calls: any[][] = [];
+	let ctx: ExtensionContext | undefined = { ui: { setWidget: (...args: any[]) => calls.push(args) } } as unknown as ExtensionContext;
+	const store: BoardState = { boardRows: new Map(), runsDir: runsRoot };
+	const board = createBoard(() => ctx, store);
+	const oldId = `old-${Date.now()}`;
+	const newId = `new-${Date.now()}`;
+	mkdirSync(join(runsRoot, oldId), { recursive: true });
+	writeFileSync(join(runsRoot, oldId, "events.jsonl"), JSON.stringify({ kind: "tool.call", name: "Bash", summary: "old cmd" }) + "\n");
+	board.boardAdd(oldId, "codex", "旧任务");
+	board.boardDraw();
+	// 新任务启动（事件流还没建）：焦点切到它，旧动作必须消失
+	board.boardAdd(newId, "codex", "新任务");
+	board.boardDraw();
+	const body = (calls.pop()![1] as string[]).map(stripAnsi);
+	assert.ok(!body.some((line) => line.includes("old cmd")), `不许串台：\n${body.join("\n")}`);
+	rmSync(runsRoot, { recursive: true, force: true });
+	ctx = undefined;
 });

@@ -554,6 +554,8 @@ export interface DiscussionProgress {
 
 export interface BoardState {
 	boardRows: Map<string, BoardRow>;
+	/** run 产物根（与 state.runsDir 同源）；缺省时才回落到 core/config 的 RUNS_DIR。 */
+	runsDir?: string;
 	boardTimer?: NodeJS.Timeout;
 	/**
 	 * 跟随（`/codex watch` / `alt+w`）正在占用底部那块 widget 时为 true。

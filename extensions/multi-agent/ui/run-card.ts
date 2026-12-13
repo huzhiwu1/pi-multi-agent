@@ -1,5 +1,5 @@
 /**
- * 会话里的「agent 运行卡」：`/codex watch <run|latest>` 往对话里插一张卡，实时显示某个 run 在干什么。
+ * 会话里的「agent 运行卡」：**run 结束后**往对话里存一张诊断快照（`/codex card` 可手动补存）。
  *
  * 为什么需要它（用户 2026-12-13 指出）：底部 widget 与 `/codex board` 都只给"结论式摘要"，
  * 而人真正想要的是 **Pi subagent 那种"诊断"**：能看到它一条条执行了什么命令、读到哪个文件、
@@ -23,7 +23,10 @@ import type { AgentName } from "../core/types.js";
 /** 折叠时显示最近几条、展开时显示多少条。数值取"一屏能读完、又不至于看不出趋势"。 */
 export const CARD_COLLAPSED_ITEMS = 8;
 export const CARD_EXPANDED_ITEMS = 200;
-/** 事件文件可能到 MB 级（有轮转），只读尾部这么多字节；卡片不需要全量。 */
+/**
+ * 尾部窗口：只解析最后这么多字符。注意实现是「读整个文件再切」——`readFileSync` 拿不到随机读，
+ * 单文件通常在百 KB 量级（有轮转），这个成本可接受；注释不要写成「只读 96KB」去骗下一个人。
+ */
 const TAIL_BYTES = 96 * 1024;
 
 export interface CardEvent {
@@ -53,7 +56,7 @@ export function describeEvent(line: string): CardEvent | undefined {
 		case "command":
 			return { kind: "command", text: oneLine(parsed.command) };
 		case "message.delta":
-			// 增量只有片段，攒不成句就没意义：取最后一行非空内容做"它正在说什么"
+			// 增量只有片段，攒不成句就没意义：压成一行做"它正在说什么"
 			return { kind: "message", text: oneLine(parsed.text) };
 		case "thinking.delta":
 			return undefined; // 思考片段不进卡片（量最大、信息最少）
@@ -102,6 +105,8 @@ export interface CardHeader {
 	/** attempt.json 记的实际模型与强度：不写就回落到 CLI 默认值，那是**另一个模型**（实测误导）。 */
 	model?: string;
 	effort?: string;
+	/** 非空 = app-server 回退过服务端默认模型，真实模型未知（显示"未知"，不编造）。 */
+	modelFallback?: string;
 	credits?: number;
 }
 
@@ -133,7 +138,7 @@ export function readCardHeader(runDir: string, runId: string): CardHeader {
 		receiptStatus: receipt.status as string | undefined,
 		durationMs: typeof receipt.durationMs === "number" ? receipt.durationMs : undefined,
 		agent: (attempt.agent as string) ?? (evidence.agent as string) ?? (receipt.agent as string) ?? undefined,
-		// attempt.json 只记 configDir（`~/.qoder-cn-profiles/be`），账户名就是它的末段——
+		// attempt.json 可能只记 configDir（`~/.qoder-cn-profiles/be`），账户名就是它的末段——
 		// 不这么反推，卡片头只能显示 "agent <runId>"，等于没说它到底是谁在跑。
 		profile:
 			(attempt.profile as string) ??
@@ -145,6 +150,7 @@ export function readCardHeader(runDir: string, runId: string): CardHeader {
 		// 实际用的模型只能从 attempt.json 读（CLI 配置的默认值与本次 profile 选的常不同）。
 		model: (attempt.model as string) ?? (evidence.model as string) ?? undefined,
 		effort: (attempt.effort as string) ?? (evidence.effort as string) ?? undefined,
+		modelFallback: (attempt.modelFallback as string) ?? (typeof receipt.modelFallback === "string" ? receipt.modelFallback : undefined),
 		cwd: (attempt.cwd as string) ?? undefined,
 		status: (receipt.status as string) ?? (attempt.status as string) ?? "running",
 		startedAt: typeof attempt.startedAt === "number" ? attempt.startedAt : undefined,
@@ -184,10 +190,19 @@ export function appendRunCard(
 	pi: { appendEntry?: (customType: string, data?: unknown) => void } | undefined,
 	budget: CardBudget,
 	run: { runId: string; runDir: string },
+	/**
+	 * 手动存档（`/codex card`）：人明确要的那一张不受"每批 3 张"限制，
+	 * 但仍受 `PI_CODEX_CARDS=0` 管——否则"关掉卡片"的机器上还能手动插进一条，说法就不成立了。
+	 */
+	options: { force?: boolean } = {},
 ): boolean {
+	// 占位结果（`skipResult`：id="n/a"、runDir 为空）不是一次真实派发，插进去只会渲染成空条目，
+	// 还会吃掉一张预算把真正跑起来的 run 挤掉。判据放在这里，调用点保持无知。
+	if (!run.runDir || !run.runId || run.runId === "n/a") return false;
 	// `PI_CODEX_CARDS=0` 关掉自动插卡（默认开）：非 TUI / 纯脚本场景不想要这些条目。
 	// 每次调用现读 env，不缓存成模块常量——用户可能在同一进程里先试再关，快照会让人以为开关失灵。
-	if (process.env.PI_CODEX_CARDS === "0" || !pi?.appendEntry || budget.count >= AUTO_CARDS_PER_BATCH) return false;
+	if (process.env.PI_CODEX_CARDS === "0" || !pi?.appendEntry) return false;
+	if (!options.force && budget.count >= AUTO_CARDS_PER_BATCH) return false;
 	budget.count += 1;
 	try {
 		pi.appendEntry("agent-run", { runId: run.runId, runDir: run.runDir });
@@ -226,15 +241,18 @@ export function formatRunCard(header: CardHeader, events: CardEvent[], expanded:
 	const state = final ? (final === "done" ? "" : ` ${theme.fg("fail", final)}`) : "";
 	// 账户 + 模型 + 强度：模型是"这次花了什么代价"的直接依据，与底部 widget 同源（都走 formatAgentTarget），
 	// 读不到 CLI 配置时就只写账户，不编造模型名。
+	// 回退过服务端默认模型时真实模型未知：显示"未知（已回退）"，而不是去读 CLI 默认值当成本次模型。
 	const target = !header.agent
 		? undefined
-		: formatAgentTarget(header.agent as AgentName, {
-				profile: header.profile as never,
-				// 把落盘的实际值传进去，否则 formatAgentTarget 会去读 CLI 默认配置——
-				// 那和本次 profile 选的模型可以不是同一个（实测显示 gpt-6.3-astra，实际 gpt-6.2-sol）。
-				...(header.model ? { model: header.model } : {}),
-				...(header.effort ? { effort: header.effort } : {}),
-			});
+		: header.modelFallback
+			? [header.profile || header.agent, "模型未知（已回退服务端默认）"].join(" · ")
+			: formatAgentTarget(header.agent as AgentName, {
+					profile: header.profile as never,
+					// 把落盘的实际值传进去，否则 formatAgentTarget 会去读 CLI 默认配置——
+					// 那和本次 profile 选的模型可以不是同一个（实测显示 gpt-6.3-astra，实际 gpt-6.2-sol）。
+					...(header.model ? { model: header.model } : {}),
+					...(header.effort ? { effort: header.effort } : {}),
+				});
 	// 去重：`agent` 与 `profile` 常常同名（qoder 的账户就叫 agent），写两遍等于噪声。
 	const who = target ?? ([...new Set([header.profile, header.agent].filter(Boolean))].join(" · ") || "agent");
 	const lines: string[] = [];

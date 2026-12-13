@@ -12,7 +12,7 @@ import { createControlService } from "../run/control-service.js";
 import { readDagManifest, renderTaskBoard, summarizeTaskBoard } from "./tasks-view.js";
 import { renderTimeline, unansweredCount } from "./messages-view.js";
 import { describeJobLoad, registerFollowCommand } from "./follow-view.js";
-import { createCardInserter, createRunCardComponent } from "./run-card.js";
+import { appendRunCard, createRunCardComponent } from "./run-card.js";
 import { registerOrchestrationCommand } from "./orchestration-command.js";
 
 /** 按前缀找 run 目录（与 /codex merge 的匹配口径一致：包含即命中，取最新一个）。 */
@@ -104,9 +104,6 @@ export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
 			baseCwd,
 			onProgress: (t) => ctx.ui.setStatus(AGENT_RUN_STATUS_KEY, `▶ ${agent} · ${t.slice(0, 40)}`),
 		});
-		// 存档卡：run 结束后才插（运行中插会被新消息顶出视野；实时看底部面板）
-		const insertCard = createCardInserter(pi);
-		for (const result of results) insertCard({ runId: result.id, runDir: result.runDir });
 		ctx.ui.setStatus(AGENT_RUN_STATUS_KEY, undefined);
 		ctx.ui.notify(
 			`${[state.questions?.claimNotifications(results), summarize(results)].filter(Boolean).join("\n")}\n(${((Date.now() - started) / 1000).toFixed(0)}s)`,
@@ -146,7 +143,8 @@ export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
 						})();
 			if (!runDir) return ctx.ui.notify(`没找到 run（${state.runsDir}）`, "warning");
 			const runId = runDir.split("/").pop() ?? runDir;
-			pi.appendEntry("agent-run", { runId, runDir });
+			// 与自动存档走同一个函数（条目形状只有一处）：人明确要的那张不吃自动上限。
+			appendRunCard(pi, { count: 0 }, { runId, runDir }, { force: true });
 			ctx.ui.notify(`已存入运行快照：${runId}（实时视图用 /codex watch ${runId}）`, "info");
 		},
 	});

@@ -68,6 +68,8 @@ async function runDetached(result: RunResult, wakeOn: string, idle: boolean) {
 		hasTasks: false,
 		runBatch: async () => [result],
 		runOptions: {},
+		// 存档卡：本用例只关心作业终态与快照，卡片用空实现（插卡行为由 run-card/tools 的用例覆盖）。
+		archiveCard: () => {},
 		summarize,
 		questionJobStatus,
 	});
@@ -145,6 +147,8 @@ test("detached rejection archives the error without inventing a run reference", 
 			throw new Error("local rejection before results");
 		},
 		runOptions: {},
+		// 存档卡：本用例只关心作业终态与快照，卡片用空实现（插卡行为由 run-card/tools 的用例覆盖）。
+		archiveCard: () => {},
 		summarize,
 		questionJobStatus,
 	});

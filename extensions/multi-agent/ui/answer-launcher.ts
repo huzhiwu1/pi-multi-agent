@@ -9,6 +9,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { AgentName, ExtensionState, RunResult, TaskSpec } from "../core/types.js";
 import { startDetachedJob } from "../run/detach-job.js";
+import { createCardInserter } from "./run-card.js";
 import { questionJobStatus } from "./questions.js";
 import { summarize } from "./report.js";
 
@@ -35,6 +36,8 @@ export function createAnswerLauncher(options: {
 			runOptions: {},
 			summarize,
 			questionJobStatus,
+			// 续跑同样是"一次派发"，结束后也该有一张存档卡；不传就会静默少一张（已由 DetachedDeps 必填拦住）。
+			archiveCard: createCardInserter(pi),
 		});
 		const jobId = (started.details as { jobId?: string }).jobId;
 		// 拿不到 job id（极少见）时退回同步，宁可慢也不要静默丢掉这次答复。

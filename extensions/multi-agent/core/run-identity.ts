@@ -47,8 +47,14 @@ export interface RunIdentity {
 	 */
 	agent?: string;
 	profile?: string;
+	/**
+	 * 实际用的模型/强度。注意：**只有确定时才有值**——app-server 回退服务端默认模型时
+	 * 真实模型未知，这里会被删掉并写 `modelFallback`，卡片据此显示"未知（已回退）"，不编造。
+	 */
 	model?: string;
 	effort?: string;
+	/** 非空 = 本次 attempt 回退过服务端默认模型，model/effort 未知（见 orchestrator 的 modelFallback 分支）。 */
+	modelFallback?: string;
 }
 
 export interface DiscoverResult {
@@ -184,7 +190,7 @@ export function newIdentity(attemptId: string, pid = process.pid, now = Date.now
  */
 export function updateIdentity(
 	runDir: string,
-	patch: Partial<Pick<RunIdentity, "status" | "threadId" | "configDir" | "agent" | "profile" | "model" | "effort">>,
+	patch: Partial<Pick<RunIdentity, "status" | "threadId" | "configDir" | "agent" | "profile" | "model" | "effort" | "modelFallback">>,
 ): boolean {
 	const current = readIdentity(runDir);
 	if (!current) return false;
@@ -200,7 +206,7 @@ export function updateIdentity(
  */
 export function ensureIdentity(
 	runDir: string,
-	patch: Partial<Pick<RunIdentity, "threadId" | "configDir" | "agent" | "profile" | "model" | "effort">>,
+	patch: Partial<Pick<RunIdentity, "threadId" | "configDir" | "agent" | "profile" | "model" | "effort" | "modelFallback">>,
 ): boolean {
 	if (readIdentity(runDir)) return updateIdentity(runDir, patch);
 	if (patch.threadId === undefined && patch.configDir === undefined) return false;

@@ -29,7 +29,7 @@ type DetachedDeps = {
 	 * 存档卡入口（装配根注入）。run 层不许 import ui（ARCH-MAP：ui → run → {core,bridge,store}），
 	 * 所以"把 run 存进对话"这件事由 ui 侧给一个函数进来，这里只决定**何时**调用（作业终态）。
 	 */
-	archiveCard?: (run: { runId: string; runDir: string }) => void;
+	archiveCard: (run: { runId: string; runDir: string }) => void;
 };
 
 export function startDetachedJob({
@@ -98,7 +98,7 @@ export function startDetachedJob({
 		if (uiCtx && state.refreshAgentStatus) state.refreshAgentStatus(uiCtx);
 		// 存档卡：作业结束时把每个 run 存进对话（运行中不插——那时人看的是底部面板）。
 		// 放在这里而不是入口处：detach 的入口拿不到结果，只有 finish 知道谁跑完了。
-		for (const result of job.results) archiveCard?.({ runId: result.id, runDir: result.runDir });
+		for (const result of job.results) archiveCard({ runId: result.id, runDir: result.runDir });
 	};
 
 	// 每结算一个任务就落盘：owner Pi 被强杀时，已完成的部分仍然可查（I-024/I-028 三次复现的根因）。

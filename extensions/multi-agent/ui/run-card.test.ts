@@ -304,3 +304,33 @@ test("头行必须报告实际模型：attempt.json 记了 model/effort 就不�
 	assert.match(head, /gpt-6\.2-sol/, `头行应显示实际模型：${head}`);
 	assert.match(head, /effort low/);
 });
+
+test("模型回退时不编造：头行写「未知（已回退服务端默认）」，绝不回落到 CLI 默认模型", (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "run-card-fallback-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	writeFileSync(
+		join(dir, "attempt.json"),
+		JSON.stringify({ status: "running", agent: "codex", profile: "codex", modelFallback: "模型目录不可见，已回退服务端默认" }),
+	);
+	const header = readCardHeader(dir, "run-fb");
+	assert.equal(header.model, undefined, "回退后 model 必须是未知，不能是请求值");
+	assert.equal(header.modelFallback !== undefined, true);
+	const head = formatRunCard(header, [], false, theme)[0];
+	assert.match(head, /模型未知（已回退服务端默认）/);
+});
+
+test("占位结果不插卡：id=n/a / runDir 为空时不消耗预算", (t) => {
+	const previous = process.env.PI_CODEX_CARDS;
+	t.after(() => {
+		if (previous === undefined) delete process.env.PI_CODEX_CARDS;
+		else process.env.PI_CODEX_CARDS = previous;
+	});
+	delete process.env.PI_CODEX_CARDS;
+	const calls: string[] = [];
+	const pi = { appendEntry: (customType: string) => void calls.push(customType) };
+	const budget = { count: 0 };
+	assert.equal(appendRunCard(pi, budget, { runId: "n/a", runDir: "" }), false);
+	assert.equal(appendRunCard(pi, budget, { runId: "run-x", runDir: "" }), false);
+	assert.equal(budget.count, 0, "占位结果不许吃掉预算");
+	assert.deepEqual(calls, []);
+});
