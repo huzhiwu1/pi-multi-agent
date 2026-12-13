@@ -2763,3 +2763,39 @@ reload 或退出后回收；`aborted_streaming` 单独定位；`as any` 18 处�
 
 **影响面 / 默认值 / 怎么关 / 跨环境**：只影响 `worktree: true` 的写任务（走合并流程的并行写）；
 默认生效无开关；两传输一致（判据只看 spec + git diff，不看 agent 说了什么）。
+
+## 2026-12-13 G13 跨进程并发协商：单任务/链也参与隔离决定
+
+**意图**：`writers` 只数本批任务 → 两个 Pi 各派 1 个写任务时，双方都算出"1 个写者"、都不开 worktree，
+最终同 cwd 互写，谁也看不见谁（只能靠 `changed-files-mismatch` / `base-drift` 事后发现）。
+
+**现状核查**（先看再改，避免重复劳动）：`tasks: [...]` 分支其实已经算过外来写者，但
+**单任务分支（`if (task) return [await runOne(task)]`）整段绕过了它**——而单任务正是 `delegate` 的常态，
+所以 G13 的验收场景当时依然会互踩；`chain` 同样绕过。这是"改一处必须回答别处会不会一样错"的典型。
+
+**改了什么**：
+- 新增 `run/isolation.ts::decideIsolation`（纯函数）：`contended = 本批写者 > 1 || 本批有写者 && 外来写者 > 0`；
+  git 仓库 → 升级 worktree 并放开并行；非 git → 退化为串行（limit=1）；显式 `serialize` 优先。
+- 编排层三条路径统一走它：`tasks`（原有行为收进函数）、**单任务**、**chain**（写步骤同样升级 worktree）。
+  显式 `spec.worktree` 仍然优先于自动决定。
+- 为什么仍然用在场标记而不是共享租约：租约是准入闸门，启用就把 qoder 挡在门外
+  （`bridge/transport.ts` 要求 qoder 未绑定租约）。拿闸门当探测器，代价是关掉一条传输。
+
+**验证**：quick-check 全绿；verify-by-name 0 新增失败；smoke 10 tools + 29 commands。
+新增 `run/isolation.test.ts`（6 条：跨进程竞争 / 无竞争反向 / 只读豁免 / 多写者 / 非 git 串行 / 显式 serialize）
+与 `test/regressions/20261213-cross-process-isolation.test.ts`（真形态集成：写外来在场标记 → 单任务派发
+带 worktree、改动落 worktree、主工作区干净；反向无标记则不开 worktree 且写主工作区）。
+
+**踩坑记录**：集成用例第一版用 `announceWriter` 冒充外来写者 → 它以**当前 pid** 落盘，而
+`foreignWriters` 恰恰跳过自己的 pid，于是"永远没人竞争"；改成直接写文档化的落盘格式（pid=999999）。
+另一处：fixture 的前导块需要调用方补一个 `}` 收尾，漏了就是 `SyntaxError: Unexpected end of input`。
+
+**影响面 / 默认值 / 怎么关 / 跨环境**：只影响**有外来写者**的派发（没有竞争时行为完全不变）；
+无开关；非 git 仓库退化为串行（不硬派、也不假装隔离）。跨进程串行做不到，冲突仍由验证器兜底。
+
+## 2026-12-13 功能面收口：G13 之后剩下的只有质量评审
+
+PROPOSAL 里 7 个技术项的状态：C2 meta 退役 ✅ · I-078 会话级租约 ✅ · I-080 只读评审契约 ✅ ·
+as any/never 清理 ✅（剩 2 处有 why）· B4-A 会话只存指针 ✅ · B4-B1/B2/B3 去硬 schema ✅ ·
+G13 跨进程并发协商 ✅。
+剩余：全量代码评审 8 块（`node scripts/review-chunks.mjs plan` 可见），属质量债，不阻塞功能。

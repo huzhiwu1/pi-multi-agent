@@ -1008,7 +1008,7 @@ if (!probe.ok) {
 | 3 | DAG 全写任务 | `waiting{on:[父id]}` 天然表达依赖；崩溃后从 waiting 续 | 跨节点基线漂移要统一用 `snapshot` 口径 |
 | 4 | chain（A 结论喂 B） | B 只拿指针；A 在 `awaiting` 时 B 保持 waiting，不判失败 | A 用散文报告时，B 能否消费取决于产物可读性 |
 | 5 | detach（owner 退出） | 记录连续：重开后 fold 续、终态可判定 | **执行不连续**：现状 detach 是 in-process promise（`detach-job.ts:104`），owner 死则编排死。见 G23 |
-| 6 | 两个 Pi 写同一 repo | `lockKey` 位给了，但**没有跨进程协商协议** | 见 G13：必须补"两实例怎么合出一个全局隔离决定" |
+| 6 | 两个 Pi 写同一 repo | ✅ 已修（2026-12-13）：`run/isolation.ts::decideIsolation` 把在场标记算进竞争面，单任务/链/批三条路径共用；非 git 退化为串行 | `run/isolation.test.ts` + `test/regressions/20261213-cross-process-isolation.test.ts` |
 | 7 | 租约槽满/排队 | 排队是 `pending` 相位，`fold()` 能显示"还要等多久" | 2 slot 固定上限是否可配 = 产品裁决；租约默认关闭需明确 |
 | 8 | `kill -9` 落在五相位 | 按 §5.6 的相位表逐条有恢复动作 | `admitted` 窄窗口（spawn 与"已 spawn"之间）无法消除，只能告警 |
 | 9 | flush 窗口内崩溃 | 丢 ≤1 个窗口的进度细节，终态/相位/投递结果不丢 | sidecar 偏移与 entry 的对应关系要定义（G17） |

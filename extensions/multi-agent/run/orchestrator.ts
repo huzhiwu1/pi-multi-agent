@@ -34,6 +34,7 @@ import {
 } from "../core/config.js";
 import { join, resolve } from "node:path";
 import { isGitRepo } from "../core/shell.js";
+import { decideIsolation } from "./isolation.js";
 import { RESULT_SCHEMA } from "../core/report.js";
 import { pool, skipResult } from "./report.js";
 import { readSteeringHistory, recordSkippedReceipt, writeHandoff } from "../store/receipt.js";
@@ -525,6 +526,22 @@ export function createOrchestrator(
 			}
 			return result;
 		};
+		/**
+		 * 跨进程并发协商（G13）：决定这一批（或这一个/这一串）要不要开 worktree。
+		 *
+		 * `writers` 只数本批任务，两个 Pi 各派 1 个写任务时双方都算出 1，于是都不开 worktree，
+		 * 最终同 cwd 互写且谁也看不见谁。把"别的进程正在同仓库写"（在场标记）也算进来之后，
+		 * 第二个实例会自动升级成 worktree；非 git 仓库无处隔离 → 退化为串行（本批内），
+		 * 跨进程串行做不到就照旧放开并让验证器兜底（changed-files-mismatch / base-drift）。
+		 */
+		const isolation = (specs: TaskSpec[], serializeBatch = false) =>
+			decideIsolation({
+				specs,
+				foreignWriters: countForeignWriters(baseCwd),
+				gitRepo: isGitRepo(baseCwd),
+				serialize: serializeBatch,
+				maxParallel: MAX_PARALLEL,
+			});
 		const plan = planDag(tasks ?? [], !!scheduler);
 		if (plan.error) return plan.tasks.map((sp) => skipResult(sp.name ?? sp.id, plan.error!));
 		if ([task, ...(chain ?? [])].some((sp) => sp?.needs !== undefined || sp?.id !== undefined))
@@ -534,8 +551,16 @@ export function createOrchestrator(
 			questions?.settleDag(results);
 			return results;
 		}
-		if (task) return [await runOne(task, batchId)];
+		if (task) {
+			// 单任务是最常见形态（`delegate` 一个任务），必须和批量一样参与跨进程协商：
+			// 否则"另一个 Pi 正在同仓库写"这件事只对 `tasks: [...]` 生效，验收里的 G13 场景照样互踩。
+			const { useWorktree } = isolation([task]);
+			const write = (task.sandbox ?? "workspace") !== "read";
+			return [await runOne({ ...task, worktree: task.worktree ?? (useWorktree && write) }, batchId)];
+		}
 		if (chain?.length) {
+			// 链是顺序执行的，本批内没有并发；但**跨进程**仍可能与另一个 Pi 同仓库互写 → 同样升级 worktree。
+			const { useWorktree } = isolation(chain);
 			const out: RunResult[] = [];
 			let prev = "";
 			for (const [i, step] of chain.entries()) {
@@ -552,6 +577,7 @@ export function createOrchestrator(
 					cwd: step.cwd ?? chain[0].cwd,
 					sandbox: dispatchIntent.intent.sandbox,
 					planOnly: dispatchIntent.intent.planOnly,
+					worktree: step.worktree ?? (useWorktree && dispatchIntent.intent.sandbox !== "read"),
 				};
 				const r = await runOne(spec, batchId);
 				out.push(r);
