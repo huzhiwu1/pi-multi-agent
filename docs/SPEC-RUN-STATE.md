@@ -59,8 +59,7 @@
 
 ## 5 接管范围与清理（D/E/F 的替代）
 
-**接管范围（D）**：`cwd` = `journalRun.cwd ?? jobSnapshot.cwd`；两者都没有 = 老数据 →
-按今天的规则**仍然接管**（`job-record.ts:9` 的既定产品规则不变）。
+**接管范围（D）**：`cwd` 以 `journalRun.cwd` 为唯一权威；日志里没有（未结算的 run）= 接管范围按 `unknown` 处理，**不拿 `jobSnapshot.cwd` 兜底**（见 §5.1 末条：兜底会让结果随读取顺序漂移）。两者都没有 = 老数据 → 按今天的规则**仍然接管**（`job-record.ts:9` 的既定产品规则不变）。
 
 **清理保护（E，改成三重 OR，删掉空转的租约判据）**：
 1. 判活 = `alive` → 保留
@@ -131,6 +130,20 @@
 
 **判据**：下一次动 `runs.ts` 时，`run-liveness.test.ts` 的 13 条必须保持绿，且四条恢复用例的改动
 要在同一次提交里给出"old/new + 为什么"。
+
+### 5.4 新窗口的裁决（2026-12-13，接手后逐条定死）
+
+| 待裁决 | 裁决 | 依据 |
+|---|---|---|
+| §5 的 `cwd = journalRun.cwd ?? jobSnapshot.cwd` 与 §5.1「日志缺失不以快照兜底」冲突 | **以 §5.1 为准**，§5 措辞已改：日志是唯一权威，缺失按 `unknown` 接管范围 | §5.1 末条（评审 A）：`??` 会让"接管范围"随读取顺序漂移 |
+| 本步是否必须彻底停读 meta 里的**执行证据**（`commands`/`usage`/`messages`/`lastMessage`） | **本步只迁状态与归属**；执行证据改由 `receipt.json` 承担，然后才删 `store/run-meta.ts`。分 `A/B/C` 三个提交，C 单独做 | `refresh()` 恢复 UI 需要这些字段，而日志 settled 里没有；塞进日志会让过程日志同时当状态与结果（违原则 4）。回执才是"这次跑出什么"的真源 |
+| `readLiveness()` 的 IO 适配层只传 `journal.phase` | **属 A 提交的必做前置**（外部 agent 发现、已用代码核实）：`run-liveness.ts:185` 把 `intents`/`settlings`/`launchedPid` 全丢掉 → 判据 2 与"settled 粘性"都会失效，接入即回归 | `readLiveness` 组装 `journal: journal ? { phase: journal.phase } : undefined` |
+
+**提交切分（每步各自全绿，不许半迁移）**：
+
+- **A**：`attempt.json` 增 `jobId`（写端 + 读端类型）＋ `readLiveness` 适配层补字段 ＋ 一条对应用例。
+- **B**：`runs.ts` 判据换 `readLiveness` ＋ orphaned 读时投影 ＋ 清理三重 OR/隔离区/`cleanup.jsonl` 判据快照/rm 前二次判活 ＋ 四条恢复用例 old→new（同一提交）。
+- **C**：执行证据迁 `receipt.json`，删 `store/run-meta.ts`、清 `b3-audit.ts` 的 `DERIVED_FILES`、改 `ui/commands.ts` 等派生读端。
 
 ## 6 不做
 
