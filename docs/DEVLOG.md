@@ -2508,3 +2508,39 @@ app-server 固定协商 `on-request`；qoder SDK 总是创建收集器。`approv
 **偏离与裁决**：不新增消息真相表，不要求 agent 改输出格式。延迟到下一轮的消息只有 prompt 被接受才补写 `.sent`，失败或终态都保留磁盘队列。影响面是两条保留传输与两个 steer 入口；默认启用，无新增开关；测试产物全部在 `/tmp/relay`。
 
 **下一步**：以最终 `verify-by-name` 的新增失败集合为验收；运行中跨任务直投依赖 DAG task id，普通未命名 tasks 仍走 lead 白板广播。
+
+## 2026-12-13 删开关矩阵与 argv 管线；修"续跑撞 already open"；代码版本指纹
+
+**意图**：用户口径是"不让用户配置、能力最大化、别堆防御"。凡是靠 env 开关决定"有没有这个能力"的，
+都是在制造配置错误与机器间行为漂移；删掉它们，能力恒在。
+
+**改了什么**：
+- 删 `PI_CODEX_COST` / `MEMORY_V2` / `BRIDGE_EVENTS` / `SCHEDULER` 四个开关，成本统计、跨 run 台账、
+  事件总线、调度器全部恒开。`bridge-events` 是 steer 留痕与 attempt 审计的唯一来源，关掉只有失明。
+- 删 **argv 管线**：`core/argv.ts`、`argv-guard.ts`、`capabilities.ts`、`orchestrator/argv-args.ts`
+  与 `SpawnArgs.argv` / `promptViaStdin` / `meta.argv`（约 700 行 + 5 个测试文件）。
+  判据是"删掉 exec 之后还有没有消费方"——没有。
+- **修真 bug**：`sdk-qoder` 取消时只 `interrupt()` 不 `close()`，daemon 会话停在 `state=open`，
+  续跑 resume 同一 thread 直接失败（`session ... is already open`）。一夜之间报废三个外派任务。
+  现在 `cancel` 会 `await query.close()`，用例锁住"先 interrupt 再 close"。
+- **代码版本指纹**（`core/engine-version.ts`）：扩展是进程启动时加载的，改完代码不等于生效。
+  `/codex jobs` 末尾会提示"本会话加载的是 <旧 sha>，仓库已是 <新 sha>"——这个坑今晚踩了 4 次，
+  每次都表现为"任务跑出来不对，但没有任何报错"。
+- **G14 parity**（`orchestration/archive.test.ts`）：归档是删源目录前唯一一次保全机会，
+  用例锁"终态保留 / 过程丢弃 / 归档前后 fold 逐项相同 / 坏形状必须失败"。
+- **CI 抖动根治**：`session loop` 那条用例用 `JSON.stringify` 比两次 `buildReceipt`，
+  而 `receipt.endedAt = new Date()`——跨毫秒必不等，本机快 CI 慢，于是"只在 CI 红"。
+
+**验证**：`quick-check` 绿；`verify-by-name` 0 新增失败（连跑 3 次）；`smoke` 10 tools + 29 commands；
+CI `9b04825`/`193e585` 绿。
+
+**偏离与裁决**：
+- `PI_CODEX_VALIDATE` / `DAG` 两个开关**暂留**（I-072）：验证恒开后，往仓库外写日志的夹具被
+  **正确**判成 `escape-repo`。这不是测试写错，是夹具真越界；在夹具分离"修复轮不许调工具"之前
+  强行翻默认，等于让一批用例红着。已派 worktree 任务处理。
+- 写作用域改为以 **git 顶层**为根（`repoTopLevel`）：原来拿 cwd 当根，"cwd=repo/packages/fe
+  改 repo/package.json"会被判逃逸，真实派发同样中招。
+- 中途一次 `git checkout -- .` 冲掉了未提交的生产改动（staged 删除保住），逐条重打。教训：
+  清理工作区前先 stash 或先 WIP 提交。
+
+**下一步**：G13 跨进程并发协商（侦察在跑）；验证/批次默认翻开；meta.json → fold。
