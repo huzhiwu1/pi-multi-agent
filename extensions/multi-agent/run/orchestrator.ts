@@ -35,6 +35,7 @@ import {
 import { join, resolve } from "node:path";
 import { isGitRepo } from "../core/shell.js";
 import { decideIsolation } from "./isolation.js";
+import { isolationViolation } from "./isolation-guard.js";
 import { RESULT_SCHEMA } from "../core/report.js";
 import { pool, skipResult } from "./report.js";
 import { readSteeringHistory, recordSkippedReceipt, writeHandoff } from "../store/receipt.js";
@@ -518,6 +519,12 @@ export function createOrchestrator(
 		// 四条派发路径共用这一出口：结算即上报（detach 靠它逐个落盘）。
 		const runOne = async (sp: TaskSpec, id?: string): Promise<RunResult> => {
 			const result = await spawnOne(tagged(sp), baseCwd, signal, onProgress, onStarted, id, detached);
+			// 声明了隔离却没隔离成 → 当场失败（I-084：参数被静默裁剪时谁都不会吭声）
+			const violation = isolationViolation(sp, result);
+			if (violation) {
+				result.status = result.status === "completed" ? "failed" : result.status;
+				result.error = result.error ? `${violation}；原错误：${result.error}` : violation;
+			}
 			// 收工立刻撤掉在场标记：留着会让别的会话在 10 分钟内白开一棵 worktree
 			retireWriter(result.id);
 			try {
