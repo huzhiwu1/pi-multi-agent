@@ -71,7 +71,10 @@ export async function runSessionTurns(options: {
 			if (Date.now() >= deadline) return false;
 			// 持有者信息写进 progress.log：事后能回答"这次为什么等了/为什么换了会话"
 			appendRetryDetail(run.runDir, 0, `thread ${threadId.slice(0, 36)} 被另一个活跃 run 持有，排队等待`);
-			await new Promise<void>((resolve) => setTimeout(resolve, Math.min(500, Math.max(50, deadline - Date.now()))).unref?.());
+			// **不要 unref**：这是"排队等租约"的等待，unref 的定时器意味着进程可以在这段等待里退出
+			// （Node 22 的测试运行器会直接报 "Promise resolution is still pending but the event loop
+			// has already resolved"；本轮 CI 就是因此两条租约用例红、本地 Node 24 绿）。
+			await new Promise<void>((resolve) => setTimeout(resolve, Math.min(500, Math.max(50, deadline - Date.now()))));
 		}
 	};
 	const liveEntries: SteeringReceiptEntry[] = [];
