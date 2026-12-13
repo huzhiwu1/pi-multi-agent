@@ -2380,7 +2380,19 @@ C) 保持共享 + 出错重试（现状）；D) 检测到冲突就另起一个 d
 `thread … already has an active writer`，而我们"无活租约就 thread/unsubscribe"的兜底**能把别人的
 writer 抢走**（实测 unsubscribe 成功后原持有者的 writer 易主）。
 
-**三处待修**：P1 同进程同会话并发（qoder 硬错 / codex 允许双写）、P2/P4 跨进程同会话
+**已修（2026-12-13，三个提交）**：① `c82163b` codex 只在证明没人持有时才解锁 writer
+（新增 `run/thread-holder.ts` 作为"本机活持有者"唯一判据，禁止拿租约在场当依据）；
+② `344242d` 租约覆盖全部 resume 路径（去掉 `maxTurns>1` 门控）+ 有界排队
+（`PI_MULTI_AGENT_THREAD_LEASE_WAIT_MS`，默认 30s）+ 释放晚于会话关闭 + 新增
+`bridge/session-close-barrier.ts` 兜住 `cancel` 在飞那段竞态；
+③ `3083445`/`14190a7` daemon 收敛：registry 增模块实例标识，回收增两条判据
+（/reload 遗留的登记记录 + 本进程未登记的子 daemon——老版本连登记都没有，原本两档都够不到）。
+**验证**：quick-check 全绿；verify-by-name 0 新增失败；smoke 10 tools + 29 commands；
+新增/改动用例：thread-holder、codex-writer-steal、thread-lease-covers-resume、session-close-barrier、
+daemon-env、reap-daemons（含 4 条反向断言）。
+**仍需**：本机 19 个老 daemon 要等那个 Pi `/reload` 到新代码或退出后才被收；`aborted_streaming` 另开 issue。
+
+**三处待修（原始记录，保留作为现场）**：P1 同进程同会话并发（qoder 硬错 / codex 允许双写）、P2/P4 跨进程同会话
 （qoder 双写 / codex 抢 writer）、P3 daemon 泄漏（本机 23 个实例，`/reload` 后 Map 清空但进程仍在、
 `reap` 因 ownerPid 不变而永不回收）。修法 = 租约扩到所有 resume 路径（**释放点对齐 `query.close()`**）
 + 陈旧判据用 `attempt.json.ownerPid + processAlive`（**不能用租约在场**）+ daemon 收敛（registry 增

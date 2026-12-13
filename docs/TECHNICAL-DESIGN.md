@@ -571,7 +571,7 @@ stateDiagram-v2
 | `mutate` 热改 + `policy.jsonl` | 【计划】M3.2 |
 | 本轮立即注入 | 【计划】默认走登录 + SDK（Codex SDK 已独立跑通，Qoder 需 PAT 验证）；exec 是拒绝登录/验证失败时的兜底，只能 turn 边界 |
 
-自动多轮由 `run/session-loop.ts` 统一负责：只有 `completed` 且 `readSubmittedReport(runDir)` 仍为空才发起下一 turn；`timeout` 先由 `continueAfterCeiling` 处理，`continuations` 跨 turn 累加但不与 `turns` 混算。开启多轮后，会话在 resume 前或首轮拿到 threadId 后获取 `~/.pi/agent/thread-leases/<threadId>.json`，终态按 attemptId 释放。app-server 在非终态保留 daemon writer，但每个事件 generator 的本地监听仍正常清理；撞 writer 锁时，活 lease 只退避，失效 lease 才走 `thread/unsubscribe` 兜底。
+自动多轮由 `run/session-loop.ts` 统一负责：只有 `completed` 且 `readSubmittedReport(runDir)` 仍为空才发起下一 turn；`timeout` 先由 `continueAfterCeiling` 处理，`continuations` 跨 turn 累加但不与 `turns` 混算。**所有**拿到 threadId 的路径（单次带 resume、续跑、答案恢复、多轮）都在 attempt 起点获取 `~/.pi/agent/thread-leases/<threadId>.json`；拿不到时按 `PI_MULTI_AGENT_THREAD_LEASE_WAIT_MS`（默认 30s）有界排队并写 `progress.log`，终态按 attemptId 释放（释放晚于会话关闭；qoder 侧另有 `bridge/session-close-barrier.ts` 兜住 cancel 在飞那段）。app-server 在非终态保留 daemon writer，但每个事件 generator 的本地监听仍正常清理；撞 writer 锁时，活 lease 只退避，失效 lease 才走 `thread/unsubscribe` 兜底。
 
 ### 5.8 三条边界
 

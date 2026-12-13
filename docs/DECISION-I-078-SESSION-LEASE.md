@@ -1,7 +1,7 @@
 # 决策：I-078 会话冲突与 daemon 泄漏（实测后修订版）
 
-> 状态：**待拍板**。2026-12-13 晚按用户要求先做实测，本版把结论、被推翻的假设、
-> 以及随之改变的方案都写清楚。代码未改（除文档）。
+> 状态：**已采纳并落地**（2026-12-13，用户拍板"全部做"）。实测结论、被推翻的假设、
+> 被采纳的三处评审改造见 §1/§2.5/§8；实施与验收见 §9。
 > 实验脚本在 `~/.cache/i078-probe/`（一次性探针，不入仓）。
 
 ## 1 实测（直接走官方 SDK，不经过 Pi）
@@ -185,3 +185,25 @@ P3 的来源：`daemons` 是**模块级 Map**，`/reload` 重建模块后 Map �
 
 评审未覆盖、由本轮补测的：codex 的 `already has an active writer` 是**跨进程**互斥、
 同一条连接内 resume 同一 thread 是**允许**的（§2.5），所以 codex 侧真正要治的是 P4（抢 writer）。
+
+## 9 实施记录（2026-12-13，三个提交）
+
+| 步 | 提交 | 内容 | 验收 |
+|---|---|---|---|
+| ① codex 不许抢 writer | `c82163b` | 新增 `run/thread-holder.ts`（本机活持有者的唯一判据：租约 → `attempt.json` ownerPid+判活）；`app-server.ts` 的注入点 `hasLiveThreadLease` → `hasThreadHolder` | `thread-holder.test.ts`（5 条，含 4 条反向）+ `20261213-codex-writer-steal.test.ts`（有持有者 0 次 unsubscribe / 证明没人持有则解锁 / 非 writer 冲突不解锁） |
+| ② 租约覆盖所有 resume 路径 + 关闭屏障 | `344242d` | `session-loop.ts` 去掉 `maxTurns>1` 门控、键统一 runId、有界排队（`PI_MULTI_AGENT_THREAD_LEASE_WAIT_MS`，默认 30s，0=不排队）、释放挪到 `liveSession.close()` 之后；新增 `bridge/session-close-barrier.ts`（把 `cancel` 在飞那段也纳入屏障）；`daemonEnv`/两指纹抽到 `daemon-env.ts`（该文件超 450 行，只减不增） | `20261213-thread-lease-covers-resume.test.ts`（持有/释放顺序/排队留痕 0 次 attempt/不同 thread 不互扰）+ `session-close-barrier.test.ts` + `daemon-env.test.ts` |
+| ③ daemon 收敛 | `3083445` + `14190a7` | registry 增 `REGISTRY_INSTANCE_ID`/`instanceId`；回收增两条判据：①本进程的上一个模块实例（/reload）遗留 ②本进程子 daemon 且未登记当前实例（老版本连登记都没有，原本两档都够不到） | `reap-daemons.test.ts` 新增 4 条（含"另一个活着的 Pi 绝不许碰"反向断言） |
+
+**实施中发现的额外事实（已写进代码注释）**：
+- `sdk-attempt` 的收尾有 `Promise.race([cancelSession(), 5s])`——超时后 cancel 仍在飞、会话槽还是
+  `open`。SDK 只对 `state==="closing"` 排队，所以这段必须由我们自己的屏障兜住（②的第二项）。
+- 跑完才拿到 threadId 的全新会话，租约是**后续**保护；claim 失败不能把已经干完的活判废
+  （否则"活干完了却记 failed"）。该分支只留 `progress.log` 痕迹。
+
+**未覆盖/遗留**：
+- 本机现存 19 个"老代码起的、连登记都没有"的 daemon：新判据只在**同一个 Pi 进程**下次加载时
+  才够得到它们（需要那个 Pi `/reload` 到新代码）。旧 Pi 退出后它们会落进 heuristic 档（手动
+  `/agent cleanup --yes`）。
+- `aborted_streaming` 仍未定位（本决策已排除"别的进程打断"），另开 issue。
+- 跨机持有者仍按"保守当活 → 排队上限后换新会话"处理，不做跨机 TTL 强夺。
+

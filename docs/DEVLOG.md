@@ -2625,3 +2625,41 @@ verify/integrity；`reportIndex` 补 agent 自报的 status/blocker（合并门�
 无新增开关；两传输共用同一批写者删除，codex/qoder 行为一致。
 
 **下一步**：I-078 会话级租约（先出 A/B/C/D 方案待拍板）；`as any` 18 处分批清；讨论真实端到端复跑。
+
+## 2026-12-13 I-078 会话冲突与 daemon 泄漏：实测 → 评审 → 三个提交
+
+**意图**：先搞清楚"同一 thread 并发"到底是什么机制，再决定要不要加锁。用户要求"先实测，然后方案评审，
+找到最佳的"。
+
+**实测（7 组，直接调官方 SDK）**：qoder 的 `already open`（`SESSION_ALREADY_OPEN`）只在**同一
+DaemonConnection** 内抛；跨进程 resume 同一条会话在"跨会话/同会话/被杀/泄漏"四种状态下全部成功，
+且两个 daemon 能同时在同一会话上各跑一个 turn（静默双写）。codex 正相反：`already has an active writer`
+是**跨进程**强互斥，而同一条连接内 resume 正在跑的 thread 是允许的；更糟的是我们"无活租约就
+`thread/unsubscribe`"的兜底**能把别人的 writer 抢走**（实测 unsubscribe 成功）。
+
+**评审（只读 agent）**三处改造：租约释放点必须对齐 `query.close()`（否则"锁早放"P1 复现）；
+陈旧判据不能用"租约在场"（单轮 run 不写租约，会误判在飞 run），改用 `attempt.json.ownerPid + processAlive`；
+daemon 收敛需要模块实例标识（`pid+processStart` 在 /reload 下不变）。
+
+**落地**：`c82163b` codex 不许抢 writer（新增 `run/thread-holder.ts`）→ `344242d` 租约覆盖全部
+resume 路径 + 有界排队 + 关闭屏障（`bridge/session-close-barrier.ts`）→ `3083445`/`14190a7` daemon
+按模块实例收敛（含"连登记都没有"的残留）。
+
+**验证**：三提交各自跑 `quick-check` → `verify-by-name`（0 新增失败）→ `smoke`（10 tools + 29 commands）。
+新增用例：thread-holder(5)、codex-writer-steal(3)、thread-lease-covers-resume(3)、session-close-barrier(3)、
+daemon-env(3)、reap-daemons(+4)。
+
+**偏离与裁决**：
+1. 实测推翻了 I-078 原文"同 profile 跨进程并发会互相打断"——跨进程不打断也不互斥，问题在"同一 thread"。
+2. 实施中追加一条：跑完才拿到 threadId 的全新会话，租约 claim 失败**不许**判废（活已经干完了）。
+3. 再追加一条 bug 面：老版本 daemon 连登记都没有，registry 档与 heuristic 档都够不到，补
+   `isReloadedChildDaemon`（本进程子进程 + 未登记当前实例 + ≥60s）。
+4. `aborted_streaming`（现场 147s 报废）**未定位**：E1/E4 已排除"别的进程打断"，另开 issue，不塞进本决策。
+
+**影响面 / 默认值 / 怎么关 / 跨环境**：新增环境变量 `PI_MULTI_AGENT_THREAD_LEASE_WAIT_MS`（默认 30000，
+设 0 = 不排队直接失败；已写进 README）。默认行为变化仅一处：同一 thread 的并发派发现在会排队而不是
+各自跑/被抢；不同 thread 并行不受影响（有用例反向断言）。单进程、单任务用户无感。跨机：持有者探不到时
+保守当活（排队上限后换新会话），不做跨机强夺。
+
+**下一步**：`/reload` 让本会话用上新代码（`engineFreshness` 会提示）；本机 19 个老 daemon 等那个 Pi
+reload 或退出后回收；`aborted_streaming` 单独定位；`as any` 18 处分批清。
