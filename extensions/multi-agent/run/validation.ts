@@ -478,6 +478,8 @@ export function writeValidation(result: RunResult, attempt: number, kind: string
 		const reportRef = join(result.runDir, `report-attempt-${attempt}.md`);
 		result.reportRef = reportRef;
 		result.validationRef = path;
+		// 这里刻意保留**原文**（I-089 的边界）：report-attempt-N.md 是"这一轮到底交了什么"的冻结证据，
+		// 清洗只发生在给人看的 report.md。把原文洗干净 = 审计无从对账。
 		writeFileSync(reportRef, result.lastMessage);
 		const receipt = {
 			attemptId: result.attemptId ?? randomUUID(),

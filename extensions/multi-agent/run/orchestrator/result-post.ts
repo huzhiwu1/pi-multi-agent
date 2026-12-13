@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { ReportEnvelope, RunResult, TaskSpec } from "../../core/types.js";
-import { parseAgentReport } from "../../core/report.js";
+import { parseAgentReport, reportProseOf } from "../../core/report.js";
 import { collectFacts } from "../../core/facts.js";
 import { readReportArtifact, writeReportArtifact } from "../../store/runs.js";
 import { ensureSessionMetadata } from "../../store/receipt.js";
@@ -48,8 +48,9 @@ export function applyResultPostProcess(input: ResultPostProcessInput): void {
 /** 协议传输复用原 runner 的产物契约：原始答复、权威报告与命令必须分别可核验。 */
 export function persistProtocolReportArtifacts(result: RunResult): ReportEnvelope {
 	const report = parseAgentReport(result.lastMessage) ?? {};
-	const proseAnswer = result.lastMessage.trimStart() && !result.lastMessage.trimStart().startsWith("{");
-	const body = proseAnswer ? result.lastMessage : typeof report.report === "string" ? report.report : result.lastMessage;
+	// 正文口径统一走 core/report：qoder 会把「前言 + JSON 信封」整段当正文交（I-089），
+	// 直接落原文会让 report.md 带包装噪声，而结构化字段又来自同一段文本。
+	const { body, inlined } = reportProseOf(result.lastMessage);
 	const envelope: ReportEnvelope = {
 		schemaVersion: 1,
 		status: result.status,
@@ -59,6 +60,7 @@ export function persistProtocolReportArtifacts(result: RunResult): ReportEnvelop
 		truncatedFields: result.truncated ? ["diagnostics.events"] : [],
 		partial: true,
 		complete: false,
+		...(inlined ? { prose: "json-inlined" as const } : {}),
 	};
 	try {
 		let raw = readReportArtifact({ ...result, reportRef: undefined, integrity: undefined });

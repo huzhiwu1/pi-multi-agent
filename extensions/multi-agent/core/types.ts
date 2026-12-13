@@ -218,6 +218,11 @@ export interface ReportEnvelope {
 	truncatedFields: string[];
 	partial: boolean;
 	complete: boolean;
+	/**
+	 * 正文来自哪里：`json-inlined` = 原文是「过程话 + JSON 信封」，落盘只保留了信封里的 report
+	 * （qoder 常见，见 I-089）。缺省 = 原文即正文。
+	 */
+	prose?: "json-inlined";
 }
 
 /** Presentation budgets use weightOf units, independent of artifact bytes/reportChars. */

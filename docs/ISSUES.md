@@ -2706,9 +2706,10 @@ env -u NODE_PATH PI_CODEX_RUNS_DIR=/tmp/pma-runs node --test "$F"       # 2 条�
 **影响**：① 报告正文不可直接贴进 issue/PR（要手工剥 JSON）；② 「报告正文与磁盘副本不一致」这类告警会变成
 噪声，真出现截断时反而没人看；③ 结构化字段可信、散文不可信，读的人容易误判。
 
-**修法（待做，S2）**：报告落盘前，若正文里能定位到完整 JSON 信封，落盘应只保留信封里的 `report` 字段
-（并在 `validation.json` 记 `prose="json-inlined"`）；抽不到才保留原文。判据：新增一条回归用例，
-喂"前言 + JSON 信封"的正文 → `report.md` 不含 `{"status":`，且 `validation.json` 记了该标记。
+**修法（已修，同日）**：给人看的 `report.md` 只保留信封里的 `report` 字段，回执 `integrity.prose="json-inlined"`
+留痕；`report-attempt-N.md` **刻意保留原文**（它是"这一轮到底交了什么"的冻结证据，洗干净就没法对账）。
+判据：`test/regressions/20261213-qoder-json-inlined-report.test.ts` 三条——前言+信封被清洗、纯散文原样保留
+（反向断言）、整段信封不算 inlined。
 
 **顺带记下的事实（不是 bug，写 briefing 时要记住）**：qoder 的**只读沙箱没有 Bash 工具**
 （它自己报「本会话无 Bash 工具」，改用 Grep/Glob/Read 统计）。所以给 qoder 派只读统计类任务时，

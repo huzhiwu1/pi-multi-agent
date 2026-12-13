@@ -200,6 +200,40 @@ export function validateReportRules(report: AgentReport): string[] {
 	return violations;
 }
 
+/**
+ * 报告正文的落盘口径（I-089）。
+ *
+ * 现场：qoder 会把「一句过程话 + 完整 JSON 信封」一起写进最终正文，
+ * 例如 `我先核对一下。{"status":"completed","report":"结论…"}`。
+ * 直接把原文落进 report.md 的后果是：人读到的正文带 JSON 包装（要手工剥），
+ * 而结构化字段又来自同一段文本——同一份报告有两个版本，其中一个永远不可信。
+ *
+ * 规则：**能解析出信封且信封里有 report 字段，就只落 report 字段**；
+ * 其余情况保持原文（散文报告是合法形态，codex/qoder 都可能这么交）。
+ */
+export function reportProseOf(text: string): { body: string; inlined: boolean } {
+	const raw = typeof text === "string" ? text : "";
+	const parsed = parseAgentReport(raw);
+	const report = typeof parsed?.report === "string" ? parsed.report.trim() : "";
+	if (!report) return { body: raw, inlined: false };
+	// 只有「正文里真的嵌着一个 JSON 信封」才算 inlined。不能只看"解析出了 report"：
+	// 纯散文走同一条解析路径也会给出 report 字段，那种情况 body 本来就等于原文。
+	const start = raw.indexOf("{");
+	const end = raw.lastIndexOf("}");
+	let embeddedEnvelope = false;
+	if (start >= 0 && end > start) {
+		try {
+			const parsedSlice = JSON.parse(raw.slice(start, end + 1)) as { status?: unknown };
+			embeddedEnvelope = typeof parsedSlice.status === "string";
+		} catch {
+			embeddedEnvelope = false;
+		}
+	}
+	// 正文本身就是信封（`{...}` 开头）不算 inlined：那是协议的正常形态。
+	const inlined = embeddedEnvelope && !raw.trimStart().startsWith("{");
+	return { body: report, inlined };
+}
+
 // 历史回执必须可读。这里修复表示形式，原始 JSON 的严格判定在 reportContractViolations 中完成。
 export function parseAgentReport(text: string): AgentReport | undefined {
 	const t = typeof text === "string" ? text.trim() : "";
