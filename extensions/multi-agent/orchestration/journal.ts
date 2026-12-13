@@ -19,6 +19,8 @@
 import { defineEntry } from "./entry.js";
 import { checkSeqChain, type SeqEnvelope } from "./seq.js";
 
+export type SettledSteeringEntry = { readonly turn: number; readonly status: "applied" | "dropped"; readonly reason?: string };
+
 export type DispatchPayload =
 	| {
 			readonly runId: string;
@@ -51,6 +53,20 @@ export type DispatchPayload =
 			readonly effortResolved?: string;
 			readonly agentVersion?: string;
 			readonly durationMs?: number;
+			/** 删掉 meta.json 后视图重建所需（B3 收口）：缺什么就空着，不许编造。 */
+			readonly turns?: number;
+			readonly steering?: SettledSteeringEntry[];
+			readonly profile?: string;
+			readonly jobId?: string;
+			readonly cwd?: string;
+			readonly startedAt?: number;
+			readonly threadId?: string;
+			readonly worktree?: string;
+			/** 只记 status：metrics 判 blocked 只要它，整份报告会让每条日志膨胀一个量级。 */
+			readonly structured?: { readonly status?: string };
+			readonly patch?: string;
+			readonly verify?: string;
+			readonly planOnly?: boolean;
 	  };
 
 export const DispatchEntry = defineEntry<DispatchPayload>("orchestration.dispatch");
@@ -70,6 +86,18 @@ export interface JournalRun {
 	readonly effortResolved?: string;
 	readonly agentVersion?: string;
 	readonly durationMs?: number;
+	readonly turns?: number;
+	readonly steering?: SettledSteeringEntry[];
+	readonly profile?: string;
+	readonly jobId?: string;
+	readonly cwd?: string;
+	readonly startedAt?: number;
+	readonly threadId?: string;
+	readonly worktree?: string;
+	readonly structured?: { readonly status?: string };
+	readonly patch?: string;
+	readonly verify?: string;
+	readonly planOnly?: boolean;
 	readonly intents: number;
 	readonly settlings: number;
 	/** 该 run 最近一条事实的时间。用来判断"某个缺口是不是早于日志真正开始记录之后"。 */
@@ -166,7 +194,10 @@ function applyPayload(runId: string, previous: JournalRun | undefined, payload: 
 	return {
 		runId,
 		phase: "settled",
-		agent: previous?.agent,
+		// agent 不能只从 intent 继承：**归档只保留 settled 事实**，intent 被丢掉后
+		// 这个字段就会变 undefined，于是 /codex runs 显示 unknown、qoder 的 credits 缺失也统计不到
+		// （对账用例抓出来的：只有 settled 的 run，missingCredits 少算 1）。
+		agent: settledAlready ? previous?.agent : (previous?.agent ?? payload.agent),
 		briefRef: previous?.briefRef,
 		// 第一条结论优先：settledAlready 时绝不覆盖 status/reason/receiptRef
 		status: settledAlready ? previous?.status : payload.status,
@@ -180,6 +211,19 @@ function applyPayload(runId: string, previous: JournalRun | undefined, payload: 
 		effortResolved: settledAlready ? previous?.effortResolved : payload.effortResolved,
 		agentVersion: settledAlready ? previous?.agentVersion : payload.agentVersion,
 		durationMs: settledAlready ? previous?.durationMs : payload.durationMs,
+		// 终态事实同口径：第一条 settled 记下什么就是什么（后续 settled 只留痕，见模块头契约 2）
+		turns: settledAlready ? previous?.turns : payload.turns,
+		steering: settledAlready ? previous?.steering : payload.steering,
+		profile: settledAlready ? previous?.profile : payload.profile,
+		jobId: settledAlready ? previous?.jobId : payload.jobId,
+		cwd: settledAlready ? previous?.cwd : payload.cwd,
+		startedAt: settledAlready ? previous?.startedAt : payload.startedAt,
+		threadId: settledAlready ? previous?.threadId : payload.threadId,
+		worktree: settledAlready ? previous?.worktree : payload.worktree,
+		structured: settledAlready ? previous?.structured : payload.structured,
+		patch: settledAlready ? previous?.patch : payload.patch,
+		verify: settledAlready ? previous?.verify : payload.verify,
+		planOnly: settledAlready ? previous?.planOnly : payload.planOnly,
 		intents: previous?.intents ?? 0,
 		settlings: (previous?.settlings ?? 0) + 1,
 		lastAt: payload.at,

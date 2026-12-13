@@ -62,6 +62,19 @@ export async function finalizeSpawnPhase(
 			effortResolved: result.effortResolved,
 			agentVersion: result.agentVersion,
 			durationMs: result.durationMs,
+			// 视图重建字段（B3 收口）：有就记、没有就留空；startedAt 不在 RunResult 上，
+			// 读端用日志自己的 lastAt 兜底，绝不回读 meta.json 编造。
+			turns: result.turns,
+			steering: result.steering,
+			profile: result.profile,
+			jobId: spec.jobId,
+			cwd: prepared.cwd,
+			threadId: result.threadId,
+			worktree: result.worktree,
+			structured: result.structured ? { status: result.structured.status } : undefined,
+			patch: result.patchPath,
+			verify: result.validation?.verify?.command,
+			planOnly: spec.planOnly ?? prepared.planOnly,
 		},
 		{ strict: true },
 	);

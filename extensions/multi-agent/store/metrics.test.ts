@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { randomUUID, createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -18,6 +18,13 @@ import { RUNS_DIR } from "../core/config.js";
 function temp(t: TestContext) {
 	const root = mkdtempSync(join(tmpdir(), "bridge-metrics-"));
 	t.after(() => rmSync(root, { recursive: true, force: true }));
+	// metrics 从 PI_AGENT_DIR/orchestration 扫日志：不隔离会读到真实 ~/.pi/agent 的编排日志
+	const previous = process.env.PI_AGENT_DIR;
+	process.env.PI_AGENT_DIR = root;
+	t.after(() => {
+		if (previous === undefined) delete process.env.PI_AGENT_DIR;
+		else process.env.PI_AGENT_DIR = previous;
+	});
 	return root;
 }
 function flags(t: TestContext, cost: string) {
@@ -41,6 +48,52 @@ function json(dir: string, name: string, data: unknown) {
 	mkdirSync(dir, { recursive: true });
 	writeFileSync(join(dir, name), JSON.stringify(data));
 }
+/** 往编排日志追加一条 settled 事实（与真实 main.jsonl 的 commit 行同构；status 用回执词表）。 */
+function journalSettled(base: string, id: string, extra: Record<string, unknown> = {}) {
+	const status =
+		extra.status === "failed"
+			? "failed"
+			: extra.status === "blocked"
+				? "blocked"
+				: extra.status === "stalled"
+					? "stalled"
+					: extra.status === "cancelled"
+						? "cancelled"
+						: "done";
+	const dayDir = join(base, "orchestration", "owner-1", "2026-12-13");
+	mkdirSync(dayDir, { recursive: true });
+	appendFileSync(
+		join(dayDir, "main.jsonl"),
+		`${JSON.stringify({
+			format: 1,
+			type: "commit",
+			seq: 1,
+			writes: [
+				{
+					type: "entry",
+					value: {
+						kind: "orchestration.dispatch",
+						id: 1,
+						conversationId: 2,
+						data: {
+							runId: id,
+							kind: "settled",
+							seq: 1,
+							prevSeq: null,
+							at: Date.now(),
+							status,
+							agent: extra.agent ?? "codex",
+							durationMs: extra.durationMs,
+							structured: extra.structured,
+							name: extra.name ?? id,
+						},
+					},
+				},
+			],
+		})}\n`,
+	);
+}
+/** run 目录 + 日志 settled 事实（metrics 的 run 集合只认日志；meta.json 不再被读）。 */
 function run(root: string, id: string, extra: Record<string, unknown> = {}) {
 	const dir = join(root, id);
 	json(dir, "meta.json", {
@@ -51,6 +104,7 @@ function run(root: string, id: string, extra: Record<string, unknown> = {}) {
 		durationMs: 60_000,
 		...extra,
 	});
+	journalSettled(root, id, extra);
 	return dir;
 }
 function merge(dir: string, extra: Record<string, unknown> = {}) {
@@ -110,6 +164,19 @@ test("merged requires a valid disk receipt; completion/patch/verify alone never 
 		noBase: { baseCommit: "" },
 	}))
 		merge(run(root, id), extra);
+	// usage 只来自 bridge-events：每个 run 补一条结束事件（与旧 meta.usage 同值），锁住成本数学不变
+	for (const id of ["no-receipt", "merged", "red", "missingVerify", "wrongRun", "noHash", "noBase"]) {
+		writeFileSync(
+			join(root, id, "bridge-events.jsonl"),
+			`${JSON.stringify({
+				schemaVersion: 1,
+				runId: id,
+				attemptId: "only",
+				type: "attempt-ended",
+				payload: { durationMs: 60_000, cost: { tokens: { input: 100, cached: 40, output: 10 }, credits: 0 } },
+			})}\n`,
+		);
+	}
 	const snapshot = rebuildCostMetrics(root);
 	assert.equal(snapshot.totalDispatches, 7);
 	assert.equal(snapshot.merged, 1);
@@ -145,36 +212,36 @@ test("rebuild dedupes attempts by ID from JSONL alone, includes overwritten retr
 	assert.equal(changed.recentMerged[0].fileCount, 2);
 });
 
-test("missing usage, corrupt meta/JSONL and incomplete historical retries are visible and never crash", (t) => {
+test("missing usage, corrupt JSONL and runs without events are visible and never crash", (t) => {
 	const root = temp(t);
-	run(root, "missing", { usage: undefined, attempts: 2, durationMs: undefined });
-	const fallback = run(root, "fallback", { usage: { input: 10, output: 2 } });
-	writeFileSync(join(fallback, "bridge-events.jsonl"), "{truncated\n");
-	const bad = run(root, "bad");
-	writeFileSync(join(bad, "meta.json"), "{broken");
+	run(root, "missing"); // 无 bridge-events：usage/duration 计缺失（不再回读 meta.json）
+	const fallback = run(root, "fallback");
+	writeFileSync(join(fallback, "bridge-events.jsonl"), `${JSON.stringify(event("fallback", "only", 10, 1000))}\n`);
+	const truncated = run(root, "truncated");
+	writeFileSync(join(truncated, "bridge-events.jsonl"), "{truncated\n");
 	json(join(root, "batch-one"), "dag.json", { schemaVersion: 1 });
 	const m = rebuildCostMetrics(root);
-	assert.equal(m.totalDispatches, 2);
-	assert.equal(m.diagnostics.skippedRuns, 1);
-	assert.equal(m.diagnostics.corruptFiles, 2);
-	assert.equal(m.diagnostics.missingUsage, 1);
-	assert.equal(m.diagnostics.missingDuration, 1);
-	assert.equal(m.diagnostics.incompleteRetryRuns, 1);
+	assert.equal(m.totalDispatches, 3);
+	assert.equal(m.diagnostics.corruptFiles, 1);
+	// 来源从 meta.json 换成日志后，`truncated` 这个 run **既算坏文件也算缺用量**：
+	// 旧口径读 meta 拿到 usage，只看 bridge-events 才判"坏"；现在没有可用事件就等于没有用量。
+	// 这两个数变了、契约没变：缺数据必须可见（不吞掉、不崩），下面 tokens 仍只统计到有效样本。
+	assert.equal(m.diagnostics.missingUsage, 2);
+	assert.equal(m.diagnostics.missingDuration, 2);
 	assert.equal(m.tokens.input, 10);
 	assert.match(formatCostMetrics(m), /样本不足，别据此调并发/);
 });
 
-test("status totals respect authoritative meta, awaiting/orphaned and structured blocked", (t) => {
+test("status totals come from journal settled facts; structured blocked overrides done", (t) => {
 	const root = temp(t);
-	for (const status of ["completed", "failed", "blocked", "awaiting", "capped", "stalled", "timeout", "orphaned"]) {
-		run(root, status, { status });
-	}
+	for (const status of ["completed", "failed", "blocked", "stalled", "cancelled"]) run(root, status, { status });
 	run(root, "report-blocked", { status: "completed", structured: { status: "blocked" } });
 	const m = rebuildCostMetrics(root);
-	assert.equal(m.totalDispatches, 9);
+	assert.equal(m.totalDispatches, 6);
 	assert.equal(m.counts.blocked, 2);
-	for (const s of ["completed", "failed", "awaiting", "capped", "stalled", "timeout", "orphaned"] as const) assert.equal(m.counts[s], 1);
-	assert.equal(m.successRate, 1 / 9);
+	assert.equal(m.counts.completed, 1);
+	for (const s of ["failed", "stalled", "aborted"] as const) assert.equal(m.counts[s], 1);
+	assert.equal(m.successRate, 1 / 6);
 });
 
 test("empty metrics have no fabricated ratios/prices/concurrency recommendation", (t) => {
@@ -190,14 +257,13 @@ test("empty metrics have no fabricated ratios/prices/concurrency recommendation"
 
 test("partial attempt history and absent qoder credits remain incomplete even with known tokens", (t) => {
 	const root = temp(t),
-		dir = run(root, "partial", { agent: "qoder", attempts: 2 });
+		dir = run(root, "partial", { agent: "qoder" });
 	const last = event("partial", "last", 20, 1000);
 	delete (last.payload.cost as { credits?: number }).credits;
 	writeFileSync(join(dir, "bridge-events.jsonl"), `${JSON.stringify(last)}\n`);
 	const m = rebuildCostMetrics(root);
-	assert.equal(m.attempts, 2);
+	assert.equal(m.attempts, 1);
 	assert.equal(m.tokens.input, 20);
-	assert.equal(m.diagnostics.incompleteRetryRuns, 1);
 	assert.equal(m.diagnostics.missingCredits, 1);
 });
 
@@ -258,6 +324,7 @@ for (const mode of ["green", "red", "apply-failed", "no-verify", "write-failed"]
 			worktree: wt,
 			verify: mode === "red" ? "false" : "true",
 		});
+		journalSettled(root, id, { agent: "codex" });
 		if (mode === "apply-failed") writeFileSync(join(repo, "source.txt"), "conflict\n");
 		if (mode === "write-failed") mkdirSync(join(dir, "merge.json"));
 		const api = commands();
@@ -313,6 +380,7 @@ test("COST alone records retry usage and keeps board delivery without enabling o
 	await new Promise<void>((resolve) => setImmediate(resolve));
 	assert.equal(state.boardRows.get(`protocol:${result.id}`)?.done?.status, "completed");
 	cpSync(result.runDir, join(root, "disk", result.id), { recursive: true });
+	journalSettled(root, result.id, { agent: "codex" });
 	const snapshot = rebuildCostMetrics(join(root, "disk"));
 	assert.equal(snapshot.tokens.input, 20);
 	assert.equal(snapshot.tokens.newInput, 16);

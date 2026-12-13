@@ -58,11 +58,44 @@ test("ambiguous prefixes are reported and short prefixes do not match", () => {
 });
 test("run metadata locates a running job before snapshot runDirs are written", () => {
 	const f = fixture();
+	const original = process.env.PI_AGENT_DIR;
+	process.env.PI_AGENT_DIR = f.root;
 	try {
 		mkdirSync(join(f.root, "run-live"));
-		writeFileSync(join(f.root, "run-live", "meta.json"), JSON.stringify({ jobId: "job-a", status: "running" }));
+		// 日志形态（与真实 main.jsonl 的 commit 行同构）：meta.json 读端已归零，job 列表从 settled 事实重建
+		const dayDir = join(f.root, "orchestration", "owner-1", "2026-12-13");
+		mkdirSync(dayDir, { recursive: true });
+		writeFileSync(
+			join(dayDir, "main.jsonl"),
+			`${JSON.stringify({
+				format: 1,
+				type: "commit",
+				seq: 1,
+				writes: [
+					{
+						type: "entry",
+						value: {
+							kind: "orchestration.dispatch",
+							id: 1,
+							conversationId: 2,
+							data: {
+								runId: "run-live",
+								kind: "settled",
+								seq: 1,
+								prevSeq: null,
+								at: Date.now(),
+								status: "done",
+								jobId: "job-a",
+							},
+						},
+					},
+				],
+			})}\n`,
+		);
 		assert.deepEqual(findRunsByJobId(f.root, "job-a").dirs, ["run-live"]);
 	} finally {
+		if (original === undefined) delete process.env.PI_AGENT_DIR;
+		else process.env.PI_AGENT_DIR = original;
 		f.done();
 	}
 });

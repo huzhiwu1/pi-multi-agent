@@ -1,10 +1,13 @@
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
-import { isAbsolute, join, resolve } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import type { AgentReport, RunAudit, RunResult, Status, SteerEffectSummary, TaskSpec } from "../core/types.js";
 import type { Handoff, HandoffInput } from "../core/handoff.js";
 import { compactSteeringReceipt, type SteeringReceiptEntry } from "../core/steering.js";
 import { classifySteerEffect, type SteerObservation } from "../core/steer-effect.js";
+import { agentDir } from "../core/config.js";
+import { foldJournal } from "../orchestration/journal.js";
+import { readAllJournalRootsSync } from "../orchestration/journal-days.js";
 
 /**
  * 调用契约（SPEC-001）：每次派发都必须落到一条回执。
@@ -359,18 +362,18 @@ export function recordSkippedReceipt(result: RunResult, runsDirectory: string, s
 
 /** Awaiting questions have no receipt yet, but their settled steering belongs to the same run. */
 export function readSteeringHistory(runDir: string): { turns: number; steering: SteeringReceiptEntry[] } | undefined {
-	try {
-		const { turns, steering } = JSON.parse(readFileSync(join(runDir, "meta.json"), "utf8"));
-		if (!Number.isSafeInteger(turns) || !Array.isArray(steering)) return undefined;
-		return {
-			turns,
-			steering: steering.filter(
-				(entry) => Number.isSafeInteger(entry?.turn) && (entry.status === "applied" || entry.status === "dropped"),
-			),
-		};
-	} catch {
-		return undefined;
-	}
+	// 从日志读（B3 收口）：meta.json 是即将删除的派生文件，turns/steering 已随 settled 事实进日志。
+	// 找不到该 run（日志没开/没记/已归档）时按"没有历史"处理——旧实现读不到 meta 也是 undefined。
+	const fold = foldJournal(readAllJournalRootsSync(join(agentDir(), "orchestration")));
+	if (fold.status === "log-incomplete") return undefined;
+	const run = fold.runs.find((item) => item.runId === basename(runDir));
+	if (!run || !Number.isSafeInteger(run.turns) || !Array.isArray(run.steering)) return undefined;
+	return {
+		turns: run.turns as number,
+		steering: (run.steering as SteeringReceiptEntry[]).filter(
+			(entry) => Number.isSafeInteger(entry?.turn) && (entry.status === "applied" || entry.status === "dropped"),
+		),
+	};
 }
 
 /** A cancelled or unadmitted session can settle before the runner creates metadata. */

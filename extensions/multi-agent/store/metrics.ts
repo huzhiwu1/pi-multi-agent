@@ -4,9 +4,11 @@
  * Diagnostics travel with the metrics because missing evidence changes how the
  * resulting counts can be interpreted.
  */
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { RUNS_DIR } from "../core/config.js";
+import { RUNS_DIR, agentDir } from "../core/config.js";
+import { foldJournal } from "../orchestration/journal.js";
+import { readAllJournalRootsSync } from "../orchestration/journal-days.js";
 import { readMergeReceipt } from "./merge-receipt.js";
 
 type RecordData = Record<string, any>;
@@ -26,6 +28,18 @@ const statuses = [
 	"skipped",
 ] as const;
 type MetricStatus = (typeof statuses)[number];
+/**
+ * 日志记的是回执词表（done/blocked/…），counts 的键是内部词表（completed/failed/…）。
+ * 不在表里的（awaiting/orphaned/capped/timeout/skipped）没有 settled 事实：那些 run 要么还没终结、
+ * 要么终结时会被记成对应回执态——日志口径下它们不再单独成桶。
+ */
+const STATUS_FROM_JOURNAL: Record<string, MetricStatus> = {
+	done: "completed",
+	blocked: "blocked",
+	failed: "failed",
+	stalled: "stalled",
+	cancelled: "aborted",
+};
 const emptyTokens = () => ({ input: 0, cached: 0, newInput: 0, output: 0 });
 type Tokens = ReturnType<typeof emptyTokens>;
 const priceNotice = "未确证：本仓库不做价格换算";
@@ -68,39 +82,24 @@ export function rebuildCostMetrics(root = RUNS_DIR, limit = 10) {
 		attempts = 0,
 		credits = 0,
 		wallTimeMs = 0;
-	const read = (path: string): RecordData | undefined => {
-		if (!existsSync(path)) return;
-		try {
-			const data: unknown = JSON.parse(readFileSync(path, "utf8"));
-			if (object(data)) return data;
-		} catch {}
-		diagnostics.corruptFiles++;
-		return undefined;
-	};
-	let dirs: string[] = [];
-	try {
-		dirs = readdirSync(root, { withFileTypes: true })
-			.filter((d) => d.isDirectory())
-			.map((d) => d.name)
-			.sort();
-	} catch {
-		if (existsSync(root)) diagnostics.corruptFiles++;
-	}
-	for (const id of dirs) {
-		const dir = join(root, id);
-		// Batch manifests/other folders are not worker dispatches. attempt.json (fencing marker)
-		// and attempts.json (bridge-events ledger) are two different real files: keep both here,
-		// otherwise a machine with bridge events on would have every run skipped as "not a worker".
-		if (!["meta.json", "attempt.json", "bridge-events.jsonl"].some((f) => existsSync(join(dir, f)))) continue;
-		const meta = read(join(dir, "meta.json"));
-		if (!meta || !statuses.includes(meta.status) || (meta.id !== undefined && meta.id !== id)) {
+	// run 集合从日志 settled 事实重建（B3 收口）：meta.json 的读端必须归零，删掉它视图不变。
+	// usage/credits 仍来自 bridge-events.jsonl（日志不记逐 attempt 的 token），没有事件就计缺失。
+	const fold = foldJournal(readAllJournalRootsSync(join(agentDir(), "orchestration")));
+	for (const run of fold.status === "ok" ? fold.runs : []) {
+		if (run.phase !== "settled" || typeof run.status !== "string") {
 			diagnostics.skippedRuns++;
 			continue;
 		}
-		const snapshot = meta;
-		let status = meta.status as MetricStatus;
-		// blocked is an AgentReport status, not a runner Status; awaiting/orphaned retain precedence.
-		if (["completed", "failed"].includes(status) && snapshot.structured?.status === "blocked") status = "blocked";
+		const id = run.runId;
+		const dir = join(root, id);
+		if (!existsSync(dir)) continue; // 已剪枝的 run 不统计（与旧实现只扫磁盘上存在的目录同口径）
+		let status = STATUS_FROM_JOURNAL[run.status];
+		if (!status) {
+			diagnostics.skippedRuns++;
+			continue;
+		}
+		// blocked 是回执词表之外的 AgentReport 状态；settled 的 structured.status 与旧 meta 同口径
+		if (["completed", "failed"].includes(status) && run.structured?.status === "blocked") status = "blocked";
 		counts[status]++;
 		totalDispatches++;
 		const ended = new Map<string, RecordData>();
@@ -146,14 +145,13 @@ export function rebuildCostMetrics(root = RUNS_DIR, limit = 10) {
 			if (measured) addTokens(runTokens, measured);
 			else diagnostics.missingUsage++;
 			if (number(cost.credits)) credits += cost.credits;
-			else if (snapshot.agent === "qoder") diagnostics.missingCredits++;
+			else if (run.agent === "qoder") diagnostics.missingCredits++;
 			if (number(duration)) durationMs += duration;
 			else diagnostics.missingDuration++;
 		};
 		if (ended.size) {
-			const observed = new Set([...started, ...ended.keys()]).size;
-			attempts += Math.max(observed, number(snapshot.attempts) ? snapshot.attempts : 0);
-			if (snapshot.attempts > ended.size) diagnostics.incompleteRetryRuns++;
+			attempts += Math.max(started.size, ended.size);
+			if (started.size > ended.size) diagnostics.incompleteRetryRuns++;
 			for (const event of ended.values()) accumulate(object(event.cost) ? event.cost : {}, event.durationMs);
 			for (const attempt of started) {
 				if (!ended.has(attempt)) {
@@ -162,10 +160,10 @@ export function rebuildCostMetrics(root = RUNS_DIR, limit = 10) {
 				}
 			}
 		} else {
-			attempts += Math.max(started.size, number(snapshot.attempts) ? snapshot.attempts : 1);
-			accumulate({ tokens: meta.usage, credits: meta.credits }, snapshot.durationMs);
-			// Old snapshots contain only the last attempt. Do not multiply its usage to invent history.
-			if (snapshot.attempts > 1 || started.size > 1) diagnostics.incompleteRetryRuns++;
+			attempts += Math.max(started.size, 1);
+			// 没有事件就没有逐 attempt 的 usage：计缺失，不用 meta 兜底（读端归零后不许再回读）
+			accumulate({}, run.durationMs);
+			if (started.size > 1) diagnostics.incompleteRetryRuns++;
 		}
 		addTokens(tokens, runTokens);
 		wallTimeMs += durationMs;
@@ -173,7 +171,7 @@ export function rebuildCostMetrics(root = RUNS_DIR, limit = 10) {
 		if (merge)
 			recentMerged.push({
 				runId: id,
-				agent: snapshot.agent ?? "unknown",
+				agent: run.agent ?? "unknown",
 				durationMs,
 				newInput: runTokens.newInput,
 				output: runTokens.output,

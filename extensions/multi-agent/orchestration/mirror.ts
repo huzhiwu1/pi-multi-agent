@@ -12,6 +12,7 @@ import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionState } from "../core/types.js";
 import type { FoldResult } from "./journal.js";
+import type { SettledFacts } from "./port.js";
 
 export interface MirrorIntentFacts {
 	readonly runId: string;
@@ -20,20 +21,8 @@ export interface MirrorIntentFacts {
 	readonly pid?: number;
 }
 
-export interface MirrorSettledFacts {
-	readonly runId: string;
-	readonly status: string;
-	readonly reason?: string;
-	readonly receiptRef?: string;
-	/** 展示与成本字段：删掉 meta.json 后，/codex runs 与看板只能从日志读这些。 */
-	readonly name?: string;
-	readonly task?: string;
-	readonly agent?: string;
-	readonly modelResolved?: string;
-	readonly effortResolved?: string;
-	readonly agentVersion?: string;
-	readonly durationMs?: number;
-}
+/** 与 port 的 SettledFacts 同一张表（单一源原则）；mirror 只是把事实原样传给端口。 */
+export type MirrorSettledFacts = SettledFacts;
 
 export interface MirrorFailureRecord {
 	readonly runId: string;

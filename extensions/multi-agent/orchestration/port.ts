@@ -62,21 +62,11 @@ export interface IntentFacts {
 	readonly attemptId?: string;
 }
 
-export interface SettledFacts {
-	readonly runId: string;
-	readonly status: string;
-	readonly reason?: string;
-	readonly receiptRef?: string;
-	/** 删派生文件后重建视图要用的"实际用了什么"（与 receipt 同名同义）。 */
-	readonly agent?: string;
-	readonly name?: string;
-	readonly task?: string;
-	readonly model?: string;
-	readonly modelResolved?: string;
-	readonly effortResolved?: string;
-	readonly agentVersion?: string;
-	readonly durationMs?: number;
-}
+/**
+ * 与 journal.ts 的 settled 载荷同构（单一源原则：不维护第二份字段表）。
+ * 只去掉 seq/prevSeq/at（发号器负责）与 kind（按调用点固定）。
+ */
+export type SettledFacts = Omit<Extract<DispatchPayload, { kind: "settled" }>, "seq" | "prevSeq" | "at" | "kind">;
 
 export interface RecoveryDecision {
 	readonly runId: RunId | "*";

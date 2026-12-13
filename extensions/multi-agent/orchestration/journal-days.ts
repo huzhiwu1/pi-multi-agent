@@ -14,7 +14,9 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { JournalEntry } from "./journal.js";
+import { DispatchEntry } from "./journal.js";
 import { readAllJournalEntries } from "./journal-read.js";
+import { retentionDays } from "./retention.js";
 
 /** 只认 `YYYY-MM-DD` 且能解析成合法日期的目录名（与 retention.ts 同一判据）。 */
 function isDayDir(name: string): boolean {
@@ -108,4 +110,67 @@ export async function readEntriesAcrossDays(options: {
 		await readOne(await options.openDay(day.path));
 	}
 	return entries;
+}
+
+/**
+ * 同步读端（B3 收口）：store 层的视图重建（job 列表 / steering 历史）是同步函数，
+ * 拿不到 storage 打开器与 conversationId，只能直接解析 main.jsonl 的 commit 行。
+ * 只认 `writes[].type==="entry"` 且 `value.kind==="orchestration.dispatch"` 的写：
+ * conversation/document.create 等其它写一律跳过——我们只要派发事实。
+ * 坏行跳过（观测视图不该因为一行损坏而失明），链完整性由 foldJournal 兜底判。
+ */
+function readCommitEntriesSync(path: string): JournalEntry[] {
+	if (!existsSync(path)) return [];
+	const out: JournalEntry[] = [];
+	for (const line of readFileSync(path, "utf8").split("\n")) {
+		const trimmed = line.trim();
+		if (!trimmed) continue;
+		try {
+			const commit = JSON.parse(trimmed) as { type?: unknown; writes?: unknown };
+			if (commit.type !== "commit" || !Array.isArray(commit.writes)) continue;
+			for (const write of commit.writes as { type?: unknown; value?: { kind?: unknown; data?: unknown } }[]) {
+				if (write.type !== "entry" || write.value?.kind !== DispatchEntry.kind) continue;
+				out.push({ kind: write.value.kind, data: write.value.data });
+			}
+		} catch {
+			// 坏行跳过：与 readArchivedEntries 同一口径
+		}
+	}
+	return out;
+}
+
+/**
+ * 把一个编排根（owner 根 / 显式覆盖根）的全部派发事实读出来：归档 → 直挂 main.jsonl →
+ * 最近 N 天的日目录，按时间升序。与 readEntriesAcrossDays 读同一批文件，只是同步形态。
+ */
+export function readJournalRootSync(root: string): JournalEntry[] {
+	const entries = [...readArchivedEntries(root)];
+	// 显式覆盖根不分天（paths.ts: orchestrationStorageRoot），main.jsonl 直接挂在根下
+	entries.push(...readCommitEntriesSync(join(root, "main.jsonl")));
+	for (const day of recentDayRoots(root, retentionDays())) {
+		entries.push(...readCommitEntriesSync(join(day.path, "main.jsonl")));
+	}
+	return entries;
+}
+
+/**
+ * 扫 base 下的所有编排根（每个 owner 一个子目录；base 自己直接含日目录时也算一个根）。
+ * 为什么 store 层要扫全部：RUNS_DIR 里混着多个 cwd/仓库的 run，而日志按 owner 分根——
+ * 只读一个根会漏掉别的仓库的派发，让 job 列表与成本统计静默变少。
+ */
+export function readAllJournalRootsSync(base: string): JournalEntry[] {
+	const roots = new Set<string>();
+	try {
+		for (const entry of readdirSync(base, { withFileTypes: true })) {
+			if (!entry.isDirectory()) continue;
+			if (isDayDir(entry.name)) roots.add(base);
+			else roots.add(join(base, entry.name));
+		}
+	} catch {
+		return []; // base 不存在：没有可读的日志
+	}
+	if (roots.size === 0) roots.add(base); // base 本身就是根（显式覆盖指向它时）
+	const out: JournalEntry[] = [];
+	for (const root of roots) out.push(...readJournalRootSync(root));
+	return out;
 }
