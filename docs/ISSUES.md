@@ -2416,3 +2416,27 @@ writer 抢走**（实测 unsubscribe 成功后原持有者的 writer 易主）�
 **未修（下一步）**：`respondWith` 任务不跑 AgentReport schema 校验——这属于报告契约层，单列。
 
 **回归用例**：`run/position-report.test.ts` 新增两条（信封对象 / 散文夹 JSON）。
+
+## I-080 · 只读评审任务交全了报告，仍被判 failed（缺 blocker/nextStep）（2026-12-13）
+
+**现场**：`delegate({ agent: "qoder", role: "reviewer", sandbox: "read" })` 评审 I-078 方案，
+run `mxlq00o0-只评审-docs-decision-i-078--a9394d76`。`report.json` 里 `status="completed"`、
+`report` 正文 6000+ 字的四问证据齐全，但 `validation.json` 判
+`missing-field: blocker; missing-field: nextStep` → run 记 **failed**，回执摘要只剩一句结论。
+
+**根因**：通用 AgentReport 契约要求 `blocker`/`nextStep` 是必填（为派发类任务设计的"卡点/下一步"），
+而**只读评审任务**天然没有这两项——它已经通过 `submit_report` 交完结论，只是形状不符合。
+同一类问题在 I-079 第 3 处（`respondWith` 任务不跑 AgentReport 契约）已经修过一次，评审任务漏掉了。
+
+**影响**：评审/侦察类派发每次都"看起来失败"，人得去翻 `report.json` 才知道结果其实完整；
+`/codex jobs` 与看板还会给这些 run 打红。**不是数据丢失**（正文在 `report.json`/`report.md` 里）。
+
+**修法（待做，与 I-079 第 3 处同一手法）**：`role=reviewer/recon` 或 `respondWith` 任务不套通用
+AgentReport 必填校验，只做安全边界校验（越界/只读）；同时给这类 run 一条独立终态词
+（例如 `completed` + `reportOnly`），不要用 `failed` 冒充。
+**回归用例**：`test/regressions/<date>-reviewer-report-contract.test.ts` —— 输入真实评审报告信封
+（缺 blocker/nextStep），断言终态是 completed 而不是 failed；反向：派发类任务缺 blocker 仍判 failed。
+
+**顺带记一笔**：这次 run 还报了 `concurrent-change: docs/DECISION-I-078-SESSION-LEASE.md 改动未被本 run 自报`——
+是我在评审跑的时候改了那份文档（交接文档 §8 明确写过"派单期间不要在主工作区写/提交"）。
+警告是对的，做法要改：**派发前先落文档，或等它收工再改**。
