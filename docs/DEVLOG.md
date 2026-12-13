@@ -2663,3 +2663,11 @@ daemon-env(3)、reap-daemons(+4)。
 
 **下一步**：`/reload` 让本会话用上新代码（`engineFreshness` 会提示）；本机 19 个老 daemon 等那个 Pi
 reload 或退出后回收；`aborted_streaming` 单独定位；`as any` 18 处分批清。
+
+**真机验证（/reload 之后，同一天）**：
+- daemon 回收当场生效：本机 `qoderclicn --sdk` 从 **24 → 5**；其中一个 Pi（pid 3054，本会话）名下 **19 → 0**
+  （含 18 个连登记都没有的残留，靠 `isReloadedChildDaemon` 收到）；另一个还活着的 Pi 的两个 daemon 一个没动。
+- 派发路径探针（run `mxlrcgsc`，19s）：`attempt.json` 带 ownerPid/attemptId/jobId/**threadId**/configDir；
+  **run 目录里没有 `meta.json`**；回执 `evidence` 含 `attempts`/`threadId`；registry 新增一条
+  `owner=3054 / instanceId=d96be5b8` 的记录；`thread-leases/` 目录建了又在收工后清空。
+
