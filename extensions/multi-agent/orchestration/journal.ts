@@ -114,6 +114,14 @@ export interface JournalRun {
 	readonly planOnly?: boolean;
 	readonly intents: number;
 	readonly settlings: number;
+	/**
+	 * intent 里登记的**子 CLI pid**（`port.ts` 的 payload.pid）。
+	 *
+	 * 为什么必须留在 fold 结果里：判活要回答"Pi 被 kill -9 后子进程还在不在"，
+	 * 而这个 pid 只在 intent 事实里；以前折叠时被丢弃，于是那条判据根本无法实现。
+	 * 只保留最后一个：孩子是当前尝试的，历史 pid 已无意义（且会指向被复用的号）。
+	 */
+	readonly launchedPid?: number;
 	/** 该 run 最近一条事实的时间。用来判断"某个缺口是不是早于日志真正开始记录之后"。 */
 	readonly lastAt: number;
 	/** 后到的 settled 与第一条结论不同：留痕但**不改写**终态。 */
@@ -199,6 +207,7 @@ function applyPayload(runId: string, previous: JournalRun | undefined, payload: 
 			receiptRef: previous?.receiptRef,
 			intents: (previous?.intents ?? 0) + 1,
 			settlings: previous?.settlings ?? 0,
+			launchedPid: typeof payload.pid === "number" ? payload.pid : previous?.launchedPid,
 			lastAt: payload.at,
 			anomaly: previous?.anomaly,
 		};
@@ -243,6 +252,7 @@ function applyPayload(runId: string, previous: JournalRun | undefined, payload: 
 		planOnly: settledAlready ? previous?.planOnly : payload.planOnly,
 		intents: previous?.intents ?? 0,
 		settlings: (previous?.settlings ?? 0) + 1,
+		launchedPid: previous?.launchedPid,
 		lastAt: payload.at,
 		anomaly: conflict ? `later settled as ${payload.status}, ignored` : previous?.anomaly,
 	};

@@ -69,3 +69,21 @@ test("同机记录仍然照常判活（不能因为有 host 闸就把本机也�
 	);
 	assert.equal(verdict.state, "alive");
 });
+
+test("重派后不许判 terminal（settled 是粘性的，F1 的可达删除路径）", async () => {
+	// 时序：t0 settle 成 failed → t1 resume（intent 计数 +1，phase 仍 settled）→
+	// t2 Pi 被 kill -9、子 CLI 还活 → 判据 1/3/4 都落空，若只看 phase 就判 terminal → 被清理删掉。
+	const { judgeLiveness } = await import("./run-liveness.js");
+	const verdict = judgeLiveness({ journal: { phase: "settled", intents: 2, settlings: 1 } } as never, () => false);
+	assert.notEqual(verdict.state, "terminal", "结算之后又开了一轮 = 还有活着的尝试");
+	// 反向：没有新一轮时，settled 就是终态
+	const settled = judgeLiveness({ journal: { phase: "settled", intents: 1, settlings: 1 } } as never, () => false);
+	assert.equal(settled.state, "terminal");
+});
+
+test("子 CLI 还活着 → alive（Pi 死了但孩子还在跑，F2 补的数据源）", async () => {
+	const { judgeLiveness } = await import("./run-liveness.js");
+	const verdict = judgeLiveness({ journal: { phase: "settled", intents: 1, settlings: 1, launchedPid: 4242 } } as never, () => true);
+	assert.equal(verdict.state, "alive");
+	assert.match(verdict.reason, /child/);
+});

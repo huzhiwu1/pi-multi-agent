@@ -93,6 +93,29 @@
 - **`cwd` 的权威**：`journalRun.cwd` 为准，`jobSnapshot.cwd` 只是它的拷贝（`runs.ts:97` 时点快照）。
   读取顺序不再是 `??` 兜底，而是"日志优先，缺失即 unknown 接管范围"——避免随读取顺序漂移。
 
+## 5.2 评审 A 的 P0（已并入；F1 是"删活 run"的完整路径）
+
+| # | 问题 | 修正 |
+|---|---|---|
+| **F1** | **判据 5 会把活 run 判死**：settled 是**粘性**的（`journal.ts` 里重派的 intent 只增计数、不改 phase）。时序：settle failed → resume（intent+1）→ Pi 被 kill -9、子 CLI 仍活 → 判据 1/3/4 落空 → 判据 5 命中 terminal → 可删 | 判据 5 加限定：**`intents > settlings` 时不算 terminal**（结算之后又开了一轮）。已实现并配反向用例 |
+| F2 | 判据 2「子 CLI 还活着」**没有数据源**：`intent.pid` 在折叠时被丢弃 | fold 新增 `launchedPid`（保留最后一次 intent 的 pid），判据 2 用它 |
+| F3 | 判据 4 无法实现：未结算的 run 在日志里**没有 cwd**（cwd 只在 settled 里），拿不到 presence 作用域 | 改为按 runId 扫 `active-writers/*/`，文件名后缀 `<pid>-<runId>.json` 匹配；`sandbox:"read"` 的 run 从不登记标记 → 天然落 unknown（安全侧） |
+| **F5** | §5 只写"超出保留期"，漏了**溢出触发**（`runs.ts:254`：`i >= KEEP_RUNS` 或超 `MAX_TOTAL_BYTES` 时**新鲜目录也进候选**）。叠加 F1 就是完整删除路径 | §5 明确：**溢出与保留期都只是"候选"**，删除必须过三重 OR；`alive`/`unknown` 一律豁免 |
+| **F8** | §4 会让用户看到任务消失，且比原写更严重：日志按 `ownerSlug/日期` **分根**存，拿 runId **无法定位**；`foldJournal` 是**全局 fail-fast**（任一 run 链坏 → 整体 log-incomplete）；`attempt.json` 无 `jobId` | §4 新增「日志定位」：扫 `orchestration/*/` 全部 day 根合并 fold；fold 改**部分结果**（好 run + 坏 runId 清单），分组只跳坏 run 并在 UI 明示 |
+| **F9** | 第 2 步「只换判据、行为不变」**不成立**：unknown 不再回写 → meta 停留 running → `recoveredJobStatus` 把 job 判成 running（僵尸 running 回归） | **合并第 2/3 步**；orphaned 的读时投影随判据一起上，否则两次提交之间用户可见僵尸 |
+| F6 | TOCTOU：建 dropped 列表与 `rm` 之间别的会话可 resume | `rm` 前重读 `attempt.json` 比对 `attemptId`，不一致就跳过 |
+| F7 | `unknown` 永留 → 容量治理失效 | 见 §5.1（隔离区 `rename`，可逆、退出配额；自动路径永不 rm unknown） |
+
+## 4.1 日志定位（F8 的前置，做第 3 步前必须先解决）
+
+- **现状**：日志根是 `<agentDir>/orchestration/<ownerSlug>/<YYYY-MM-DD>/main.jsonl`，
+  `ownerSlug` 按会话/进程分。拿 runId 反查"它在哪个根"没有索引。
+- **做法**：`loadJournalRuns()` 扫**全部** owner 根 + 全部日期根（`readAllJournalRootsSync` 已具备），
+  合并后落到 `runId → JournalRun`。代价是每次全量折叠（几十个根的量级可接受，且恢复/清理本来就是批量场景）。
+- **坏链处理**：`foldJournal` 现在是全局 fail-fast（任一 run 链坏 → 整体 incomplete）。
+  改成部分结果：返回 `{ runs, brokenRunIds }`；分组/接管只跳过 `brokenRunIds` 并在 UI 列出，
+  **不让一条坏链抹掉全部历史**（今天的实现会让人误以为任务丢了）。
+
 ## 6 不做
 
 - 不引入 `run-state.json` 之类的新派生文件（那只是给 meta 改名）。

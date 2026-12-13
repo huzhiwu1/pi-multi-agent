@@ -14,7 +14,7 @@
  * - 编排日志 settled：终态与归属（status/jobId/cwd/worktree…）
  * - 在场标记：跨进程（别的 Pi 会话是否还在写这个仓库）
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { hostname } from "node:os";
 import { basename, join } from "node:path";
 import { agentDir } from "../core/config.js";
@@ -39,8 +39,15 @@ export interface LivenessInput {
 	/** 本机名（判据基准）。 */
 	host?: string;
 	attempt?: { status?: string; ownerPid?: number };
-	/** 日志里的该 run：`phase === "settled"` 表示已有终态。 */
-	journal?: { phase?: string };
+	/**
+	 * 日志里的该 run。
+	 *
+	 * `phase === "settled"` **不等于**"现在没有活着的尝试"：settled 是粘性的
+	 * （`journal.ts` 里重派的 intent 只增计数、不改 phase）。重派后又开跑的 run 仍是 settled，
+	 * 于是单看 phase 会把**活 run 判成 terminal** → 被清理删掉（评审 A 的 F1，可达路径）。
+	 * 判据必须同时看计数：`intents > settlings` = 结算之后又开了一轮。
+	 */
+	journal?: { phase?: string; intents?: number; settlings?: number; launchedPid?: number };
 	/** 作业快照（detach 的批）。 */
 	job?: { status?: Job["status"]; ownerPid?: number };
 	/** 该 run 目录有未过期的在场标记（别的进程仍在写这个仓库）。 */
@@ -71,8 +78,12 @@ export function judgeLiveness(
 		return { state: "alive", reason: "job.running+owner-alive" };
 	// 规则 4：跨进程证据
 	if (input.presence) return { state: "alive", reason: "presence-marker" };
-	// 规则 5：终态是事实，不会再变
-	if (input.journal?.phase === "settled") return { state: "terminal", reason: "journal.settled" };
+	// 规则 2（F2 补上数据源）：子 CLI 还活着 —— Pi 死了但孩子还在跑
+	if (sameHost && alive(input.journal?.launchedPid) === true) return { state: "alive", reason: "child-cli-alive" };
+	// 规则 5：终态是事实——但**只在没有新一轮尝试时**成立（见 LivenessInput.journal 的注释）
+	const journal = input.journal;
+	const resettled = (journal?.intents ?? 0) > (journal?.settlings ?? 0);
+	if (journal?.phase === "settled" && !resettled) return { state: "terminal", reason: "journal.settled" };
 	// 规则 6：attempt 自己说结束了
 	if (input.attempt?.status === "done") return { state: "terminal", reason: "attempt.done" };
 	// 规则 7：什么都没说 —— 既不能判活也不能判死
@@ -94,6 +105,33 @@ export function loadJournalRuns(): Map<string, JournalRun> {
  * 读不到就留空（→ unknown）。**不猜、不回读 meta.json**：meta 正在退役，
  * 让它继续参与判活等于把"要删的东西"当成判据。
  */
+/**
+ * 按 runId 找在场标记（跨所有 repoHash 目录，按文件名后缀 `<pid>-<runId>.json`）。
+ *
+ * 为什么不能只按 cwd 查：未结算的 run 在日志里没有 cwd（cwd 只在 settled payload 里），
+ * 而"判活"恰恰要在它还没结算时判断。所以退一步按 runId 匹配——标记文件名里就带 runId。
+ */
+function hasPresenceFor(runId: string): boolean {
+	try {
+		const root = join(agentDir(), "active-writers");
+		for (const scope of readdirSync(root)) {
+			for (const name of readdirSync(join(root, scope))) {
+				if (!name.endsWith(`-${runId}.json`)) continue;
+				try {
+					const record = JSON.parse(readFileSync(join(root, scope, name), "utf8")) as { at?: number };
+					// 过期标记不算：进程被 kill -9 后不会留尸体
+					if (typeof record.at === "number" && Date.now() - record.at <= 600_000) return true;
+				} catch {
+					continue;
+				}
+			}
+		}
+	} catch {
+		return false;
+	}
+	return false;
+}
+
 export function readLiveness(runDir: string, jobs?: Map<string, Job>, journalRuns = loadJournalRuns()): LivenessVerdict {
 	const id = basename(runDir);
 	let attempt: { status?: string; ownerPid?: number } | undefined;
@@ -115,6 +153,6 @@ export function readLiveness(runDir: string, jobs?: Map<string, Job>, journalRun
 		attempt,
 		journal: journal ? { phase: journal.phase } : undefined,
 		job: job ? { status: job.status, ownerPid: job.ownerPid } : undefined,
-		presence: !!repoRoot && existsSync(repoRoot) && foreignWriters(repoRoot) > 0,
+		presence: hasPresenceFor(id) || (!!repoRoot && existsSync(repoRoot) && foreignWriters(repoRoot) > 0),
 	});
 }
