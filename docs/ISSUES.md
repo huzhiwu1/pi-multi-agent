@@ -2596,3 +2596,22 @@ AgentReport 必填校验，只做安全边界校验（越界/只读）；同时�
 （这次卷进了 `attempt-events.ts`，导致 CI 在两个平台同时红）。提交前必须 `git status` 逐个看，
 写任务一律走 worktree，绝不 `add -A`。
 
+
+## I-086 · `changes.patch` 可能是**损坏**的（长行处截断），合并前必须 `git apply --check`（2026-12-13）
+
+**现场**：`model-catalog` 那个 worktree run 产出的 `changes.patch` 在 `git apply` 时报
+`error: corrupt patch at line 73`；同一次改动我从 worktree 里 `git diff HEAD` 重新导出一份，
+立刻能干净应用。也就是说**问题在导出物，不在改动本身**。
+
+**影响**：合并阶段如果直接 `git apply`（而不是先 check），会得到 mid-file 半截补丁——
+要么整体失败（还算好的），要么在别的上下文里"应用成功但语义不对"。这是最危险的一类失败。
+
+**修法（待做，S2）**：
+1. `makePatch` 导出后立刻 `git apply --check` 自检，失败就把 `error` 写进结果并**不返回 patchPath**
+   （宁可让这次 run 报"补丁导出失败"，也不要给一个能应用一半的补丁）；
+2. `codex_merge` 在应用前同样 `git apply --check`，失败时给出"重新导出/让 agent 重交"的指引；
+3. 长期：`makePatch` 改用 `git diff --binary --output=<file>`（让 git 直接写文件，不经 stdout 缓冲/编码）。
+
+**临时办法**：本次由主 agent 用 `git -C <worktree> diff HEAD > patch` 重导后应用，并完整跑闸门验收。
+
+**判据**：构造一个含 4KB 以上单行的改动，导出补丁 → `git apply --check` 必须通过。

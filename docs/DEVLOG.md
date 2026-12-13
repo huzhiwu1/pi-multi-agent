@@ -3072,3 +3072,20 @@ schema 补字段 + 自动隔离补集成用例 + "声明 worktree 却没开"直�
 删了产品就只剩"等模型"。我的判断是**下沉到命名空间**，而不是删除。
 
 **验证**：quick-check 全绿；verify-by-name 0 新增失败；smoke **10 tools + 2 commands**（原 35/31/29/19）。
+
+## 2026-12-13 model-catalog 修复合并 + I-086（补丁导出物损坏）
+
+worker（worktree 隔离）修掉了"刷新模型目录时丢掉 `unavailable`"：现在只刷新 models/efforts，
+`unavailable` 从原 entry 原样保留，只有显式 `clearCatalogCache` 才清。新增反向用例
+（先标记不可用 → CLI 1.0.0 → 2.0.0 触发真实刷新 → 断言内存与磁盘都保留）。
+
+两处需要主 agent 处置的事：
+
+1. **它报的"两条既有 PAT 失败"不成立**：我在主干跑完整 `verify-by-name` = 0 失败（含那两条）。
+   那是 worktree 环境差异（`/agent setup` 读本机配置目录），不是基线。已答复它按 completed 收尾，
+   验收以主干为准——这也是"外部 agent 自报先自己跑一遍"的又一例。
+2. **`changes.patch` 损坏**（`git apply` 报 corrupt patch at line 73），但同一改动从 worktree
+   `git diff HEAD` 重导即可干净应用 → 问题在导出物。记 I-086：导出后必须 `git apply --check` 自检，
+   合并前也要 check，宁可在导出阶段失败也不给"能应用一半"的补丁。
+
+验收（我自己跑）：quick-check 全绿；`model-catalog.test` 8/8；verify-by-name 0 新增失败；smoke 10+2。

@@ -9,7 +9,8 @@ test.after(() => rmSync(directory, { recursive: true, force: true }));
 // AGENT_DIR 在 config.js 加载时定型，必须在 import 之前设置
 process.env.PI_AGENT_DIR = directory;
 
-const { catalogFor, checkEffort, clearCatalogCache, cliVersion, probeQoderEfforts } = await import("./model-catalog.js");
+const { catalogFor, catalogKey, checkEffort, clearCatalogCache, cliVersion, markModelUnavailable, probeQoderEfforts, unavailableModels } =
+	await import("./model-catalog.js");
 
 const versionFile = join(directory, "version.txt");
 writeFileSync(versionFile, "1.0.0");
@@ -88,6 +89,31 @@ test("能力快照按版本缓存：命中后不再探测，版本变了自动�
 	const cache = JSON.parse(readFileSync(join(directory, "model-catalog.json"), "utf8"));
 	assert.equal(cache[key].version, "2.0.0");
 	writeFileSync(versionFile, "1.0.0");
+});
+
+test("刷新模型目录不会清除已记录的不可用模型", () => {
+	clearCatalogCache();
+	// 前一条用例恢复版本文件但不改变二进制戳；这里同时重置两者，确保首次读取到 1.0.0
+	writeFileSync(versionFile, "1.0.0");
+	touch(fakeCli);
+	const configDir = join(directory, "unavailable-account");
+	const key = catalogKey("qoder", configDir);
+	const reason = "2026-12-14T08:00:00Z model_not_in_accessible_catalog: 当前套餐不可用";
+	catalogFor(key, fakeCli, () => ({ models: ["GLM-5.4"], efforts: ["max"] }), process.env);
+	markModelUnavailable("qoder", configDir, "GLM-5.4", reason);
+	assert.deepEqual(unavailableModels("qoder", configDir), { "GLM-5.4": reason });
+
+	writeFileSync(versionFile, "2.0.0");
+	touch(fakeCli);
+	try {
+		const refreshed = catalogFor(key, fakeCli, () => ({ models: ["GLM-5.4", "GLM-5.5"], efforts: ["max", "xhigh"] }), process.env);
+		assert.deepEqual(refreshed, { models: ["GLM-5.4", "GLM-5.5"], efforts: ["max", "xhigh"] });
+		assert.deepEqual(unavailableModels("qoder", configDir), { "GLM-5.4": reason });
+		const cache = JSON.parse(readFileSync(join(directory, "model-catalog.json"), "utf8"));
+		assert.deepEqual(cache[key].unavailable, { "GLM-5.4": reason });
+	} finally {
+		writeFileSync(versionFile, "1.0.0");
+	}
 });
 
 test("不同账户各自缓存（企业档位不同账户看到的模型可能不同）", () => {

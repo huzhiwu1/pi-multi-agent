@@ -135,8 +135,9 @@ function readLocalModels(): string[] {
 export function catalogFor(key: string, bin: string, resolve: () => Partial<ModelCatalog>, env?: NodeJS.ProcessEnv): ModelCatalog {
 	const version = cliVersion(bin, env);
 	const cache = readCache();
-	// 版本不同就当没命中：CLI 升级后模型线与档位通常都变过
-	const hit = cache[key]?.version === version ? cache[key] : undefined;
+	const entry = cache[key];
+	// 版本不同就只重探 models/efforts；unavailable 属于账户而非 CLI 版本，仍须从 entry 保留
+	const hit = entry?.version === version ? entry : undefined;
 	let live: Partial<ModelCatalog> | undefined;
 	const discover = () => (live ??= resolve());
 	// **空结果不进缓存**：探测偶发失败（超时/未登录）被缓存住，会让选择框整整一个版本都空着
@@ -149,7 +150,9 @@ export function catalogFor(key: string, bin: string, resolve: () => Partial<Mode
 	// 逐字段合并：某一项这次没探到时保留缓存里的另一项，不整条覆盖（也绝不写入空值）
 	const merged = { models: models.length ? models : (hit?.models ?? []), efforts: efforts.length ? efforts : (hit?.efforts ?? []) };
 	const changed = merged.models.length !== (hit?.models?.length ?? 0) || merged.efforts.length !== (hit?.efforts?.length ?? 0);
-	if (changed && (merged.models.length || merged.efforts.length)) writeCache({ ...cache, [key]: { ...merged, version } });
+	if (changed && (merged.models.length || merged.efforts.length)) {
+		writeCache({ ...cache, [key]: { ...merged, version, ...(entry?.unavailable ? { unavailable: entry.unavailable } : {}) } });
+	}
 	return merged;
 }
 
