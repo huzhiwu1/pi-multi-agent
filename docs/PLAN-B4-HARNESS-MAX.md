@@ -1,6 +1,6 @@
 # B4 最后两项：会话只存指针 / 去硬报告 schema（先推演，再落地）
 
-> 状态：**待评审**（用户 2026-12-13 拍板"两项都做、不做兼容"，并要求先做场景推演+评审再动手）。
+> 状态：**A 已落地（2026-12-13）**，B 待做（B1/B2/B3 见 §6）。评审结论见 §8。
 > 本文件只写推演与方案，未改代码。评审通过后按 §6 的顺序实现，每步独立提交。
 
 ## 0 两项各是什么（对齐 PROPOSAL §6.8.3 / B4 ①）
@@ -139,7 +139,9 @@ c) `questions.finish` 增确定性判据：completed 且没有显式 submit_repo
 
 ## 6 实施顺序（各一个提交）
 
-1. **A**：`resolveSessionResume` 改日志/回执解析 + 删 `store/threads.ts`/`THREADS_FILE`/两个写端 + README 与错误文案。
+1. ~~**A**~~ ✅（`b4a`: 新增 `store/session-index.ts`；`resolveSessionResume`/`/codex runs` 改日志投影；
+   删 `store/threads.ts`、`THREADS_FILE`、两处写端、`ThreadRecord`/`resumeRecord`；README 与错误文案；
+   用例 `20261213-session-pointer.test.ts` 四条含两条反向）。
 2. **B1**：把 `validateReport` 的 code 分成三组（安全 / 验收 / 形状），形状组**不再进 `accepted()`**（但保留写进 `validation.errors` 作诊断）。
 3. **B2**：删 repai 相位与 `report-repair.ts`、`reportContractViolations`、schema 校验；brief/回执文案改"建议"。
 4. **B3**：`structured` 缺省时 merge/memory/ledger/receipt 的降级对账用例。

@@ -450,13 +450,6 @@ export interface Job {
 	abort?: () => void;
 }
 
-export interface ThreadRecord {
-	threadId: string;
-	cwd: string;
-	sandbox: string;
-	lastActiveAt: number;
-	runs: number;
-}
 export interface ArgvCfg {
 	cwd: string;
 	sandboxKey: string;
@@ -528,7 +521,6 @@ export interface PrepOk {
 	taskId?: string;
 	name: string;
 	resumeThread?: string;
-	resumeRecord?: ThreadRecord;
 	/** resume 的 cwd 与本次不一致时用 codex exec fork 分叉（不报错，省一次 Pi 往返） */
 	forkFrom?: string;
 	/** 人可读的补丁说明（比如"已 fork"） */

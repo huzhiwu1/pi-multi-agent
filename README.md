@@ -134,6 +134,8 @@ agent 可用 MCP 工具 `pi_message` 发送 question / blocker / discovery；用
 
 同一 `threadId` 在任一时刻只允许一个 run 使用（跨进程也一样：租约在 `~/.pi/agent/thread-leases/`）。续跑/答案恢复撞上"另一轮还在用这条会话"时，会先排队等它收工，最多等 `PI_MULTI_AGENT_THREAD_LEASE_WAIT_MS` 毫秒（默认 `30000`，设 `0` 表示不排队直接失败），等待会在 `progress.log` 留一行痕迹。
 
+`resume` 可以写 runId、完整 threadId，或任务的 `name`。**名字 → 会话** 由编排日志的 settled 事实解析（取该名字最近一次带会话的 run），不再维护 `~/.pi/agent/codex-threads.json` 那份索引；日志不可用（未启用/被清理）时名字解析会失败，错误里会列出可用名字并提示改用 runId。
+
 需要 agent 在正常结束一轮但未提交报告时自动继续，可在启动 Pi 前设置 `PI_AGENT_MAX_TURNS=N`（默认 `1`，即不自动续轮）。开启后，每轮 `completed` 且没有 `report.json` 就 resume 同一 thread；提交报告立即收尾，达到 N 轮仍未提交则以 `endReason: "turn-limit"` 收尾。上游超时仍先走 `PI_AGENT_MAX_CONTINUATIONS` 控制的 continuation，回执的 `continuations` 与 `turns` 分开计数。
 
 ### 4. 引用原文事实（避免"凭记忆复述"）

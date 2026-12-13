@@ -45,7 +45,8 @@ import { dirSize, slug } from "../core/shell.js";
 import { join, resolve } from "node:path";
 import { summarize } from "./report.js";
 import { pruneWorktrees } from "../bridge/git.js";
-import { latestRunDir, loadThreads, pruneRuns } from "../store/runs.js";
+import { latestRunDir, pruneRuns } from "../store/runs.js";
+import { namedSessions } from "../store/session-index.js";
 import { readFileSync, readdirSync } from "node:fs";
 import { AGENT_DIR, getMaxDelegations, KEEP_DAYS, KEEP_RUNS, resetMaxDelegations, RUNS_DIR, setMaxDelegations } from "../core/config.js";
 import { registerAgentCommands, registerTransportCommand } from "./agent-commands.js";
@@ -214,13 +215,11 @@ function registerRunsCommand(router: CommandRegistrar) {
 				dirs = [];
 			}
 			const total = dirSize(RUNS_DIR);
-			const threads = Object.entries(loadThreads())
-				.sort((a, b) => b[1].lastActiveAt - a[1].lastActiveAt)
-				.slice(0, 8)
-				.map(
-					([n, r]) =>
-						`  ${n} → ${r.threadId.slice(0, 8)}（${Math.round((Date.now() - r.lastActiveAt) / 60000)} 分钟前，${r.runs} 轮）`,
-				);
+			// 会话清单改从编排日志投影（B4：会话只存指针；`codex-threads.json` 已删除，不读不迁）。
+			const threads = namedSessions(8).map(
+				(session) =>
+					`  ${session.name} → ${session.threadId.slice(0, 8)}（${Math.round((Date.now() - session.lastActiveAt) / 60000)} 分钟前，${session.runs} 轮）`,
+			);
 			ctx.ui.notify(
 				[
 					`目录 ${RUNS_DIR} · ${(total / 1024 / 1024).toFixed(1)} MB / 上限 ${KEEP_RUNS} 个 · ${KEEP_DAYS} 天 · 200MB`,

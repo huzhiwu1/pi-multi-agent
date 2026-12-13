@@ -30,7 +30,6 @@ if (process.env.NODE_TEST_CONTEXT && !process.env.PI_CODEX_RUNS_DIR) {
 	);
 }
 export const RUNS_DIR = process.env.PI_CODEX_RUNS_DIR || join(AGENT_DIR, "codex-runs");
-export const THREADS_FILE = join(AGENT_DIR, "codex-threads.json");
 export const WORKTREE_DIR = process.env.PI_CODEX_WORKTREE_DIR || join(AGENT_DIR, "codex-worktrees");
 export function agentsFile(): string {
 	return join(agentDir(), "agents.json");

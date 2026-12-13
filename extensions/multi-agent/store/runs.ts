@@ -24,7 +24,6 @@ export {
 	writeMergeReceipt,
 } from "./merge-receipt.js";
 export type { MemoryReceiptFile } from "./merge-receipt.js";
-export { loadThreads, saveThreads } from "./threads.js";
 
 type RecoveredRun = { result: RunResult; cwd?: string; startedAt?: number };
 

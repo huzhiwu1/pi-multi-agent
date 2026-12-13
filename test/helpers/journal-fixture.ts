@@ -18,6 +18,9 @@ export interface JournalFactOptions {
 	durationMs?: number;
 	jobId?: string;
 	structured?: unknown;
+	/** 会话指针：名字→会话解析（B4「会话只存指针」）读的就是这两个字段。 */
+	threadId?: string;
+	cwd?: string;
 }
 
 export function writeSettledFact(agentDirPath: string, options: JournalFactOptions): void {
@@ -37,6 +40,8 @@ export function writeSettledFact(agentDirPath: string, options: JournalFactOptio
 		...(options.durationMs !== undefined ? { durationMs: options.durationMs } : {}),
 		...(options.jobId ? { jobId: options.jobId } : {}),
 		...(options.structured ? { structured: options.structured } : {}),
+		...(options.threadId ? { threadId: options.threadId } : {}),
+		...(options.cwd ? { cwd: options.cwd } : {}),
 	};
 	const line = {
 		format: 1,

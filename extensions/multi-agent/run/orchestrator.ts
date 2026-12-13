@@ -18,7 +18,6 @@ import {
 	settleAwaiting,
 	writeSettledMeta,
 } from "./orchestrator/result-post.js";
-import { loadThreads, saveThreads } from "../store/runs.js";
 import {
 	AGENT_DIR,
 	BRIEF_INLINE_CHARS,
@@ -509,7 +508,8 @@ export function createOrchestrator(
 		);
 	};
 	const runBatch = async (opts: BatchOptions): Promise<RunResult[]> => {
-		const { task, tasks, chain, baseCwd, name, jobId, signal, onProgress, serialize, onStarted, onResult, detached } = opts;
+		// `name` 只用于旧的 threads.json 命名会话索引（B4 已删）；会话名字改由日志 settled 事实承载。
+		const { task, tasks, chain, baseCwd, jobId, signal, onProgress, serialize, onStarted, onResult, detached } = opts;
 		const batchId = bridgeEvents ? randomUUID() : undefined;
 		const tagged = (sp: TaskSpec): TaskSpec => (jobId ? { ...sp, jobId } : sp);
 		// 四条派发路径共用这一出口：结算即上报（detach 靠它逐个落盘）。
@@ -557,19 +557,8 @@ export function createOrchestrator(
 				prev = r.lastMessage || prev;
 				if (r.status !== "completed") break;
 			}
-			const last = out[out.length - 1];
-			if (name && last?.threadId) {
-				const registry = loadThreads();
-				const runs = registry[name]?.threadId === last.threadId ? registry[name].runs : 0;
-				registry[name] = {
-					threadId: last.threadId,
-					cwd: resolve(baseCwd, chain[0].cwd ?? "."),
-					sandbox: chain[0].sandbox ?? "workspace",
-					lastActiveAt: Date.now(),
-					runs: runs + 1,
-				};
-				saveThreads(registry);
-			}
+			// 不再写 `codex-threads.json`（B4：会话只存指针）：名字→会话由编排日志的 settled 事实投影
+			// （`store/session-index.ts`），两个 Pi 不再互相覆盖对方的映射。
 			return out;
 		}
 		const list = tasks ?? [];

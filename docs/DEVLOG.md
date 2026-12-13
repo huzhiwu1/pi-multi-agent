@@ -2671,3 +2671,29 @@ reload 或退出后回收；`aborted_streaming` 单独定位；`as any` 18 处�
   **run 目录里没有 `meta.json`**；回执 `evidence` 含 `attempts`/`threadId`；registry 新增一条
   `owner=3054 / instanceId=d96be5b8` 的记录；`thread-leases/` 目录建了又在收工后清空。
 
+## 2026-12-13 B4-A 会话只存指针（删掉第二份会话索引）
+
+**意图**：`codex-threads.json` 是我们自己维护的「名字 → 会话」索引，两个 Pi 同时写是整体覆盖
+（last-writer-wins），一个会话的名字映射会把对方冲掉；而会话的事实本来就在 CLI 那边
+（`attempt.json.threadId` / 日志 settled 的 threadId）。按用户裁决"做，不做兼容"，直接删。
+
+**改了什么**：
+- 新增 `store/session-index.ts`：从编排日志 settled 事实投影 `name → {threadId,cwd,lastActiveAt,runs}`，
+  同名多轮取最近一次带 threadId 的 run，`runs` 计总轮数（不被覆盖）。
+- `run/session-loop.ts`：`resolveSessionThread` 改查日志；未知名报错列可用名字、并在无可用名字时指引用 runId；
+  跨 cwd 会话仍 fork（沿用旧语义）。`resumeRecord` 字段整条删除（它从来没被读过）。
+- `ui/commands.ts`：`/codex runs` 尾部的会话清单改读日志投影。
+- 删 `store/threads.ts`、`THREADS_FILE`、`orchestrator`/`sdk-attempt` 两处写端、`ThreadRecord` 类型。
+- README：`resume` 支持 runId / threadId / name，并说明名字解析来源与降级。
+
+**验证**：quick-check 全绿；verify-by-name 0 新增失败；smoke 10 tools + 29 commands；
+新增 `test/regressions/20261213-session-pointer.test.ts`（日志投影 / 老文件被忽略 / 未知名可操作报错 /
+无 threadId 的 run 不参与）。
+
+**偏离与裁决**：
+1. 原计划写"日志 → 回执兜底"，评审指出回执按 runDir 键控、没有 name 索引 → 改为"日志不可用即失败 + 指引用 runId"。
+2. 没做迁移：老 `codex-threads.json` 留在盘上但无人读（有用例反向锁住）。
+3. 顺带发现 `runBatch` 的 `name` 参数在删除后无人用（它只喂旧索引），已就地说明并去掉解构。
+
+**影响面 / 默认值 / 怎么关 / 跨环境**：用户可见变化仅一处——用旧名字 resume 若日志里没有该名字会失败并给出可用列表
+（不再静默开新会话）。无开关；回退只需把写端加回去一次提交。跨环境：日志未启用时名字解析不可用（runId / UUID 仍可用）。

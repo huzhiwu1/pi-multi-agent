@@ -25,7 +25,7 @@ import {
 	type TransportOptions,
 } from "../../bridge/transport.js";
 import { approvalCollectorFor } from "../../bridge/approval-wiring.js";
-import { loadThreads, saveThreads, writeReportArtifact } from "../../store/runs.js";
+import { writeReportArtifact } from "../../store/runs.js";
 import { parseAgentReport } from "../../core/report.js";
 import { skipResult } from "../report.js";
 import { appendRetryDetail } from "../../store/logs.js";
@@ -179,18 +179,8 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 				if (!options.validation && STRUCTURED) result.structured = parseAgentReport(result.lastMessage);
 			}
 			if (options.validation) readFinalMessage(result, join(runDir, "last.md"), options.validation);
-			if (result.threadId) {
-				const registry = loadThreads();
-				const previous = registry[label];
-				registry[label] = {
-					threadId: result.threadId,
-					cwd,
-					sandbox: options.sandboxLabel,
-					lastActiveAt: Date.now(),
-					runs: (previous?.threadId === result.threadId ? previous.runs : 0) + 1,
-				};
-				saveThreads(registry);
-			}
+			// 会话指针只落 `attempt.json`（`updateIdentity`）与回执证据，不再维护第二份会话索引
+			// （B4：会话只存指针；名字→会话由 `store/session-index.ts` 从日志投影）。
 		} catch (error) {
 			result.status = result.status === "completed" ? "failed" : result.status;
 			result.error = `落盘失败：${error instanceof Error ? error.message : String(error)}`;

@@ -9,13 +9,13 @@ import type { LiveSession, LiveSessions } from "../bridge/live-sessions.js";
 import type { SteeringReceiptEntry } from "../core/steering.js";
 import { cancellationReason } from "../bridge/termination.js";
 import { readThreadLeaseWaitMs, UUID_RE } from "../core/config.js";
-import { loadThreads } from "../store/runs.js";
-import type { PrepOk, RunResult, ThreadRecord } from "../core/types.js";
+import type { PrepOk, RunResult } from "../core/types.js";
 import { skipResult } from "./report.js";
 import { prepareAttemptId } from "../core/run-identity.js";
 import { acquireThreadLease, releaseThreadLease, type ThreadLease } from "./thread-lease.js";
 import { compileTurnPrompt, createSteeringQueue, needsAnotherTurn, type SteeringQueue } from "./session.js";
 import { appendRetryDetail } from "../store/logs.js";
+import { namedSessions, resolveNamedSession, type JournalSession } from "../store/session-index.js";
 
 export const MAX_STEERING_MESSAGES = 8;
 const MAX_SESSION_TURNS = 4;
@@ -205,26 +205,32 @@ export function runTaskSession(steer: string[] | undefined, options: Omit<Parame
 	return runSessionTurns({ ...options, queue, preserveUnsteeredResult: !steer?.length && !multiTurnEnabled });
 }
 
-/** Keep named and explicit thread references on the same continuation path. */
-export function resolveSessionThread(ref: string): { threadId?: string; record?: ThreadRecord; error?: string } {
-	const registry = loadThreads();
+/**
+ * 名字 → 会话指针：只从编排日志的 settled 事实解析（B4：会话只存指针）。
+ *
+ * 以前的 `codex-threads.json` 是我们自己维护的第二份会话索引，两个 Pi 同时写会互相覆盖；
+ * 现在名字只是日志里的一个字段，指针（threadId/cwd）取最近一次带会话的 run。
+ */
+export function resolveSessionThread(ref: string): { threadId?: string; session?: JournalSession; error?: string } {
 	if (UUID_RE.test(ref)) return { threadId: ref };
-	const rec = registry[ref];
-	if (!rec?.threadId) {
-		const known = Object.keys(registry).slice(0, 8);
-		return { error: `未找到会话「${ref}」。已登记：${known.length ? known.join("、") : "（无）"}` };
+	const session = resolveNamedSession(ref);
+	if (!session?.threadId) {
+		const known = namedSessions().map((item) => item.name);
+		return {
+			error: `未找到会话「${ref}」。可用名字：${known.length ? known.join("、") : "（无；可从 /codex runs 里挑 runId，或用完整 threadId）"}`,
+		};
 	}
-	return { threadId: rec.threadId, record: rec };
+	return { threadId: session.threadId, session };
 }
 
 /** An answer already carries its resolved continuation and must bypass the registry lookup. */
 export function resolveSessionResume(ref: string | undefined, cwd: string, answer: boolean) {
 	if (!ref) return { note: "" };
 	if (answer) return { resumeThread: ref, note: "" };
-	const { threadId, record, error } = resolveSessionThread(ref);
+	const { threadId, session, error } = resolveSessionThread(ref);
 	if (!threadId) return { error: error ?? "会话解析失败" };
 	// Threads bind to their original cwd, so a cross-workspace resume needs a fork.
-	if (record && resolve(record.cwd) !== cwd)
-		return { forkFrom: record.threadId, resumeRecord: record, note: `（会话 ${ref} 绑定在 ${record.cwd} → 已 fork 到 ${cwd}）` };
-	return { resumeThread: threadId, resumeRecord: record, note: "" };
+	if (session?.cwd && resolve(session.cwd) !== cwd)
+		return { forkFrom: session.threadId, note: `（会话 ${ref} 绑定在 ${session.cwd} → 已 fork 到 ${cwd}）` };
+	return { resumeThread: threadId, note: "" };
 }
