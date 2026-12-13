@@ -90,11 +90,14 @@ bash install.sh            # 幂等，可重复执行
 **自检：**
 
 ```bash
-bash install.sh --check    # 仓库是否最新 / Pi 是否加载
-bash scripts/smoke.sh      # 真实加载扩展：2 tools + 3 commands
+bash install.sh --check    # 仓库是否最新 / Pi 是否加载 / 运行时依赖是否就绪
+bash scripts/smoke.sh      # 真实加载扩展：10 tools + 2 commands
 ```
 
 普通安装的 smoke 自检直接加载扩展。运行 `bash install.sh --with-dev` 后，自检也会执行类型检查和构建。
+
+运行时依赖（`@earendil-works/pi-durable`，编排真相层用）由 `install.sh` 自动装进仓库的 `node_modules`，
+不依赖你本机有没有 Pi 源码。它装不上时 `delegate` / 提问照常可用，只有编排真相层（默认关）不可用。
 
 装完在 Pi 里 `/reload`（或新开会话）生效。
 

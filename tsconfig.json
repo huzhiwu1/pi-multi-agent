@@ -17,8 +17,7 @@
 			"@earendil-works/pi-tui": [
 				"/Users/huzhiwu/Library/pnpm/global/5/.pnpm/@earendil-works+pi-tui@1.7.0/node_modules/@earendil-works/pi-tui/dist/index.d.ts"
 			],
-			"typebox": ["./types/typebox-shim.d.ts"],
-			"@earendil-works/pi-durable": ["/Users/huzhiwu/workspace/pi/packages/durable/src/index.ts"]
+			"typebox": ["./types/typebox-shim.d.ts"]
 		}
 	},
 	"include": ["extensions/**/*.ts", "types/**/*.d.ts"]

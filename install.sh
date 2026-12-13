@@ -68,6 +68,32 @@ ok "pi $(pi --version 2>/dev/null || echo '?')"
 
 installed() { pi list 2>/dev/null | grep -Fq "$DIR"; }
 
+# 运行时依赖只有 @earendil-works/pi-durable（编排真相层用），已发布到 npm。
+# 它只在编排开关打开时才被惰性导入（入口 → enable.js 是动态 import），所以缺了也不拦；
+# 这里只负责「装上」并如实报告——不许像旧版本那样靠软链别人的 Pi 源码或伪造 dist 掩盖。
+has_runtime_deps() {
+	(cd "$DIR" && node -e "require.resolve('@earendil-works/pi-durable')" >/dev/null 2>&1)
+}
+ensure_runtime_deps() {
+	has_runtime_deps && return 0
+	if command -v pnpm >/dev/null; then
+		(cd "$DIR" && CI=1 pnpm install --prod --silent --config.confirm-modules-purge=false >/dev/null 2>&1) || true
+	elif command -v npm >/dev/null; then
+		(cd "$DIR" && npm install --omit=dev --no-audit --no-fund --silent >/dev/null 2>&1) || true
+	fi
+	has_runtime_deps
+}
+report_runtime_deps() {
+	if has_runtime_deps; then
+		ok "pi-durable $(cd "$DIR" && node -p "require('@earendil-works/pi-durable/package.json').version" 2>/dev/null) 已就绪"
+	elif ensure_runtime_deps; then
+		ok "已安装运行时依赖"
+	else
+		warn "运行时依赖没装上：delegate / 提问照常可用，只有编排真相层（pi-durable）会不可用"
+		echo "    手动修：cd \"$DIR\" && pnpm install --prod"
+	fi
+}
+
 # 冲突检测：只报告"别的包是否还注册 delegate"，不自动卸载别人的包。
 # 为什么不自动清：pi-plan-cost 里还有 plan-quota / plan-review 等在用扩展，
 # 整包移除会连带删掉它们；旧桥的正确退场是它自己的 package.json 不再登记 codex.ts。
@@ -142,7 +168,9 @@ check)
 	installed && ok "Pi 已加载本包" || die "Pi 未加载：跑 bash install.sh"
 	say "4) 冲突检查"
 	check_delegate_conflicts
-	say "5) 生效方式"
+	say "5) 运行时依赖"
+	report_runtime_deps
+	say "6) 生效方式"
 	echo "   新开会话或 /reload"
 	exit 0
 	;;
@@ -151,7 +179,7 @@ dry)
 	say "将执行（dry-run，不做任何改动）"
 	echo "  1. $([ -d "$DIR/.git" ] && echo "git pull --ff-only ($DIR)" || echo "git clone $REPO_URL $DIR")"
 	echo "  2. pi remove \"$DIR\"（忽略失败）→ pi install \"$DIR\""
-	[ "$WITH_DEV" = 1 ] && echo "  3. CI=true pnpm install（开发依赖）"
+	echo "  3. pnpm install --prod（运行时依赖 pi-durable）"
 	echo "  4. 自检：pi list 含 $DIR"
 	exit 0
 	;;
@@ -194,23 +222,8 @@ fi
 say "4) 功能开关"
 ensure_feature_defaults
 
-# pi-durable 是 Pi monorepo 的 workspace 包，未发布到 npm。
-# 远端 2b3d379+ 的 question-journal.ts 静态依赖它，需要 symlink。
-PI_DURABLE_SRC="${PI_WORKSPACE:-$HOME/workspace/pi}/node_modules/@earendil-works/pi-durable"
-if [ -d "$PI_DURABLE_SRC" ]; then
-	mkdir -p "$DIR/node_modules/@earendil-works"
-	ln -sf "$PI_DURABLE_SRC" "$DIR/node_modules/@earendil-works/pi-durable" 2>/dev/null || true
-	# pi-durable 是 workspace 包，dist/ 可能未构建。创建最小 shim 供 startup 使用。
-	if [ ! -f "$PI_DURABLE_SRC/dist/index.js" ]; then
-		mkdir -p "$PI_DURABLE_SRC/dist"
-		cat > "$PI_DURABLE_SRC/dist/index.js" << 'SHIMEOF'
-exports.defineEntry = function(name) { return { kind: name, schema: {} }; };
-SHIMEOF
-		cat > "$PI_DURABLE_SRC/dist/index.d.ts" << 'SHIMEOF'
-export function defineEntry<T>(name: string): { kind: string; schema: Record<string, unknown> };
-SHIMEOF
-	fi
-fi
+say "4b) 运行时依赖"
+report_runtime_deps
 
 say "完成"
 cat <<TIP
