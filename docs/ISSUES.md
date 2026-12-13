@@ -2215,3 +2215,26 @@ app-server 握手就会带一个非法枚举值——轻则被忽略退化成设
    把"现在必然失败"的未登录误述成"能力受限"。删除时要同步改成"不可派发 + 修复入口"。
 
 判据：删完后 `tsc` 干净、`verify-by-name` 不新增失败、且 README 里不再出现这两个字段。
+
+## I-072 · 验证默认关的遗留：`escape-repo` 把「子目录 cwd + 仓库根写入」误判（2026-12-13）
+
+**现状**：`PI_CODEX_VALIDATE` / `PI_CODEX_DAG` 仍是 env 开后端。能力开关矩阵的其它成员
+（COST / MEMORY_V2 / BRIDGE_EVENTS / SCHEDULER）已删除并恒开，只剩这两个没翻默认。
+
+**为什么不一起翻**（实测证据）：
+把验证恒开后，一批测试夹具整片红，报 `escape-repo: ../activity.jsonl 在仓库根之外`。
+根因不在测试：`run/sandbox-guard.ts:17` 的 `checkWriteScope(cwd, ...)` 只把 **cwd** 当根，
+而夹具的 git 仓库根是 cwd 的父目录。于是「cwd 在仓库子目录、写仓库根文件」被判成逃逸。
+真实影响同样成立：派一个 `cwd = repo/packages/fe` 的任务，它去改根 `package.json`
+现在会硬失败 `escape-repo` —— 这是误判，不是非法写入。
+
+**修法（推荐）**：`verifyResult` 里先取 git 顶层（`rev-parse --show-toplevel`，捕获快照时已经在用），
+把它作为写作用域的根传给 `checkWriteScope`；`spec.roots` 继续作为额外合法根。
+判据：①子目录 cwd 改仓库根文件 → 不再报 escape-repo；②真逃出仓库 → 仍硬失败；
+③`read-only-changed` 语义不变。
+
+**修完才能做的两件事**：
+1. 把 `PI_CODEX_VALIDATE` / `PI_CODEX_DAG` 默认翻开并删除这两个 env（与本轮其它开关一致）。
+2. 修掉仍往仓库外写日志的夹具（改为写 run 目录或 /tmp，不要让验证替测试背锅）。
+
+**验证方式**：`PI_TEST_OUT=$HOME/.cache/pi-test-v` 跑 `verify-by-name`，现有 0 失败保持不变。
