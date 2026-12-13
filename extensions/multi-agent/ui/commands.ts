@@ -16,6 +16,7 @@ import { renderTimeline, unansweredCount } from "./messages-view.js";
 import { renderLogTimeline } from "./log-view.js";
 import { describeJobLoad, registerFollowCommand } from "./follow-view.js";
 import { registerBoardCommand } from "./board-command.js";
+import { createRunCardComponent } from "./run-card.js";
 import { registerDiscussCommand } from "./discuss-view.js";
 import { registerOrchestrationCommand } from "./orchestration-command.js";
 
@@ -57,6 +58,18 @@ import { findRunsByJobId, matchSnapshot, orderAndLimitJobSnapshots } from "../st
 
 // 命令层共享同一个 orchestrator 实例：它是"派发"的唯一入口，重复创建会让调度/租约各算各的。
 export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
+	// 运行卡渲染器：条目是静态的，但组件**不缓存**——每次重绘重读事件流尾部，
+	// 于是运行期间（底部 widget 每 400ms 重绘一次）卡片会跟着跑。
+	pi.registerEntryRenderer("agent-run", (entry, options, theme) => {
+		const data = entry.data as { runId?: string; runDir?: string } | undefined;
+		if (!data?.runDir || !data.runId) return undefined;
+		// `createRunCardComponent` 的鸭子类型（render + invalidate）就是 Pi 的 Component 契约，
+		// 只是没有继承 pi-tui 的类，这里需要一次类型断言。
+		return createRunCardComponent(data.runDir, data.runId, options.expanded, {
+			bold: (text: string) => theme.bold(text),
+			fg: (color: string, text: string) => theme.fg(color as never, text),
+		}) as never;
+	});
 	const { codex, agent, register } = createCommandRouter();
 	const { runBatch, spawnOne } = createOrchestrator(state.board, state);
 	registerCostCommand(codex, state.metrics);
@@ -113,6 +126,34 @@ export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
 	registerLogCommand(codex, state);
 	registerFollowCommand(codex, state);
 	registerBoardCommand(codex, state);
+	// 会话里插一张"运行卡"：事件流实时可见 + Ctrl+O 展开。这就是 Pi subagent 那种诊断视图，
+	// 与底部 widget（结论式摘要）分工不同：这里回答"它一条条在干什么"。
+	codex.addCommand("watch", {
+		description: "把某个 run 的运行卡插进对话（实时 + Ctrl+O 展开）：/codex watch [run-id|latest]",
+		handler: async (args, ctx) => {
+			const want = (args ?? "").trim();
+			// `latestRunDir()` 只认最新一个；指定 run-id 时按前缀自己找（与 /codex follow 同口径）。
+			const runDir =
+				want === "" || want === "latest"
+					? latestRunDir()
+					: (() => {
+							try {
+								const prefix = want;
+								const hit = readdirSync(state.runsDir)
+									.filter((name) => name.startsWith(prefix))
+									.sort()
+									.at(-1);
+								return hit ? join(state.runsDir, hit) : undefined;
+							} catch {
+								return undefined;
+							}
+						})();
+			if (!runDir) return ctx.ui.notify(`没找到 run（${state.runsDir}）`, "warning");
+			const runId = runDir.split("/").pop() ?? runDir;
+			pi.appendEntry("agent-run", { runId, runDir });
+			ctx.ui.notify(`已插入运行卡：${runId}（Ctrl+O 展开全部事件）`, "info");
+		},
+	});
 	registerSteerCommand(codex, state.liveSessions, state);
 	registerBudgetCommand(codex, state);
 	registerOpenCommand(codex);

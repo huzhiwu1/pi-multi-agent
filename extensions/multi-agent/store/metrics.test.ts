@@ -136,6 +136,9 @@ function commands(state = createExtensionState()) {
 			registerCommand(name: string, command: any) {
 				registered.set(name, command);
 			},
+			// 运行卡的渲染器注册（Pi API 的一部分）：测试桩要覆盖被调用到的能力，
+			// 少一个就会在 `registerCommands` 里 TypeError（本轮实测 5 条用例因此红）。
+			registerEntryRenderer() {},
 		} as unknown as ExtensionAPI,
 		state,
 	);

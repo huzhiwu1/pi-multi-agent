@@ -84,8 +84,10 @@ export const setMaxParallel = (value: number) => {
 export const MAX_PARALLEL = maxParallel;
 /** 派发上限的默认值：环境变量优先，其次 8 */
 export const DEFAULT_MAX_DELEGATIONS = num(process.env.PI_CODEX_MAX_DELEGATIONS, 8);
-/** /codex budget 的持久化文件：会话内改的上限要能扛住 /reload 与重连 */
-export const BUDGET_FILE = join(AGENT_DIR, "codex-budget.json");
+/** /codex budget 的持久化文件：每次调用都重读代理目录，避免导入时冻结测试或重载前的路径。 */
+export function budgetFile(): string {
+	return join(agentDir(), "codex-budget.json");
+}
 
 /**
  * 读取持久化的派发上限。
@@ -96,7 +98,7 @@ export const BUDGET_FILE = join(AGENT_DIR, "codex-budget.json");
  */
 function readPersistedBudget(): number | null {
 	try {
-		const parsed = JSON.parse(readFileSync(BUDGET_FILE, "utf8")) as { maxDelegations?: number };
+		const parsed = JSON.parse(readFileSync(budgetFile(), "utf8")) as { maxDelegations?: number };
 		const n = Number(parsed.maxDelegations);
 		return Number.isFinite(n) && n > 0 ? n : null;
 	} catch {
@@ -104,16 +106,14 @@ function readPersistedBudget(): number | null {
 	}
 }
 
-export let MAX_DELEGATIONS = readPersistedBudget() ?? DEFAULT_MAX_DELEGATIONS;
+// 仅记录本会话显式设置的上限；未设置时每次读取都回到磁盘，导入模块不触盘。
+let sessionMaxDelegations: number | null = null;
 
 /**
- * 当前派发上限。
- *
- * 必须走函数读取，不要在调用点直接 import 这个 let 变量：
- * 扩展被按 CJS 打包时 `import { MAX_DELEGATIONS }` 会复制值，`/codex budget` 改了变量，
- * 工具侧仍是旧值（这正是 8 → 40 不生效的第二个原因）。
+ * 当前派发上限。显式设置优先；否则在调用时读取持久化文件，缺失或损坏时回落默认值。
+ * 写盘失败仍由会话内设置兜底，保持 `/codex budget` 当次生效的既有语义。
  */
-export const getMaxDelegations = (): number => MAX_DELEGATIONS;
+export const getMaxDelegations = (): number => sessionMaxDelegations ?? readPersistedBudget() ?? DEFAULT_MAX_DELEGATIONS;
 export const DEFAULT_TIMEOUT_SEC = num(process.env.PI_CODEX_TIMEOUT_SEC, 900);
 /**
  * qoder 侧**上游**实测约 800s 被 SIGTERM（exitCode 143，报告只剩前半份），留 20s 余量。
@@ -271,23 +271,23 @@ export const SANDBOX: Record<string, string> = {
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function setMaxDelegations(value: number): void {
-	MAX_DELEGATIONS = value;
+	sessionMaxDelegations = value;
 	try {
-		writeFileSync(BUDGET_FILE, `${JSON.stringify({ maxDelegations: value, updatedAt: new Date().toISOString() }, null, 2)}\n`, "utf8");
+		writeFileSync(budgetFile(), `${JSON.stringify({ maxDelegations: value, updatedAt: new Date().toISOString() }, null, 2)}\n`, "utf8");
 	} catch {
 		// 落盘失败不影响本会话生效
 	}
 }
 
-/** 清除持久化上限，回落到环境变量默认值 */
+/** 清除持久化上限，回落到环境变量默认值；删除失败时用会话覆盖维持本次 reset 的结果。 */
 export function resetMaxDelegations(): number {
-	MAX_DELEGATIONS = DEFAULT_MAX_DELEGATIONS;
 	try {
-		rmSync(BUDGET_FILE, { force: true });
+		rmSync(budgetFile(), { force: true });
+		sessionMaxDelegations = null;
 	} catch {
-		// 忽略
+		sessionMaxDelegations = DEFAULT_MAX_DELEGATIONS;
 	}
-	return MAX_DELEGATIONS;
+	return DEFAULT_MAX_DELEGATIONS;
 }
 
 export const DEFAULT_BRIEF_LIMITS = { briefBytes: 262144, contextBytes: 65536, filesBytes: 131072, maxFiles: 20 };

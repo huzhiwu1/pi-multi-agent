@@ -332,6 +332,7 @@ test("only accepted and actually applied patches become verified through codex-m
 		notices: string[] = [];
 	registerCommands(
 		{
+			registerEntryRenderer() {},
 			registerCommand(name: string, command: unknown) {
 				commands.set(name, command);
 			},

@@ -2913,3 +2913,30 @@ widget 只留 5 行、完成行 8 秒后消失 | **全量**，含已结算行（
 
 **教训**：加能力时先问"它和现有的哪个面重复"；命令（一次性、可复制）与常驻面板（低分辨率、会消失）
 解决的是不同问题，混在一起就是噪音。
+
+## 2026-12-13 运行卡（`/codex watch`）：把 subagent 那种"诊断视图"做进对话
+
+**用户的原话点破了问题**：他要的不是"门关死了/缺数据"这种结论摘要，而是 Pi subagent 那种能
+**看到它一条条执行了什么**（`→ $ cd … && python3 …`）、"… 76 earlier items"、**Ctrl+O 展开**、
+底部带 `74 turns ↑111k ↓75k $0.1669 ctx:178k` 的诊断视图，而且**可点击**（在对话里，不是页脚一行）。
+
+**为什么之前的 board / widget 都不够**：两者都只给"结论式摘要"（谁在跑、多久、工具数），
+而诊断需要的是**事件流本身**（`<runDir>/events.jsonl` 的 `tool.call` / `tool.result` / `message.delta`）。
+结论摘要回答"还要不要等"，事件流回答"它到底在干嘛、卡在哪"。
+
+**做法**（`ui/run-card.ts` + `/codex watch`）：
+- 用 Pi 的 `appendEntry` + `registerEntryRenderer`（条目不进模型上下文，纯 TUI），
+  所以卡片**在对话里**、可以滚动回看、Ctrl+O 展开；
+- 组件**不缓存**：每次 `render()` 重读事件流尾部（96KB 截断），运行期间底部 widget 每 400ms 重绘，
+  卡片就跟着跑——这就是 subagent 的观感，且不需要新的定时器；
+- 折叠显示最近 8 条 + `… N earlier items` + `(Ctrl+O to expand)`；展开显示到 200 条；
+- 头信息取 `attempt.json` / `receipt.json`（C2 之后 attempt 是唯一真源），底部统计耗时/令牌/credits/thread。
+
+**验证**：quick-check 全绿；verify-by-name 0 新增失败；smoke **10 tools + 31 commands**（+`codex-watch`）。
+用例 `ui/run-card.test.ts` 5 条：折叠/展开/空事件/事件抽取（思考片段不进卡片）/坏行跳过。
+
+**踩坑**：`registerCommands` 里调 `pi.registerEntryRenderer` 后，5 条用"只桩了 registerCommand"的
+测试立刻 TypeError。规矩：桩要覆盖**被调用到的** API（已补齐 metrics/memory/leases/questions 四处）。
+
+**下一步**：派发（detach）时自动插入一张卡（现在要手敲 `/codex watch`）；
+以及把卡片底部补上 `ctx` 与模型名（subagent 那行有，我们现在有 model 但没 ctx）。

@@ -400,6 +400,7 @@ test("shared config records metadata and reloads /codex-jobs；无租约实例�
 	const commands = new Map<string, any>(),
 		notices: string[] = [];
 	const api = {
+		registerEntryRenderer() {},
 		registerCommand(name: string, command: unknown) {
 			commands.set(name, command);
 		},

@@ -436,7 +436,10 @@ test("codex-jobs and codex-answer rebuild pending list from disk without in-memo
 	const handlers = new Map<string, any>(),
 		notices: string[] = [];
 	registerCommands(
-		{ registerCommand: (name: string, command: any) => handlers.set(name, command.handler) } as unknown as ExtensionAPI,
+		{
+			registerCommand: (name: string, command: any) => handlers.set(name, command.handler),
+			registerEntryRenderer() {},
+		} as unknown as ExtensionAPI,
 		state,
 	);
 	// 无参数 answer 现在是交互式选择：用「取消」证明它读到了磁盘上的问题（文案里带 run 名）。
