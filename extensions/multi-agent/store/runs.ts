@@ -31,7 +31,14 @@ function recoveredJobStatus(
 	runs: RecoveredRun[],
 	host: string,
 	terminal: boolean | undefined,
+	/** 本进程是否还持有这个作业的控制器（detach 时 state.jobs 里有 abort）。 */
+	ownedInMemory = false,
 ): Job["status"] {
+	// **"快照写着 running" ≠ "还在跑"**。实测（2026-12-13）：/reload 之后页脚显示 4 个 agent 在跑，
+	// 实际只有 2 个——另外三个是 12~15 小时前的快照，owner pid 恰好还是当前进程（reload 前后 pid 不变），
+	// 于是 `identityAlive` 判"活着"，磁盘 meta 也还写着 running，它们就永远显示在跑。
+	// 判据：owner 是本进程、但内存里没有对应的控制器 → 这个作业本会话根本没在跑（内存态随 reload 丢了）。
+	if (record?.ownerPid === process.pid && !ownedInMemory) return terminal ? record.status : "orphaned";
 	const running = runs.some(({ meta }) => meta.status === "running");
 	const recordAlive =
 		record?.hostname === host ? identityAlive({ pid: record.ownerPid, processStart: record.ownerStart } as ProcessIdentity) : undefined;
@@ -175,7 +182,14 @@ export function createRunRecovery(
 			const record = records.get(id),
 				runs = grouped.get(id) ?? [];
 			const terminal = record && !["running", "awaiting"].includes(record.status);
-			const job = recoveredJob({ id, record, runs, status: recoveredJobStatus(record, runs, host, terminal), scopeCwd });
+			const ownedInMemory = !!existing?.abort;
+			const job = recoveredJob({
+				id,
+				record,
+				runs,
+				status: recoveredJobStatus(record, runs, host, terminal, ownedInMemory),
+				scopeCwd,
+			});
 			if (!job) continue;
 			// 内存里已有的 job（detach 天生带 abort）**就地更新状态**，不替换对象：
 			// 替换会丢掉 batch 状态与控制器，而恢复对象里的 results 是空的。

@@ -54,3 +54,35 @@ test("只有 meta.json 的终态 run 保留恢复所需的执行证据", async (
 	assert.equal(recovered.credits, 2.5);
 	assert.deepEqual(recovered.structured, structured);
 });
+
+test("reload 后：本进程写的 running 快照但内存无控制器 → 判孤立（页脚别再虚报）", async (t) => {
+	const { createRunRecovery } = await import("./runs.js");
+	const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+	const { tmpdir } = await import("node:os");
+	const { join } = await import("node:path");
+	const root = mkdtempSync(join(tmpdir(), "reload-zombie-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+
+	const runsRoot = join(root, "runs");
+	const jobsRoot = join(root, "codex-jobs");
+	const runDir = join(runsRoot, "run-z");
+	mkdirSync(runDir, { recursive: true });
+	// 现场：ownerPid 就是**当前进程**（reload 前后 pid 不变），磁盘还写着 running
+	writeFileSync(join(runDir, "meta.json"), JSON.stringify({ id: "run-z", status: "running", ownerPid: process.pid, jobId: "job-z" }));
+	mkdirSync(jobsRoot, { recursive: true });
+	writeFileSync(
+		join(jobsRoot, "job-z.json"),
+		JSON.stringify({ schemaVersion: 1, id: "job-z", label: "z", startedAt: 1, status: "running", ownerPid: process.pid }),
+	);
+	const recovery = createRunRecovery(runsRoot, jobsRoot);
+	// 传空 map = 内存里没有任何控制器（这就是 reload 之后的状态）
+	const jobs = new Map();
+	recovery.refresh(jobs as never);
+	assert.equal(jobs.get("job-z")?.status, "orphaned", "本进程却没有控制器 = 本会话没在跑");
+
+	// 反向：内存里有控制器（真在跑）时不许误判
+	const recovery2 = createRunRecovery(runsRoot, jobsRoot);
+	const live = new Map<string, { abort?: () => void; status?: string }>([["job-z", { abort: () => {} }]]);
+	recovery2.refresh(live as never);
+	assert.equal(live.get("job-z")?.status, "running", "真在跑的作业不许被标孤立");
+});
