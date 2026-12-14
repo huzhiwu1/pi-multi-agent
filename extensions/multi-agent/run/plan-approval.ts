@@ -160,6 +160,8 @@ export function carryPlanRevisions(runDir: string, resumeRef: string | undefined
 
 /** 与 `/codex merge` 同口径的前缀匹配：resume 既可能是完整 runId，也可能是一段可识别前缀。 */
 function findPlanRunDir(ref: string, runsDir: string): string | undefined {
+	// 调用方可能直接给目录（`resumedFromDir`）：优先级最高，避免再按名字猜。
+	if (existsSync(join(ref, FILE))) return ref;
 	const direct = join(runsDir, ref);
 	if (existsSync(join(direct, FILE))) return direct;
 	try {

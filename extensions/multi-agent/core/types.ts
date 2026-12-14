@@ -271,6 +271,11 @@ export interface TaskSpec {
 	effort?: string;
 	timeoutSec?: number;
 	resume?: string;
+	/**
+	 * 续跑来源的 run 目录（内部字段，不进工具 schema）。
+	 * `resume` 在真实路径里是 threadId，无法反查是哪个 run；审批闸门需要按目录读 plan.json。
+	 */
+	resumedFromDir?: string;
 	inlineBriefing?: boolean;
 	worktree?: boolean;
 	/**

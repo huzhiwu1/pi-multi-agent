@@ -115,6 +115,8 @@ export function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, 
 			p.task = asked ?? continuationPrompt(resumed);
 			p.agent = resumed.agent;
 			p.resume = resumed.resume;
+			// 审批闸门要按「哪个 run 的计划」判定；threadId 反查不到目录，所以这里显式带上。
+			p.resumedFromDir = resumed.runDir;
 			if (resumed.profile && !p.profile) p.profile = resumed.profile;
 			// 续跑刚把 task 填上：必须重算，否则后面按"没有 task"处理 → 一次空派发（实测：作业 1ms 完成、0 个 run）
 			hasTask = true;

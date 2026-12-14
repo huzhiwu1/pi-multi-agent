@@ -2854,6 +2854,12 @@ else pi.sendMessage(message, { deliverAs: "followUp" });
 - 另一条：`resumeRun` 会新建 runDir，`submitPlan` 在新目录写 `revisions: 0`，
   `REVISE_LIMIT=3` 的封顶被绕过；旧 run 的 `plan.json` 永远停在 `revising`。
 
+**第一次接线漏判（同日实测发现）**：闸门最初按 `spec.resume` 找 run 目录，但真实路径里 `spec.resume` 是
+**threadId（UUID）**，`findPlanRunDir` 按目录名匹配不到 → 真机 `delegate({resumeRun:"mxngd6om"})` 直接开工，
+用例全绿而线上不生效。修法：`TaskSpec.resumedFromDir`（`ui/tools.ts` 解出 run 时带上 `resumed.runDir`），
+`prepareSpec` 优先用它；用例补"threadId 查不到、目录能命中"。
+**教训**：闸门类改动必须用真实路径验一次（这里用 `prepareSpec` 直调 + 真 run 目录），否则单测只证明"函数对"。
+
 **已修（第一条）**：`planGateError(resumeRef, runsDir, planOnly)`（`run/plan-approval.ts`）+
 `prepareSpec` 接线：resume 一个计划未批准（`planning`/`awaitingApproval`/`revising`）的 run 且非 planOnly
 → 直接返回错误，并按状态给出下一步的确切调用（`codex_plan approve/reject` 或

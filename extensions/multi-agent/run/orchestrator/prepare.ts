@@ -45,7 +45,8 @@ export function prepareSpec(spec: TaskSpec, baseCwd: string, deps: PrepDeps): Pr
 	const session = resolveSessionResume(spec.resume, cwd, deps.resuming);
 	if (session.error !== undefined) return { error: session.error };
 	// 审批是**派发闸门**，不是提示词：resume 一个计划未批准的 run 直接实现，这里拒掉。
-	const planGate = planGateError(spec.resume, deps.runsDir, Boolean(spec.planOnly));
+	// 优先用"续跑来源目录"：spec.resume 在真实路径上是 threadId，按名字反查不到 plan.json（实测漏判过一次）。
+	const planGate = planGateError(spec.resumedFromDir ?? spec.resume, deps.runsDir, Boolean(spec.planOnly));
 	if (planGate) return { error: planGate };
 	return {
 		cwd,

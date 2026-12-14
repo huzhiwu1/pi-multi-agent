@@ -135,3 +135,15 @@ test("修订计数跨 run 延续：resume 新建目录后 REVISE_LIMIT 仍封得
 	carryPlanRevisions(same, "old-run", runsDir);
 	assert.equal(readPlan(same)?.revisions, 2, "自己 resume 自己：不播种、不改写");
 });
+
+test("闸门接受「续跑来源目录」：真实路径里 spec.resume 是 threadId，按名字查不到", (t) => {
+	const runsDir = mkdtempSync(join(tmpdir(), "plan-gate-dir-"));
+	t.after(() => rmSync(runsDir, { recursive: true, force: true }));
+	const dir = join(runsDir, "real-run");
+	mkdirSync(dir);
+	writePlan(dir, { state: "awaitingApproval", plan: "p", revisions: 0 });
+	// threadId 形式（UUID）按名字找不到任何 run —— 这正是实测漏判的原因
+	assert.equal(planGateError("01a27510-d86a-7db2-84c3-80dd4fed3e25", runsDir, false), undefined);
+	// 但直接给目录时，闸门必须生效
+	assert.match(planGateError(dir, runsDir, false) ?? "", /还没批准/);
+});
