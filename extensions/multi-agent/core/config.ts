@@ -298,3 +298,8 @@ export function resetMaxDelegations(): number {
 }
 
 export const DEFAULT_BRIEF_LIMITS = { briefBytes: 262144, contextBytes: 65536, filesBytes: 131072, maxFiles: 20 };
+
+/** 宽度按观察面的可用空间分配，截断规则由三个视图共用。 */
+export const CARD_ACTION_WIDTH = 160;
+export const PANEL_ACTION_WIDTH = 68;
+export const FOLLOW_ACTION_WIDTH = 96;

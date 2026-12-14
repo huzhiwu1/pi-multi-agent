@@ -258,3 +258,24 @@ test("/codex focus：alt+w 被终端吃掉时的命令侧入口，无在跑任�
 	assert.match(notices.join("\n"), /没有在跑的 agent/);
 	rmSync((state as { runsDir: string }).runsDir, { recursive: true, force: true });
 });
+
+test("follow preserves call and failed result order and clips at 96 characters", (context) => {
+	const runDir = dir(context);
+	writeFileSync(
+		join(runDir, "events.jsonl"),
+		eventLines([
+			{ kind: "tool.call", id: "c1", name: "Bash", summary: "rg --files" },
+			{ kind: "tool.result", id: "c1", ok: false, summary: "一整段文件内容" },
+			{ kind: "message.delta", text: "助手正文" },
+			{ kind: "thinking.delta" },
+			{ kind: "tool.call", id: "c2", name: "Read", summary: "README.md " + "长".repeat(200) },
+		]),
+	);
+	const frame = createFollowTracker(runDir).snapshot(Date.now());
+	assert.deepEqual(frame.lines.filter((line) => /Bash|Read/.test(line)).map(plain), [
+		"Bash rg --files → 失败 一整段文件内容",
+		"Read README.md " + "长".repeat(81) + "…",
+	]);
+	assert.equal(frame.toolRows[0]?.failed, true);
+	assert.match(plain(frame.lines.at(-1)!), /^思考 .*助手正文/);
+});

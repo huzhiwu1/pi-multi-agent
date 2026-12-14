@@ -7,28 +7,25 @@
  * 边界：只读 events.jsonl / progress.log / heartbeat.json / attempt.json，不碰传输、不写派发产物。
  * 与 ui/board.ts 的分工：board 画「内存里所有在跑的任务」，follow 画「一个 run 的磁盘事件流」——
  * detach 出去的 run 在 board 上没有行，但 follow 仍然能跟。
- * 与 ui/log-view.ts 的分工：log-view 每次全量读 events.jsonl（一次性命令付得起），
- * follow 每 250ms 一帧，必须只读新增字节，否则一个 512KB 的 events.jsonl 会把主 turn 拖住。
+ * follow 每 250ms 一帧，只读新增字节才能避免阻塞主 turn。
  */
 import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { IDLE_STALL_SEC, RUNS_DIR } from "../core/config.js";
+import { FOLLOW_ACTION_WIDTH, IDLE_STALL_SEC, RUNS_DIR } from "../core/config.js";
 import { readHeartbeat } from "../store/heartbeat.js";
 import { registerWatchFocus } from "./watch-focus.js";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { ExtensionState, Job } from "../core/types.js";
+import { truncateAction } from "./run-card.js";
 import { paint } from "./board.js";
 import type { CommandRegistrar } from "./command-router.js";
 
-/** 帧间隔：再快也只是重画同一帧（事件落盘本身是批量的），再慢就看不出「它卡住了」。 */
 export const FOLLOW_REFRESH_MS = 250;
 /** 连续这么久没有新数据就停定时器：widget 停在最后一帧，不再空转。 */
 export const FOLLOW_IDLE_STOP_MS = 30_000;
 /** 中间区最多几条事件：加上顶部两行与底部思考行，总数才压得进 FOLLOW_MAX_LINES。 */
 export const FOLLOW_EVENT_ROWS = 8;
 export const FOLLOW_MAX_LINES = 12;
-/** 单行截断长度：widget 一行放不下更多，长了只会把有用的头部挤出去。 */
-export const FOLLOW_ROW_CHARS = 96;
 export const FOLLOW_THINKING_CHARS = 60;
 /**
  * 一个逻辑任务的 attempt 上限（初次 + 传输重试 + 报告返工，合计 3）。
@@ -45,9 +42,8 @@ export const ATTEMPT_CEILING = 3;
  */
 export const FOLLOW_WIDGET_KEY = "agents";
 
-/** attempt.json / 日志里的这些状态不会再产生新事件：跟它们等于跟一具尸体，定时器必须停。 */
+/** 终态停止定时器，因为日志已无新增事件。 */
 const TERMINAL_STATUSES = new Set(["completed", "failed", "timeout", "aborted", "capped", "stalled", "blocked", "orphaned"]);
-
 /** SDK 传输的 thinking.delta 不带正文（见 bridge/transport.ts），与其空着不如说清为什么没有。 */
 const NO_THINKING_TEXT = "（这条传输不投递思考正文，只有心跳相位）";
 
@@ -141,7 +137,8 @@ interface RawEvent {
 	item?: { type?: string; command?: string; exit_code?: number; text?: unknown; summary?: unknown };
 }
 
-function oneLine(text: string, limit: number): string {
+// 多留一个字符，渲染时才知道该不该加省略号。
+function oneLine(text: string, limit = FOLLOW_ACTION_WIDTH + 1): string {
 	return text.replace(/\s+/gu, " ").trim().slice(0, limit);
 }
 
@@ -184,8 +181,11 @@ export function renderFollowLines(frame: FollowFrame): string[] {
 	if (frame.terminated) warnings.push("已结束（定时器已停）");
 	const lines = [bits.join(" · ")];
 	// 告警固定在第二行：它回答「这次跑得正不正常」，比事件明细更该先被看到。
-	if (warnings.length) lines.push(paint("fail", oneLine(warnings.join(" · "), FOLLOW_ROW_CHARS)));
-	for (const row of frame.toolRows.slice(-FOLLOW_EVENT_ROWS)) lines.push(row.failed ? paint("fail", row.text) : row.text);
+	if (warnings.length) lines.push(paint("fail", oneLine(warnings.join(" · "), FOLLOW_ACTION_WIDTH)));
+	for (const row of frame.toolRows.slice(-FOLLOW_EVENT_ROWS)) {
+		const text = truncateAction(row.text, FOLLOW_ACTION_WIDTH);
+		lines.push(row.failed ? paint("fail", text) : text);
+	}
 	if (frame.thinking) lines.push(paint("dim", `思考 ${frame.thinking}`));
 	return lines.slice(0, FOLLOW_MAX_LINES);
 }
@@ -216,13 +216,12 @@ export function createFollowTracker(runDir: string): FollowTracker {
 	let continuations = 0;
 	let lastEventAt = 0;
 	let lastHeartbeatAt = 0;
-
 	function pushRow(id: string, text: string, failed = false): void {
 		const existing = id ? toolRows.find((row) => row.id === id) : undefined;
 		if (existing) {
-			existing.text = oneLine(`${existing.text} ${text}`, FOLLOW_ROW_CHARS);
+			existing.text = oneLine(`${existing.text} ${text}`);
 			existing.failed = existing.failed || failed;
-		} else toolRows.push({ id, text: oneLine(text, FOLLOW_ROW_CHARS), failed });
+		} else toolRows.push({ id, text: oneLine(text), failed });
 		// 只留最近 N 条：widget 只显示 8 条，多留只是让 upsert 的查找变慢
 		while (toolRows.length > FOLLOW_EVENT_ROWS) toolRows.shift();
 	}
@@ -230,7 +229,7 @@ export function createFollowTracker(runDir: string): FollowTracker {
 	/** exec 的 started/completed 是**同一行的两个阶段**：整行替换，追加会让命令重复出现两次。 */
 	function replaceRow(id: string, text: string, failed: boolean): void {
 		const index = toolRows.findIndex((row) => row.id === id);
-		const row = { id, text: oneLine(text, FOLLOW_ROW_CHARS), failed };
+		const row = { id, text: oneLine(text), failed };
 		if (index >= 0) toolRows[index] = row;
 		else toolRows.push(row);
 		while (toolRows.length > FOLLOW_EVENT_ROWS) toolRows.shift();

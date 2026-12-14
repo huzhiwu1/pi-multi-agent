@@ -15,8 +15,11 @@
  *
  * 边界：只读；读不到就显示"（还没有事件）"，不猜。展开与否由 Pi 的 Ctrl+O 决定。
  */
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
+import { CARD_ACTION_WIDTH } from "../core/config.js";
+import { readTailLines } from "../core/tail-read.js";
 import { join } from "node:path";
+import type { ThemeColor } from "@earendil-works/pi-coding-agent";
 import { formatAgentTarget } from "../core/agents-config.js";
 import type { AgentName } from "../core/types.js";
 
@@ -27,7 +30,6 @@ export const CARD_EXPANDED_ITEMS = 200;
  * 尾部窗口：只解析最后这么多字符。注意实现是「读整个文件再切」——`readFileSync` 拿不到随机读，
  * 单文件通常在百 KB 量级（有轮转），这个成本可接受；注释不要写成「只读 96KB」去骗下一个人。
  */
-const TAIL_BYTES = 96 * 1024;
 
 export interface CardEvent {
 	kind: string;
@@ -69,23 +71,18 @@ export function describeEvent(line: string): CardEvent | undefined {
 
 /** 读事件流尾部并解析成可渲染条目（新的在前面的数据里，返回保持时间顺序）。 */
 export function readCardEvents(path: string): CardEvent[] {
-	try {
-		if (!existsSync(path)) return [];
-		const size = statSync(path).size;
-		const start = Math.max(0, size - TAIL_BYTES);
-		// 只读尾部：从中间切进来的第一行必然是半行，丢掉它
-		const raw = readFileSync(path, "utf8").slice(start);
-		const lines = start > 0 ? raw.slice(raw.indexOf("\n") + 1).split("\n") : raw.split("\n");
-		const events: CardEvent[] = [];
-		for (const line of lines) {
-			if (!line.trim()) continue;
-			const event = describeEvent(line);
-			if (event && event.text) events.push(event);
-		}
-		return events;
-	} catch {
-		return [];
+	const events: CardEvent[] = [];
+	for (const line of readTailLines(path).lines) {
+		if (!line.trim()) continue;
+		const event = describeEvent(line);
+		if (event && event.text) events.push(event);
 	}
+	return events;
+}
+
+/** 视图各自给出宽度，因为折叠卡、面板和跟随视图的可用空间不同。 */
+export function truncateAction(text: string, width: number): string {
+	return text.length > width ? `${text.slice(0, width)}…` : text;
 }
 
 export interface CardHeader {
@@ -119,9 +116,9 @@ function profileFromConfigDir(configDir: string): string | undefined {
 	return last.replace(/-profiles$/, "").replace(/^\./, "");
 }
 
-function readJson(path: string): Record<string, unknown> | undefined {
+function readJson(path: string, readText = (file: string) => readFileSync(file, "utf8")): Record<string, unknown> | undefined {
 	try {
-		return JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+		return JSON.parse(readText(path)) as Record<string, unknown>;
 	} catch {
 		return undefined;
 	}
@@ -129,8 +126,10 @@ function readJson(path: string): Record<string, unknown> | undefined {
 
 /** 从 run 目录取卡片头信息：attempt.json 是唯一真源（C2 之后没有 meta.json）。 */
 export function readCardHeader(runDir: string, runId: string): CardHeader {
-	const attempt = readJson(join(runDir, "attempt.json")) ?? {};
-	const receipt = readJson(join(runDir, "receipt.json")) ?? {};
+	return formatCardHeader(runId, readJson(join(runDir, "attempt.json")), readJson(join(runDir, "receipt.json")));
+}
+
+function formatCardHeader(runId: string, attempt: Record<string, unknown> = {}, receipt: Record<string, unknown> = {}): CardHeader {
 	const evidence = (receipt.evidence ?? {}) as Record<string, unknown>;
 	return {
 		runId,
@@ -214,7 +213,16 @@ export function appendRunCard(
 
 export interface CardTheme {
 	bold(text: string): string;
-	fg(color: string, text: string): string;
+	/**
+	 * 颜色参数必须是 Pi 主题里的**真 token**（`ThemeColor` 联合），不是任意字符串。
+	 *
+	 * 现场（2026-12-14）：这里曾是裸 `string`，调用处再 `as never` 抹掉 Pi 的类型，
+	 * 于是 `theme.fg("fail", …)` 一路编过 tsc；真机渲到第一张 failed 卡片时 Pi 的
+	 * `tokenAnsi` 抛 `Unknown theme color: fail`，异常从 render 抛穿 TUI。
+	 * 更糟的是它被写进了会话 jsonl 的 `agent-run` 条目：每次 resume 重放这段历史都再崩一次。
+	 * 所以类型必须收窄到联合——这是唯一能在编译期拦住"写了个不存在的色名"的地方。
+	 */
+	fg(color: ThemeColor, text: string): string;
 }
 
 /**
@@ -238,7 +246,7 @@ export function formatRunCard(header: CardHeader, events: CardEvent[], expanded:
 	// 终态用回执的 status（`done` 才算成功）；运行中才用 attempt.status。
 	const final = header.receiptStatus;
 	const glyph = final ? (final === "done" ? "✓" : final === "blocked" || final === "awaiting" ? "◐" : "✗") : "⏳";
-	const state = final ? (final === "done" ? "" : ` ${theme.fg("fail", final)}`) : "";
+	const state = final ? (final === "done" ? "" : ` ${theme.fg("error", final)}`) : "";
 	// 账户 + 模型 + 强度：模型是"这次花了什么代价"的直接依据，与底部 widget 同源（都走 formatAgentTarget），
 	// 读不到 CLI 配置时就只写账户，不编造模型名。
 	// 回退过服务端默认模型时真实模型未知：显示"未知（已回退）"，而不是去读 CLI 默认值当成本次模型。
@@ -277,7 +285,7 @@ export function formatRunCard(header: CardHeader, events: CardEvent[], expanded:
 	const skipped = visible.length - shown.length;
 	if (skipped > 0) lines.push(theme.fg("muted", `… ${skipped} earlier items`));
 	for (const event of shown) {
-		const text = event.text.length > 160 ? `${event.text.slice(0, 160)}…` : event.text;
+		const text = truncateAction(event.text, CARD_ACTION_WIDTH);
 		if (event.kind === "tool" || event.kind === "command") lines.push(`${theme.fg("muted", "→ ")}${text}`);
 		else if (event.kind === "tool-result") lines.push(theme.fg("dim", `  ${text}`));
 		else lines.push(theme.fg("dim", `  ${text}`));
@@ -302,13 +310,13 @@ export function formatRunCard(header: CardHeader, events: CardEvent[], expanded:
 }
 
 /**
- * 事件文件的"内容版本"：`size:mtimeMs`。
+ * 观察文件的"内容版本"：`size:mtimeMs`。
  *
  * 为什么两个都要：同一毫秒内的两次 append 会让 mtime 相同（文件系统时钟粒度），但 size 必然不同；
  * 反过来轮转截断后 size 可能回到旧值，mtime 一定变。只取一个都会漏掉一类"文件其实变了"。
  * 取不到（文件还不存在）时返回空串——与组件的初始版本相同，免得首帧白读一次。
  */
-function eventFileVersion(path: string): string {
+function fileVersion(path: string): string {
 	try {
 		const stat = statSync(path);
 		return `${stat.size}:${stat.mtimeMs}`;
@@ -327,18 +335,41 @@ function eventFileVersion(path: string): string {
  * 反直觉处：`invalidate()` 故意空着。新鲜度由文件版本判定，不靠 Pi 的通知；
  * 在这里清缓存只会让下一次重绘白读 96KB，属于为"看起来更安全"付真实成本。
  */
-export function createRunCardComponent(runDir: string, runId: string, expanded: boolean, theme: CardTheme) {
+export function createRunCardComponent(
+	runDir: string,
+	runId: string,
+	expanded: boolean,
+	theme: CardTheme,
+	readText?: (path: string) => string,
+) {
 	const eventsPath = join(runDir, "events.jsonl");
 	let cachedVersion = "";
 	let cachedEvents: CardEvent[] = [];
+	// 回执独立于 attempt 出现和替换，分别失效才能保住另一份文件的缓存命中。
+	const cacheHeaderFile = (name: string) => {
+		const path = join(runDir, name);
+		let cachedVersion = "";
+		let parsed: ReturnType<typeof readJson>;
+		return () => {
+			const version = fileVersion(path);
+			if (version !== cachedVersion) {
+				parsed = version ? readJson(path, readText) : undefined;
+				// 读取失败可能是替换竞争，只有成功解析的同版本文件才能命中。
+				cachedVersion = parsed ? version : "";
+			}
+			return parsed;
+		};
+	};
+	const attempt = cacheHeaderFile("attempt.json");
+	const receipt = cacheHeaderFile("receipt.json");
 	return {
 		render(_width: number): string[] {
-			const version = eventFileVersion(eventsPath);
+			const version = fileVersion(eventsPath);
 			if (version !== cachedVersion) {
 				cachedEvents = readCardEvents(eventsPath);
 				cachedVersion = version;
 			}
-			return formatRunCard(readCardHeader(runDir, runId), cachedEvents, expanded, theme);
+			return formatRunCard(formatCardHeader(runId, attempt(), receipt()), cachedEvents, expanded, theme);
 		},
 		invalidate(): void {
 			/* 见上：缓存由文件版本自行失效，这里刻意什么都不做 */

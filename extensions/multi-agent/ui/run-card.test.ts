@@ -8,7 +8,7 @@
  * ② 解析缓存不能让卡片"停止跟着跑"（追加事件后必须看到新行）。
  */
 import assert from "node:assert/strict";
-import { appendFileSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -333,4 +333,77 @@ test("占位结果不插卡：id=n/a / runDir 为空时不消耗预算", (t) => 
 	assert.equal(appendRunCard(pi, budget, { runId: "run-x", runDir: "" }), false);
 	assert.equal(budget.count, 0, "占位结果不许吃掉预算");
 	assert.deepEqual(calls, []);
+});
+
+test("card preserves view-specific event order and clips at 160 characters", (context) => {
+	const dir = mkdtempSync(join(tmpdir(), "card-mixed-"));
+	context.after(() => rmSync(dir, { recursive: true, force: true }));
+	const path = join(dir, "events.jsonl");
+	writeFileSync(
+		path,
+		[
+			{ kind: "tool.call", id: "c1", name: "Bash", summary: "rg --files" },
+			{ kind: "tool.result", id: "c1", ok: false, summary: "一整段文件内容" },
+			{ kind: "message.delta", text: "助手正文" },
+			{ kind: "thinking.delta" },
+			{ kind: "tool.call", id: "c2", name: "Read", summary: "README.md " + "长".repeat(200) },
+		]
+			.map((event) => JSON.stringify(event))
+			.join("\n"),
+	);
+	const events = readCardEvents(path);
+	const action = "→ Read README.md " + "长".repeat(145) + "…";
+	const body = (expanded: boolean) =>
+		formatRunCard(header, events, expanded, theme).filter((line) => /Bash|Read|一整段文件内容|助手正文/.test(line));
+	assert.deepEqual(body(false), ["→ Bash rg --files", action]);
+	assert.deepEqual(body(true), ["→ Bash rg --files", "  一整段文件内容", "  助手正文", action]);
+});
+
+test("card reads each header file once across 200 renders", (context) => {
+	const dir = mkdtempSync(join(tmpdir(), "card-header-count-"));
+	context.after(() => rmSync(dir, { recursive: true, force: true }));
+	writeFileSync(join(dir, "attempt.json"), '{"agent":"codex","model":"test-model"}');
+	writeFileSync(join(dir, "receipt.json"), '{"status":"done"}');
+	const reads: string[] = [];
+	const card = createRunCardComponent(dir, "run", false, theme, (path) => {
+		reads.push(path);
+		return readFileSync(path, "utf8");
+	});
+	for (let frame = 0; frame < 200; frame++) card.render(100);
+	assert.deepEqual(
+		reads,
+		["attempt.json", "receipt.json"].map((name) => join(dir, name)),
+	);
+	context.diagnostic(`headerReads=${reads.length}`);
+});
+
+test("card refreshes when the receipt arrives", (context) => {
+	const dir = mkdtempSync(join(tmpdir(), "card-receipt-late-"));
+	context.after(() => rmSync(dir, { recursive: true, force: true }));
+	writeFileSync(join(dir, "attempt.json"), '{"agent":"codex","model":"test-model"}');
+	const card = createRunCardComponent(dir, "run", false, theme);
+	assert.match(card.render(100).join("\n"), /⏳/);
+	writeFileSync(join(dir, "receipt.json"), '{"status":"done","evidence":{"name":"已结算"}}');
+	assert.match(card.render(100).join("\n"), /✓.*已结算/);
+});
+
+test("card refreshes only the replaced header file when size is unchanged", (context) => {
+	const dir = mkdtempSync(join(tmpdir(), "card-receipt-replaced-"));
+	context.after(() => rmSync(dir, { recursive: true, force: true }));
+	const attempt = join(dir, "attempt.json");
+	const receipt = join(dir, "receipt.json");
+	const replacement = join(dir, "replacement.json");
+	writeFileSync(attempt, '{"agent":"codex","model":"test-model"}');
+	writeFileSync(receipt, '{"status":"done","evidence":{"name":"before"}}');
+	const reads: string[] = [];
+	const card = createRunCardComponent(dir, "run", false, theme, (path) => {
+		reads.push(path);
+		return readFileSync(path, "utf8");
+	});
+	assert.match(card.render(100).join("\n"), /before/);
+	writeFileSync(replacement, '{"status":"done","evidence":{"name":"edited"}}');
+	utimesSync(replacement, 1700000000, 1700000000);
+	renameSync(replacement, receipt);
+	assert.match(card.render(100).join("\n"), /edited/);
+	assert.deepEqual(reads, [attempt, receipt, receipt]);
 });

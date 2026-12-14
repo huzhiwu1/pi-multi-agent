@@ -60,7 +60,9 @@ export function registerCommands(pi: ExtensionAPI, state: ExtensionState) {
 		// 只是没有继承 pi-tui 的类，这里需要一次类型断言。
 		return createRunCardComponent(data.runDir, data.runId, options.expanded, {
 			bold: (text: string) => theme.bold(text),
-			fg: (color: string, text: string) => theme.fg(color as never, text),
+			// 不给 `as never`：CardTheme.fg 的入参已经是 Pi 的 ThemeColor，
+			// 断言会把"写错色名"变成运行时崩溃（2026-12-14: theme.fg("fail") 连崩三次 resume）。
+			fg: (color, text) => theme.fg(color, text),
 		}) as never;
 	});
 	const { codex, agent, register } = createCommandRouter();

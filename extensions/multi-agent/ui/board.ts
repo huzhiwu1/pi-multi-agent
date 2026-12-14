@@ -4,8 +4,8 @@ import type { BridgeEvents } from "../bridge/bridge-events.js";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { AgentName, Board, BoardRow, BoardState, RunResult } from "../core/types.js";
 import type { CostVector } from "../store/cost.js";
-import { PANEL_TAIL_LINES, RUNS_DIR, WIDGET_ON, WIDGET_ROWS } from "../core/config.js";
-import { readCardEvents } from "./run-card.js";
+import { PANEL_ACTION_WIDTH, PANEL_TAIL_LINES, RUNS_DIR, WIDGET_ON, WIDGET_ROWS } from "../core/config.js";
+import { readCardEvents, truncateAction } from "./run-card.js";
 import { formatAgentTarget } from "../core/agents-config.js";
 
 /**
@@ -216,7 +216,7 @@ export function createBoard(getCtx: () => ExtensionContext | undefined, store: B
 			const actions = readCardEvents(eventsPath)
 				.filter((event) => event.kind === "tool" || event.kind === "command")
 				.slice(-PANEL_TAIL_LINES);
-			tailCache = { key, lines: actions.map((event) => paint("dim", `   → ${event.text.slice(0, 68)}`)) };
+			tailCache = { key, lines: actions.map((event) => paint("dim", `   → ${truncateAction(event.text, PANEL_ACTION_WIDTH)}`)) };
 		}
 		return tailCache.lines;
 	}

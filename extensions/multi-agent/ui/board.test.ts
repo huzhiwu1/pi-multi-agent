@@ -301,10 +301,14 @@ test("底部面板带焦点 run 的动作尾部：实时流在底部就地更新
 		writeFileSync(
 			join(dir, "events.jsonl"),
 			[
-				JSON.stringify({ kind: "tool.call", id: "c1", name: "Bash", summary: "rg --files" }),
-				JSON.stringify({ kind: "tool.result", id: "c1", ok: true, summary: "一整段文件内容（不该出现在折叠视图）" }),
-				JSON.stringify({ kind: "tool.call", id: "c2", name: "Read", summary: "README.md" }),
-			].join("\n"),
+				{ kind: "tool.call", id: "c1", name: "Bash", summary: "rg --files" },
+				{ kind: "tool.result", id: "c1", ok: false, summary: "一整段文件内容" },
+				{ kind: "message.delta", text: "助手正文" },
+				{ kind: "thinking.delta" },
+				{ kind: "tool.call", id: "c2", name: "Read", summary: "README.md " + "长".repeat(200) },
+			]
+				.map((event) => JSON.stringify(event))
+				.join("\n"),
 		);
 		board.boardAdd(id, "codex", "扫目录");
 		board.boardDraw();
@@ -318,6 +322,10 @@ test("底部面板带焦点 run 的动作尾部：实时流在底部就地更新
 		assert.ok(
 			body.some((line: string) => line.includes("→ Read README.md")),
 			body.join("\n"),
+		);
+		assert.deepEqual(
+			body.filter((line: string) => line.includes("→ ")),
+			["   → Bash rg --files", "   → Read README.md " + "长".repeat(53) + "…"],
 		);
 		// 结果行不进底部（大段原文会把面板淹掉）——与卡片的折叠口径一致
 		assert.ok(!body.some((line: string) => line.includes("一整段文件内容")));
