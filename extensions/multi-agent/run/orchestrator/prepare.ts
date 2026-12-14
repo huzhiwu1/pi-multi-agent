@@ -48,6 +48,17 @@ export function prepareSpec(spec: TaskSpec, baseCwd: string, deps: PrepDeps): Pr
 	// `spec.resume` 在真实路径里是 threadId，按名字查不到目录（实测漏判过一次）。
 	const planOriginDir = spec.resumedFromDir ?? findPlanRunDir(spec.resume ?? "", deps.runsDir);
 	// 审批是**派发闸门**，不是提示词：resume 一个计划未批准的 run 直接实现，这里拒掉。
+	if (process.env.PI_DEBUG_PLAN_GATE)
+		console.error(
+			"[gate]",
+			JSON.stringify({
+				resume: spec.resume,
+				resumedFromDir: spec.resumedFromDir,
+				planOriginDir,
+				planOnly: spec.planOnly,
+				runsDir: deps.runsDir,
+			}),
+		);
 	const planGate = spec.planOnly ? undefined : planGateErrorForDir(planOriginDir);
 	if (planGate) return { error: planGate };
 	return {

@@ -2875,3 +2875,11 @@ else pi.sendMessage(message, { deliverAs: "followUp" });
   真 warn：写任务进 worktree 后 cwd 变了，而预检查主工作区——未提交文件会"预检过、读不到"。
 - 白板消息按 `messageId` 幂等（`core/message-channel.ts:86-98` atomicClaim + `live-sessions.ts:133` admitted）→ 不是缺陷。
   同 body 两条是两次不同调用，本就该两条。
+
+**第二次接线仍漏判（同日实测，第三次修复）**：即使 `resumedFromDir` 进了 `TaskSpec`，`ui/tools.ts` 里
+单任务 spec 是**白名单字面量**（`{...base, task, name, resume, sandbox, planOnly}`）→ 字段又被丢了一次。
+真机 `delegate({resumeRun})` 依旧开工，`prepareSpec` 里连调试日志都没打出来（说明 scan 从未执行到那段）。
+- 修法：字面量补 `resumedFromDir`，并加**工具层**用例：捕获 `runBatch` 收到的 `task`，断言
+  `resumedFromDir === run. runDir`（这正是"白名单丢字段"的回归点；`prepareSpec` 单测抓不到）。
+- 教训升级：跨层传字段（tools → spec → prepare）必须有**入口层**用例，不能只测最后一层。
+  两次都绿在同一种"最后一层对、路径没接上"。

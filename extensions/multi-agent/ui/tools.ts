@@ -140,6 +140,9 @@ export function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, 
 					task: p.task,
 					name: p.name,
 					resume: p.resume,
+					// 审批闸门要按"上一轮计划的目录"判定：`resume` 是 threadId，反查不到目录。
+					// 这个字段一旦在这层白名单里被漏掉，闸门就永远看不到它（已踩两次）。
+					resumedFromDir: p.resumedFromDir,
 					sandbox: topIntent.intent.sandbox,
 					planOnly: topIntent.intent.planOnly,
 				}

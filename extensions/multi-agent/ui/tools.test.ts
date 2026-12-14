@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createExtensionState } from "../app/state.js";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { AUTO_CARDS_PER_BATCH } from "./run-card.js";
 import type { RunResult } from "../core/types.js";
 
@@ -172,4 +174,61 @@ test("插卡失败不影响派发：appendEntry 抛错时照旧返回结果", as
 	assert.equal(calls, 1, "要真的走到插卡这一步，否则这条用例什么都没验");
 	assert.equal(out.details.results.length, 1, "UI 挂掉不能让派发失败");
 	assert.ok((out.content[0]?.text ?? "").length > 0, "回执照旧要有正文");
+});
+
+/**
+ * 审批闸门必须从**工具入口**就生效（2026-12-14 真机踩到两次）。
+ *
+ * 前两次都是"函数对了、接线错了"：第一次按 `spec.resume` 查目录（那是 threadId），
+ * 第二次 `resume` 字段在 `ui/tools.ts` 的白名单对象里被漏掉 → 闸门永远收不到来源目录。
+ * 所以这条用例从 `createDelegateExecutor` 进，断言"根本没派发"。
+ */
+test("续跑：resumedFromDir 必须穿过工具层的白名单（否则审批闸门永远收不到来源目录）", async (t) => {
+	const { RUNS_DIR } = await import("../core/config.js");
+	const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+	const runId = `gate-${mkdtempSync(join(tmpdir(), "g-")).split("/").pop()}`;
+	const runDir = join(RUNS_DIR, runId);
+	mkdirSync(runDir, { recursive: true });
+	t.after(() => rmSync(runDir, { recursive: true, force: true }));
+	writeFileSync(
+		join(runDir, "attempt.json"),
+		JSON.stringify({
+			ownerPid: process.pid,
+			attemptId: `${runId}@1-1`,
+			startedAt: Date.now(),
+			status: "done",
+			threadId: "thread-gate",
+		}),
+	);
+	// 计划未批准：真实路径里闸门会因此拒绝；这条用例只锁"字段有没有穿过白名单"——
+	// 闸门本身在 prepareSpec 里，而本测试注入了 stub runBatch，不经过编排器。
+	writeFileSync(join(runDir, "plan.json"), JSON.stringify({ state: "awaitingApproval", plan: "p", revisions: 0, updatedAt: Date.now() }));
+
+	useEnv(t, "PI_ALLOW_FOREGROUND", "1");
+	const { createDelegateExecutor } = await import("./tools.js");
+	const { createExtensionState } = await import("../app/state.js");
+	const seen: Array<Record<string, unknown>> = [];
+	const runBatch = async (opts: Record<string, unknown>) => {
+		seen.push(opts);
+		return [];
+	};
+	const execute = createDelegateExecutor({ appendEntry: () => {} } as never, createExtensionState(), runBatch as never);
+	await execute(
+		"gate-call",
+		{
+			task: "直接实现这个计划（描述长度只为让最短任务守卫放行）",
+			resumeRun: runId,
+			force: true,
+			detach: false,
+			allowNonGit: true,
+		} as never,
+		undefined,
+		undefined,
+		{ cwd: process.cwd() } as never,
+	);
+	assert.equal(seen.length, 1, "应该走到派发");
+	const spec = (seen[0] as { task?: { resume?: string; resumedFromDir?: string } }).task;
+	assert.ok(spec, "应当带上单任务 spec");
+	assert.equal(spec!.resume, "thread-gate", "续跑标识仍是 threadId");
+	assert.equal(spec!.resumedFromDir, runDir, "来源目录必须在——2026-12-14 它在这层被漏掉，闸门因此静默失效");
 });
