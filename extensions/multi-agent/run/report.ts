@@ -121,6 +121,20 @@ function isReadOnlyProbe(result: RunResult, envelope: ReportEnvelope): boolean {
 	return result.status === "completed" && commands === 0 && changed === 0 && Boolean(envelope.summary?.trim());
 }
 
+/**
+ * 把"模型不被账号支持"翻译成人能动手的一步。
+ *
+ * 现场（2026-12-14）：codex CLI 自己的 `config.toml` 默认模型是 `gpt-6.3-astra`，
+ * 而用户的 ChatGPT 账号不支持它 → 上游拒绝、我们没传 `-m` 就无从纠正。
+ * 这不是编排不稳定，但"只报英文原文"等于把排查成本全丢给用户。
+ */
+function modelRejectionHint(error: string | undefined): string {
+	if (!error) return "";
+	const model = error.match(/'([^']+)' model is not supported/u)?.[1];
+	if (!model) return "";
+	return `→ 这是**上游账号与模型不匹配**，不是派发失败：\`${model}\` 来自 codex CLI 自己的默认配置。\n  两步修：① \`/agent model\` 显式给 codex 指一个账号支持的模型；或 ② 改 \`~/.codex/config.toml\` 的 \`model\`。`;
+}
+
 function reportWarnings(result: RunResult, envelope: ReportEnvelope, source: ReturnType<typeof reportSource>): string[] {
 	const probe = isReadOnlyProbe(result, envelope);
 	// 被预检跳过**且什么都没产出**的结果：它的全部信息就是那一句 error。
@@ -130,8 +144,12 @@ function reportWarnings(result: RunResult, envelope: ReportEnvelope, source: Ret
 	// （`摘要：上一个 run 的计划还没批准`），拿它当"有内容"就永远压不掉噪音。
 	// 历史回填/测试夹具会把正文塞进 `structured.report`，那种情况必须照常告警（既有用例在断言这条）。
 	const hasContent = Boolean(result.structured?.report?.trim() || result.lastMessage?.trim() || (result.commands?.length ?? 0) > 0);
-	const nothingRan = result.status === "skipped" && !hasContent;
-	if (nothingRan) return [result.error ? `⚠ ${result.error}` : "⚠ 本次派发未执行（被预检跳过）。"].filter(Boolean);
+	// "一个 token 都没花"= 上游在开跑前就拒了（模型不匹配、鉴权失败、额度耗尽…），
+	// 这种失败的全部信息就是那句原文，再谈"报告完整性"是三条纯噪音（2026-12-14 实测）。
+	const zeroUsage = (result.usage?.input ?? 0) === 0 && (result.usage?.output ?? 0) === 0;
+	const nothingRan = (result.status === "skipped" || (result.status === "failed" && zeroUsage)) && !hasContent;
+	if (nothingRan)
+		return [result.error ? `⚠ ${result.error}` : "⚠ 本次派发未执行（被预检跳过）。", modelRejectionHint(result.error)].filter(Boolean);
 	return [
 		result.error ? `⚠ ${result.error}` : "",
 		result.bridgeError ? `⚠ ${result.bridgeError}` : "",

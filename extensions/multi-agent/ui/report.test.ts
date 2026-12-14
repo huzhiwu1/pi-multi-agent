@@ -94,3 +94,16 @@ test("被预检跳过的结果只报那一句原因，不许再刷完整性/产�
 	assert.doesNotMatch(rendered.text, /完整性回执/, "没跑过就没有完整性回执这回事");
 	assert.doesNotMatch(rendered.text, /报告产物缺失/, "没跑过就没有产物");
 });
+
+test("上游因模型不支持而拒绝：只报原文 + 一条可执行的修法，不刷完整性噪音", () => {
+	const result = {
+		...skipResult("design", "The 'gpt-6.3-astra' model is not supported when using Codex with a ChatGPT account."),
+		status: "failed" as const,
+	};
+	const rendered = renderReports([result]);
+	assert.match(rendered.text, /gpt-6\.3-astra/, "原文必须保留（用户要拿它去搜）");
+	assert.match(rendered.text, /\/agent model/, "要给一步能动手的修法");
+	assert.match(rendered.text, /config\.toml/, "第二选项也要给");
+	assert.doesNotMatch(rendered.text, /已保存收到的部分/, "一个 token 都没花，别谈'收到的部分'");
+	assert.doesNotMatch(rendered.text, /报告产物缺失/, "没跑过就没有产物");
+});
