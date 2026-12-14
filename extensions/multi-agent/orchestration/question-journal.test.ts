@@ -186,14 +186,11 @@ test("字段映射只有一处：toAskedFacts 覆盖读端要用的全部字段�
 		context: "ctx",
 		nextStep: "step",
 		worktree: "/repo-wt",
-		kind: "decision",
-		discussionDir: "/repo/.pi/discussion/run-1",
+		kind: "agent",
 	});
 	assert.deepEqual(Object.keys(facts).sort(), [
 		"agent",
 		"context",
-		"decisionKind",
-		"discussionDir",
 		"expiresAt",
 		"nextStep",
 		"options",
@@ -205,7 +202,4 @@ test("字段映射只有一处：toAskedFacts 覆盖读端要用的全部字段�
 		"threadId",
 		"worktree",
 	]);
-	// 只多两个空键不算覆盖：待裁决的两个字段必须真的映到值
-	assert.equal(facts.decisionKind, "decision");
-	assert.equal(facts.discussionDir, "/repo/.pi/discussion/run-1");
 });

@@ -235,42 +235,6 @@ test("面板行用符号表示能力：⌁常驻 ⇄可插话 ⚡热启动", () 
 	assert.match(protocolRow, /⇄/u);
 });
 
-test("讨论块进同一面板：待裁决用 ⚖ + 未决行，裁决后收成一行", () => {
-	const calls: any[][] = [];
-	let ctx: ExtensionContext | undefined;
-	const store: BoardState = { boardRows: new Map(), discussions: new Map() };
-	const board = createBoard(() => ctx, store);
-	ctx = { ui: { setWidget: (...args: any[]) => calls.push(args) } } as unknown as ExtensionContext;
-	store.discussions!.set("run-1", {
-		runId: "run-1",
-		round: 2,
-		maxRounds: 2,
-		state: "awaiting-decision",
-		agree: 2,
-		total: 3,
-		lines: ["codex-be 实现 同意 ▸ #12", "qoder-fe 评审 反对 ▸ #3"],
-		undecided: "迁移期是否允许双写（需人定）",
-	});
-	board.boardDraw();
-	const lines = calls.pop()![1].map(stripAnsi);
-	assert.match(lines.join("\n"), /⚖ 待裁决 R2\/2 · 一致 2\/3/);
-	assert.match(lines.join("\n"), /! 迁移期是否允许双写/, "未决岔路必须出现在面板里");
-	assert.match(lines.join("\n"), /codex-be 实现 同意/, "每方一行");
-
-	store.discussions!.set("run-1", {
-		runId: "run-1",
-		round: 2,
-		maxRounds: 2,
-		state: "decided",
-		agree: 2,
-		total: 3,
-		lines: [],
-		headline: "已裁决 → 引入状态机（主 agent · 2:1）",
-	});
-	board.boardDraw();
-	assert.match(calls.pop()![1].map(stripAnsi).join("\n"), /⚖ 已裁决 → 引入状态机/);
-});
-
 test("没有 profile 也读不到 CLI 配置时，看板行仍要写出是哪个 agent", () => {
 	// 实测事故：CI 机器上没有 ~/.codex/config.toml，target 只剩「档位未配置」，
 	// 看板变成「● 档位未配置 · scan」——本机因为有配置所以一直绿（CI 红了两天）。

@@ -105,16 +105,6 @@ test("要求跨过判据时主动提议派发，而不是默默自己干", async
  * 用户要求：功能实现了就要让宿主知道。讨论默认关，所以提示词必须同时说清
  * **本机是否开启**（否则 Pi 会一头撞在拒绝上）与**拿到结果后必须裁决**（否则讨论挂住没人结案）。
  */
-test("讨论能力写进注入文案：本机开关状态、用法、以及'必须裁决'", async () => {
-	const section = await readSection();
-	assert.match(section, /## 多 agent 讨论（discuss）/);
-	assert.match(section, /本机状态：/, "必须告诉宿主本机开没开");
-	assert.match(section, /discuss\(\{ problem, options, criteria, must_answer/, "要给可照抄的调用形状");
-	assert.match(section, /两两模型不同/, "要说明参与者约束");
-	assert.match(section, /discuss_decide/, "必须说明拿到纪要后要落盘裁决");
-	assert.match(section, /awaiting-decision/, "要说明不裁决会停在待裁决");
-	assert.match(section, /规则聚合/, "要说明超时会由规则聚合接管");
-});
 
 /**
  * 主 agent 收到 awaiting 的默认动作：自己答 + 立刻续跑。
@@ -156,7 +146,7 @@ test("写明：不要 sleep 轮询，长任务 detach + wakeOn=done 等唤醒", 
  * （什么时候用、前提是什么、归谁用），否则下次仍然会漏。
  */
 test("注入段必须包含全部能力地图：DAG/两阶段/withMcp/submit_report/白板归属", () => {
-	const section = buildDelegationSection({ capabilityFacts: ["## 本机事实", "- codex: gpt-x"], routingRule: [], discussOn: false });
+	const section = buildDelegationSection({ capabilityFacts: ["## 本机事实", "- codex: gpt-x"], routingRule: [] });
 	const required: [string, RegExp][] = [
 		["DAG 依赖", /needs: \["<id>"\]/],
 		["DAG 的 P0 前提", /sandbox: "read"/],

@@ -3273,3 +3273,21 @@ stat 失败时仍走真读（让原来的 catch 说"未配置"，不靠缓存猜
 验证：tsc 0 错；quick-check 全绿；verify-by-name 0 新增失败（1 条已登记抖动）；smoke 10 tools + 2 commands；
 agents-config 4（缓存命中/改配置生效/换 CODEX_HOME 不串味/无文件不缓存）、run-card 30（含乐观锁三条）、
 prompts 10（含能力地图闸门）。
+
+## 2026-12-14 砍复杂度：讨论子系统整体删除（用户裁决）
+
+用户看过上游对照后裁决：「砍吧，复杂度已经是负债」。评审建议砍三类：讨论子系统、部分观感层、历史整理类。
+我按"是否真有引用"逐项核实，**只删真死的**，不按评审清单照抄：
+
+- **删除**：讨论子系统（`core/discussion.ts`、`run/discussion{,-job}.ts`、`ui/discuss-{decide,view}.ts`、
+  `store/discussion-files.ts`、`docs/specs/SPEC-DISCUSS.md`，共 ~1.3k 行 + 用例），以及
+  `orchestration/backfill.ts`（130 行，全仓 0 引用）。连带清掉：`discuss`/`discuss_decide` 两个工具、
+  `/codex discuss` 子命令、注入里的 discussions 小节、面板讨论块、页脚「⚖N 待 Pi 裁决」、
+  `Question.kind === "decision"` 与 question-journal 的 `decisionKind/discussionDir`、config schema 的 `discuss` 段。
+- **不删（评审判断有误，附证据）**：`orchestration/archive.ts` 被 `store/recent-runs.ts` 与 `journal-days.ts` 使用；
+  `retention.ts` 被 `enable.ts`/`port.ts` 使用；`ui/receipt-view.ts` 被 `ui/tools.ts` 使用；
+  `ui/step-nav.ts` 被 `model-flow.ts`/`setup-menu.ts` 使用。这些不是"用户无感的历史整理"，删了会拆掉活的功能。
+- **不删**：`follow-view.ts`/`watch-focus.ts` —— 用户刚用上 `alt+w` 与底部面板，属于观察面主路径。
+
+影响面：工具 10 → 8，命令不变（2）；README/ARCH-MAP 同步；`agents.json` 里残留 `discuss` 配置不再被读取（不迁移，按"不做旧版本兼容"）。
+验证：tsc 0 错；quick-check 全绿；smoke **8 tools + 2 commands**；verify-by-name 0 新增失败。

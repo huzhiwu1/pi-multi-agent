@@ -233,7 +233,7 @@ export function createBoard(
 		// 两边都往 `agents` 里写会互相覆盖，表现就是"底部信息在跳"（2026-12-13 用户反馈）。
 		if (store.following) return;
 		// 讨论也可能在没有"在跑任务"时存在（如已进入待裁决），所以不能只看 boardRows。
-		if (!store.boardRows.size && !store.discussions?.size) {
+		if (!store.boardRows.size) {
 			ui.setWidget("agents", undefined);
 			return;
 		}
@@ -243,18 +243,8 @@ export function createBoard(
 		// 第二段：当前焦点 run 的动作流（底部就地更新，不跟着对话滚动）。
 		const tail = focusTail([...store.boardRows.values()]);
 		// 讨论块：缩进两级与"执行"区分；只在有活跃/刚裁决的讨论时出现。
-		const discussionLines = [...(store.discussions?.values() ?? [])].flatMap((progress) => {
-			if (progress.state === "decided" && progress.headline) return [paint("ok", `⚖ ${progress.headline}`)];
-			const title =
-				progress.state === "awaiting-decision"
-					? paint("warn", `⚖ 待裁决 R${progress.round}/${progress.maxRounds}`)
-					: paint("run", `⚖ 讨论 R${progress.round}/${progress.maxRounds}`);
-			const rows = progress.lines.slice(0, 3).map((line) => paint("dim", `   ${line}`));
-			const undecided = progress.undecided ? [paint("warn", `   ! ${progress.undecided}`)] : [];
-			return [`${title} · 一致 ${progress.agree}/${progress.total}`, ...rows, ...undecided];
-		});
 		// 不再单独渲染图例：一行符号已经够挤，用户明确说"显示太拥挤"。
-		ui.setWidget("agents", [...lines, ...tail, ...discussionLines], { placement: "belowEditor" });
+		ui.setWidget("agents", [...lines, ...tail], { placement: "belowEditor" });
 	}
 
 	function boardFlush(): void {

@@ -265,7 +265,6 @@ codex 一侧直接读 app-server 的 `account/rateLimits/read`（与交互式 `/
 | `questions` | **true** | 交互式提问通道：外部 agent 提问会落盘（`/codex answer` 可查、可答），但**不再催促人**——agent 的问题一律由 Pi 答，真要人拍板的由 Pi 用 `ask_user` 带背景重写后去问。装完即可用，没有常驻成本（没人提问就不写盘）。`PI_CODEX_QUESTIONS=0/1` 可强制覆盖（排障/迁移用）。 |
 | `PI_MULTI_AGENT_QUESTIONS_FROM_JOURNAL` | **false** | 设为 `1` 时，待答列表优先读取已通过一致性对账的编排日志快照；默认关闭，关闭时与既有 `questions.json` 文件读端完全一致。日志缺失、损坏、读取失败或文件纪元变化都会自动回退文件源。 |
 | `reportTool` | **true** | 报告提交通道：给 qoder 挂一个 `submit_report` 的 MCP 工具，字段由函数调用强制（`status` 只能是 completed/partial/blocked…），不再靠提示词祈祷。只读任务不挂；关掉即回到"散文解析"（形状不判失败，但会失去结构化字段）。`PI_REPORT_MCP=0` 可临时关（排障用）。 |
-| `discuss.enabled` | false | 多 agent 讨论（成本 = 参与方数 × 轮数 次派发，默认关）。开启后功能是完整的：立场、裁决、待裁决、磁盘产物、恢复都在。 |
 
 审批已没有策略档位或环境开关：qoder / app-server 收到审批请求就放行，并逐条写入回执 `approvalDecisions`
 （`verdict="allow"`、`reason="no-permission-control"`、`category="allow-all"`）；文件工具直接放行，不伪造审批条目。
@@ -501,30 +500,6 @@ bash scripts/pi-tmux.sh          # 或把 scripts/pi-tmux.sh 装成 PATH 里的 
 
 所以「改了 `routing.prefer` 但 footer 还显示旧默认」这类现象，多半是在跑会话拿着旧 schema——
 **重启会话**或 `/reload` 即可。这不是配置没生效：代码路径读的是实时配置。
-
-### 多 agent 讨论（默认关）
-
-让几个**模型不同**的 agent 对同一个决策各给一份结构化立场（主张 / 证据 / 风险 / 结论 / 置信度），
-按轮并行进行；`discuss` 默认在后台启动并立即返回 `runId`，完成后主动通知主 agent 读纪要，再调 `discuss_decide` 落盘裁决。
-仅自动化测试可显式传 `detach:false` 并设置 `PI_ALLOW_FOREGROUND=1` 使用同步通道；普通调用即使传 `detach:false` 也仍走后台。
-
-默认关闭：没配置的机器不会有任何讨论派发。开启方式是在 `~/.pi/agent/agents.json` 里加
-
-```json
-{ "discuss": { "enabled": true } }
-```
-
-- 参与的 profile 必须写过 `model`（`/agent model`），且两两模型不同——同模型的几方给不出互相独立的立场。
-- 可选上限：`discuss.maxParticipants`（默认 4）、`discuss.rounds`（默认 2，最多 3）、`discuss.decideDeadlineSec`（默认 600）。
-- 主 agent 一直不裁决：到时限由规则聚合落盘一张「规则聚合」的决策卡；某一方失败不影响其余方。
-- 中途关掉 Pi 后用 `discuss({ resume_run_id })` 续跑，已经拿到的立场不会重新派发。
-- 磁盘产物在 `<run>/discussion/`：`manifest.json`、每轮一份 `r<n>.jsonl`、`decision.json`。
-- `/codex discuss [runId|latest]` 按轮查看每方立场、依据、风险与解析状态，并显示转录路径；缺省为最新一场。
-  报告不是合法立场 JSON 时保留 800 字符原文并标为「未解析」，不再静默丢成一句失败。
-- 状态与交互：讨论进行中在 agents 面板显示 `⚖ 讨论 R2/2 · 一致 2/3`，每方一行（立场 + 证据编号），
-  未决岔路用 `!` 标出；进入待裁决后页脚显示 `⚖N 待 Pi 裁决`——这个裁决由主 agent 调 `discuss_decide` 完成（不再推给人作答），裁决完收成一行。
-
-契约与取舍见 [`docs/specs/SPEC-DISCUSS.md`](docs/specs/SPEC-DISCUSS.md)。
 
 ### 跨 agent 中转（三端闭环）
 

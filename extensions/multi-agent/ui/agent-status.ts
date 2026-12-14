@@ -67,7 +67,7 @@ function agentPendingMessages(): number {
 }
 
 /**
- * 正在跑的作业：`● qoder-fe 修 discuss 的三个产品缺陷 · tool · 3s`
+ * 正在跑的作业：`● qoder-fe 修派发队列的三个产品缺陷 · tool · 3s`
  *
  * 为什么进页脚（2026-12-11 改口径）：页脚原先只回答"有没有事等人处理"，
  * 于是"它在动吗"只能靠人敲 `/codex log`。实测用户的第一反应就是"为什么我得自己敲"——
@@ -105,7 +105,6 @@ export function attentionFooter(state: ExtensionState, _env: NodeJS.ProcessEnv =
 	const picked = pickProfile("codex", cfg);
 	const skipped = (picked.profile as { loginSkipped?: boolean } | undefined)?.loginSkipped === true;
 	const cooling = (state.scheduler as { cooling?: () => number } | undefined)?.cooling?.() ?? 0;
-	const awaiting = [...(state.discussions?.values() ?? [])].filter((entry) => entry.state === "awaiting-decision").length;
 	// agent 侧还在等答复的消息（question/blocker）：与上面的"待你回答"是两个通道——
 	// 那个是 owner=user 的问题（要人答），这个是 agent 发给 lead 的问题（该 Pi 答）。
 	// 只显示计数，入口指向 /codex messages（不抢人的注意力，但也不让它静默堆着）。
@@ -116,8 +115,6 @@ export function attentionFooter(state: ExtensionState, _env: NodeJS.ProcessEnv =
 		// 带上操作入口与**问题预览**：只有计数的话，人根本不知道在问什么（要像思考块那样能看见内容）。
 		// 提示 alt+q：ctrl+q 在很多终端/tmux 里是 XON 流控，按键到不了 Pi（实测"按了没反应"）。
 		// 讨论在等**我**裁决：这条必须出现在页脚（它决定整场讨论能否收尾），但入口是我的
-		// `discuss_decide`，不是人的作答——页脚写"待裁决"而不是"待你回答"，避免再把人拉进来。
-		awaiting ? `⚖${awaiting} 待 Pi 裁决 · discuss_decide` : "",
 		agentAsks ? `✉${agentAsks} 条 agent 消息待答 · /codex messages --unanswered` : "",
 		skipped ? "⚠未登录" : "",
 		cooling ? `⏳冷却 ${Math.ceil(cooling / 60_000)}m` : "",

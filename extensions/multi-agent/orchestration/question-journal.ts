@@ -37,8 +37,6 @@ export type QuestionPayload =
 			readonly owner?: string;
 			/** 原提问所在工作区：答复必须回到这里，不能只靠 resumeSpec.worktree 的布尔值。 */
 			readonly worktree?: string;
-			readonly decisionKind?: string;
-			readonly discussionDir?: string;
 	  }
 	| {
 			readonly runId: string;
@@ -76,7 +74,6 @@ export const QuestionEntry = defineEntry<QuestionPayload>("orchestration.questio
  *
  * 输入键沿用 `Question` 的 `question`（正文），**输出键叫 `prompt`**（与 QuestionFacts 同名）。
  * 写入端可以直接 `{ ...toAskedFacts(q), kind: "asked" }`，不必手抄字段；
- * 手抄曾漏掉 worktree 与 decisionKind/discussionDir，导致待裁决恢复后消失。
  */
 export function toAskedFacts(question: {
 	runId: string;
@@ -92,9 +89,7 @@ export function toAskedFacts(question: {
 	nextStep?: string;
 	owner?: string;
 	worktree?: string;
-	/** 讨论待裁决为 "decision"；读端靠它决定要不要查 discussionDir 而不是 run meta。 */
-	kind?: "agent" | "decision";
-	discussionDir?: string;
+	kind?: "agent";
 }) {
 	return {
 		runId: question.runId,
@@ -109,8 +104,6 @@ export function toAskedFacts(question: {
 		context: question.context,
 		nextStep: question.nextStep,
 		worktree: question.worktree,
-		decisionKind: question.kind === "decision" ? "decision" : undefined,
-		discussionDir: question.discussionDir,
 	};
 }
 
@@ -131,8 +124,6 @@ export interface QuestionState {
 	readonly nextStep?: string;
 	readonly owner?: string;
 	readonly worktree?: string;
-	readonly decisionKind?: string;
-	readonly discussionDir?: string;
 	readonly answeredAt?: number;
 	/** 未答时缺省；答了空串也保留（区分"没答"与"答了空"）。 */
 	readonly answer?: string | null;
@@ -197,8 +188,6 @@ export function foldQuestions(entries: readonly { readonly kind?: unknown; reado
 				context: previous?.context ?? payload.context,
 				nextStep: previous?.nextStep ?? payload.nextStep,
 				worktree: previous?.worktree ?? payload.worktree,
-				decisionKind: previous?.decisionKind ?? payload.decisionKind,
-				discussionDir: previous?.discussionDir ?? payload.discussionDir,
 				answeredAt: previous?.answeredAt,
 				answer: previous?.answer,
 				cancelledAt: previous?.cancelledAt,
@@ -242,8 +231,6 @@ export function foldQuestions(entries: readonly { readonly kind?: unknown; reado
 			nextStep: previous?.nextStep,
 			owner: previous?.owner,
 			worktree: previous?.worktree,
-			decisionKind: previous?.decisionKind,
-			discussionDir: previous?.discussionDir,
 			answeredAt: previous?.answeredAt ?? payload.at,
 			answer: previous?.answer !== undefined ? previous.answer : payload.answer,
 			notifiedAt: previous?.notifiedAt,
@@ -272,8 +259,6 @@ export interface QuestionFacts {
 	readonly nextStep?: string;
 	readonly owner?: string;
 	readonly worktree?: string;
-	readonly decisionKind?: string;
-	readonly discussionDir?: string;
 }
 
 /**
@@ -299,8 +284,6 @@ export function nextQuestionPayload(
 		nextStep?: string;
 		owner?: string;
 		worktree?: string;
-		decisionKind?: string;
-		discussionDir?: string;
 	},
 	last: { seq: number; prevSeq: number | null } | undefined,
 	now = Date.now(),
@@ -341,10 +324,9 @@ export function journalStateToQuestionFields(state: QuestionState, keepDays: num
 		expiresAt: state.expiresAt ?? state.askedAt + keepDays * 86400_000,
 		revision: state.revision ?? 1,
 		state: state.state,
-		kind: state.decisionKind === "decision" ? ("decision" as const) : ("agent" as const),
+		kind: "agent" as const,
 		owner: state.owner,
 		options: state.options ? [...state.options] : undefined,
-		discussionDir: state.discussionDir,
 		cancelledAt: state.cancelledAt,
 		notifiedAt: state.notifiedAt,
 		answer: state.answer ?? undefined,

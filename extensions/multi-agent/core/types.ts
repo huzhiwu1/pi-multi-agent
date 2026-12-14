@@ -85,18 +85,6 @@ export interface ProfileModel {
 	maxParallel?: number;
 }
 
-/** 多 agent 讨论（discuss 入口）的开关与上限，契约见 docs/specs/SPEC-DISCUSS.md §11。 */
-export interface DiscussConfig {
-	/** 默认关：显式 true 才开放 discuss 入口；不配置 = 不会有任何讨论派发。 */
-	enabled?: boolean;
-	/** 参与方上限（默认 4，硬上限 6） */
-	maxParticipants?: number;
-	/** 轮数（默认 2，上限 3） */
-	rounds?: number;
-	/** Pi 多久不裁决就由规则聚合接任（秒，默认 600） */
-	decideDeadlineSec?: number;
-}
-
 export interface AgentsConfig {
 	permissions?: PermissionsConfig;
 	/** 跨进程仓库锁开关（默认关；开启后同仓库任务串行、且不启用连接池）。 */
@@ -124,7 +112,6 @@ export interface AgentsConfig {
 	/** 兼容旧字段（/agent bin 写这里） */
 	codex?: { bin?: string };
 	qoder?: { bin?: string };
-	discuss?: DiscussConfig;
 }
 
 export interface ModelChoice {
@@ -542,21 +529,6 @@ export interface PrepOk {
 }
 
 /** 讨论的展示进度（只放面板要用的字段；真值在磁盘 manifest 里）。 */
-export interface DiscussionProgress {
-	runId: string;
-	round: number;
-	maxRounds: number;
-	state: "round" | "awaiting-decision" | "decided" | "blocked";
-	agree: number;
-	total: number;
-	/** 每方一行：`codex-be 实现 同意 ▸ #12,#15` */
-	lines: string[];
-	/** 待人定的岔路（面板用 ! 前缀） */
-	undecided?: string;
-	/** 已裁决后的一行结论，用于收起态 */
-	headline?: string;
-}
-
 export interface BoardState {
 	boardRows: Map<string, BoardRow>;
 	/** run 产物根（与 state.runsDir 同源）；缺省时才回落到 core/config 的 RUNS_DIR。 */
@@ -567,8 +539,6 @@ export interface BoardState {
 	 * 面板与跟随共用同一个 widget key，两边同时写会互相覆盖——表现就是"底部信息在跳"。
 	 */
 	following?: string;
-	/** 活跃讨论：由 run/discussion.ts 写入，面板与页脚只读 */
-	discussions?: Map<string, DiscussionProgress>;
 }
 export interface Board {
 	boardDraw(): void;

@@ -111,22 +111,6 @@ test("运行中但没人需要出手时，页脚必须为空（运行态归面�
 	assert.equal(statuses.at(-1), undefined, `运行中但无需人出手时页脚必须清空，实际 ${JSON.stringify(statuses.at(-1))}`);
 });
 
-test("讨论待裁决出现在页脚（决定整场讨论能否收尾）", async () => {
-	const { attentionFooter } = await import("./agent-status.js");
-	const state = {
-		questions: { open: () => [] },
-		discussions: new Map([
-			["run-1", { runId: "run-1", round: 2, maxRounds: 2, state: "awaiting-decision", agree: 1, total: 2, lines: [] }],
-		]),
-	} as never;
-	const footer = attentionFooter(state);
-	assert.match(String(footer), /⚖1 待 Pi 裁决/);
-	// 契约变更（2026-12-13）：入口是**主 agent 的 discuss_decide**，不再提示人去 alt+a 作答
-	// （现场：人被问"编排状态真相层用哪种"，上下文不足答不了）。
-	assert.match(String(footer), /discuss_decide/);
-	assert.ok(!/alt\+a|待你回答/.test(String(footer)), "不许再把人拉进讨论裁决");
-});
-
 test("页脚只在静默过久时提示作业（运行态归 agents 面板，页脚不重复报）", async () => {
 	const { attentionFooter } = await import("./agent-status.js");
 	const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
@@ -140,7 +124,7 @@ test("页脚只在静默过久时提示作业（运行态归 agents 面板，页
 					"j1",
 					{
 						id: "j1",
-						label: "修 discuss 的三个缺陷",
+						label: "修派发队列的三个缺陷",
 						status: "running",
 						ownerPid: process.pid,
 						startedAt: 1,
@@ -161,7 +145,7 @@ test("页脚只在静默过久时提示作业（运行态归 agents 面板，页
 		// 静默超过看门狗阈值 → 警告文案（人需要知道"该不该管"）
 		writeFileSync(join(runDir, "heartbeat.json"), JSON.stringify({ phase: "tool", at: Date.now() - 3600_000, pid: process.pid }));
 		const stalled = attentionFooter(state);
-		assert.match(stalled ?? "", /⚠ 修 discuss 的三个缺陷 · tool · 静默 60m/);
+		assert.match(stalled ?? "", /⚠ 修派发队列的三个缺陷 · tool · 静默 60m/);
 	} finally {
 		rmSync(runDir, { recursive: true, force: true });
 	}
@@ -214,7 +198,6 @@ test("页脚不重复报运行态：正常在跑时什么都不显示，静默�
 			({
 				jobs: new Map([["job-1", job]]),
 				questions: { open: () => [] },
-				discussions: new Map(),
 				boardRows: new Map(),
 			}) as never;
 		// 心跳很新 → 页脚保持沉默（运行态归 agents 面板）

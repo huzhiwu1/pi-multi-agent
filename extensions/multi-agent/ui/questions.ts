@@ -32,10 +32,9 @@ export interface Question {
 	expiresAt: number;
 	revision: number;
 	state: "open" | "answered" | "cancelled";
-	kind?: "agent" | "decision";
+	kind?: "agent";
 	owner?: "pi" | "user";
 	options?: string[];
-	discussionDir?: string;
 	cancelledAt?: number;
 	notifiedAt?: number;
 	answer?: string;
@@ -145,7 +144,6 @@ export function createQuestions(root = process.env.PI_CODEX_RUNS_DIR ?? RUNS_DIR
 		while (pendingWrites.size > 0) await Promise.all([...pendingWrites]);
 	}
 	const current = (question: Question) => {
-		if (question.kind === "decision") return existsSync(join(question.discussionDir ?? "", "manifest.json"));
 		// 同一 run 有更晚 revision 的问题（不论它还开着还是已被取消）⇒ 这条已被取代。
 		// 原判据读的是 meta.questionRevision，而它写的正是「这个 run 最后一条提问的 revision」，
 		// 账本本身就是那份事实的真源（meta 退役后不再需要第二份）。

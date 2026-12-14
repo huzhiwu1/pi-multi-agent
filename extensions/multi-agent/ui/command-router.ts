@@ -79,7 +79,6 @@ const KNOWN_SUBCOMMANDS = [
 	"tasks",
 	"messages",
 	"budget",
-	"discuss",
 	"cost",
 	"answer",
 	"orchestration",

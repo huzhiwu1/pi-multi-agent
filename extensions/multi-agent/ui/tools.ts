@@ -35,7 +35,6 @@ import { registerAskUserTool } from "./questions.js";
 import { registerAnswerTool } from "./answer-tool.js";
 import { registerAnswerShortcut } from "./answer-ui.js";
 import { createAnswerLauncher } from "./answer-launcher.js";
-import { registerDiscussTools } from "./discuss-decide.js";
 import { registerControlTools } from "./control-tools.js";
 import { rememberRejectedModels } from "./model-recovery.js";
 import { attachQualityHooks } from "./quality-hooks.js";
@@ -51,7 +50,6 @@ export function registerTools(pi: ExtensionAPI, state: ExtensionState) {
 	});
 	registerControlTools(pi, state); // 状态/插话/取消/合并：模型侧的入口集中注册
 	attachQualityHooks(state); // 质控订阅生命周期事件（横切，不塞进派发主路径）
-	registerDiscussTools(pi, state, runBatch);
 	// 回答也走后台：续跑几分钟不能锁主 agent
 	const answerLaunch = createAnswerLauncher({
 		pi,

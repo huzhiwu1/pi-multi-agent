@@ -30,7 +30,7 @@
 
 | 我们的能力 | 用的 Pi 原语 | 判定 |
 |---|---|---|
-| 工具注册（delegate / discuss / discuss_decide / codex_answer / ask_user） | `pi.registerTool` + TypeBox schema | ✅ 原生 |
+| 工具注册（delegate / codex_answer / ask_user） | `pi.registerTool` + TypeBox schema | ✅ 原生 |
 | 斜杠命令（/codex /agent） | `pi.registerCommand` | ✅ 原生 |
 | 判据注入（每轮） | `on("before_agent_start")` → `systemPromptOptions.sections` | ✅ 原生（注意：**工具 schema 在会话开始冻结**，改 description 只对新会话生效——这是 Pi 的行为，文档里要写明） |
 | 结果回传与唤醒 | `pi.sendMessage(custom, {triggerTurn / deliverAs})` | ✅ 原生（本轮修：自动 detach 默认 `wakeOn=done`） |
@@ -52,7 +52,6 @@
 | P2 | 提示词里同时写着"用 `codex_job` 查进度"与"不要轮询"，自相矛盾 | S3 | **已修**：统一为"完成会唤醒；只在需要立刻确认时查一次" |
 | P3 | 工具 schema 冻结导致"改了却对在跑会话无效"，用户反复以为功能没生效 | S2（认知成本） | **已修**：README 新增「改了配置却看起来没生效」对照表（行为→下一条派发生效 / 提示词→下一轮 / schema→新会话） |
 | P4 | `state.lastCtx` 是"最近一次事件"的快照，异步路径用它渲染可能已经过期 | S3 | **已修**：`ui/agent-status.ts` 的 `render` 在 `ctx` 缺失或不带 `ui.setStatus` 时直接返回（宁可这一帧不画，也不要拿旧 ctx 写别人的状态栏） |
-| P5 | 讨论的 `awaiting-decision` 依赖我们的 questions 队列；若通道关掉则静默跳过 | S2 | **已修**：通道默认开；未开时 discuss 返回里明确提示"不会出现在 ctrl+q，请直接裁决或等超时" |
 
 ## 三·补 同一种"形状强制"，两条传输两种机制
 
