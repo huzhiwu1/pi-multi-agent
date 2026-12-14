@@ -3333,7 +3333,7 @@ prompts 10（含能力地图闸门）。
 上游把"多条子 agent 完成"压成一条通知：`completion-outbox.ts` 200ms 持窗 + `group-join.ts` 30s/15s 分组。
 我们原本是"一个 job 一条消息"——连派三个 detach 作业，几秒内先后收工 = 三次唤醒、三轮上下文。
 
-- 新增 `ui/notify-outbox.ts`：600ms 持窗；窗口内多条合成一条（单条**原样发**，文案不变）；
+- 新增 `store/notify-outbox.ts`（**放在 store 而不是 ui**：`run/` 要用它，放进 ui 会引入 `run → ui` 反向依赖）：600ms 持窗；窗口内多条合成一条（单条**原样发**，文案不变）；
   `wake` 与 `nextTurn` **分组**（后者不该唤醒）；合并时正文加「N 个作业结束」标题；
   `wake.json` 仍按 job 各写一份（审计不因合并而少）。
 - **不照抄上游的触发源**：它挂 `pi.on("turn_end")`（父会话边界），我们没有等价事件；

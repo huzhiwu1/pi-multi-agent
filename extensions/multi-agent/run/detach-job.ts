@@ -1,6 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { AgentName, ExtensionState, Job, RunResult } from "../core/types.js";
-import { createNotifyOutbox, type NotifyOutbox } from "../ui/notify-outbox.js";
+import { createNotifyOutbox, type NotifyOutbox } from "../store/notify-outbox.js";
 import { AGENT_DIR } from "../core/config.js";
 import { join } from "node:path";
 import { slug } from "../core/shell.js";

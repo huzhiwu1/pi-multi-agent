@@ -12,7 +12,7 @@
  * 边界：只合并**同一投递类别**（`wake` 与 `nextTurn` 分开），因为前者要唤醒、后者不该唤醒。
  * 窗口内只有一条时按原样发，不套合并标题（保持旧文案，避免"1 个作业完成"这种怪话）。
  */
-import { recordWake, type WakeMode } from "../store/wake-receipt.js";
+import { recordWake, type WakeMode } from "./wake-receipt.js";
 
 /** 默认持窗：600ms 足够收住"同一批作业先后收尾"，又不至于让人等出感觉。 */
 export const NOTIFY_HOLD_MS = 600;
