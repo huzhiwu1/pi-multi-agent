@@ -164,19 +164,28 @@ node scripts/arch-map.mjs           # W4 后反向边消失，ARCH-MAP 更新
 `settings.json`），无缓存。调用方：`ui/agent-status.ts:44`（页脚）、`core/agents-config.ts:403`
 （`formatAgentTarget`，卡片与面板每帧都会走）。底部面板 400ms 一帧 → 每秒十几次文件读。
 
-**做法**：
-1. `core/sys.ts` 把私有的 `remember()` 导出成 `rememberBounded(cache, key, value, limit = 256)`（复用同一套 FIFO 淘汰）。
-2. `readCliDefaultModel` 内建缓存：键 = `${agent}|${resolve(配置路径)}|${mtimeNs}`，值 = `{model, effort, source}`。
-   - **路径先解析再 stat**：`CODEX_HOME` 切换、`configDir` 不同都落到不同键；
-   - **键含 mtimeNs**：用户 `/agent model` 或手改配置后，下一帧必须读到新值（这是"不缓存"原来天然正确的性质，
-     缓存后必须由键保证）；
-   - stat 失败（文件不存在）→ 不走缓存直接进原 catch 分支，返回 `source: "未配置"`。
-3. 上限用 `rememberBounded` 的默认 256；每个"改过配置"的版本占一个键，长会话也不会无限涨。
+**做法**（按评审修订：版本不放进键，而是放进**值**）：
+1. `core/sys.ts` 把私有的 `remember()` 导出成 `rememberBounded(cache, key, value)`（固定上限，**不开放任意 limit**）；
+   缓存 Map 由 `agents-config.ts` 自己持有，`sys.ts` 不接管别人的缓存所有权。
+2. `readCliDefaultModel` 实现：
+   ```
+   键   = `${agent}|${解析出的绝对路径}`
+   值   = { version: <读取时的 dev:ino:size:mtimeNs>, model, effort, source }
+   预检 = fileVersionOf(路径)          // 复用 core/tail-read.ts 的版本口径
+   ```
+   - 预检版本与条目里的 version 相同 → 命中；
+   - 不同（或没有条目）→ 真读一次；读成功就用**读取后的版本**写条目，读失败不写（下次还会试）；
+   - stat 失败（文件不存在）→ **绕过缓存仍尝试原读路径**，真读失败才返回 `source: "未配置"`。
+   - 版本放在值里而不是键里：否则每次编辑配置都会新增一个键，把别的路径的条目挤出 256 上限。
+3. `/agent model` 写的是 `agents.json`（显式覆盖），**不经过**这条缓存：两条要分别验
+   （显式 model 必须立刻生效；CLI 文件改动必须让缓存失效）。
 
 **判据**：
 - 同一配置连续调用 200 次 → 实际 `readFileSync` 次数 = 1（注入计数器）；
-- 改文件内容（mtimeNs 必变）→ 下一次调用拿到新模型（这条是反向断言：缓存不许让改配置失效）；
-- `CODEX_HOME` 指到另一个目录 → 键不同、读到另一份配置；
+- 改文件内容（mtimeNs 必变）→ 下一次调用拿到新模型（反向断言：缓存不许让改配置失效）；
+- **原子替换同路径**（换 inode、mtime 可相同）→ 也必须失效（复用 `fileVersionOf` 的 ino 口径）；
+- `CODEX_HOME` 指到另一个目录 → 键不同、读到另一份配置，且**互不挤出**（编辑 A 不影响 B 的命中）；
+- 显式 `options.model` 存在时不读 CLI 配置（这是①里"频率估算"的前提，评审要求核对）；
 - 缓存条数有上限（照抄 `core/sys-cache.test.ts` 形态，只锁"不会无限长"）。
 
 ## ① 卡片每帧的 96KB 读：改成乐观锁
@@ -185,18 +194,21 @@ node scripts/arch-map.mjs           # W4 后反向边消失，ARCH-MAP 更新
 把读放在了版本比较之前 → **每帧一次定位读**（≤96KB + open/close），即便内容没变。6 张卡 × 2.5 帧/秒 ≈ 1.4 MB/s。
 
 **做法**（乐观锁，两个版本都留着）：
-1. 每帧先 `statSync(path, { bigint: true })` 取版本（便宜）；
-2. 版本与缓存相同 → 直接返回缓存（**不读**）；
-3. 不同 → `readTailLines` 读一次，用**快照自带版本**写缓存；若快照版本与最初 stat 的版本不一致
-   （读的瞬间发生了替换/轮转）→ 本轮结果仍可用，但缓存键记快照版本，下一帧自然会重判。
+1. 每帧先 `fileVersionOf(eventsPath)`（复用 tail-read 的版本口径，便宜）；
+2. 与缓存版本相同 → **直接返回缓存，不读**；
+3. 不同 → `readTailLines` 读一次：完整就用**快照自带版本**写缓存（不能用预检版本——轮转时那是别的内容）；
+   不完整 → 保留上一帧且不推进版本。
+4. 预检命中后、读之前恰好发生轮转 → 这一帧可能显示旧一帧，下一帧版本不同自然重读（评审认可的取舍）。
+5. **命中分支仍要执行两个头槽查询 + `formatRunCard`**：否则回执/耗时不会刷新，运行中的秒数会冻住。
 
 **为什么这样不会回到 R2 的老问题**：缓存键始终是"实际读到的内容"的版本（快照提供），
 stat 只用来决定"要不要读"。两者不一致时我们不会把内容记在错误的版本下。
 
-**判据**（用例）：
-- 文件不变时连续 render 200 次 → `readTail` 调用 1 次（首帧），`statSync` 200 次；
+**判据**（用例；需要给组件再加一个 `versionOf` 注入点，默认 `fileVersionOf`）：
+- 文件不变时连续 render 200 次 → `versionOf` 200 次、`readTail` **1 次**（首帧；首帧尾读内部还有一次 `fstat`）；
 - 文件追加后下一次 render 读到新行；
-- **注入一个"读到的版本 ≠ stat 版本"的快照** → 缓存键必须是快照版本（下一帧不重复解析，且内容不错位）。
+- **注入"预检版本 ≠ 快照版本"** → 缓存键必须记成快照版本；下一帧预检等于快照版本时**跳过尾读**；
+- 命中分支仍反映回执变化（先只有 attempt，随后写 receipt → 下一帧必须显示 done）。
 
 ## 不做什么
 
