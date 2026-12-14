@@ -182,6 +182,14 @@ export function boardLines(allRows: readonly BoardRow[], now = Date.now(), visib
 	return [head, ...lines];
 }
 
+/**
+ * 底部面板的 widget key。
+ *
+ * 必须带命名空间：`@tintinweb/pi-subagents` 也用 "agents"（`ui/agent-widget.ts:641`），
+ * 两个扩展同装时同一个 key 会互相覆盖——表现就是底部信息来回跳（2026-12-14 实测）。
+ */
+export const BOARD_WIDGET_KEY = "codex-agents";
+
 export function createBoard(
 	getCtx: () => ExtensionContext | undefined,
 	store: BoardState,
@@ -234,7 +242,7 @@ export function createBoard(
 		if (store.following) return;
 		// 讨论也可能在没有"在跑任务"时存在（如已进入待裁决），所以不能只看 boardRows。
 		if (!store.boardRows.size) {
-			ui.setWidget("agents", undefined);
+			ui.setWidget(BOARD_WIDGET_KEY, undefined);
 			return;
 		}
 		const now = Date.now();
@@ -244,7 +252,7 @@ export function createBoard(
 		const tail = focusTail([...store.boardRows.values()]);
 		// 讨论块：缩进两级与"执行"区分；只在有活跃/刚裁决的讨论时出现。
 		// 不再单独渲染图例：一行符号已经够挤，用户明确说"显示太拥挤"。
-		ui.setWidget("agents", [...lines, ...tail], { placement: "belowEditor" });
+		ui.setWidget(BOARD_WIDGET_KEY, [...lines, ...tail], { placement: "belowEditor" });
 	}
 
 	function boardFlush(): void {

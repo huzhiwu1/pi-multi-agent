@@ -10,6 +10,7 @@
  * follow 每 250ms 一帧，只读新增字节才能避免阻塞主 turn。
  */
 import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
+import { BOARD_WIDGET_KEY } from "./board.js";
 import { join } from "node:path";
 import { FOLLOW_ACTION_WIDTH, IDLE_STALL_SEC, RUNS_DIR } from "../core/config.js";
 import { readHeartbeat } from "../store/heartbeat.js";
@@ -41,7 +42,7 @@ export const ATTEMPT_CEILING = 3;
  * 而且各自重绘节奏不同，看起来就是"信息在跳"。合并成一块之后：上几行是各 agent 的固定行（按启动顺序，
  * 不因完成而重排），下面接被聚焦 run 的最近事件——位置稳定、只更新内容。
  */
-export const FOLLOW_WIDGET_KEY = "agents";
+export const FOLLOW_WIDGET_KEY = BOARD_WIDGET_KEY;
 
 /** 终态停止定时器，因为日志已无新增事件。 */
 const TERMINAL_STATUSES = new Set(["completed", "failed", "timeout", "aborted", "capped", "stalled", "blocked", "orphaned"]);

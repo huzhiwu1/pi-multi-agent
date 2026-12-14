@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { createBoard } from "./board.js";
+import { BOARD_WIDGET_KEY, createBoard } from "./board.js";
+import { FOLLOW_WIDGET_KEY } from "./follow-view.js";
 import { readTailLines } from "../core/tail-read.js";
 import { formatAgentTarget } from "../core/agents-config.js";
 import { createExtensionState } from "../app/state.js";
@@ -356,4 +357,10 @@ test("切焦点遇到不完整读：不许把上一个 run 的动作贴到新焦
 		`没恢复：\n${recovered.join("\n")}`,
 	);
 	rmSync(runsRoot, { recursive: true, force: true });
+});
+
+test("面板 widget key 必须带命名空间：上游 pi-subagents 也用 agents", () => {
+	// 两个扩展同装时同一个 key 会互相覆盖（2026-12-14 实测：底部信息来回跳）。
+	assert.equal(BOARD_WIDGET_KEY, "codex-agents");
+	assert.equal(FOLLOW_WIDGET_KEY, BOARD_WIDGET_KEY, "面板与跟随共用一块 widget 是设计，但必须与上游不同名");
 });
