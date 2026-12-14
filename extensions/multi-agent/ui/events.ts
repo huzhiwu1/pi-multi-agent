@@ -84,6 +84,12 @@ export function registerEvents(pi: ExtensionAPI, state: ExtensionState) {
 			}
 		};
 		trace("begin");
+		// 合批的持窗里可能还压着"作业已结束"的通知：退出前必须发出去，否则消息和 wake.json 一起丢。
+		try {
+			state.notifyOutbox?.flush();
+		} catch {
+			/* flush 失败不阻断退出：回执仍在 run 目录里 */
+		}
 		// 退出即作废：先把活动 run 标成 interrupted 并立刻补回执（调用与结果必须成对），
 		// 再关掉常驻进程——顺序不能反，反了就丢账。
 		const interrupted = markInterrupted();

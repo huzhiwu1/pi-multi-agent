@@ -16,18 +16,6 @@ import { appendRunCard, createRunCardComponent } from "./run-card.js";
 import { registerOrchestrationCommand } from "./orchestration-command.js";
 
 /** 按前缀找 run 目录（与 /codex merge 的匹配口径一致：包含即命中，取最新一个）。 */
-function findRunDirByPrefix(ref: string): string | undefined {
-	try {
-		const hit = readdirSync(RUNS_DIR, { withFileTypes: true })
-			.filter((entry) => entry.isDirectory() && entry.name.includes(ref))
-			.map((entry) => entry.name)
-			.sort()
-			.reverse()[0];
-		return hit ? join(RUNS_DIR, hit) : undefined;
-	} catch {
-		return undefined;
-	}
-}
 import { registerResumeCommand } from "./resume-command.js";
 import { AGENT_RUN_STATUS_KEY } from "./agent-status.js";
 import { registerSteerCommand } from "./steer-command.js";
@@ -41,6 +29,7 @@ import { join, resolve } from "node:path";
 import { summarize } from "./report.js";
 import { pruneWorktrees } from "../bridge/git.js";
 import { latestRunDir, pruneRuns } from "../store/runs.js";
+import { findRunDirByRef } from "../store/run-ref.js";
 import { namedSessions } from "../store/session-index.js";
 import { readdirSync } from "node:fs";
 import { AGENT_DIR, getMaxDelegations, KEEP_DAYS, KEEP_RUNS, resetMaxDelegations, RUNS_DIR, setMaxDelegations } from "../core/config.js";
@@ -303,7 +292,7 @@ function registerMergeCommand(router: CommandRegistrar, state: ExtensionState) {
 			const onlyUnanswered = /--unanswered/.test(raw);
 			const ref = raw.replace(/--unanswered/g, "").trim();
 			// latestRunDir() 不接受参数：带前缀时自己扫 runs 目录（与 /codex merge 的前缀匹配同口径）。
-			const target = ref ? findRunDirByPrefix(ref) : latestRunDir();
+			const target = ref ? findRunDirByRef(ref, RUNS_DIR) : latestRunDir();
 			if (!target) return ctx.ui.notify(`没找到 run${ref ? `（${ref}）` : ""}`, "warning");
 			const count = unansweredCount(target);
 			ctx.ui.notify(

@@ -9,7 +9,6 @@
  * 边界：**只记录，不重试**。补偿（下次 turn 补摘要）是另一件事，别把两者混在一个模块里——
  * 记录失败不该影响唤醒，唤醒失败也不该让回执缺失。
  */
-import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteJson } from "../core/atomic-write.js";
 
@@ -36,7 +35,8 @@ export interface WakeRecord {
  */
 export function recordWake(runDirs: readonly string[], record: WakeRecord): void {
 	for (const dir of runDirs) {
-		if (!dir || !existsSync(dir)) continue;
+		// 缺目录/不可写都由下面这个 try 吞掉：ENOENT 与 EACCES 的处理完全一样，
+		// 再加一层 existsSync 只会多一次 TOCTOU（评审 Low）。
 		try {
 			atomicWriteJson(join(dir, "wake.json"), record);
 		} catch {

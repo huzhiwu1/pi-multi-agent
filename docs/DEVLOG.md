@@ -3344,3 +3344,22 @@ prompts 10（含能力地图闸门）。
 
 用例 4 条：单条原样、两条合并＋两份 wake.json、wake/nextTurn 分组、投递抛错记 delivered=false 且不打断收尾。
 验证：tsc 0 错；quick-check 全绿；verify-by-name 0 新增失败；smoke 8 tools + 2 commands。
+
+## 2026-12-14 质量评审（本批 10 个提交）——按 Blocker/High 修
+
+外部只读评审给了 11 条，按分级修了 8 条（都只改质量、不改行为）：
+
+- **Blocker**：`carryPlanRevisions` 拿的是 `spec.resume`（真实路径＝threadId）→ 修订计数在线上从不播种。
+  改为 `prepareSpec` **解析一次** `planOriginDir` 随 `PrepOk` 下发，闸门与播种共用；`planGateError` 收成
+  `planGateErrorForDir`（删掉只剩测试用的包装）。
+- **High**：① outbox 兜底不分 `deliver`，`nextTurn` 抛错会被当 followUp 重发（且回执与实际不符）→
+  决策只算一次，**只有 triggerTurn 允许降级**；② outbox 注释承诺"退出前 flush"但生产零调用 →
+  挂到 `state.notifyOutbox`，`session_shutdown` 里 flush（顺带去掉模块级 WeakMap 与 4 处 `as unknown`）。
+- **Medium**：`awaiting` 分支原来什么都不写（"没发"与"写之前被 kill"无法区分）→ 写 `mode:"skipped"`；
+  run 目录查找 `findPlanRunDir` / `findRunDirByPrefix` 逐行重复 → 抽 `store/run-ref.ts` 共用（注释也改成"包含"）。
+- **Low**：wake-receipt 去掉与 try/catch 重叠的 `existsSync`（多一次 TOCTOU）；补一条**定时器路径**用例
+  （原来四条全用 `holdMs:100_000` + 手动 flush，`setTimeout`/`clearTimeout` 从未执行）。
+
+没改的两条（记理由）：`resolveModelSpec` 五位置参数（要连带动 3 个调用点，单独一轮做）；
+`WakeRecord` 的布尔堆（`delivered`+`mode` 两态表达力够用，改判别联合要同步改回执读端）。
+验证：tsc 0 错；quick-check 全绿；verify-by-name 0 新增失败；smoke 8 tools + 2 commands；arch-map 6 处反向依赖（基线）。

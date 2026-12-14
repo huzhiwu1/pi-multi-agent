@@ -90,22 +90,26 @@ export function createNotifyOutbox(deps: NotifyOutboxDeps): NotifyOutbox {
 					};
 		const idle = deliver === "wake" ? deps.isIdle() : true;
 		const mode: WakeMode = deliver === "nextTurn" ? "nextTurn" : idle ? "triggerTurn" : "followUp";
+		// 决策只算一次：mode 与真正发出的 options 必须同源，否则 wake.json 会写"nextTurn"而实际当 followUp 重发。
+		const options: { triggerTurn?: boolean; deliverAs?: "followUp" | "nextTurn" } =
+			mode === "nextTurn" ? { deliverAs: "nextTurn" } : mode === "triggerTurn" ? { triggerTurn: true } : { deliverAs: "followUp" };
 		let delivered = true;
 		let error: unknown;
 		try {
-			if (deliver === "nextTurn") deps.send(message, { deliverAs: "nextTurn" });
-			else if (idle) deps.send(message, { triggerTurn: true });
-			else deps.send(message, { deliverAs: "followUp" });
+			deps.send(message, options);
 		} catch (caught) {
 			delivered = false;
 			error = caught;
-			// 忙时 triggerTurn 可能被拒：兜底成 followUp，别让通知彻底消失。
-			try {
-				deps.send(message, { deliverAs: "followUp" });
-				delivered = true;
-				error = undefined;
-			} catch {
-				/* 记在 wake.json 的 delivered=false 上 */
+			// 只有 triggerTurn 允许降级成 followUp（它俩都是"要唤醒"）；
+			// nextTurn 是**明确要求不唤醒**的静默留档，重发等于多烧一轮，且会与回执不符。
+			if (mode === "triggerTurn") {
+				try {
+					deps.send(message, { deliverAs: "followUp" });
+					delivered = true;
+					error = undefined;
+				} catch {
+					/* 记在 wake.json 的 delivered=false 上 */
+				}
 			}
 		}
 		for (const item of group)

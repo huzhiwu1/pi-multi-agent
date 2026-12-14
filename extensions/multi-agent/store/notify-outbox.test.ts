@@ -98,3 +98,22 @@ test("投递抛错：记 delivered=false，且不把通知静默吞掉", (t) => 
 	assert.equal(wake.delivered, false);
 	assert.match(String(wake.error), /sendMessage unavailable/);
 });
+
+test("定时器路径：holdMs 到期自动 flush，且不会重复发", async () => {
+	const runs = mkdtempSync(join(tmpdir(), "outbox-timer-"));
+	try {
+		const dir = join(runs, "run-t");
+		mkdirSync(dir);
+		const sent: string[] = [];
+		const box = createNotifyOutbox({ send: (message) => sent.push(message.content[0].text), isIdle: () => true, holdMs: 10 });
+		box.enqueue(item("job-t", dir));
+		assert.equal(box.size(), 1);
+		await new Promise((resolve) => setTimeout(resolve, 40));
+		assert.equal(sent.length, 1, "定时器必须真的触发（否则退出前的通知只能靠手动 flush）");
+		assert.equal(box.size(), 0, "发完必须清空队列");
+		await new Promise((resolve) => setTimeout(resolve, 40));
+		assert.equal(sent.length, 1, "定时器不许重复触发");
+	} finally {
+		rmSync(runs, { recursive: true, force: true });
+	}
+});

@@ -12,8 +12,9 @@
  * 边界：本模块只管状态与产物（读写 plan.json），不改派发决策——谁来批准是调用方的事
  * （当前是 Pi 主 agent，将来可以是人）。
  */
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
+import { findRunDirByRef } from "../store/run-ref.js";
 import { atomicWriteJson } from "../core/atomic-write.js";
 
 export type PlanState = "planning" | "awaitingApproval" | "revising" | "approved" | "cancelled";
@@ -128,10 +129,23 @@ export function isApproved(runDir: string): boolean {
  *
  * 返回 undefined = 放行（没有计划 / 已批准 / 已取消 / 本次只要计划）。
  */
-export function planGateError(resumeRef: string | undefined, runsDir: string, planOnly: boolean): string | undefined {
-	if (!resumeRef || planOnly) return undefined;
-	const dir = findPlanRunDir(resumeRef, runsDir);
+/**
+ * 找"带 plan.json 的 run 目录"：ref 可以是目录本身、runId，或一段包含匹配。
+ *
+ * 打头先试"ref 就是目录"：真实路径里 `spec.resume` 是 threadId，按名字查不到，
+ * 调用方只能显式传目录（`spec.resumedFromDir`）——这条踩过一次。
+ */
+export function findPlanRunDir(ref: string | undefined, runsDir: string): string | undefined {
+	if (!ref) return undefined;
+	if (existsSync(join(ref, FILE))) return ref;
+	const dir = findRunDirByRef(ref, runsDir);
+	return dir && existsSync(join(dir, FILE)) ? dir : undefined;
+}
+
+/** 已经有目录时直接用（`prepareSpec` 解析一次后，闸门与播种都走这里，不再各自猜 ref）。 */
+export function planGateErrorForDir(dir: string | undefined): string | undefined {
 	if (!dir) return undefined;
+	const resumeRef = basename(dir);
 	const plan = readPlan(dir);
 	if (!plan || plan.state === "approved" || plan.state === "cancelled") return undefined;
 	const next =
@@ -148,32 +162,14 @@ export function planGateError(resumeRef: string | undefined, runsDir: string, pl
  * 做法：新 run 开跑时把上一轮已用的修订次数**播种**进来（state=planning），
  * `submitPlan` 会沿用 `current.revisions`。不覆盖本轮已有记录——只在新 run 还没写过计划时播种。
  */
-export function carryPlanRevisions(runDir: string, resumeRef: string | undefined, runsDir: string): void {
-	if (!resumeRef) return;
-	const previous = findPlanRunDir(resumeRef, runsDir);
+export function carryPlanRevisions(runDir: string, previousDir: string | undefined): void {
+	if (!previousDir) return;
+	const previous = previousDir;
 	if (!previous || resolve(previous) === resolve(runDir)) return;
 	const prior = readPlan(previous);
 	if (!prior?.revisions) return;
 	if (readPlan(runDir)) return;
 	writePlan(runDir, { state: "planning", revisions: prior.revisions });
-}
-
-/** 与 `/codex merge` 同口径的前缀匹配：resume 既可能是完整 runId，也可能是一段可识别前缀。 */
-function findPlanRunDir(ref: string, runsDir: string): string | undefined {
-	// 调用方可能直接给目录（`resumedFromDir`）：优先级最高，避免再按名字猜。
-	if (existsSync(join(ref, FILE))) return ref;
-	const direct = join(runsDir, ref);
-	if (existsSync(join(direct, FILE))) return direct;
-	try {
-		const hit = readdirSync(runsDir, { withFileTypes: true })
-			.filter((entry) => entry.isDirectory() && entry.name.includes(ref))
-			.map((entry) => entry.name)
-			.sort()
-			.reverse()[0];
-		return hit ? join(runsDir, hit) : undefined;
-	} catch {
-		return undefined;
-	}
 }
 
 export function hasPlan(runDir: string): boolean {

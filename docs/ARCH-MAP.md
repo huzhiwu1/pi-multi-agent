@@ -66,14 +66,14 @@ flowchart LR
 | 文件 | 行数 |
 |---|---|
 | `run/orchestrator.ts` | 646 |
-| `core/types.ts` | 605 |
+| `core/types.ts` | 616 |
 | `run/validation.ts` | 603 |
 | `orchestration/port.ts` | 590 |
 | `bridge/app-server.ts` | 579 |
 | `ui/follow-view.ts` | 579 |
 | `bridge/sdk-qoder.ts` | 569 |
 | `ui/agent-commands.ts` | 501 |
-| `ui/tools.ts` | 494 |
+| `ui/tools.ts` | 487 |
 | `store/receipt.ts` | 477 |
 
 ## 枢纽（被依赖最多，改动影响面最大）
@@ -93,5 +93,5 @@ flowchart LR
 
 ## 文件数 / 总行数
 
-- 文件 208 个，总行数 30041
-- 目录分布：(root) 17 · app 1 · bridge 20 · core 57 · prompt 7 · run 34 · store 24 · ui 48
+- 文件 209 个，总行数 30093
+- 目录分布：(root) 17 · app 1 · bridge 20 · core 57 · prompt 7 · run 34 · store 25 · ui 48

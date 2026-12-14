@@ -4,7 +4,6 @@
  * 对应 ARCHITECTURE-V4 §3.1 的 spawn / connect / report 三个边界。任何一个钩子抛错都不能
  * 影响派发（钩子内部已 try/catch，这里再兜一层：取证是诊断手段，不是主路径）。
  */
-import { dirname } from "node:path";
 import { carryPlanRevisions } from "../plan-approval.js";
 import { readSubmittedReport } from "../../core/report-tool.js";
 import { isSent, markSent, readMessages } from "../../core/message-channel.js";
@@ -97,13 +96,20 @@ export function fenceRun(runDir: string, attemptId: string, jobId?: string): str
  * runId 在 resume/重派时是同一个值，discover() 看到 "attemptId 相同" 就永远放行，
  * 于是"旧写者还活着"这条 fencing 分支从来不会触发——等于 fencing 没做（评审 P0）。
  */
-export function prepareRunDir(spec: TaskSpec, runDir: string, runId: string, worktree: string | undefined): string | undefined {
+export function prepareRunDir(
+	spec: TaskSpec,
+	runDir: string,
+	runId: string,
+	worktree: string | undefined,
+	planOriginDir?: string,
+): string | undefined {
 	const attemptId = prepareAttemptId(runId);
 	const fenced = fenceRun(runDir, attemptId, spec.jobId);
 	if (fenced) return fenced;
 	markSpawn(runDir); // 边界取证三钩子之一：派发起点（fencing 通过之后才算真的开始了）
 	applyResumeNotes(spec, worktree, runDir);
 	// 修订次数跨 run 延续：否则 resume 新建 runDir → revisions 归零 → 3 轮封顶失效（I-092）。
-	carryPlanRevisions(runDir, spec.resume, dirname(runDir));
+	// 来源目录由 prepareSpec 解析一次后经 PrepOk 带下来（`spec.resume` 是 threadId，猜不出目录）。
+	carryPlanRevisions(runDir, planOriginDir);
 	return undefined;
 }

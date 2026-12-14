@@ -244,7 +244,7 @@ export function createOrchestrator(
 			answerWorktree: questions ? spec.answer?.worktree : undefined,
 		});
 		if (ws.error !== undefined) return { error: spawnFailure(ws.error, agent, prof.name, spec.sandbox) };
-		const fenceError = prepareRunDir(spec, p.runDir, p.runId, ws.wt); // ③ fencing + 续跑注记 + spawn 钩子
+		const fenceError = prepareRunDir(spec, p.runDir, p.runId, ws.wt, p.planOriginDir); // ③ fencing + 续跑注记 + spawn 钩子
 		if (fenceError) return { error: fenceError };
 		// 双写 intent：过了 fencing、进程即将拉起。恢复靠它区分"跑过但没结算"与"从没派过"。
 		void mirrorIntent((services ?? {}) as ExtensionState, { runId: p.runId, agent, briefRef: "briefing.md" });

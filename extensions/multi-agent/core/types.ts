@@ -531,6 +531,12 @@ export interface PrepOk {
 	note?: string;
 	/** 派发瞬间的 HEAD：非 git 目录为空 */
 	baseline?: string;
+	/**
+	 * 上一轮计划的 run 目录（若本次是续跑且那一轮留有 plan.json）。
+	 * **只在这里解析一次**：审批闸门与修订计数播种共用它，避免两处各自猜 ref 的含义
+	 * （`spec.resume` 在真实路径里是 threadId，按名字查不到目录——踩过一次）。
+	 */
+	planOriginDir?: string;
 }
 
 /** 讨论的展示进度（只放面板要用的字段；真值在磁盘 manifest 里）。 */
@@ -592,6 +598,11 @@ export interface ExtensionState extends BoardState {
 	runsDir: string;
 	delegations: number;
 	lastCtx?: ExtensionContext;
+	/**
+	 * 完成通知合批器（每实例一个）。挂在装配根注入的 state 上，而不是模块级 WeakMap：
+	 * `session_shutdown` 需要在退出前 flush，只有 state 能被事件钩子拿到。
+	 */
+	notifyOutbox?: import("../store/notify-outbox.js").NotifyOutbox;
 	uiCtx?: ExtensionContext;
 	jobs: Map<string, Job>;
 	/** 由 agent-status 注册：让 footer 立刻重画一次（作业终态等"无工具事件"的时刻需要） */

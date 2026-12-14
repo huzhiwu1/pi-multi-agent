@@ -1,6 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { AgentName, ExtensionState, Job, RunResult } from "../core/types.js";
 import { createNotifyOutbox, type NotifyOutbox } from "../store/notify-outbox.js";
+import { recordWake } from "../store/wake-receipt.js";
 import { AGENT_DIR } from "../core/config.js";
 import { join } from "node:path";
 import { slug } from "../core/shell.js";
@@ -13,27 +14,19 @@ import { pruneRuns } from "../store/runs.js";
 import { renderReports } from "./report.js";
 
 /**
- * 每个 Pi 实例一个 outbox（WeakMap 保证跟着实例回收，不做模块级强引用）。
+ * 每实例一个 outbox，挂在装配根的 `state` 上。
  *
  * `isIdle` 必须是**发消息那一刻**的判定：作业收尾与真正投递之间隔着持窗，
- * 期间用户可能已经发话（或刚结束一轮）。所以在关闭里读最新的 state，而不是入队时的快照。
+ * 期间用户可能已经发话（或刚结束一轮）——所以读 `state.lastCtx`，不缓存快照。
+ * 挂 state 而不是模块级 WeakMap：`session_shutdown` 需要拿到它才能 flush（见 ui/events.ts）。
  */
-const outboxes = new WeakMap<object, { box: NotifyOutbox; state: ExtensionState }>();
-function outboxFor(pi: { sendMessage: (message: never, options?: never) => void }, state: ExtensionState): NotifyOutbox {
-	const existing = outboxes.get(pi as unknown as object);
-	if (existing) {
-		existing.state = state;
-		return existing.box;
-	}
-	const holder: { box: NotifyOutbox; state: ExtensionState } = {
-		state,
-		box: createNotifyOutbox({
-			send: (message, options) => (pi.sendMessage as unknown as (m: unknown, o?: unknown) => void)(message, options),
-			isIdle: () => (holder.state.lastCtx ? holder.state.lastCtx.isIdle() : true),
-		}),
-	};
-	outboxes.set(pi as unknown as object, holder);
-	return holder.box;
+function outboxFor(pi: ExtensionAPI, state: ExtensionState): NotifyOutbox {
+	if (state.notifyOutbox) return state.notifyOutbox;
+	state.notifyOutbox = createNotifyOutbox({
+		send: (message, options) => pi.sendMessage(message as never, options as never),
+		isIdle: () => (state.lastCtx ? state.lastCtx.isIdle() : true),
+	});
+	return state.notifyOutbox;
 }
 
 type DetachedOptions = { name?: string; task?: string; tasks?: unknown[]; chain?: unknown[]; wakeOn?: string; cwd?: string };
@@ -176,7 +169,14 @@ export function startDetachedJob({
 				/* ignore */
 			}
 			// 唤醒策略：默认只在失败时唤醒（成功静默留档 = 不额外烧一次外部 agent 额度）
-			if (job.status === "awaiting" && !questionNotice) return;
+			if (job.status === "awaiting" && !questionNotice) {
+				// 等待人工作答：这一轮**故意不发通知**。仍要留一条 skipped，否则"没发"与"写之前被 kill"无法区分。
+				recordWake(
+					results.map((result) => result.runDir).filter((dir): dir is string => Boolean(dir)),
+					{ at: Date.now(), jobId, mode: "skipped", idle: Boolean(state.lastCtx?.isIdle()), delivered: true },
+				);
+				return;
+			}
 			const shouldWake = ok ? wakeOn === "done" : wakeOn !== "never";
 			// 合批：同一窗口内多条作业结束只发一条消息、只唤醒一次（对标上游 completion-outbox）。
 			// 单条时原样发，文案不变；多条时套一个"N 个作业结束"的标题。wake.json 仍按 job 各写一份。

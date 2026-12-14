@@ -9,7 +9,7 @@
  * `baseline` 是**派发瞬间**的 HEAD——跑完再取就已经包含 agent 自己的改动了。
  */
 import { join, resolve } from "node:path";
-import { planGateError } from "../plan-approval.js";
+import { findPlanRunDir, planGateErrorForDir } from "../plan-approval.js";
 import { randomUUID } from "node:crypto";
 import { readRepositoryFacts } from "../../bridge/git.js";
 import { resolveDispatchIntent } from "../../core/sandbox.js";
@@ -44,9 +44,11 @@ export function prepareSpec(spec: TaskSpec, baseCwd: string, deps: PrepDeps): Pr
 	})();
 	const session = resolveSessionResume(spec.resume, cwd, deps.resuming);
 	if (session.error !== undefined) return { error: session.error };
+	// 上一轮的计划目录**只解析一次**：闸门与修订计数播种共用，避免两处各自猜 ref。
+	// `spec.resume` 在真实路径里是 threadId，按名字查不到目录（实测漏判过一次）。
+	const planOriginDir = spec.resumedFromDir ?? findPlanRunDir(spec.resume ?? "", deps.runsDir);
 	// 审批是**派发闸门**，不是提示词：resume 一个计划未批准的 run 直接实现，这里拒掉。
-	// 优先用"续跑来源目录"：spec.resume 在真实路径上是 threadId，按名字反查不到 plan.json（实测漏判过一次）。
-	const planGate = planGateError(spec.resumedFromDir ?? spec.resume, deps.runsDir, Boolean(spec.planOnly));
+	const planGate = spec.planOnly ? undefined : planGateErrorForDir(planOriginDir);
 	if (planGate) return { error: planGate };
 	return {
 		cwd,
@@ -58,5 +60,6 @@ export function prepareSpec(spec: TaskSpec, baseCwd: string, deps: PrepDeps): Pr
 		baseline,
 		name: spec.name ?? slug(spec.task, 32),
 		...session,
+		...(planOriginDir ? { planOriginDir } : {}),
 	};
 }

@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import {
 	carryPlanRevisions,
-	planGateError,
+	findPlanRunDir,
+	planGateErrorForDir,
 	REVISE_LIMIT,
 	approvePlan,
 	cancelPlan,
@@ -90,24 +91,24 @@ test("计划未批准时 resume 实现被拒；planOnly / approved / 无计划�
 	mkdirSync(dir, { recursive: true });
 
 	// 没有 plan.json：普通续跑，放行
-	assert.equal(planGateError(runId, runsDir, false), undefined);
+	assert.equal(planGateErrorForDir(findPlanRunDir(runId, runsDir)), undefined);
 
 	writePlan(dir, { state: "revising", plan: "step 1", revisions: 1, rejection: "缺少回滚方案" });
-	const blocked = planGateError(runId, runsDir, false);
+	const blocked = planGateErrorForDir(findPlanRunDir(runId, runsDir));
 	assert.ok(blocked, "计划处于 revising 时不许直接实现");
 	assert.match(blocked!, /还没批准/);
 	assert.match(blocked!, /planOnly:true/, "revising 的下一步是带修改意见重新出计划");
 
 	// awaitingApproval 的下一步是批准/退回
 	writePlan(dir, { state: "awaitingApproval", plan: "step 1", revisions: 0 });
-	assert.match(planGateError(runId, runsDir, false)!, /codex_plan/, "待批准时必须指到审批入口");
+	assert.match(planGateErrorForDir(findPlanRunDir(runId, runsDir))!, /codex_plan/, "待批准时必须指到审批入口");
 	// 前缀也能命中（与 /codex merge 同口径）
-	assert.ok(planGateError("abc123", runsDir, false));
+	assert.ok(planGateErrorForDir(findPlanRunDir("abc123", runsDir)), "前缀也要命中");
 	// 本次只要计划：放行（修订走的就是这条路）
-	assert.equal(planGateError(runId, runsDir, true), undefined);
+	assert.equal(planGateErrorForDir(undefined), undefined, "本次只要计划：调用方传 undefined 就放行");
 
 	approvePlan(dir);
-	assert.equal(planGateError(runId, runsDir, false), undefined, "批准后放行");
+	assert.equal(planGateErrorForDir(findPlanRunDir(runId, runsDir)), undefined, "批准后放行");
 });
 
 test("修订计数跨 run 延续：resume 新建目录后 REVISE_LIMIT 仍封得住", (t) => {
@@ -119,7 +120,7 @@ test("修订计数跨 run 延续：resume 新建目录后 REVISE_LIMIT 仍封得
 	mkdirSync(newDir);
 	writePlan(oldDir, { state: "revising", plan: "v1", revisions: 2, rejection: "再改" });
 
-	carryPlanRevisions(newDir, "old-run", runsDir);
+	carryPlanRevisions(newDir, oldDir);
 	assert.equal(readPlan(newDir)?.revisions, 2, "新 run 必须继承已用修订次数");
 	submitPlan(newDir, "v2");
 	assert.equal(readPlan(newDir)?.revisions, 2, "提交计划不许把计数清零");
@@ -132,7 +133,7 @@ test("修订计数跨 run 延续：resume 新建目录后 REVISE_LIMIT 仍封得
 
 	// 同一目录重复播种不许覆盖已写记录
 	const same = join(runsDir, "old-run");
-	carryPlanRevisions(same, "old-run", runsDir);
+	carryPlanRevisions(same, same);
 	assert.equal(readPlan(same)?.revisions, 2, "自己 resume 自己：不播种、不改写");
 });
 
@@ -143,7 +144,7 @@ test("闸门接受「续跑来源目录」：真实路径里 spec.resume 是 thr
 	mkdirSync(dir);
 	writePlan(dir, { state: "awaitingApproval", plan: "p", revisions: 0 });
 	// threadId 形式（UUID）按名字找不到任何 run —— 这正是实测漏判的原因
-	assert.equal(planGateError("01a27510-d86a-7db2-84c3-80dd4fed3e25", runsDir, false), undefined);
+	assert.equal(findPlanRunDir("01a27510-d86a-7db2-84c3-80dd4fed3e25", runsDir), undefined, "threadId 按名字查不到（正是漏判场景）");
 	// 但直接给目录时，闸门必须生效
-	assert.match(planGateError(dir, runsDir, false) ?? "", /还没批准/);
+	assert.match(planGateErrorForDir(dir) ?? "", /还没批准/);
 });
