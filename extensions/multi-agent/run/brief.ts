@@ -277,6 +277,8 @@ export function compileBriefing(
 				`Role: ${role.name} — ${role.description}`,
 				...role.responsibilities.map((responsibility) => `- Responsibility: ${responsibility}`),
 				...role.forbiddenActions.map((action) => `- Forbidden: ${action}`),
+				// 工具约束只能写进提示词：外部 CLI 没有 --tools flag，这是"约定"不是"强制"（诚实标注，别让人以为被沙箱住了）。
+				role.allowedTools?.length ? `- Tools: 只使用 ${role.allowedTools.join(" / ")}（角色声明；提示词约束，不是进程级强制）` : "",
 				role.body,
 			]
 				.filter(Boolean)

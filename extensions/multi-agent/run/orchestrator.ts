@@ -43,7 +43,7 @@ import { readLedger } from "../store/ledger.js";
 import { compileBriefing } from "./brief.js";
 import { resolveDelegationRole, type LoadedRole } from "../prompt/role-loader.js";
 import { mkdirSync, statSync, writeFileSync } from "node:fs";
-import { checkAgentsConfig, pickProfile, resolveModelSpec } from "../core/agents-config.js";
+import { checkAgentsConfig, pickProfile, resolveModelSpec, loadAgentsConfig } from "../core/agents-config.js";
 import { updateIdentity } from "../core/run-identity.js";
 import { spawnHook } from "../core/boundary-evidence.js";
 import { withModelFixHint } from "../core/model-guard.js";
@@ -192,12 +192,22 @@ export function createOrchestrator(
 		return inventory.enumerated ? { skills: inventory.skills, enumerated: true } : undefined;
 	};
 
-	const resolveRunSpec = (spec: TaskSpec, p: PrepOk, prof: ReturnType<typeof pickProfile>, wt: string | undefined, agent: AgentName) => {
+	const resolveRunSpec = (
+		spec: TaskSpec,
+		p: PrepOk,
+		prof: ReturnType<typeof pickProfile>,
+		wt: string | undefined,
+		agent: AgentName,
+		role?: LoadedRole,
+	) => {
 		const chosen = resolveModelSpec(
 			agent,
 			{ model: spec.model, effort: spec.effort },
 			{ model: prof.profile.model, effort: prof.profile.effort },
 			agent === "codex" ? { model: CODEX_MODEL, effort: CODEX_EFFORT } : { model: QODER_MODEL, effort: QODER_EFFORT },
+			loadAgentsConfig(),
+			// 角色声明的档位排在 task 之后、profile 之前：任务显式指定永远赢，角色是"这活适合什么模型"的自述。
+			{ model: role?.defaultModel, effort: role?.defaultEffort },
 		);
 		const configDir = prof.profile.configDir ? resolve(homedir(), prof.profile.configDir.replace(/^~(?=\/|$)/, homedir())) : undefined;
 		// 上下文窗口只对 qoder 有意义（codex 写在 config.toml 的 model_context_window）
@@ -236,7 +246,7 @@ export function createOrchestrator(
 		if (fenceError) return { error: fenceError };
 		// 双写 intent：过了 fencing、进程即将拉起。恢复靠它区分"跑过但没结算"与"从没派过"。
 		void mirrorIntent((services ?? {}) as ExtensionState, { runId: p.runId, agent, briefRef: "briefing.md" });
-		const runSpec = resolveRunSpec(spec, p, prof, ws.wt, agent);
+		const runSpec = resolveRunSpec(spec, p, prof, ws.wt, agent, role);
 		if (runSpec.error !== undefined) return { error: runSpec.error };
 		const prompts = preparePrompts(spec, p, ws.runCwd, ws.wt, agent, role);
 		// A receipt can reference the handoff only after its artifact has been written.

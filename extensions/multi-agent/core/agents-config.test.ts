@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cliModelCacheSize, formatProfileHint, readCliDefaultModel, type CheckedAgentsConfig } from "./agents-config.js";
+import { cliModelCacheSize, formatProfileHint, readCliDefaultModel, resolveModelSpec, type CheckedAgentsConfig } from "./agents-config.js";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -79,4 +79,18 @@ test("CLI 模型缓存：重复读命中、改内容立刻生效、切换 CODEX_
 	t.after(() => rmSync(empty, { recursive: true, force: true }));
 	process.env.CODEX_HOME = empty;
 	assert.equal(readCliDefaultModel("codex").source, "未配置");
+});
+
+test("resolveModelSpec 的优先级：task > role > profile > agents.json", () => {
+	// 角色声明只在该层没有显式值时生效——任务显式指定永远赢
+	assert.equal(resolveModelSpec("codex", {}, {}, {}, {}, { model: "role-m", effort: "high" }).model, "role-m");
+	assert.equal(resolveModelSpec("codex", {}, {}, {}, {}, { model: "role-m" }).source, "role");
+	assert.equal(
+		resolveModelSpec("codex", { model: "task-m" }, {}, {}, {}, { model: "role-m" }).model,
+		"task-m",
+		"任务显式指定必须压过角色",
+	);
+	const prof = resolveModelSpec("codex", {}, { model: "profile-m" }, {}, {}, { model: "role-m" });
+	assert.equal(prof.model, "role-m", "角色声明压过 profile 默认（角色是'这活适合什么模型'的自述）");
+	assert.equal(resolveModelSpec("codex", {}, { model: "profile-m" }, {}, {}).model, "profile-m");
 });

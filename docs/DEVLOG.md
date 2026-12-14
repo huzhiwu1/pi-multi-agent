@@ -3291,3 +3291,19 @@ prompts 10（含能力地图闸门）。
 
 影响面：工具 10 → 8，命令不变（2）；README/ARCH-MAP 同步；`agents.json` 里残留 `discuss` 配置不再被读取（不迁移，按"不做旧版本兼容"）。
 验证：tsc 0 错；quick-check 全绿；smoke **8 tools + 2 commands**；verify-by-name 0 新增失败。
+
+## 2026-12-14 C：角色 frontmatter 的 model / thinking / tools + 上游 `.pi/agents/*.md` 兼容
+
+`RoleDefinition` 早就有 `defaultModel`/`defaultEffort` 字段，但 `role-loader` 从来不解析 frontmatter，
+于是"这个角色适合哪个模型"只能靠 profile 猜。
+
+- `prompt/role-loader.ts`：解析 `model` / `thinking`（别名 `effort` / `defaultEffort`）/ `tools`；
+  目录优先级 = 项目 `roles/` > 内置 > 用户 `~/.pi/agent/roles/` > **`.pi/agents/`（上游格式，最低）**。
+  只有 `.pi/agents/` 允许省略 `sandbox`（缺省 `workspace`）——同一份角色文件在两边都能用；
+  我们自己的 `roles/` 缺 `sandbox` 仍然报错（不许借兼容放宽契约，有用例反向断言）。
+- `core/agents-config.ts: resolveModelSpec` 增加 role 层：**task > role > profile > agents.json > env**，
+  `source` 记 `"role"`，回执可追。
+- `run/brief.ts`：`tools:` 写进 brief，并**明确标注"提示词约束，不是进程级强制"**——外部 CLI 没有 `--tools`。
+
+用例：role-loader 6 条（含上游格式 + 缺 sandbox 反向断言）、agents-config 5 条（含 task 压过 role）。
+验证：tsc 0 错；quick-check 全绿；verify-by-name 0 新增失败；smoke 8 tools + 2 commands。

@@ -37,6 +37,8 @@ export type RoleDefinition = {
 	defaultModel?: string;
 	defaultEffort?: string;
 	allowedSkills: string[];
+	/** 提示词层面的工具约束（**不是**强制）：外部 CLI 没有 --tools flag，只能写进 brief。 */
+	allowedTools?: string[];
 	forbiddenActions: string[];
 	outputContract?: Record<string, unknown>;
 	routing?: { tags: string[]; intent: "read" | "write"; languages?: string[] };

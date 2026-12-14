@@ -81,3 +81,40 @@ test("orchestrator rejects a role that widens the task sandbox before starting a
 	assert.match(results[0].error ?? "", /widens sandbox from read to workspace/);
 	assert.match(readReceipt(results[0].runDir)?.reason ?? "", /widens sandbox from read to workspace/);
 });
+
+/**
+ * 角色 frontmatter 的 model / thinking / tools（2026-12-14，靠近上游 `.pi/agents/*.md`）。
+ *
+ * 背景：`RoleDefinition` 早就有 `defaultModel`/`defaultEffort` 字段，但解析器从来不读 frontmatter，
+ * 于是"这个角色适合用哪个模型"只能靠 profile 猜。顺带支持上游目录：同一份角色文件两边都能用。
+ */
+test("解析 model / thinking / tools 三个字段", (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "role-model-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	mkdirSync(join(dir, "roles"));
+	writeFileSync(
+		join(dir, "roles", "reviewer.md"),
+		"---\nname: deep-reviewer\ndescription: 严格评审\nsandbox: read\nstance: reviewer\nmodel: gpt-6.2-sol\nthinking: high\ntools:\n  - Read\n  - Grep\n---\n\n只读评审。\n",
+	);
+	const role = loadRoles(dir).find((entry) => entry.name === "deep-reviewer");
+	assert.equal(role?.defaultModel, "gpt-6.2-sol");
+	assert.equal(role?.defaultEffort, "high");
+	assert.deepEqual(role?.allowedTools, ["Read", "Grep"]);
+});
+
+test("上游格式 .pi/agents/*.md：缺 sandbox 也能读，默认 workspace", (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "role-upstream-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	mkdirSync(join(dir, ".pi", "agents"), { recursive: true });
+	writeFileSync(
+		join(dir, ".pi", "agents", "auditor.md"),
+		"---\nname: auditor\ndescription: 审计\nmodel: gpt-6.3-astra\ntools: [Read]\n---\n\n审计。\n",
+	);
+	const role = loadRoles(dir).find((entry) => entry.name === "auditor");
+	assert.equal(role?.defaultSandbox, "workspace", "上游文件没有 sandbox：缺省 workspace，而不是拒绝");
+	assert.equal(role?.defaultModel, "gpt-6.3-astra");
+	// 反向断言：**我们自己的** roles/ 目录缺 sandbox 仍然报错（不能借兼容把契约放宽）
+	mkdirSync(join(dir, "roles"));
+	writeFileSync(join(dir, "roles", "bad.md"), "---\nname: bad\ndescription: 缺 sandbox\n---\n");
+	assert.throws(() => loadRoles(dir), /requires name, description and sandbox/);
+});

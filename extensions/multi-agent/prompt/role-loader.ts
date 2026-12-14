@@ -18,6 +18,11 @@ export type LoadedRole = RoleDefinition & { profile?: string; body: string; sour
 
 const bundledRoles = fileURLToPath(new URL("../roles/", import.meta.url));
 
+/** `.pi/agents/` 是上游 pi-subagents 的目录约定；只有它允许省略 sandbox。 */
+function isUpstreamAgentFile(source: string): boolean {
+	return source.includes(`${join(".pi", "agents")}`);
+}
+
 function scalar(value: string): string {
 	const trimmed = value.trim();
 	return /^(['"]).*\1$/.test(trimmed) ? trimmed.slice(1, -1) : trimmed;
@@ -61,7 +66,10 @@ export function parseRoleFile(content: string, source: string): LoadedRole {
 	const defaultSandbox = (fields.get("sandbox") ?? fields.get("defaultSandbox"))?.[0];
 	const stance = fields.get("stance")?.[0] ?? "worker";
 	const version = Number(fields.get("version")?.[0] ?? 1);
-	if (!name || !description || (defaultSandbox !== "read" && defaultSandbox !== "workspace" && defaultSandbox !== "full")) {
+	// 兼容上游 `@tintinweb/pi-subagents` 的 `.pi/agents/*.md`：它没有 sandbox 字段，
+	// 我们有。缺省按 workspace（能改文件但不额外开 worktree），比"直接拒绝"更符合"同一份角色两边都能用"。
+	const sandboxValue = defaultSandbox ?? (isUpstreamAgentFile(source) ? "workspace" : undefined);
+	if (!name || !description || (sandboxValue !== "read" && sandboxValue !== "workspace" && sandboxValue !== "full")) {
 		throw new Error(`${source}: role requires name, description and sandbox (read, workspace or full)`);
 	}
 	if (stance !== "worker" && stance !== "reviewer" && stance !== "adversarial" && stance !== "recon") {
@@ -74,12 +82,15 @@ export function parseRoleFile(content: string, source: string): LoadedRole {
 	return {
 		name,
 		description,
-		defaultSandbox,
+		defaultSandbox: sandboxValue,
 		stance,
 		version,
 		source,
 		profile: fields.get("profile")?.[0],
+		defaultModel: fields.get("model")?.[0] ?? fields.get("defaultModel")?.[0],
+		defaultEffort: fields.get("thinking")?.[0] ?? fields.get("effort")?.[0] ?? fields.get("defaultEffort")?.[0],
 		allowedSkills: fields.get("skills") ?? fields.get("allowedSkills") ?? [],
+		allowedTools: fields.get("tools") ?? fields.get("allowedTools"),
 		responsibilities: fields.get("responsibilities") ?? [],
 		forbiddenActions: fields.get("forbiddenActions") ?? [],
 		body: match.input!.slice(match[0].length).trim(),
@@ -88,7 +99,8 @@ export function parseRoleFile(content: string, source: string): LoadedRole {
 
 export function loadRoles(cwd: string, agentDir = AGENT_DIR): LoadedRole[] {
 	const roles: LoadedRole[] = [];
-	for (const directory of new Set([join(cwd, "roles"), bundledRoles, join(agentDir, "roles")])) {
+	// 顺序即优先级：项目 roles/ > 内置 > 用户 roles/ > 上游格式 .pi/agents/（最低，兼容用）
+	for (const directory of new Set([join(cwd, "roles"), bundledRoles, join(agentDir, "roles"), join(cwd, ".pi", "agents")])) {
 		let entries;
 		try {
 			entries = readdirSync(directory, { withFileTypes: true });

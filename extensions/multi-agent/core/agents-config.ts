@@ -303,6 +303,8 @@ export function resolveModelSpec(
 	profile: { model?: string; effort?: string; models?: Record<string, ProfileModel>; strictModels?: boolean } = {},
 	env: { model?: string; effort?: string } = {},
 	cfg: AgentsConfig = loadAgentsConfig(),
+	/** 角色声明（`roles/*.md` 或上游 `.pi/agents/*.md` 的 model/thinking）。优先级：task > role > profile。 */
+	role: { model?: string; effort?: string } = {},
 ) {
 	const saved = cfg.models?.[agent] ?? {};
 	// 模型目录：一个账户可以开多个模型，任务用别名选（luna / deepseek / qwen3.8 …）
@@ -310,18 +312,20 @@ export function resolveModelSpec(
 	const picked = task.model && catalog[task.model] ? catalog[task.model] : undefined;
 	const taskModel = picked?.model ?? task.model;
 	const taskEffort = task.effort ?? picked?.effort;
-	const model = taskModel ?? profile.model ?? saved.model ?? env.model;
-	const effort = taskEffort ?? profile.effort ?? saved.effort ?? env.effort;
+	const model = taskModel ?? role.model ?? profile.model ?? saved.model ?? env.model;
+	const effort = taskEffort ?? role.effort ?? profile.effort ?? saved.effort ?? env.effort;
 	const source =
 		taskModel || taskEffort
 			? "task"
-			: profile.model || profile.effort
-				? "profile"
-				: saved.model || saved.effort
-					? "agents.json"
-					: env.model || env.effort
-						? "env"
-						: "cli-config";
+			: role.model || role.effort
+				? "role"
+				: profile.model || profile.effort
+					? "profile"
+					: saved.model || saved.effort
+						? "agents.json"
+						: env.model || env.effort
+							? "env"
+							: "cli-config";
 	return { model: model || undefined, effort: effort || undefined, source };
 }
 
