@@ -2842,3 +2842,29 @@ else pi.sendMessage(message, { deliverAs: "followUp" });
    成功/失败/被吞都要有痕迹（现在只有一个 try/catch，失败静默）。
 2. `followUp` 被挤掉时要有补偿：下次任意 turn 开始时检查"有没有已结束但未消费的 job"，补一条摘要。
 3. 用例：桩 `pi.sendMessage` 在被忙状态调用 → 断言写出 `wake.json` 且 mode 与 idle 判定一致。
+
+## I-092 · `codex_plan` 审批曾经不是派发闸门（已修）+ 修订计数在续跑时归零（待修）
+
+**现场**（2026-12-14 复核，来源：子 agent 只读验证 + 我的核实）：
+- `run/plan-approval.ts` 的模块头写着"谁来批准是调用方的事"，但**没有调用方读它**：
+  `isApproved` 唯一消费者是 `control-service.inspectPlan`（只读查看），`hasPlan` 零消费者，
+  `prepareSpec` / orchestrator 从不读 `plan.json`。
+- 于是 `delegate({resumeRun, task:"直接实现"})` 会让一个 `revising` 的计划直接开工——
+  "先计划后实现"退化成一句提示词（`ui/plan-tool.ts` 的描述）。
+- 另一条：`resumeRun` 会新建 runDir，`submitPlan` 在新目录写 `revisions: 0`，
+  `REVISE_LIMIT=3` 的封顶被绕过；旧 run 的 `plan.json` 永远停在 `revising`。
+
+**已修（第一条）**：`planGateError(resumeRef, runsDir, planOnly)`（`run/plan-approval.ts`）+
+`prepareSpec` 接线：resume 一个计划未批准（`planning`/`awaitingApproval`/`revising`）的 run 且非 planOnly
+→ 直接返回错误，并按状态给出下一步的确切调用（`codex_plan approve/reject` 或
+`delegate({resumeRun, planOnly:true, task:"…"})`）。用例 6 条（含前缀命中与 approved 放行）。
+
+**待修（第二条）**：跨 run 的 `revisions` 携带。方案二选一：① resume 时把旧 `plan.json` 的 revisions
+带进新 run（`submitPlan` 增加 seed）；② 计划修订复用原 runDir（改 run 身份语义，需评审）。
+在定之前，封顶只对**同一个 run 内**成立——写进 README 的行为说明。
+
+**同时确认的两条误报**（记下来避免下次重查）：
+- handoff 的 `path` 是"相对接收方 cwd"，预检与运行同一解析式（`ui/brief.ts:16`、`run/orchestrator/prepare.ts:30`）→ 不是缺陷。
+  真 warn：写任务进 worktree 后 cwd 变了，而预检查主工作区——未提交文件会"预检过、读不到"。
+- 白板消息按 `messageId` 幂等（`core/message-channel.ts:86-98` atomicClaim + `live-sessions.ts:133` admitted）→ 不是缺陷。
+  同 body 两条是两次不同调用，本就该两条。

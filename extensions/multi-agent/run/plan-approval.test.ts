@@ -1,9 +1,19 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { REVISE_LIMIT, approvePlan, cancelPlan, isApproved, readPlan, rejectPlan, submitPlan } from "./plan-approval.js";
+import {
+	planGateError,
+	REVISE_LIMIT,
+	approvePlan,
+	cancelPlan,
+	isApproved,
+	readPlan,
+	rejectPlan,
+	submitPlan,
+	writePlan,
+} from "./plan-approval.js";
 
 /**
  * 审批流是"agent 无人监督时唯一能说'这个计划不行'的环节"。
@@ -64,4 +74,37 @@ test("已 cancelled 的计划不能再批准", (t) => {
 	const r = approvePlan(d);
 	assert.equal(r.ok, false);
 	assert.match(r.error ?? "", /cancelled/);
+});
+
+/**
+ * 审批闸门（2026-12-14）：`resume` 一个计划未批准的 run，直接实现必须被拒。
+ *
+ * 现场：`isApproved` 的唯一消费者是只读查看，`hasPlan` 零消费者——两阶段派发曾经只是提示词。
+ */
+test("计划未批准时 resume 实现被拒；planOnly / approved / 无计划都放行", (t) => {
+	const runsDir = mkdtempSync(join(tmpdir(), "plan-gate-"));
+	t.after(() => rmSync(runsDir, { recursive: true, force: true }));
+	const runId = "abc123-implement-thing";
+	const dir = join(runsDir, runId);
+	mkdirSync(dir, { recursive: true });
+
+	// 没有 plan.json：普通续跑，放行
+	assert.equal(planGateError(runId, runsDir, false), undefined);
+
+	writePlan(dir, { state: "revising", plan: "step 1", revisions: 1, rejection: "缺少回滚方案" });
+	const blocked = planGateError(runId, runsDir, false);
+	assert.ok(blocked, "计划处于 revising 时不许直接实现");
+	assert.match(blocked!, /还没批准/);
+	assert.match(blocked!, /planOnly:true/, "revising 的下一步是带修改意见重新出计划");
+
+	// awaitingApproval 的下一步是批准/退回
+	writePlan(dir, { state: "awaitingApproval", plan: "step 1", revisions: 0 });
+	assert.match(planGateError(runId, runsDir, false)!, /codex_plan/, "待批准时必须指到审批入口");
+	// 前缀也能命中（与 /codex merge 同口径）
+	assert.ok(planGateError("abc123", runsDir, false));
+	// 本次只要计划：放行（修订走的就是这条路）
+	assert.equal(planGateError(runId, runsDir, true), undefined);
+
+	approvePlan(dir);
+	assert.equal(planGateError(runId, runsDir, false), undefined, "批准后放行");
 });

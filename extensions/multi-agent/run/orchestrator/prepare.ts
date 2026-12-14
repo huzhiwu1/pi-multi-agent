@@ -9,6 +9,7 @@
  * `baseline` 是**派发瞬间**的 HEAD——跑完再取就已经包含 agent 自己的改动了。
  */
 import { join, resolve } from "node:path";
+import { planGateError } from "../plan-approval.js";
 import { randomUUID } from "node:crypto";
 import { readRepositoryFacts } from "../../bridge/git.js";
 import { resolveDispatchIntent } from "../../core/sandbox.js";
@@ -43,6 +44,9 @@ export function prepareSpec(spec: TaskSpec, baseCwd: string, deps: PrepDeps): Pr
 	})();
 	const session = resolveSessionResume(spec.resume, cwd, deps.resuming);
 	if (session.error !== undefined) return { error: session.error };
+	// 审批是**派发闸门**，不是提示词：resume 一个计划未批准的 run 直接实现，这里拒掉。
+	const planGate = planGateError(spec.resume, deps.runsDir, Boolean(spec.planOnly));
+	if (planGate) return { error: planGate };
 	return {
 		cwd,
 		sandboxKey: dispatchIntent.intent.sandbox,

@@ -12,7 +12,7 @@
  * 边界：本模块只管状态与产物（读写 plan.json），不改派发决策——谁来批准是调用方的事
  * （当前是 Pi 主 agent，将来可以是人）。
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteJson } from "../core/atomic-write.js";
 
@@ -118,6 +118,45 @@ export function isApproved(runDir: string): boolean {
 }
 
 /** plan.json 是否存在——用于判断"这一轮到底是不是计划阶段"。 */
+/**
+ * 派发前的审批闸门：`resume` 指向的那个 run 如果计划还没批准，**不许**直接实现。
+ *
+ * 为什么需要（2026-12-14 实测）：本模块头写着"谁来批准是调用方的事"，但调用方从来没读它——
+ * `isApproved` 的唯一消费者是 `control-service.inspectPlan`（只读查看），`hasPlan` 零消费者。
+ * 于是 `delegate({resumeRun, task:"直接实现"})` 会让一个 `revising` 的计划直接开工，
+ * 两阶段派发退化成"一句提示词"。
+ *
+ * 返回 undefined = 放行（没有计划 / 已批准 / 已取消 / 本次只要计划）。
+ */
+export function planGateError(resumeRef: string | undefined, runsDir: string, planOnly: boolean): string | undefined {
+	if (!resumeRef || planOnly) return undefined;
+	const dir = findPlanRunDir(resumeRef, runsDir);
+	if (!dir) return undefined;
+	const plan = readPlan(dir);
+	if (!plan || plan.state === "approved" || plan.state === "cancelled") return undefined;
+	const next =
+		plan.state === "awaitingApproval"
+			? `先批准或退回：codex_plan({run:"${resumeRef}", action:"approve"|"reject", reason:"…"})`
+			: `先把计划改到能批准为止：delegate({resumeRun:"${resumeRef}", planOnly:true, task:"<修改意见>"})`;
+	return `上一个 run 的计划还没批准（plan.json = ${plan.state}${plan.rejection ? `，退回理由：${plan.rejection}` : ""}）。${next}`;
+}
+
+/** 与 `/codex merge` 同口径的前缀匹配：resume 既可能是完整 runId，也可能是一段可识别前缀。 */
+function findPlanRunDir(ref: string, runsDir: string): string | undefined {
+	const direct = join(runsDir, ref);
+	if (existsSync(join(direct, FILE))) return direct;
+	try {
+		const hit = readdirSync(runsDir, { withFileTypes: true })
+			.filter((entry) => entry.isDirectory() && entry.name.includes(ref))
+			.map((entry) => entry.name)
+			.sort()
+			.reverse()[0];
+		return hit ? join(runsDir, hit) : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 export function hasPlan(runDir: string): boolean {
 	return existsSync(join(runDir, FILE));
 }
