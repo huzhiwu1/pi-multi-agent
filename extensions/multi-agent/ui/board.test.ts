@@ -25,12 +25,12 @@ test("board renders active, silent and completed rows through injected context",
 	board.boardDraw(); // missing UI is allowed by the smoke stub
 	ctx = { ui: { setWidget: (...args: any[]) => calls.push(args) } } as unknown as ExtensionContext;
 	board.boardDraw();
-	assert.deepEqual(calls.pop(), ["agents", undefined]);
+	assert.deepEqual(calls.pop(), [BOARD_WIDGET_KEY, undefined]);
 	board.boardAdd("one", "codex", "fix");
 	board.boardAction("one", "running\n tests", 3, Date.now() - 46_000);
 	board.boardDraw();
 	const [key, lines, options] = calls.pop()!;
-	assert.equal(key, "agents");
+	assert.equal(key, BOARD_WIDGET_KEY);
 	assert.equal(stripAnsi(lines[0]), "agents 1 个在跑");
 	// 契约变化（2026-12-10）："静默"改叫"无输出"，且 45~300s 只是提示级（模型思考/工具间隙很正常）；
 	// 超过 300s 才升级为 ⚠ 疑似卡死——只在 46s 就标 ⚠ 会天天误报。
@@ -279,7 +279,7 @@ test("底部面板带焦点 run 的动作尾部：实时流在底部就地更新
 		board.boardAdd(id, "codex", "扫目录");
 		board.boardDraw();
 		const [key, lines] = calls.pop()!;
-		assert.equal(key, "agents");
+		assert.equal(key, BOARD_WIDGET_KEY);
 		const body = lines.map(stripAnsi);
 		assert.ok(
 			body.some((line: string) => line.includes("→ Bash rg --files")),
