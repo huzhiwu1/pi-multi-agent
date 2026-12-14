@@ -3,112 +3,135 @@
 > 状态：**待评审**（未动代码）。依据：`docs/ISSUES.md` I-088（两轮只读评审产出，每条带 文件:行）。
 > 目标不是"重写观察面"，而是把四条会**持续放利息**的债清掉；观察面的产品口径（运行看底部、结束看存档卡）不变。
 
-## 0. 目标与判据（可机器验，不靠"感觉快了"）
+## 0. 目标与判据（评审后修订：可重复验证的行为断言，不是"更快"）
 
-| # | 债 | 现在的证据 | 清掉的判据 |
+| # | 债 | 现在的证据 | 判据（**行为断言**，不依赖机器速度） |
 |---|---|---|---|
-| W1 | 尾读名不副实 | `ui/run-card.ts:71-78` `readFileSync(...).slice(start)` 整文件读；面板每 400ms 调一次（`ui/board.ts:207`） | 造 5MB `events.jsonl`，`readCardEvents` 实际读字节 ≤ 96KB（用读字节计数器断言），单次 < 5ms |
-| W2 | 动作行三份实现 | 过滤：`run-card.ts:250`（tool/command）、`board.ts:207`（手抄同一规则）、`follow-view.ts:259`（call+result）；截断：160 / 68 / 96 三处 | 三处都调用同一对函数（`actionEvents` / `formatActionRow`），宽度来自 `core/config.ts` 常量；任一处改宽度会让对应用例红 |
-| W3 | 卡片每帧读 header | `run-card.ts:313-320` 每帧 `readCardHeader`（读 `attempt.json` + `receipt.json`），`formatAgentTarget` 无 model 时还会同步读 CLI 配置（`core/agents-config.ts:372-390`，无缓存） | 组件 render 200 次后，header 读次数 = 首帧那 2 次（注入计数器）；CLI 默认模型读取命中带上限缓存 |
-| W4 | `run → ui` 反向依赖 | `run/control-service.ts:15-16` 静态 `import { performMerge } from "../ui/merge-action.js"` | `grep -rn 'from "\.\./ui/' extensions/multi-agent/run` 为空（type-only 也要登记或消除）；`node scripts/arch-map.mjs` 重跑后反向边消失 |
+| W1 | 尾读名不副实 | `ui/run-card.ts:71-78` 读整串再按**字符索引** `slice(start)`；`start` 由**字节** size 算出 → 字节/字符混用 | 5MB 夹具：`readTailLines` 返回的最后 N 行 == 夹具里最后 N 行**逐字相等**（含中文）；`readBytes ≤ maxBytes + 1 行`；切点落在多字节字符中间时输出无 `` |
+| W2 | 动作行三份实现 | 过滤：`run-card.ts:250`、`board.ts:207`（手抄）、`follow-view.ts:259`；截断 160/68/96 | 同一条**混合事件流**（call/result/message/thinking）喂三个视图：断言各自**行内容、顺序、截断宽度**；把截断原语改成 `slice(0,0)` 时三个视图的用例**同时红**（证明共用）；三个视图的输出差异（结果行是否出现）也各有断言 |
+| W3 | 卡片每帧读 header | `run-card.ts:313-320` 每帧 `readCardHeader`（`attempt.json`+`receipt.json`） | ① 同一文件 render 200 次 → 读次数 == 首帧 2 次；② **回执迟到**（先只有 attempt.json，后写入 receipt.json）→ 下一帧读到新状态；③ 回执被**替换**（内容变但大小相同、mtime 变）→ 下一帧读到新值 |
+| W4 | `run → ui` 反向依赖 | `run/control-service.ts:16` 静态 import `performMerge`；两个 merge 入口都在 UI（`ui/commands.ts:332`、`ui/merge-tool.ts:39`） | ① `run/control-service.ts` 不再 import `ui/merge-action.js`；② `scripts/arch-map.mjs` 重跑后 **`run → ui` 运行时边消失**（纯类型边单列为信息项）；③ 两个 merge 入口的既有行为用例全绿（`merge-action.test` / `merge-tool` 相关） |
+
+> 为什么删掉原来的 `<5ms`：那是机器速度门槛，CI 负载一高就假红；改成"读了多少字节 + 取回的行对不对"。
+> 为什么删掉"单一 grep 反向边为空"：grep 会漏 `import type`、动态 import、再导出三种形态，也会把允许的类型边算进来；
+> 以 ARCH-MAP 的运行时边为准，类型边单独列。
 
 ## W1 · 真尾读（新增 `core/tail-read.ts`）
 
 **做什么**：一个纯函数模块，供"只要文件最后 N 字节"的调用方使用。
 
 ```ts
-/** 从文件尾部读最多 maxBytes 字节，丢弃被切断的半行；返回按时间顺序的行数组。 */
+/** 从文件尾部读最多 maxBytes 字节；返回完整的行（丢弃被切断的半行）与真实读取字节数。 */
 export function readTailLines(path: string, options?: { maxBytes?: number }): { lines: string[]; readBytes: number };
 ```
 
-实现要点（每条都是坑，不是风格）：
+实现要点（每条都是评审指出或实测的坑）：
 
-1. `statSync` 拿 size → `offset = max(0, size - maxBytes)`；**用 `openSync/readSync` 定位读**（`follow-view.ts:81-110` 已有可照抄的写法，但那边是增量游标，语义不同，不直接复用）。
-2. `readBytes` 必须真的等于读到的字节数：这是 W1 的验收判据，不允许只用 `size` 推算。
-3. **UTF-8 边界**：从中间切进来时首个字节可能是多字节字符的尾巴。做法：从 `offset` 走到第一个 `\n` 之后才开始 `toString("utf8")`——否则中文用户名会变成 ``（`message.delta` 里全是中文）。
-4. `offset > 0` 时首行必然是半行，丢弃；`offset === 0` 时保留首行。
-5. 文件不存在 / 读失败 → `{ lines: [], readBytes: 0 }`，不抛（调用方是渲染路径）。
-6. **不缓存**：缓存留在调用方（卡片已有 size+mtime 版本缓存、面板有单槽缓存），本模块只负责"一次便宜的正确读"。混进缓存会让两处缓存口径打架。
+1. `statSync` 拿 size → `offset = max(0, size - maxBytes)`；用 `openSync/readSync` **定位读**。
+   `follow-view.ts:81-107` 已有可照抄的定位读，但那边是**增量游标**（offset/carry 跨帧状态），
+   这里是**尾部快照**——只借它的读法，不借它的状态机。
+2. `readBytes` 必须是真的读到的字节数（判据要用），不许用 size 推算。
+3. **边界判定不能"offset > 0 就丢首行"**（评审指出：切点恰好落在换行后时会把一行完整的内容丢掉）：
+   - 多读 1 个字节（`offset-1`..`offset`）判断 `offset` 前一个字节是否为 `\n`；
+   - 若 `buf[0] === 0x0a` → 首行是完整的，保留；否则才丢弃首个半行。
+4. **UTF-8 边界**：先按字节找到第一个 `\n`，从它之后开始 `toString("utf8")`；
+   多字节字符的尾巴不会被 decode 成 ``。
+5. 无末尾换行：最后一段也算一行（不能丢）。
+6. 短读（`readSync` 返回值 < 请求长度）：只用真正读到的字节，不假设读满。
+7. 文件不存在 / 读失败 → `{ lines: [], readBytes: 0 }`，不抛（调用方是渲染路径）。
+8. **不做缓存**：缓存留在调用方（卡片已有 `size:mtime` 版本缓存、面板单槽缓存），本模块只负责一次便宜的正确读。
 
-**替换点**：`ui/run-card.ts: readCardEvents` 内部改成 `readTailLines`（签名不变，`describeEvent` 不变）。`board.ts` 通过 `readCardEvents` 自动受益。
+**替换点**：`ui/run-card.ts: readCardEvents` 内部改用 `readTailLines`（签名与 `describeEvent` 不变）；
+`board.ts` 通过 `readCardEvents` 自动受益。
 
-**备选与否决**：
-- 复用 `follow-view` 的增量 reader → 否决：那是有状态的增量游标（offset/carry），而这里要的是"尾部快照"，两者混用会让卡片漏行。
-- 直接上 `readFileSync + slice` 并只改注释 → 否决：面板每 400ms 一次 O(文件大小)，事件流到 MB 级时这就是主线程卡顿源。
-
-**用例**（新文件 `extensions/multi-agent/core/tail-read.test.ts`）：
+**用例**（`extensions/multi-agent/core/tail-read.test.ts`）：
 - 文件 < 窗口 → 全读，`readBytes === size`；
-- 文件 > 窗口 → `readBytes <= maxBytes`，且首行不是半行；
+- 文件 > 窗口 → `readBytes <= maxBytes + 1`，且返回的最后 N 行与夹具逐字相等（**中文**）；
 - 切点落在多字节字符中间 → 输出无 ``；
-- 无结尾换行 / 单行超长 / 文件不存在 → 各自有断言。
+- 切点恰好落在换行后（边界行完整）→ 该行**不许被丢**（评审要求的反例）；
+- 无结尾换行 / 单行超长 / 文件不存在 → 各自断言。
 
-## W2 · 动作行单一实现
+## W2 · 动作行：只共用「截断原语」
 
-**做什么**：`ui/run-card.ts` 导出两个纯函数，三处共用：
+**评审否定的是"共用过滤+渲染"，不是共用本身**。修订后的边界：
+
+| 视图 | 保留它自己的 | 共用 |
+|---|---|---|
+| 会话存档卡（折叠） | 过滤（tool/command）、纯文本兜底（没有动作行时显示最近 message） | `truncateAction(text, width)` |
+| 会话存档卡（展开） | 结果行与正文都进，200 条上限 | 同上 |
+| 底部面板 | 只看动作、6 行、`dim` 着色 | 同上 |
+| 跟随视图 | call **和** result 都进、失败标红、8 行 | 同上 |
 
 ```ts
-/** 折叠视图口径：只保留"动作"（tool / command）。 */
-export function actionEvents(events: readonly CardEvent[]): CardEvent[];
-/** 一行动作的渲染（含截断）——宽度由调用方给，因为它属于布局而不属于数据。 */
-export function formatActionRow(text: string, width: number, theme: CardTheme, prefix?: string): string;
+/** 动作/事件行统一截断：省略号与宽度由调用方给，本函数只做"截到 width 个字符 + …"。 */
+export function truncateAction(text: string, width: number): string;
 ```
 
-宽度常量进 `core/config.ts`：`CARD_ACTION_WIDTH=160`、`PANEL_ACTION_WIDTH=68`、`FOLLOW_ACTION_WIDTH=96`。
+**不做**（评审意见）：不把 `actionEvents()` 抽成三视图共用——follow 需要 result、卡片折叠需要兜底，
+强行共用会做出"谁都不像"的组件。**宽度常量保留现值** 160/68/96，只把它们从散落处收进 `core/config.ts`
+（`CARD_ACTION_WIDTH` / `PANEL_ACTION_WIDTH` / `FOLLOW_ACTION_WIDTH`），这样改宽度时三个视图各自红。
 
-**必须保留的差异**（写进注释，避免后人"统一"掉）：
-- 卡片折叠 = 只有动作行；展开 = 动作 + 结果 + 文本（存档要能复盘）。
-- 底部面板 = 动作行（6 条），结果行不进（大段原文会把面板淹掉）。
-- follow 视图 = 事件流（call **和** result 都进），因为它回答的是"这一秒在发生什么"。
+**用例**（同一条混合事件流喂三处）：分别断言行内容、顺序、宽度；把 `truncateAction` 改成恒等函数时
+三处用例同时红（证明真的共用）。
 
-**影响**：`board.test.ts` / `run-card.test.ts` / `follow-view.test.ts` 里关于截断长度的断言要跟着改（**改断言值，不删断言**）。
+## W3 · header 缓存（本批只做这一半）
 
-## W3 · header 缓存 + CLI 默认模型缓存
+**评审意见**：CLI 默认模型缓存会改变"所有默认模型读取者"的时效语义，不该混进这批。采纳——
+本批只做 header 单槽缓存，CLI 缓存单独登记进 I-088 待办。
 
 **做什么**：
-1. `createRunCardComponent` 内对 `readCardHeader` 也做 `size:mtime` 版本缓存（`attempt.json`、`receipt.json` 各一个键）。
-2. `core/agents-config.ts: readCliDefaultModel` 加缓存：key = `agent|configDir|mtime(config.toml|settings.json)`，命中即返回。
-   仓库现有的有上限原语是 `core/sys.ts:73` 的 `remember()`（**私有**，逐出最旧条目到 `CACHE_LIMIT`），
-   本次要么把它导出复用，要么在同模块内照抄同一形态；**不许新增无界 Map**。
-   GC 用例照抄 `core/sys-cache.test.ts` 的形态（只锁「不会无限长」，不锁具体数字）。
+- `createRunCardComponent` 内保存 `attempt.json` / `receipt.json` 各自的 `size:mtime` 版本 + 解析结果；
+  命中就不读、不解析。
+- `readCardHeader` 保持纯函数（自己不做缓存），缓存只在组件实例里——测试与其它调用方仍拿到即时值。
 
-**为什么 key 要含 mtime**：用户 `/agent model` 改完配置后卡片必须立刻反映；只按 agent 缓存会让改配置像没生效。
+**为什么版本 key 要两个文件各一个**：`attempt.json` 是派发期写的（状态/模型/threadId），
+`receipt.json` 是**结算后**才出现的（终态/耗时/token）。共用一个版本会让"回执迟到"被当成"没变化"，
+卡片永远停在 ⏳。
 
 **用例**：
-- 卡片组件：同一文件连续 render 200 次 → header 读计数 = 2（首帧）；
-- 文件 mtime 变化 → 下一次 render 读到新值；
-- `readCliDefaultModel`：改 config.toml 后（临时 home）返回新模型；缓存条数有上限（照抄 `core/sys-cache.test.ts` 的 GC 断言形态）。
+1. 同一文件 render 200 次 → header 读计数 == 首帧 2 次；
+2. **回执迟到**：先只有 `attempt.json`（render），随后写 `receipt.json` → 下一帧必须读到 `done`；
+3. **回执被替换**：内容不同但大小相同、mtime 变 → 下一帧读到新值。
 
-## W4 · 拆掉 `run → ui` 反向依赖
+## W4 · 拆掉 `run → ui` 反向依赖（评审后的最小改法）
 
-**做什么**（选 A）：
+**事实核对**（评审核对，确认）：
+- `MergeUi`（`ui/merge-action.ts:23`）只依赖 `notify/setStatus/statusKey/cwd/runsDir`，**已是纯类型**；
+  运行时反向边来自 `run/control-service.ts:16` 的 `import { performMerge }`。
+- 两个 merge 真实入口都在 UI：`ui/commands.ts:332`（`/codex merge`）、`ui/merge-tool.ts:39`（`codex_merge` 工具），
+  两者都是 `createControlService().merge(...)` 绕一圈回到 UI。
+- `ui/plan-tool.ts:15` 另建一个 service，只用 approve/reject/inspect——**与 merge 无关**。
 
-- A. **注入**：`createControlService` 的依赖里加 `merge(rawArgs, ui, state): Promise<MergeOutcome>`；`ui/merge-action.ts` 的 `performMerge` 由装配根（`app/state.ts` 或 `registerTools`）注入。与本次新增的 `archiveCard` 同一模式（`run/detach-job.ts:28-34`），方向正确、不加新层。
-- B. 把 `merge-action.ts` 下移到 `run/` → 备选：`MergeUi`（`ui/merge-action.ts:23`）只依赖 `notify/setStatus/cwd/runsDir`，
-  不直接持有 `ctx.ui`，所以纯类型下移**确实能**消掉反向边；但 `performMerge` 的实现在 `run/` 里做「检查状态→跑 verify→导补丁」，
-  属于编排动作，方向上比 A 更靠上。若评审认为 A 多了一层间接，就改走 B（移动实现 + 注入 `MergeUi`）。
+**做什么（最小）**：
+1. 两个 UI 入口**直接调 `performMerge`**（去掉 `createControlService().merge` 这层中转）。
+2. `run/control-service.ts` 删掉 `merge` 操作与 `performMerge` import，
+   `CONTROL_OPERATIONS` 从 `["merge","approve","reject","cancelPlan","submitPlan"]` 收成计划审批四项。
+3. 核对 `ControlService` 的调用契约：确认没有别的调用方依赖 `.merge`（当前只有上面两个，已核）。
+4. 若评审/用例显示"统一门面"有别的价值（比如将来要给 MCP 暴露），再改成**必填注入**
+   `createControlService({ merge })`，并在装配根明确所有构造点——不作为本批默认。
 
-**影响面**：
-- `run/control-service.ts` 少两个 import；
-- 装配处多一行注入；
-- 用例：`control-service` 的既有用例改成注入 stub（断言"没注入就不许调"，让漏接必然红）。
+**影响面**：`merge-action.test` / `merge-tool` 相关用例；`run/control-service` 无 merge 后，
+`codex_control` 类文案若提到 merge 需同步（当前没有这样的遍历注册，已核）。
 
-**验收**：`grep -rn 'from "\.\./ui/' extensions/multi-agent/run` 为空；`scripts/arch-map.mjs` 重跑无反向边；`control-service.test` 全绿。
+**验收**：见 §0 W4 三条（arch-map 运行时边消失 + 两个入口行为不变）。
 
 ## 执行顺序与并行度
 
 ```
-W1 (core/tail-read + run-card.readCardEvents)   ─┐
-W3 (run-card 组件缓存 + agents-config 缓存)      ─┼→ W2（收敛三处渲染，改 run-card/board/follow）
-W4 (control-service 注入 merge) — 独立 ─────────┘
+W1 (core/tail-read + run-card.readCardEvents)
+  → W2 (truncateAction 收敛 + 三个视图接线)
+    → W3 (run-card 组件 header 单槽缓存)     —— 同一写入者串行
+W4 (两个 UI 入口直调 performMerge + service 去掉 merge) —— 文件不重叠，独立并行
 ```
 
-- W1、W3 都动 `ui/run-card.ts` → 串行做（同一人）；
-- W2 跨 `run-card/board/follow` → 必须排在 W1 之后（同一文件）；
-- W4 与上面文件不重叠 → 可与 W1 并行。
+- 先锁输入（W1 决定"读到什么"），再改输出（W2 决定"怎么显示"），最后按稳定下来的 render 路径量 header 读量（W3）。
+  反过来会白量两次。
+- 评审顺序与原方案一致处：W4 独立。修正处：原图的汇合箭头是错的——W2 不等 W4，W4 也不进 W2。
 
 **外部 agent 分工（按用户指示）**：
 - 方案评审：外部 reviewer（只读）先审本文件，逐条给"可做/有风险/应撤"。
-- 实现：W1+W3+W2 一组（写 run-card 主导）、W4 一组（写 control-service），两组文件不相交。
+- 实现：W1→W2→W3 一组（同一写入者，文件集中在 core/tail-read + ui/run-card + ui/board + ui/follow-view）、
+  W4 一组（ui/commands + ui/merge-tool + run/control-service），两组文件不相交。
 - 代码评审：再做一轮只读 review，重点看"注释与实现是否一致""用例是否真锁行为"。
 
 ## 验收（四道闸，全绿才 push）
