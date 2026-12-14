@@ -264,7 +264,8 @@ test("动作摘要压成一行：带换行的 shell 命令不能把卡片撑成 
 	const event = describeEvent(
 		JSON.stringify({ kind: "tool.call", name: "Bash", summary: "set -o pipefail\nfind . -type d | while read d; do\n  echo $d\ndone" }),
 	);
-	assert.equal(event?.text, "Bash set -o pipefail find . -type d | while read d; do echo $d done");
+	// 契约更新（2026-12-14）：`set -o pipefail` 是执行器外壳，不算动作的一部分，现在会被剥掉
+	assert.equal(event?.text, "Bash find . -type d | while read d; do echo $d done");
 	assert.ok(!event?.text.includes("\n"));
 });
 
@@ -423,4 +424,16 @@ test("不完整的读不许推进版本：一次短读之后文件恢复可读�
 	mode = "full";
 	// 同一版本（文件根本没动）也必须重读，否则短读结果会被永久缓存
 	assert.match(card.render(80).join("\n"), /echo hi/, "文件恢复可读后必须看到内容");
+});
+
+test("动作行去壳：codex 的 /bin/zsh -lc 包装与 pipefail 前缀不许出现在卡片上", () => {
+	const event = describeEvent(
+		JSON.stringify({
+			kind: "tool.call",
+			name: "Bash",
+			summary: `set -o pipefail\n/bin/zsh -lc 'rg --files -g "*.ts" extensions | wc -l'`,
+		}),
+	);
+	assert.equal(event?.text, `Bash rg --files -g "*.ts" extensions | wc -l`);
+	assert.ok(!event?.text.includes("/bin/zsh"), "外壳不许漏到卡片上");
 });

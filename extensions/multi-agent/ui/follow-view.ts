@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { FOLLOW_ACTION_WIDTH, IDLE_STALL_SEC, RUNS_DIR } from "../core/config.js";
 import { readHeartbeat } from "../store/heartbeat.js";
 import { registerWatchFocus } from "./watch-focus.js";
+import { normalizeAction } from "../core/action-text.js";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { ExtensionState, Job } from "../core/types.js";
 import { truncateAction } from "./run-card.js";
@@ -253,7 +254,9 @@ export function createFollowTracker(runDir: string): FollowTracker {
 			return; // 崩溃/轮转会留下半截行：跳过一行，不许让坏数据毁掉整个 widget
 		}
 		if (typeof event.ts === "number" && Number.isFinite(event.ts)) lastEventAt = Math.max(lastEventAt, event.ts);
-		if (event.kind === "tool.call") return pushRow(event.id ?? "", `${event.name ?? "?"} ${event.summary ?? ""}`);
+		if (event.kind === "tool.call")
+			// 同一套去壳：卡片/面板/follow 看到的动作必须是同一句话，否则同一件事三种写法。
+			return pushRow(event.id ?? "", `${event.name ?? "?"} ${normalizeAction(String(event.summary ?? ""))}`);
 		if (event.kind === "tool.result") {
 			const failed = event.ok === false;
 			return pushRow(event.id ?? "", `${failed ? "→ 失败" : "→ ok"} ${event.summary ?? ""}`, failed);

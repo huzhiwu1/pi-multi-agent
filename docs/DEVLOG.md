@@ -3235,3 +3235,19 @@ W3 `ui/tools.ts` + `ui/commands.ts`（接 `onStarted`）。文件不相交，各
 
 验证：tsc 0 错；quick-check 全绿；verify-by-name 0 新增失败；smoke 10 tools + 2 commands；
 tail-read 4 条（含原子替换与短读）、run-card 28 条、board 12、watch-focus 4、v4-scenarios 10、control-service 4 全绿。
+
+## 2026-12-14 动作行去壳（I-088 最后一条体验债）
+
+用户实测：底部/卡片上的动作行是 `Bash /bin/zsh -lc "cat '…/briefing.md'"`，一行 68 字符里 20 多
+被"通过哪个 shell 执行"吃掉；codex 还固定前置 `set -o pipefail`（它自己为拿退出码加的）。
+
+- 新增 `core/action-text.ts: normalizeAction()`：剥前置 `set -o pipefail`（换行/`;`/压平后的空格三种形态）、
+  最外层 `<shell> -<flags>c "…"`、以及该层配对的外层引号。**只剥一层**——内层 shell 可能是命令本身。
+- 卡片（`describeEvent` 的 tool/command）、面板（走同一个 `toCardEvents`）、follow（自己的行构建）三处共用。
+- 顺序坑：必须先对**原文**去壳再压行。先压行会把 `set -o pipefail\n` 变成空格分隔，原来的正则就匹配不上
+  （这条是被用例抓出来的，不是想出来的）。
+- 用例：`core/action-text.test.ts` 四条，含反向断言（参数里的 `-lc`、首尾引号不成对、`bash --version`）。
+
+效果：`/bin/zsh -lc 'rg --files -g "*.ts" extensions | wc -l'` → `rg --files -g "*.ts" extensions | wc -l`。
+验证：tsc 0 错；quick-check 全绿；verify-by-name 0 新增失败；smoke 10 tools + 2 commands；
+action-text 4 / run-card 29 / board 13 / follow-view 13 全绿。

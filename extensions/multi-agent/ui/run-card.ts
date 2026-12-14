@@ -18,6 +18,7 @@
 import { readFileSync } from "node:fs";
 import { CARD_ACTION_WIDTH } from "../core/config.js";
 import { fileVersionOf, readTailLines } from "../core/tail-read.js";
+import { normalizeAction } from "../core/action-text.js";
 import { join } from "node:path";
 import type { ThemeColor } from "@earendil-works/pi-coding-agent";
 import { formatAgentTarget } from "../core/agents-config.js";
@@ -50,13 +51,17 @@ export function describeEvent(line: string): CardEvent | undefined {
 	// 而卡片的全部价值就是"一屏能扫完它在干什么"。截断在渲染层做（160 字符），这里只归一空白。
 	const oneLine = (value: unknown) => text(value).replace(/\s+/gu, " ").trim();
 	switch (kind) {
-		case "tool.call":
-			// qoder SDK / app-server 都把"做了什么"放在 name + summary：`Read /path`、`Bash npm test`
-			return { kind: "tool", text: [oneLine(parsed.name), oneLine(parsed.summary)].filter(Boolean).join(" ") };
+		case "tool.call": {
+			// qoder SDK / app-server 都把"做了什么"放在 name + summary：`Read /path`、`Bash npm test`。
+			// summary 若是 shell 包装（codex 的 `/bin/zsh -lc '…'` + `set -o pipefail`），先剥掉再压行——
+			// 否则底部一行 68 字符里 20 多个是"通过哪个 shell 执行"这种噪声。
+			const summary = oneLine(normalizeAction(text(parsed.summary)));
+			return { kind: "tool", text: [oneLine(parsed.name), summary].filter(Boolean).join(" ") };
+		}
 		case "tool.result":
-			return { kind: "tool-result", text: oneLine(parsed.summary) || oneLine(parsed.name) };
+			return { kind: "tool-result", text: oneLine(normalizeAction(text(parsed.summary))) || oneLine(parsed.name) };
 		case "command":
-			return { kind: "command", text: oneLine(parsed.command) };
+			return { kind: "command", text: oneLine(normalizeAction(text(parsed.command))) };
 		case "message.delta":
 			// 增量只有片段，攒不成句就没意义：压成一行做"它正在说什么"
 			return { kind: "message", text: oneLine(parsed.text) };
