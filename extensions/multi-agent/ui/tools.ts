@@ -20,7 +20,7 @@ import { delegateDefinition, preflightOptions } from "./delegate-schema.js";
 import { resolve } from "node:path";
 import { weightOf } from "../core/shell.js";
 import { summarize } from "./report.js";
-import { continuationPrompt, findResumableRun } from "../core/resume-run.js";
+import { applyResumeTarget, findResumableRun } from "../core/resume-run.js";
 import { renderDelegateReceipts, type ReceiptDetail } from "./receipt-view.js";
 import { recordSkippedReceipt } from "../store/receipt.js";
 import { pruneWorktrees } from "../bridge/git.js";
@@ -108,16 +108,9 @@ export function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, 
 			if (found.error || !found.run) {
 				return { content: [{ type: "text", text: `续跑失败：${found.error ?? "找不到可续的 run"}` }], details: {}, isError: true };
 			}
-			const resumed = found.run;
 			// 带新问题时用新问题：三端闭环要「向已完成的后端 run 追问」，此时 task 是问题本身，
-			// 不能覆盖成原任务的续跑提示（否则它会去把原任务再跑一遍）。
-			const asked = typeof p.task === "string" && p.task.trim() ? p.task : undefined;
-			p.task = asked ?? continuationPrompt(resumed);
-			p.agent = resumed.agent;
-			p.resume = resumed.resume;
-			// 审批闸门要按「哪个 run 的计划」判定；threadId 反查不到目录，所以这里显式带上。
-			p.resumedFromDir = resumed.runDir;
-			if (resumed.profile && !p.profile) p.profile = resumed.profile;
+			// 不能覆盖成原任务的续跑提示（否则它会去把原任务再跑一遍）。字段映射见 core/resume-run.ts。
+			applyResumeTarget(p, found.run);
 			// 续跑刚把 task 填上：必须重算，否则后面按"没有 task"处理 → 一次空派发（实测：作业 1ms 完成、0 个 run）
 			hasTask = true;
 		}

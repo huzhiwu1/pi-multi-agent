@@ -86,6 +86,24 @@ export function findResumableRun(selector: string, runsDir = RUNS_DIR): { run?: 
 }
 
 /**
+ * 把"要续跑的 run"写进派发参数。
+ *
+ * 为什么在这里：`ui/tools.ts` 已经贴着 450 行上限，而这段是**纯字段映射 + 一条业务规则**
+ * （带新问题时用新问题，别把原任务再跑一遍），属于续跑本身，不该挤在工具入口里。
+ * `resumedFromDir` 是给审批闸门用的：threadId 反查不到 run 目录。
+ */
+export function applyResumeTarget(
+	p: { task?: unknown; agent?: string; resume?: string; resumedFromDir?: string; profile?: string },
+	resumed: ResumableRun,
+): void {
+	p.task = (typeof p.task === "string" && p.task.trim() ? p.task : undefined) ?? continuationPrompt(resumed);
+	p.agent = resumed.agent;
+	p.resume = resumed.resume;
+	p.resumedFromDir = resumed.runDir;
+	if (resumed.profile && !p.profile) p.profile = resumed.profile;
+}
+
+/**
  * 续跑时给 agent 的任务文本。
  *
  * 关键不是"重述任务"，而是**禁止从 0 开始**：会话历史已经在 resume 里带过去了，
