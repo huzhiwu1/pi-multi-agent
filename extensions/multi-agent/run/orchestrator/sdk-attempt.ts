@@ -237,6 +237,12 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 						approvalDecisions: appServerDecisions,
 					});
 				poolKey = appServerConnectionKey(launch);
+				// 同 profile 的连接是**独占借用**（一连接同时只能有一个活跃 turn，否则通知会串台），
+				// 于是第二个同账户 run 会在 acquire 上排队。排队期间此前没有任何输出，面板显示
+				// 「启动 · 无输出 Ns」——看起来像挂了（2026-12-14 用户实测）。这里给一句人话。
+				const queueNotice = pool
+					? setTimeout(() => pushProgress("排队等连接（同账户已有 run 在用，等它这一轮结束）", true), 1_000)
+					: undefined;
 				appServerStartup = pool
 					? pool.acquireConnection(poolKey, start, stop.signal).then(({ connection, warm, handshakeMs }) => {
 							// Capture this borrow before cleanup releases the connection to another run.
@@ -244,6 +250,13 @@ export async function runSdkAttempt(options: SdkAttemptOptions): Promise<{ resul
 							return connection;
 						})
 					: start();
+				// 握手/借用成功后立刻撤掉排队提示；失败也要撤（错误本身会走回执）。
+				// 用 then(clear, clear) 而不是 finally：finally 会把 rejection 传给派生 promise，
+				// 这里没人 await 它 → unhandled rejection（仓库里踩过一次同类坑）。
+				void appServerStartup.then(
+					() => queueNotice && clearTimeout(queueNotice),
+					() => queueNotice && clearTimeout(queueNotice),
+				);
 				const connection = await appServerStartup.catch((error) => {
 					// Once a turn may have started, exec fallback could repeat its side effects.
 					initializationFailed = true;

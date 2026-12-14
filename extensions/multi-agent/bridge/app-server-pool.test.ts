@@ -160,3 +160,28 @@ function identityAliveOf(pid: number): boolean {
 		return false;
 	}
 }
+
+/**
+ * 独占借用是**设计**，不是意外（2026-12-14 用户实测："两个一样的 agent，第二个一直无输出"）。
+ *
+ * 一个 app-server 连接同时只能有一个活跃 turn：通知与 interrupt 都是 per-turn 订阅，
+ * 第二个借用者会顶掉前一个的 subscription。所以同 profile/cwd 的第二个 run 会**排队**。
+ * 这条用例把这个语义钉住：谁把独占改成共享，必须显式改这里并解释通知串台怎么办。
+ */
+test("同键的连接独占借用：第二个 acquire 必须等第一个释放才开始", async (context) => {
+	const { pool, key, start } = fixture(context);
+	const first = await pool.acquireConnection(key, start);
+	let secondStarted = false;
+	const secondBorrow = pool.acquireConnection(key, async () => {
+		secondStarted = true;
+		return first.connection;
+	});
+	await delay(50);
+	assert.equal(secondStarted, false, "第一个借用未释放时，第二个不许被启动（否则通知会串台）");
+	pool.releaseAfterTurn(key, first.connection, { keepForResume: true });
+	const second = await secondBorrow;
+	// 释放后连接是热的：第二个借用直接复用，**不会**再 start（这正是池存在的理由）。
+	assert.equal(secondStarted, false, "排队结束后应命中暖连接，而不是重新拉起进程");
+	assert.equal(second.connection, first.connection, "排队结束后复用同一连接");
+	pool.releaseAfterTurn(key, second.connection, { keepForResume: true });
+});

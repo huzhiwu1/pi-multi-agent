@@ -2781,3 +2781,59 @@ S3，结论为改。V4 场景测试直接断言 `service.merge`，控制服务�
 （否则一次竞争读失败被永久缓存，文件恢复后也不再重读）；版本键从 `size:mtimeMs` 换成 `ino:size:mtimeNs`
 （原子替换换 inode，size/mtime 可以完全一致）。`v4-scenarios` 的 `typeof service.merge` 升级成身份断言。
 用例：tail-read 4 / run-card 28 / board 12 / v4-scenarios 10 全绿；quick-check 全绿；verify-by-name 0 新增失败。
+
+## I-090 · 同账户并行派发时，第二个 run 在连接借用上排队，界面显示成「启动 · 无输出 Ns」（2026-12-14）
+
+**现场**（用户实测，截图逐字）：
+```
+ agents 2 个在跑
+ ● codex gpt-6.2-sol/low · task-1 · 78s · 11 次工具 · 生成中 2036 字
+ ● codex gpt-6.2-sol/low · task-2 · 78s · 无输出 78s · 启动
+```
+
+**不是 bug 的部分**：`task-1`/`task-2` 是我一次 `delegate({tasks:[…, …]})` 的两项，自动标签；
+两个 run 同 agent 同 profile 同 cwd → `appServerConnectionKey` 相同
+（`bridge/app-server-pool.ts:44` = `[bin, CODEX_HOME, cwd]`），连接是**独占借用**
+（`app-server-pool.ts:83-110`，注释：第二个借用者会替换掉前一个 turn 的订阅）。
+所以第二个 run 在 `acquireConnection` 上等第一个跑完 —— 设计如此，不是重复派发、不是死锁。
+
+**是真 bug 的部分**：排队期间**没有任何输出**（无 `events.jsonl`、无 `heartbeat.json`），
+面板只能按"启动 + 无输出 Ns"渲染，看起来就是挂了；而且**没有排队超时**，
+第一个 run 跑 40 分钟，第二个就静默等 40 分钟。
+
+**证据**：`mxnef31h-task-2` 的 run 目录只有 `attempt.json / boundary-events.jsonl / bridge-events.jsonl /
+briefing.md / messages`，`bridge-events` 只到 `started`；同期 `ps` 只有**一个** `codex app-server` 子进程。
+
+**修法（已修一半）**：
+1. 排队可见：`run/orchestrator/sdk-attempt.ts` 在 acquire 起 1s 后推一条 progress
+   「排队等连接（同账户已有 run 在用，等它这一轮结束）」，借用成功/失败都清掉定时器
+   （用 `then(clear, clear)`，不用 `finally`——后者会把 rejection 传给无人 await 的派生 promise）。
+2. 独占语义钉进用例：`bridge/app-server-pool.test.ts`「同键的连接独占借用：第二个 acquire 必须等第一个释放」。
+3. **未做（需产品裁决）**：池的并发度是否跟随 scheduler 预算（同 profile 允许多条连接 = 多进程、多内存）。
+   在定之前，同账户并行实际是串行，README/DELEGATION-POLICY 里要写明这一点。
+
+## I-091 · detach 完成时的唤醒在「主 agent 正忙 + 用户插话」窗口里没有进上下文（2026-12-14）
+
+**现场**：研究任务 `mxnef2w9-4m6` 于 `15:04:33` 结束，磁盘上三样东西都在：
+`codex-jobs/mxnef2w9-4m6.json`（status=done）、会话里的两条 `agent-run` 存档卡、一条 `codex-job` 自定义条目
+（`text` 就是报告摘要）。但**此后没有任何由唤醒触发的 turn**：下一条 assistant 活动是 `15:05:05`，
+由用户的新消息开启；报告正文因此从未进入我的上下文（用户问"完成后有没有主动投递"时我只能去查磁盘）。
+
+**代码路径**（`run/detach-job.ts:155-172`）：
+```
+const idle = state.lastCtx ? state.lastCtx.isIdle() : true;
+if (idle) pi.sendMessage(message, { triggerTurn: true });
+else pi.sendMessage(message, { deliverAs: "followUp" });
+```
+作业结束时主 agent 正在跑（我在回用户的"是不是 bug"）→ 走 `followUp` 分支。
+可能性有两种，本机无法从磁盘分辨：① followUp 排队后被随后到达的用户消息挤掉；
+② followUp 送进去了但没落进会话文件（`codex-job` 自定义条目不等于 LLM 上下文消息）。
+
+**影响**：报告在磁盘可查（`/codex jobs`、run 目录、`codex-job` 条目），但"完成会主动唤醒"这句承诺
+在这个窗口里不成立——用户会以为"跑完没人管"。这是产品承诺与实现不符，S2。
+
+**修法（待做）**：
+1. 记一条可对账的唤醒回执：`<run>/wake.json` 写 `{at, mode: "triggerTurn"|"followUp"|"nextTurn"|"skipped", idle, delivered}`，
+   成功/失败/被吞都要有痕迹（现在只有一个 try/catch，失败静默）。
+2. `followUp` 被挤掉时要有补偿：下次任意 turn 开始时检查"有没有已结束但未消费的 job"，补一条摘要。
+3. 用例：桩 `pi.sendMessage` 在被忙状态调用 → 断言写出 `wake.json` 且 mode 与 idle 判定一致。

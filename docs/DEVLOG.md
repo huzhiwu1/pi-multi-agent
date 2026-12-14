@@ -3251,3 +3251,25 @@ tail-read 4 条（含原子替换与短读）、run-card 28 条、board 12、wat
 效果：`/bin/zsh -lc 'rg --files -g "*.ts" extensions | wc -l'` → `rg --files -g "*.ts" extensions | wc -l`。
 验证：tsc 0 错；quick-check 全绿；verify-by-name 0 新增失败；smoke 10 tools + 2 commands；
 action-text 4 / run-card 29 / board 13 / follow-view 13 全绿。
+
+## 2026-12-14 第二阶段：③ CLI 模型缓存 + ① 卡片乐观锁 + 能力地图闸门
+
+按评审（`docs/PLAN-I088.md` 第二阶段）落地，顺序 ③ → ①。
+
+**③ `readCliDefaultModel` 有界缓存**：键 = `agent|解析后的绝对路径`，值里带读取时的 `dev:ino:size:mtimeNs`。
+评审指出的两个坑都处理了：① 版本不能进键（每次改配置都新增一格，会把别的路径挤出 256 上限）；
+② 同路径原子替换（换 inode、mtime 可能相同）必须失效 → 复用 `core/tail-read.ts` 的 `fileVersionOf`。
+stat 失败时仍走真读（让原来的 catch 说"未配置"，不靠缓存猜）。`remember()` 导出为 `rememberBounded`（固定上限，不开放 limit）。
+
+**① 卡片乐观锁**：命中预检版本就不读；预检不同才尾读，且**缓存键用快照自带版本**（不是预检版本）——
+两者之间发生轮转时，预检版本描述的是另一份文件。命中分支仍重算头部（否则回执迟到与秒数会冻住）。
+注入点从原来 1 个（`readTail`）扩到 2 个（+ `versionOf`），才能断言"200 帧只读 1 次"。
+
+**能力地图（用户点出的问题）**：`needs`(DAG) / `codex_plan` 两阶段 / `withMcp` / `submit_report` / 白板归属
+五件事在注入文本里 grep 计数全是 0 —— Pi 不知道它们存在。现在 `buildDelegationSection()` 抽成纯函数，
+注入里新增「能力地图」一节（每条都是可执行判据，不是名词解释），并加一条**机器闸门**：
+`prompts.test.ts` 对 7 条判据逐条断言，漏一个就红。
+
+验证：tsc 0 错；quick-check 全绿；verify-by-name 0 新增失败（1 条已登记抖动）；smoke 10 tools + 2 commands；
+agents-config 4（缓存命中/改配置生效/换 CODEX_HOME 不串味/无文件不缓存）、run-card 30（含乐观锁三条）、
+prompts 10（含能力地图闸门）。

@@ -172,6 +172,35 @@ function formatCardHeader(runId: string, attempt: Record<string, unknown> = {}, 
 }
 
 /**
+ * 把一条"消息"变成人话：整段是 JSON 信封时取 summary / report 的第一句，纯标点碎片直接丢掉。
+ *
+ * 为什么需要：codex 的最后一条消息往往是结构化报告本体（`{"status":"completed","summary":…}`），
+ * 折叠视图回落显示"最近两条消息"时，看到的就是 `]` / `}` 这种尾部碎片。
+ */
+function readableMessage(text: string): string {
+	const trimmed = text.trim();
+	if (!trimmed) return "";
+	if (/^[[\]{},:"\s]+$/u.test(trimmed)) return "";
+	// 只在"看起来是 JSON 容器"时才解析，避免把普通文本里的引号当结构
+	if (/^[[{]/u.test(trimmed)) {
+		try {
+			const parsed = JSON.parse(trimmed) as { summary?: unknown; report?: unknown };
+			if (typeof parsed.summary === "string" && parsed.summary.trim()) return parsed.summary.trim();
+			if (typeof parsed.report === "string" && parsed.report.trim()) {
+				const firstLine = parsed.report
+					.trim()
+					.split("\n")
+					.find((line) => line.trim());
+				if (firstLine) return firstLine.trim();
+			}
+		} catch {
+			/* 不是合法 JSON：按原文处理 */
+		}
+	}
+	return trimmed;
+}
+
+/**
  * 一次派发最多自动插几张卡。
  *
  * 从 8 收到 3：上限 8 是按"6 路并行也全都插"定的，实测一张卡折叠后仍有 4~6 行，
@@ -260,17 +289,22 @@ export function formatRunCard(header: CardHeader, events: CardEvent[], expanded:
 	// 账户 + 模型 + 强度：模型是"这次花了什么代价"的直接依据，与底部 widget 同源（都走 formatAgentTarget），
 	// 读不到 CLI 配置时就只写账户，不编造模型名。
 	// 回退过服务端默认模型时真实模型未知：显示"未知（已回退）"，而不是去读 CLI 默认值当成本次模型。
+	// 三种情况分开说（2026-12-14 用户实测："卡片写 gpt-6.3-astra，可这次用的是 gpt-6.2-sol"）：
+	// ① 有 modelFallback → 服务端默认，未知；② 有落盘 model → 用它；③ 都没落盘 → 写"模型未记录"。
+	// 绝不回落到 CLI 默认配置：那是"如果现在派发会用哪个"，不是"这次用了哪个"。
 	const target = !header.agent
 		? undefined
 		: header.modelFallback
 			? [header.profile || header.agent, "模型未知（已回退服务端默认）"].join(" · ")
-			: formatAgentTarget(header.agent as AgentName, {
-					profile: header.profile as never,
-					// 把落盘的实际值传进去，否则 formatAgentTarget 会去读 CLI 默认配置——
-					// 那和本次 profile 选的模型可以不是同一个（实测显示 gpt-6.3-astra，实际 gpt-6.2-sol）。
-					...(header.model ? { model: header.model } : {}),
-					...(header.effort ? { effort: header.effort } : {}),
-				});
+			: !header.model
+				? [header.profile || header.agent, "模型未记录"].join(" · ")
+				: formatAgentTarget(header.agent as AgentName, {
+						profile: header.profile as never,
+						// 把落盘的实际值传进去，否则 formatAgentTarget 会去读 CLI 默认配置——
+						// 那和本次 profile 选的模型可以不是同一个（实测显示 gpt-6.3-astra，实际 gpt-6.2-sol）。
+						...(header.model ? { model: header.model } : {}),
+						...(header.effort ? { effort: header.effort } : {}),
+					});
 	// 去重：`agent` 与 `profile` 常常同名（qoder 的账户就叫 agent），写两遍等于噪声。
 	const who = target ?? ([...new Set([header.profile, header.agent].filter(Boolean))].join(" · ") || "agent");
 	const lines: string[] = [];
@@ -287,7 +321,15 @@ export function formatRunCard(header: CardHeader, events: CardEvent[], expanded:
 	// 折叠兜底：事件流里只有 `message.delta` 时（codex 早期版本、或纯回答类任务压根没有工具调用），
 	// 上面的动作过滤会得到空表，于是卡上只剩「（还没有事件）」——那是**骗人**的，它明明在说话。
 	// 取最后 2 条 message 当"它正在说什么"；强行限制 2 条是因为兜底是补充信息，不是第二份全量视图。
-	if (!expanded && !visible.length) visible = events.filter((event) => event.kind === "message").slice(-2);
+	if (!expanded && !visible.length) {
+		// 纯标点碎片（`]`、`}`、`,`）不给人看：codex 的最终正文是一整段 JSON 信封，
+		// 尾部两行就是这些符号——2026-12-14 用户实测"卡片上只有 ] 和 }"。
+		const meaningful = events
+			.filter((event) => event.kind === "message")
+			.map((event) => ({ ...event, text: readableMessage(event.text) }))
+			.filter((event) => event.text.length > 0);
+		visible = meaningful.slice(-2);
+	}
 	const limit = expanded ? CARD_EXPANDED_ITEMS : CARD_COLLAPSED_ITEMS;
 	const shown = visible.slice(-limit);
 	// 省略行只能数"本该显示但被切开"的条数（按 visible 算）——用 events.length 会把 300 条

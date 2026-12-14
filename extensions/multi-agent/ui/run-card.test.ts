@@ -480,3 +480,21 @@ test("版本预检命中时一次都不读；追加后重读；预检≠快照�
 	card.render(80);
 	assert.equal(reads, readsAfterRace, "预检等于快照版本时必须跳过尾读");
 });
+
+test("折叠回落不显示 JSON 尾部碎片：`]`/`}` 换成 summary 或第一句", () => {
+	const events: CardEvent[] = [
+		{ kind: "message", text: "]" },
+		{ kind: "message", text: "}" },
+		{ kind: "message", text: JSON.stringify({ status: "completed", summary: "结论：两条债都修了" }) },
+	];
+	const lines = formatRunCard({ runId: "r", status: "done", agent: "codex", model: "gpt-6.2-sol" }, events, false, theme);
+	const body = lines.join("\n");
+	assert.ok(!/^\s*[\]}]\s*$/mu.test(body), body);
+	assert.match(body, /结论：两条债都修了/);
+});
+
+test("头行缺模型时写「模型未记录」，不许回落到 CLI 默认值（那是另一个模型）", () => {
+	const head = formatRunCard({ runId: "r", status: "running", agent: "codex", profile: "codex" }, [], false, theme)[0];
+	assert.match(head, /模型未记录/);
+	assert.ok(!head.includes("gpt-"), `不许编造模型名：${head}`);
+});
