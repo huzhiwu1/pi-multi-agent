@@ -184,6 +184,38 @@ delegate({
 
 规则是硬的：`verified` 但既无 `evidence` 也无 `repro` → **直接拒绝**；正文超 2000 token → 拒绝并让你改成指针。
 
+### 5.1 角色文件：`roles/*.md` 与上游 `.pi/agents/*.md`
+
+`delegate({ role: "reviewer" })` 会读角色文件决定"这活该怎么做"，文件来源按优先级：
+
+```
+<项目>/roles/*.md  →  扩展内置 roles/  →  ~/.pi/agent/roles/*.md  →  <项目>/.pi/agents/*.md
+```
+
+最后一级是 **`@tintinweb/pi-subagents` 的目录约定**，可以直接复用：它通常不写 `name`（用文件名当名字）、
+`tools` 写成 CSV、`model` 写 Pi 的 `provider/model`。
+
+frontmatter 字段（只列影响派发的）：
+
+| 字段 | 作用 | 备注 |
+|---|---|---|
+| `name` / `description` / `sandbox` | 必需 | `.pi/agents/` 目录可省略 `name`（用文件名）与 `sandbox`（默认 `workspace`）；我们自己的 `roles/` 不许省 |
+| `model` / `thinking` | 该角色默认模型与强度 | 优先级 **task > role > profile > agents.json**；含 `/` 的值视为 Pi 模型 id，**不传给 CLI**（否则 CLI 会因未知模型失败） |
+| `tools` | 写进 brief 的工具白名单 | **提示词约束，不是进程级强制**——外部 CLI 没有 `--tools` |
+| `skills` / `responsibilities` / `forbiddenActions` | 注入 brief 的技能索引与行为约束 | — |
+
+### 5.2 两阶段：先计划，批准后再实现
+
+```ts
+delegate({ planOnly: true, task: "重构 X" })     // 1. 只读，产出一份计划
+codex_plan({ run: "<run-id>", action: "inspect" })
+codex_plan({ run: "<run-id>", action: "approve" })   // 2. 放行
+delegate({ resumeRun: "<run-id>", task: "照着计划实现" }) // 3. 实现
+```
+
+**审批是派发闸门，不是提示词**：`resumeRun` 指向的 run 如果计划还停在 `planning/awaitingApproval/revising`，
+不带 `planOnly` 的派发会被直接拒绝，并给出下一步该敲什么。退回修订最多 3 轮（跨 resume 累计），超了转 `cancelled`。
+
 ### 6. 批量任务与多步链
 
 `tasks`（并行）和 `chain`（串行同会话）共享一批"对整批生效"的字段，写在顶层即可：
