@@ -123,6 +123,15 @@ function isReadOnlyProbe(result: RunResult, envelope: ReportEnvelope): boolean {
 
 function reportWarnings(result: RunResult, envelope: ReportEnvelope, source: ReturnType<typeof reportSource>): string[] {
 	const probe = isReadOnlyProbe(result, envelope);
+	// 被预检跳过**且什么都没产出**的结果：它的全部信息就是那一句 error。
+	// 这时再报"已保存收到的部分 / 完整性未知 / 产物缺失"是三条纯噪音（2026-12-14 闸门拒绝时实测）。
+	// 判据刻意窄：skipped 但带正文的情况（历史回填/测试夹具）仍然照常告警——不许借这条静默压掉真问题。
+	// "什么都没产出"看的是**产出**，不是 summary：summary 在 skipped 时会被 error 填充
+	// （`摘要：上一个 run 的计划还没批准`），拿它当"有内容"就永远压不掉噪音。
+	// 历史回填/测试夹具会把正文塞进 `structured.report`，那种情况必须照常告警（既有用例在断言这条）。
+	const hasContent = Boolean(result.structured?.report?.trim() || result.lastMessage?.trim() || (result.commands?.length ?? 0) > 0);
+	const nothingRan = result.status === "skipped" && !hasContent;
+	if (nothingRan) return [result.error ? `⚠ ${result.error}` : "⚠ 本次派发未执行（被预检跳过）。"].filter(Boolean);
 	return [
 		result.error ? `⚠ ${result.error}` : "",
 		result.bridgeError ? `⚠ ${result.bridgeError}` : "",

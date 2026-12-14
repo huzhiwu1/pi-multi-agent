@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fmtResult, parseAgentReport, pool, RESULT_SCHEMA, skipResult } from "./report.js";
+import { fmtResult, parseAgentReport, pool, renderReports, RESULT_SCHEMA, skipResult } from "./report.js";
 
 const report = {
 	status: "completed" as const,
@@ -85,4 +85,12 @@ test("默认预算容得下真实长度的中文报告", () => {
 	const text = fmtResult(result);
 	assert.ok(!text.includes("truncated"), "默认 8000 预算下约 5k 字符的报告不应被截断");
 	assert.ok(text.includes(result.structured.report), "正文必须逐字保留");
+});
+
+test("被预检跳过的结果只报那一句原因，不许再刷完整性/产物告警", () => {
+	const rendered = renderReports([skipResult("run", "上一个 run 的计划还没批准（plan.json = awaitingApproval）")]);
+	assert.match(rendered.text, /还没批准/, "原因必须保留");
+	assert.doesNotMatch(rendered.text, /已保存收到的部分/, "没跑过就别谈「收到的部分」");
+	assert.doesNotMatch(rendered.text, /完整性回执/, "没跑过就没有完整性回执这回事");
+	assert.doesNotMatch(rendered.text, /报告产物缺失/, "没跑过就没有产物");
 });
