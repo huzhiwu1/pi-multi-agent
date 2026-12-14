@@ -66,7 +66,10 @@ export function formatActionRow(text: string, width: number, theme: CardTheme, p
 
 **做什么**：
 1. `createRunCardComponent` 内对 `readCardHeader` 也做 `size:mtime` 版本缓存（`attempt.json`、`receipt.json` 各一个键）。
-2. `core/agents-config.ts: readCliDefaultModel` 加缓存：key = `agent|configDir|mtime(config.toml|settings.json)`，命中即返回；用仓库已有的有上限缓存原语（`remember()`，见 `core/sys-cache.ts` 的既有用法），**不许新增无界 Map**。
+2. `core/agents-config.ts: readCliDefaultModel` 加缓存：key = `agent|configDir|mtime(config.toml|settings.json)`，命中即返回。
+   仓库现有的有上限原语是 `core/sys.ts:73` 的 `remember()`（**私有**，逐出最旧条目到 `CACHE_LIMIT`），
+   本次要么把它导出复用，要么在同模块内照抄同一形态；**不许新增无界 Map**。
+   GC 用例照抄 `core/sys-cache.test.ts` 的形态（只锁「不会无限长」，不锁具体数字）。
 
 **为什么 key 要含 mtime**：用户 `/agent model` 改完配置后卡片必须立刻反映；只按 agent 缓存会让改配置像没生效。
 
@@ -80,7 +83,9 @@ export function formatActionRow(text: string, width: number, theme: CardTheme, p
 **做什么**（选 A）：
 
 - A. **注入**：`createControlService` 的依赖里加 `merge(rawArgs, ui, state): Promise<MergeOutcome>`；`ui/merge-action.ts` 的 `performMerge` 由装配根（`app/state.ts` 或 `registerTools`）注入。与本次新增的 `archiveCard` 同一模式（`run/detach-job.ts:28-34`），方向正确、不加新层。
-- B. 把 `merge-action.ts` 下移到 `run/` → 否决：`MergeUi` 类型牵着 `ctx.ui`，下移只是把"值依赖"换成"类型依赖"，反向边仍然存在，只是更难看出来。
+- B. 把 `merge-action.ts` 下移到 `run/` → 备选：`MergeUi`（`ui/merge-action.ts:23`）只依赖 `notify/setStatus/cwd/runsDir`，
+  不直接持有 `ctx.ui`，所以纯类型下移**确实能**消掉反向边；但 `performMerge` 的实现在 `run/` 里做「检查状态→跑 verify→导补丁」，
+  属于编排动作，方向上比 A 更靠上。若评审认为 A 多了一层间接，就改走 B（移动实现 + 注入 `MergeUi`）。
 
 **影响面**：
 - `run/control-service.ts` 少两个 import；
