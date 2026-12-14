@@ -3327,3 +3327,20 @@ prompts 10（含能力地图闸门）。
 
 **方法论**：三条疑似缺陷里两条是误报；一条（审批）是真的，且第一次接线还漏判。
 所以本批结束时固定的做法是——子 agent 的结论按 `path:line` 复核，闸门类改动必须有"真实路径"验证。
+
+## 2026-12-14 完成通知合批（对标上游 completion-outbox）
+
+上游把"多条子 agent 完成"压成一条通知：`completion-outbox.ts` 200ms 持窗 + `group-join.ts` 30s/15s 分组。
+我们原本是"一个 job 一条消息"——连派三个 detach 作业，几秒内先后收工 = 三次唤醒、三轮上下文。
+
+- 新增 `ui/notify-outbox.ts`：600ms 持窗；窗口内多条合成一条（单条**原样发**，文案不变）；
+  `wake` 与 `nextTurn` **分组**（后者不该唤醒）；合并时正文加「N 个作业结束」标题；
+  `wake.json` 仍按 job 各写一份（审计不因合并而少）。
+- **不照抄上游的触发源**：它挂 `pi.on("turn_end")`（父会话边界），我们没有等价事件；
+  用短定时器近似，代价是每条通知最多晚 600ms。
+- `run/detach-job.ts` 接入：原来的三态 sendMessage + recordWake 收进 outbox；`isIdle` 在**投递时**判定
+  （持窗期间用户可能已经发话），失败先 triggerTurn 再兜底 followUp，仍失败则记 `delivered:false`。
+- 定时器**不 unref**：Node 22 上 unref 过的定时器在 promise 边界可能不落地（仓库踩过一次）。
+
+用例 4 条：单条原样、两条合并＋两份 wake.json、wake/nextTurn 分组、投递抛错记 delivered=false 且不打断收尾。
+验证：tsc 0 错；quick-check 全绿；verify-by-name 0 新增失败；smoke 8 tools + 2 commands。

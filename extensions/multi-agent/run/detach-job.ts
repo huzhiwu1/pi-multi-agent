@@ -1,6 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { AgentName, ExtensionState, Job, RunResult } from "../core/types.js";
-import { recordWake, type WakeMode } from "../store/wake-receipt.js";
+import { createNotifyOutbox, type NotifyOutbox } from "../ui/notify-outbox.js";
 import { AGENT_DIR } from "../core/config.js";
 import { join } from "node:path";
 import { slug } from "../core/shell.js";
@@ -11,6 +11,30 @@ import { slowModelHint } from "../core/model-guard.js";
 import { pruneWorktrees } from "../bridge/git.js";
 import { pruneRuns } from "../store/runs.js";
 import { renderReports } from "./report.js";
+
+/**
+ * 每个 Pi 实例一个 outbox（WeakMap 保证跟着实例回收，不做模块级强引用）。
+ *
+ * `isIdle` 必须是**发消息那一刻**的判定：作业收尾与真正投递之间隔着持窗，
+ * 期间用户可能已经发话（或刚结束一轮）。所以在关闭里读最新的 state，而不是入队时的快照。
+ */
+const outboxes = new WeakMap<object, { box: NotifyOutbox; state: ExtensionState }>();
+function outboxFor(pi: { sendMessage: (message: never, options?: never) => void }, state: ExtensionState): NotifyOutbox {
+	const existing = outboxes.get(pi as unknown as object);
+	if (existing) {
+		existing.state = state;
+		return existing.box;
+	}
+	const holder: { box: NotifyOutbox; state: ExtensionState } = {
+		state,
+		box: createNotifyOutbox({
+			send: (message, options) => (pi.sendMessage as unknown as (m: unknown, o?: unknown) => void)(message, options),
+			isIdle: () => (holder.state.lastCtx ? holder.state.lastCtx.isIdle() : true),
+		}),
+	};
+	outboxes.set(pi as unknown as object, holder);
+	return holder.box;
+}
 
 type DetachedOptions = { name?: string; task?: string; tasks?: unknown[]; chain?: unknown[]; wakeOn?: string; cwd?: string };
 type DetachedDeps = {
@@ -154,41 +178,14 @@ export function startDetachedJob({
 			// 唤醒策略：默认只在失败时唤醒（成功静默留档 = 不额外烧一次外部 agent 额度）
 			if (job.status === "awaiting" && !questionNotice) return;
 			const shouldWake = ok ? wakeOn === "done" : wakeOn !== "never";
-			const idle = state.lastCtx ? state.lastCtx.isIdle() : true;
-			// 三种投递模式都要留痕（I-091）：忙时 followUp 会延迟到下一轮边界，事后只有 wake.json 能证明"发过"。
-			const runDirs = results.map((result) => result.runDir).filter((dir): dir is string => Boolean(dir));
-			const record = (mode: WakeMode, delivered: boolean, error?: unknown) =>
-				recordWake(runDirs, {
-					at: Date.now(),
-					jobId,
-					mode,
-					idle,
-					delivered,
-					...(error === undefined ? {} : { error: String((error as Error)?.message ?? error).slice(0, 300) }),
-				});
-			if (!shouldWake) {
-				try {
-					// 用户下次说话时再进上下文；nextTurn 不触发新请求
-					pi.sendMessage(message, { deliverAs: "nextTurn" });
-					record("nextTurn", true);
-				} catch (error) {
-					record("nextTurn", false, error);
-				}
-				return;
-			}
-			try {
-				if (idle) pi.sendMessage(message, { triggerTurn: true });
-				else pi.sendMessage(message, { deliverAs: "followUp" });
-				record(idle ? "triggerTurn" : "followUp", true);
-			} catch (error) {
-				try {
-					pi.sendMessage(message, { deliverAs: "followUp" });
-					record("followUp", true);
-				} catch (fallbackError) {
-					// 唤醒失败：结果仍在 /codex jobs 里可查；这里只负责把失败记下来
-					record("followUp", false, fallbackError ?? error);
-				}
-			}
+			// 合批：同一窗口内多条作业结束只发一条消息、只唤醒一次（对标上游 completion-outbox）。
+			// 单条时原样发，文案不变；多条时套一个"N 个作业结束"的标题。wake.json 仍按 job 各写一份。
+			outboxFor(pi, state).enqueue({
+				message,
+				runDirs: results.map((result) => result.runDir).filter((dir): dir is string => Boolean(dir)),
+				jobId,
+				deliver: shouldWake ? "wake" : "nextTurn",
+			});
 		})
 		.catch((e) => {
 			const cancelled = controller.signal.aborted;
