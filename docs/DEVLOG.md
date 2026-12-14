@@ -3192,3 +3192,23 @@ W3 `ui/tools.ts` + `ui/commands.ts`（接 `onStarted`）。文件不相交，各
 验证：tsc 0 错 / quick-check 全绿 / verify-by-name 0 失败 / watch-focus 4 条（含"回到面板"与"单 run 来回"）。
 一次抖动：`test/regressions/20261213-message-relay-wiring.test.ts` 在满负载那次全量里红过一次，
 单独跑 3 次全绿、全量重跑 0 失败，未加进 baseline（下次复现再登记并写理由）。
+
+### 2026-12-14 · I-088 W1–W3
+
+- 意图与改动：减少所有使用者观察视图的读盘成本。运行卡和面板改用字节尾读，三个视图共用截断，头文件分别缓存。
+- 影响面 / 默认值 / 怎么关 / 跨环境：影响三个观察视图，宽度默认仍为 160/68/96，应用同一省略号规则。无需配置，无独立开关，回滚该批代码可恢复旧渲染。本轮在 macOS 验证，文件操作使用 Node 标准接口。
+- 验证：生产与测试 TypeScript 编译退出 0，独立测试 54 通过、0 失败，注释守门通过。尾读 98,305 字节，200 帧头文件读取 2 次，恒等截断使三个视图测试均失败。
+- 偏离与裁决：follow-view.ts 原有 575 行，本次减一行。尾读在打开后的描述符上取尺寸，避免文件轮转竞争。只影响前台与 detach 共用的观察端，派发形态、传输、worktree、scheduler、恢复和续跑、磁盘协议与配置均无需调整。活动的 Pi 会话在重载扩展后使用新代码。
+- 下一步：CLI 默认模型缓存和 W4 留在 I-088。
+
+### 2026-12-14 · I-090 运行卡错色名导致崩溃（紧急修复）
+
+- 意图与改动：修掉"一张 failed 卡把整个会话带崩、且 resume 必崩"。`run-card.ts` 终态色 `fail` → `error`（Pi 没有 `fail` token）；
+  `CardTheme.fg` 入参从裸 `string` 收窄为 `ThemeColor`，`commands.ts` 去掉 `as never`。
+- 影响面 / 默认值 / 怎么关 / 跨环境：只影响会话内运行卡的终态上色，无配置项、无开关；回滚这两个文件即恢复旧行为。
+  对已存在的崩溃会话**立即生效**：重载/重启 Pi 后 resume 不再崩（jsonl 未损坏，无需改动历史数据）。
+- 验证：`pnpm run check:fast` 全绿；`node scripts/verify-by-name.mjs` 新增失败 0（唯一红是 I-087 的 NODE_PATH 假红，
+  `NODE_PATH= node --test …/delegate-render.test.js` 两条全过）；`run-card.test.ts` + 新回归 27 条全绿。
+- 偏离与裁决：没有给 `registerEntryRenderer` 加 try/catch 兜底——原则 2「不写防自己人的代码」，
+  防线放在类型上（联合类型 + 严格主题桩），而不是把渲染异常吞掉。
+- 下一步：`docs/ISSUES.md` I-090 已登记；I-087（test.mjs 不清理 NODE_PATH）仍是待做项。

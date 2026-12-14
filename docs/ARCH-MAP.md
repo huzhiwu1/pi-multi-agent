@@ -71,33 +71,33 @@ flowchart LR
 
 | 文件 | 行数 |
 |---|---|
-| `core/types.ts` | 619 |
-| `run/orchestrator.ts` | 599 |
+| `run/orchestrator.ts` | 634 |
+| `core/types.ts` | 630 |
+| `run/validation.ts` | 603 |
 | `orchestration/port.ts` | 590 |
+| `bridge/app-server.ts` | 579 |
+| `ui/follow-view.ts` | 575 |
 | `bridge/sdk-qoder.ts` | 569 |
-| `bridge/app-server.ts` | 540 |
-| `ui/follow-view.ts` | 523 |
-| `ui/tools.ts` | 519 |
-| `ui/questions.ts` | 498 |
+| `ui/agent-commands.ts` | 501 |
 | `run/discussion.ts` | 496 |
-| `ui/agent-commands.ts` | 491 |
+| `ui/tools.ts` | 494 |
 
 ## 枢纽（被依赖最多，改动影响面最大）
 
 | 文件 | 被依赖次数 |
 |---|---|
-| `core/config.ts` | 58 |
-| `core/agents-config.ts` | 19 |
+| `core/config.ts` | 60 |
+| `core/agents-config.ts` | 21 |
 | `core/sys.ts` | 17 |
 | `core/shell.ts` | 15 |
-| `store/runs.ts` | 13 |
-| `store/receipt.ts` | 12 |
+| `store/runs.ts` | 11 |
+| `store/receipt.ts` | 11 |
 | `bridge/git.ts` | 9 |
 | `core/run-identity.ts` | 9 |
-| `core/report.ts` | 8 |
-| `orchestration/journal.ts` | 8 |
+| `orchestration/journal.ts` | 9 |
+| `orchestration/journal-days.ts` | 8 |
 
 ## 文件数 / 总行数
 
-- 文件 207 个，总行数 30218
-- 目录分布：(root) 18 · app 1 · bridge 20 · core 57 · prompt 7 · run 34 · store 23 · ui 47
+- 文件 213 个，总行数 31173
+- 目录分布：(root) 18 · app 1 · bridge 20 · core 57 · prompt 7 · run 37 · store 23 · ui 50

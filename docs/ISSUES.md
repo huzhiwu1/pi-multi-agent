@@ -2718,3 +2718,55 @@ env -u NODE_PATH PI_CODEX_RUNS_DIR=/tmp/pma-runs node --test "$F"       # 2 条�
 **回填（数字复核）**：`find extensions/multi-agent/ui -name '*.ts' | wc -l` = 89、非测试 = 50，
 与它报的一致；行数 `wc -l` = 12920 vs 它报 12836（差 84，正是它自己声明的"末行无换行"误差）——
 **结论数字可信，脏的是正文包装**。
+
+### I-088 执行记录（W1–W3）
+
+S3，结论为改。复现入口是运行卡重绘和面板尾部，证据见 I-088 前三项及 PLAN-I088 §0。
+采用定位读，避免每帧复制完整日志。只共享截断，保留各视图过滤语义。
+每个头文件独立失效，避免回执迟到时沿用旧状态，也避免单文件变化触发两份读取。
+
+验证：两次 TypeScript 编译退出 0。独立目录运行四个目标测试文件，54 通过、0 失败。
+5 MiB 夹具实读 98,305 字节，200 帧读取头文件 2 次。临时把编译产物的截断原语改成恒等函数，三个视图的宽度用例均失败。
+CLI 默认模型缓存和 W4 仍待单独处理。
+
+## I-090 · 运行卡写了个不存在的主题色 → 会话被一张 failed 卡带崩，且 resume 必崩（2026-12-14）
+
+**现象**：上一个会话在 `01:34Z` 突然退出，之后两次 `resume` 都在启动瞬间再退出。
+`~/.pi/agent/crashes.json` 三条同一 sessionFile、同一句 `Unknown theme color: fail`：
+
+```
+Error: Unknown theme color: fail
+    at Proxy.tokenAnsi (.../pi-coding-agent/dist/.../chunk-*.js)
+    at Object.fg (extensions/multi-agent/ui/commands.ts:63:38)
+    at formatRunCard (extensions/multi-agent/ui/run-card.ts:239:59)
+    at Object.render (extensions/multi-agent/ui/run-card.ts:362:14)
+```
+
+`last-exit.json` 记 `clean:false`；会话 jsonl **完好**（833 行全部可解析，11 条 `agent-run` 卡片）。
+
+**根因（两处，缺一不成立）**：
+1. `ui/run-card.ts:239` 写成 `theme.fg("fail", final)`。Pi 的主题里**没有** `fail`：
+   语义色是 `success / error / warning`（`pi-coding-agent/dist/modes/interactive/theme/theme-tokens.js:22`，
+   文档 `docs/themes.md:108`）。`Theme.tokenAnsi` 查不到就 `throw`，异常从 `render` 里抛穿 TUI。
+2. `CardTheme.fg(color: string, …)` 用了裸 `string`，`ui/commands.ts:63` 再 `theme.fg(color as never, …)` 抹一次类型，
+   于是这个错色名**编得过 tsc**。单测桩是 `fg: (_c: string, t) => t`，什么色名都收，也测不出来。
+
+**为什么"一崩就再也起不来"**：那张卡已经落进会话 jsonl 的 `agent-run` 条目，Pi 恢复会话时要
+**重放并渲染所有历史条目**，于是每次 resume 都在同一行再抛一次。会话数据没坏，坏的是渲染代码。
+
+**为什么当时才崩**：这条彩色分支只在"回执终态且不是 `done`"时才走。会话里前 10 张卡都是 `done`
+（`state` 为空串，不调 `fg`），第 11 张 `mxmlhi3s` 是会话里第一张 `failed`，第一次走到那一行就炸。
+
+**修法（已修，同日）**：
+- `run-card.ts:239` `"fail"` → `"error"`；
+- `CardTheme.fg` 入参收窄为 Pi 的 `ThemeColor` 联合，`commands.ts` 去掉 `as never`——以后写错色名是 **tsc 报错**，
+  不再是真机崩；
+- 回归用例 `test/regressions/20261214-run-card-theme-token.test.ts`：用"不在白名单就抛"的严格主题桩，
+  逐个终态 × 折叠/展开渲一遍（复刻真机 `tokenAnsi` 行为），并带反向断言（桩对 `fail` 必须抛）。
+
+**验证**：`pnpm run check:fast` 全绿；`node scripts/verify-by-name.mjs` 新增失败 0
+（唯一的红是 I-087 NODE_PATH 假红，`NODE_PATH= node --test …/delegate-render.test.js` 两条全过）；
+`run-card.test.ts` + 本回归共 27 条全绿。
+
+**教训**：把"名字"当参数传而类型是 `string` 时，那个名字就是无类型的；边界（Pi 主题 token）必须靠
+联合类型校验，`as never` 在这里等于把崩溃推到用户面前。

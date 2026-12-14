@@ -571,6 +571,8 @@ node scripts/diagnose-codex-model.mjs --model gpt-6.2-sol
 - 按 `alt+w` 进入**跟随视图** = 某个 run 的完整事件流（最多 12 行，含结果行）；再按换下一个，走完回到面板。
 - `/codex focus` 与 `alt+w` 等价（终端吞键时用）。
 
+超宽动作以省略号结尾。运行卡、底部面板和跟随视图分别保留前 160、68 和 96 个字符。
+
 **运行卡**只做存档：run **结束后**才插进对话（折叠显示动作、`Ctrl+O` 展开、每批最多 3 张），
 `/codex card` 可手动补存。卡片是自定义条目，不进模型上下文、不花 token；`PI_CODEX_CARDS=0` 关闭。
 
