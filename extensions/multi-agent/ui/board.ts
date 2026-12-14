@@ -1,11 +1,11 @@
-import { statSync } from "node:fs";
 import { join } from "node:path";
 import type { BridgeEvents } from "../bridge/bridge-events.js";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { AgentName, Board, BoardRow, BoardState, RunResult } from "../core/types.js";
 import type { CostVector } from "../store/cost.js";
 import { PANEL_ACTION_WIDTH, PANEL_TAIL_LINES, RUNS_DIR, WIDGET_ON, WIDGET_ROWS } from "../core/config.js";
-import { readCardEvents, truncateAction } from "./run-card.js";
+import { toCardEvents, truncateAction } from "./run-card.js";
+import { fileVersionOf, readTailLines } from "../core/tail-read.js";
 import { formatAgentTarget } from "../core/agents-config.js";
 
 /**
@@ -200,23 +200,22 @@ export function createBoard(getCtx: () => ExtensionContext | undefined, store: B
 		// 目录必须与 follow-view 同源（state.runsDir）：board 自己读模块常量时，
 		// 走覆盖根的调用方（测试/嵌入）会看到"跟随说有 run、面板却空着"。
 		const eventsPath = join(store.runsDir ?? RUNS_DIR, focus.id, "events.jsonl");
-		let version = "";
-		try {
-			const stat = statSync(eventsPath);
-			version = `${stat.size}:${stat.mtimeMs}`;
-		} catch {
-			// 换焦点后新 run 的事件流还没建（派发后几百毫秒）或已被 prune：
-			// 这里若沿用缓存，会把**上一个 run** 的动作贴到新焦点下面（评审实测的串台）。
+		const version = fileVersionOf(eventsPath);
+		if (!version) {
+			// 事件流还没建（派发后几百毫秒）或已被 prune：不能沿用上一个 run 的尾部（串台）。
 			tailCache = { key: `missing:${eventsPath}`, lines: [] };
 			return tailCache.lines;
 		}
 		const key = `${eventsPath}:${version}`;
 		if (key !== tailCache.key) {
-			// 折叠口径与卡片一致：只看动作行（结果行常常是整段文件内容）。
-			const actions = readCardEvents(eventsPath)
-				.filter((event) => event.kind === "tool" || event.kind === "command")
-				.slice(-PANEL_TAIL_LINES);
-			tailCache = { key, lines: actions.map((event) => paint("dim", `   → ${truncateAction(event.text, PANEL_ACTION_WIDTH)}`)) };
+			const snapshot = readTailLines(eventsPath);
+			// 只缓存完整快照：半截读写进缓存后，文件恢复可读也不会再重读（评审 R1）。
+			if (snapshot.complete) {
+				const actions = toCardEvents(snapshot.lines)
+					.filter((event) => event.kind === "tool" || event.kind === "command")
+					.slice(-PANEL_TAIL_LINES);
+				tailCache = { key, lines: actions.map((event) => paint("dim", `   → ${truncateAction(event.text, PANEL_ACTION_WIDTH)}`)) };
+			}
 		}
 		return tailCache.lines;
 	}

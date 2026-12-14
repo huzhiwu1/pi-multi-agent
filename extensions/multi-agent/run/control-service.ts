@@ -12,8 +12,7 @@
  * 边界：只做路由与参数检查，不做业务判断（门禁、验证、选路都留在各自模块）。
  */
 import type { ExtensionState } from "../core/types.js";
-import type { MergeOutcome } from "../ui/merge-action.js";
-import { performMerge, type MergeUi } from "../ui/merge-action.js";
+import type { MergeOutcome, MergeUi } from "../ui/merge-action.js";
 import { approvePlan, cancelPlan, isApproved, readPlan, rejectPlan, submitPlan } from "./plan-approval.js";
 
 export interface ControlResult {
@@ -37,9 +36,10 @@ export interface ControlService {
 	inspectPlan(runDir: string): { state?: string; approved: boolean; rejection?: string };
 }
 
-export function createControlService(): ControlService {
+// V4 场景把 merge 视为控制面契约。由 UI 装配实现，避免 run 在运行时依赖 UI。
+export function createControlService(deps: Pick<ControlService, "merge">): ControlService {
 	return {
-		merge: (rawArgs, ui, state) => performMerge(rawArgs, ui, state),
+		merge: deps.merge,
 		submitPlan(runDir, plan) {
 			try {
 				const record = submitPlan(runDir, plan);

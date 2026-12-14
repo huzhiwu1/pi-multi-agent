@@ -161,8 +161,11 @@ test("§3.4 fencing：run 目录被另一个进程占用时拒绝派发，理由
 test("bug 类 A：控制操作只有一个入口（CONTROL_OPERATIONS 含 merge，且只有一个 merge 实现）", async () => {
 	const { CONTROL_OPERATIONS, createControlService } = await import("../extensions/multi-agent/run/control-service.js");
 	assert.ok(CONTROL_OPERATIONS.includes("merge"), "merge 必须登记在控制操作清单里");
-	const service = createControlService();
+	const { performMerge } = await import("../extensions/multi-agent/ui/merge-action.js");
+	const service = createControlService({ merge: performMerge });
 	assert.equal(typeof service.merge, "function", "命令与工具都调这一个方法");
+	// 只断言 typeof 无法区分"注入的是真实现"与"任意占位函数"：这里直接锁身份（评审 L3）。
+	assert.equal(service.merge, performMerge, "门面必须用注入的真实实现，不是占位");
 	// 反向断言：清单里每一项都得在门面上有实现，不能只登记不接
 	for (const op of CONTROL_OPERATIONS)
 		assert.equal(typeof (service as unknown as Record<string, unknown>)[op], "function", `${op} 登记了但门面上没有实现`);

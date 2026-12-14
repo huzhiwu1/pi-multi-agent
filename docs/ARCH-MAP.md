@@ -28,7 +28,6 @@ flowchart LR
   run --> prompt
   run --> core
   run --> store
-  run --> ui
   run --> bridge
   run --> root
   store --> core
@@ -47,7 +46,6 @@ flowchart LR
 
 - `app` → `(root)`（不允许）
 - `core` → `store`（不允许）
-- `run` → `ui`（不允许）
 - `run` → `(root)`（不允许）
 - `store` → `(root)`（不允许）
 - `store` → `run`（不允许）
@@ -60,11 +58,7 @@ flowchart LR
 - core → store → run → prompt → core
 - core → store → run → core
 - store → run → store
-- core → store → run → ui → core
-- store → run → ui → store
-- core → store → run → ui → bridge → core
-- run → ui → run
-- (root) → core → store → run → ui → (root)
+- core → store → run → bridge → core
 - (root) → core → store → run → (root)
 
 ## 规模 Top 10（>300 行需要评估拆分）
@@ -99,5 +93,5 @@ flowchart LR
 
 ## 文件数 / 总行数
 
-- 文件 213 个，总行数 31173
+- 文件 213 个，总行数 31186
 - 目录分布：(root) 18 · app 1 · bridge 20 · core 57 · prompt 7 · run 37 · store 23 · ui 50

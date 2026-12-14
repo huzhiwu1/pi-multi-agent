@@ -15,9 +15,9 @@
  *
  * 边界：只读；读不到就显示"（还没有事件）"，不猜。展开与否由 Pi 的 Ctrl+O 决定。
  */
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { CARD_ACTION_WIDTH } from "../core/config.js";
-import { readTailLines } from "../core/tail-read.js";
+import { fileVersionOf, readTailLines } from "../core/tail-read.js";
 import { join } from "node:path";
 import type { ThemeColor } from "@earendil-works/pi-coding-agent";
 import { formatAgentTarget } from "../core/agents-config.js";
@@ -69,15 +69,20 @@ export function describeEvent(line: string): CardEvent | undefined {
 	}
 }
 
-/** 读事件流尾部并解析成可渲染条目（新的在前面的数据里，返回保持时间顺序）。 */
-export function readCardEvents(path: string): CardEvent[] {
+/** 把已读出的行解析成可渲染条目（保持时间顺序）。 */
+export function toCardEvents(lines: readonly string[]): CardEvent[] {
 	const events: CardEvent[] = [];
-	for (const line of readTailLines(path).lines) {
+	for (const line of lines) {
 		if (!line.trim()) continue;
 		const event = describeEvent(line);
 		if (event && event.text) events.push(event);
 	}
 	return events;
+}
+
+/** 读事件流尾部并解析（只供不需要缓存完整性的调用方，如一次性快照）。 */
+export function readCardEvents(path: string): CardEvent[] {
+	return toCardEvents(readTailLines(path).lines);
 }
 
 /** 视图各自给出宽度，因为折叠卡、面板和跟随视图的可用空间不同。 */
@@ -310,30 +315,14 @@ export function formatRunCard(header: CardHeader, events: CardEvent[], expanded:
 }
 
 /**
- * 观察文件的"内容版本"：`size:mtimeMs`。
- *
- * 为什么两个都要：同一毫秒内的两次 append 会让 mtime 相同（文件系统时钟粒度），但 size 必然不同；
- * 反过来轮转截断后 size 可能回到旧值，mtime 一定变。只取一个都会漏掉一类"文件其实变了"。
- * 取不到（文件还不存在）时返回空串——与组件的初始版本相同，免得首帧白读一次。
- */
-function fileVersion(path: string): string {
-	try {
-		const stat = statSync(path);
-		return `${stat.size}:${stat.mtimeMs}`;
-	} catch {
-		return "";
-	}
-}
-
-/**
- * 卡片组件：按事件文件版本缓存解析结果。
+ * 卡片组件：三个版本槽（events / attempt / receipt）各自缓存。
  *
  * 为什么要缓存：`render()` 原本每帧重读尾部 96KB 并逐行 `JSON.parse`。运行期间底部 widget 每 400ms
- * 重绘一次，6 路并行 = 每 400ms 6×96KB 的读 + 解析，而绝大多数帧事件流根本没动过。
- * 命中缓存时**连 read 都不做**（不是"读了再比较"），代价只剩一次 `statSync`。
+ * 重绘一次，6 路并行 = 每 400ms 6×96KB 读 + 解析，而绝大多数帧这些文件根本没动过。
+ * 命中缓存时**连 read 都不做**，代价是每帧三次 `statSync`（版本键含 ino+size+mtimeNs，见 tail-read.ts）。
  *
- * 反直觉处：`invalidate()` 故意空着。新鲜度由文件版本判定，不靠 Pi 的通知；
- * 在这里清缓存只会让下一次重绘白读 96KB，属于为"看起来更安全"付真实成本。
+ * 只缓存**完整**的读取（评审 R1）：短读/读失败时把版本一起写进缓存，会让文件恢复可读后永远显示旧数据。
+ * 反直觉处：`invalidate()` 故意空着——新鲜度由文件版本判定，清缓存只会让下一帧白读。
  */
 export function createRunCardComponent(
 	runDir: string,
@@ -341,6 +330,8 @@ export function createRunCardComponent(
 	expanded: boolean,
 	theme: CardTheme,
 	readText?: (path: string) => string,
+	/** 测试注入点：验证"不完整快照不许推进版本"（评审 R1）。生产调用不传。 */
+	readTail: typeof readTailLines = readTailLines,
 ) {
 	const eventsPath = join(runDir, "events.jsonl");
 	let cachedVersion = "";
@@ -351,7 +342,7 @@ export function createRunCardComponent(
 		let cachedVersion = "";
 		let parsed: ReturnType<typeof readJson>;
 		return () => {
-			const version = fileVersion(path);
+			const version = fileVersionOf(path);
 			if (version !== cachedVersion) {
 				parsed = version ? readJson(path, readText) : undefined;
 				// 读取失败可能是替换竞争，只有成功解析的同版本文件才能命中。
@@ -364,10 +355,15 @@ export function createRunCardComponent(
 	const receipt = cacheHeaderFile("receipt.json");
 	return {
 		render(_width: number): string[] {
-			const version = fileVersion(eventsPath);
+			const version = fileVersionOf(eventsPath);
 			if (version !== cachedVersion) {
-				cachedEvents = readCardEvents(eventsPath);
-				cachedVersion = version;
+				const snapshot = readTail(eventsPath);
+				// 不完整（短读/文件暂不可读）时保留上一帧的内容，且**不推进版本**：
+				// 否则一次竞争读失败会被永久缓存，文件恢复后也不再重读（评审 R1）。
+				if (snapshot.complete) {
+					cachedEvents = toCardEvents(snapshot.lines);
+					cachedVersion = version;
+				}
 			}
 			return formatRunCard(formatCardHeader(runId, attempt(), receipt()), cachedEvents, expanded, theme);
 		},

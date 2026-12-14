@@ -3212,3 +3212,26 @@ W3 `ui/tools.ts` + `ui/commands.ts`（接 `onStarted`）。文件不相交，各
 - 偏离与裁决：没有给 `registerEntryRenderer` 加 try/catch 兜底——原则 2「不写防自己人的代码」，
   防线放在类型上（联合类型 + 严格主题桩），而不是把渲染异常吞掉。
 - 下一步：`docs/ISSUES.md` I-090 已登记；I-087（test.mjs 不清理 NODE_PATH）仍是待做项。
+
+### I-088 W4 合并实现必填注入
+
+三个 UI 构造点显式注入同一个 `performMerge`，V4 五项控制操作的断言原样保留。改动面为命令、工具与审批工具的装配，用户默认值和开关均无变化。两种现行传输及 task/tasks/chain、前后台、worktree、scheduler、恢复和磁盘契约均走既有路径。本机隔离验证通过，其他环境未单独运行。
+
+生产和测试 tsc 退出 0，注释守门通过，架构图无 run → ui 运行时边。首次场景测试访问默认线程租约目录触发 EPERM，设临时 `PI_AGENT_DIR` 后目标测试 17 通过、0 失败。W4 验收完毕。
+
+## 2026-12-14 代码评审 R1/R2 修复（缓存把失败/不完整结果当真）
+
+第二轮代码评审结论是「不建议合并」，两条 Medium 都在同一件事上：**缓存只该记住完整且真的变了的东西**。
+
+- **R1（不完整读被缓存）**：`readTailLines` 把读失败降级成空数组、短读也返回片段，而卡片与面板都无条件
+  先把版本写进缓存 → 一次竞争读失败会被永久缓存，文件恢复可读后也不再重读。
+  修法：`readTailLines` 返回 `complete`（读满才 true），两处缓存只在 `complete` 时推进版本；
+  短读还可能切出半个多字节字符 → 不完整时丢掉结尾 U+FFFD，宁可为空也不给人看 ``。
+- **R2（同键替换看不出）**：原来的版本键是 `size:mtimeMs`，原子替换（写临时文件 + rename）会换 inode
+  而 size/mtime 可以完全一致。修法：`fileVersionOf()` 统一成 `ino:size:mtimeNs`，卡片三槽与面板单槽共用。
+- Low 一并处理：`v4-scenarios` 从 `typeof service.merge` 升级成**身份断言**（`=== performMerge`）；
+  卡片组件多一个 `readTail` 注入点，专门锁"短读之后文件恢复必须重读"；tail-read 补短读与原子替换两条用例；
+  组件注释从"只缓存事件"改成"三个版本槽"，删掉"mtime 一定变"这种已经被 R2 证伪的说法。
+
+验证：tsc 0 错；quick-check 全绿；verify-by-name 0 新增失败；smoke 10 tools + 2 commands；
+tail-read 4 条（含原子替换与短读）、run-card 28 条、board 12、watch-focus 4、v4-scenarios 10、control-service 4 全绿。

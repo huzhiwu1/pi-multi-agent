@@ -168,3 +168,4 @@ Submission/Inbox 全面迁移经评估不采纳（见上）；meta.json 退役**
 | 限制日志读取量 | 保留完整 UTF-8 行，字节计量 | PLAN-I088 W1 | core/tail-read.ts、ui/run-card.ts | 5 MiB 夹具实读 98,305 字节 |
 | 统一截断 | 三视图保留各自事件与宽度 | PLAN-I088 W2 | ui/run-card.ts、ui/board.ts、ui/follow-view.ts | 同一混合流，恒等截断产生 3 个预期失败 |
 | 减少头文件读取 | 回执出现及等长替换独立失效 | PLAN-I088 W3 | ui/run-card.ts | 200 帧读 2 次，四个目标测试文件共 54 通过 |
+| 移除合并的反向运行时依赖 | V4 五项控制操作及共享合并实现 | PLAN-I088 W4 必填注入 | run/control-service.ts、三个 UI 构造点 | 架构图无 run → ui 运行时边，目标测试 17 通过 |

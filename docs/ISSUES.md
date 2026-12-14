@@ -2770,3 +2770,14 @@ Error: Unknown theme color: fail
 
 **教训**：把"名字"当参数传而类型是 `string` 时，那个名字就是无类型的；边界（Pi 主题 token）必须靠
 联合类型校验，`as never` 在这里等于把崩溃推到用户面前。
+
+### I-088 W4 裁决
+
+S3，结论为改。V4 场景测试直接断言 `service.merge`，控制服务单测精确断言五项清单。运行时反向边来自 `run/control-service.ts` 对 `performMerge` 的值导入。移除门面操作会改变已有验收契约，因此由三个 UI 装配点必填注入同一个实现。既有断言原样保留，测试构造补齐依赖。
+
+验证：生产与测试 tsc 均退出 0，架构图无 `run → ui` 运行时边，隔离 `PI_AGENT_DIR` 和 `PI_CODEX_RUNS_DIR` 后目标测试 17 通过、0 失败。
+
+**回填（同日，第二轮代码评审 R1/R2 已修）**：`readTailLines` 增加 `complete`，两处缓存只在完整时推进版本
+（否则一次竞争读失败被永久缓存，文件恢复后也不再重读）；版本键从 `size:mtimeMs` 换成 `ino:size:mtimeNs`
+（原子替换换 inode，size/mtime 可以完全一致）。`v4-scenarios` 的 `typeof service.merge` 升级成身份断言。
+用例：tail-read 4 / run-card 28 / board 12 / v4-scenarios 10 全绿；quick-check 全绿；verify-by-name 0 新增失败。

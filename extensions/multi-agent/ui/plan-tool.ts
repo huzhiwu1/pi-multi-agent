@@ -10,9 +10,10 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { createControlService } from "../run/control-service.js";
+import { performMerge } from "./merge-action.js";
 
 export function registerPlanTool(pi: ExtensionAPI): void {
-	const control = createControlService();
+	const control = createControlService({ merge: performMerge });
 	pi.registerTool({
 		name: "codex_plan",
 		label: "Approve or reject a delegated plan",

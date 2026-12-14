@@ -25,6 +25,7 @@ import {
 	type CardEvent,
 	type CardHeader,
 } from "./run-card.js";
+import { readTailLines } from "../core/tail-read.js";
 
 const theme = { bold: (text: string) => text, fg: (_color: string, text: string) => text };
 const header: CardHeader = { runId: "mxm0ugn1-state-machine", agent: "qoder", profile: "qoder-agent", status: "running" };
@@ -406,4 +407,20 @@ test("card refreshes only the replaced header file when size is unchanged", (con
 	renameSync(replacement, receipt);
 	assert.match(card.render(100).join("\n"), /edited/);
 	assert.deepEqual(reads, [attempt, receipt, receipt]);
+});
+
+test("不完整的读不许推进版本：一次短读之后文件恢复可读，下一帧必须重读（评审 R1）", (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "run-card-partial-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const eventsPath = join(dir, "events.jsonl");
+	writeFileSync(eventsPath, '{"kind":"tool.call","name":"Bash","summary":"echo hi"}\n');
+	let mode: "short" | "full" = "short";
+	const card = createRunCardComponent(dir, "partial", false, theme, undefined, (path) =>
+		mode === "short" ? { lines: [], readBytes: 0, complete: false } : readTailLines(path),
+	);
+	// 第一帧：短读 → 不显示动作，且**不缓存这个版本**
+	assert.ok(!card.render(80).join("\n").includes("echo hi"));
+	mode = "full";
+	// 同一版本（文件根本没动）也必须重读，否则短读结果会被永久缓存
+	assert.match(card.render(80).join("\n"), /echo hi/, "文件恢复可读后必须看到内容");
 });
