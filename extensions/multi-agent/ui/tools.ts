@@ -21,6 +21,7 @@ import { resolve } from "node:path";
 import { weightOf } from "../core/shell.js";
 import { summarize } from "./report.js";
 import { applyResumeTarget, findResumableRun } from "../core/resume-run.js";
+import { planGateErrorForDir } from "../run/plan-approval.js";
 import { renderDelegateReceipts, type ReceiptDetail } from "./receipt-view.js";
 import { recordSkippedReceipt } from "../store/receipt.js";
 import { pruneWorktrees } from "../bridge/git.js";
@@ -101,6 +102,9 @@ export function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, 
 		let hasTask = !!p.task?.trim();
 		const hasTasks = Array.isArray(p.tasks) && p.tasks.length > 0;
 		const hasChain = Array.isArray(p.chain) && p.chain.length > 0;
+		// 派发意图（sandbox / planOnly）只解析一次：下面的闸门与 spec 构造都用它，避免两处口径漂移。
+		const topIntent = resolveDispatchIntent(p.sandbox, Boolean(p.plan));
+		if (!topIntent.ok) return { ...refuse(topIntent.error), isError: true };
 		// 续跑：用户说"继续上面的任务、别从 0 开始"时，用上次 run 的会话标识 + 续跑提示词重新派发。
 		// 它和 task/tasks/chain 互斥：能续就跑一个，混着来语义不清。
 		if (p.resumeRun?.trim()) {
@@ -108,6 +112,10 @@ export function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, 
 			if (found.error || !found.run) {
 				return { content: [{ type: "text", text: `续跑失败：${found.error ?? "找不到可续的 run"}` }], details: {}, isError: true };
 			}
+			// 审批闸门必须在**建后台作业之前**判：放在编排器里只会让用户先看到"已启动"，
+			// 几秒后从 job 文件里读出"计划未批准"（2026-12-14 实测）。这里当场拒，并说清下一步。
+			const planGate = planGateErrorForDir(found.run.runDir);
+			if (planGate && !topIntent.intent.planOnly) return { ...refuse(planGate), isError: true };
 			// 带新问题时用新问题：三端闭环要「向已完成的后端 run 追问」，此时 task 是问题本身，
 			// 不能覆盖成原任务的续跑提示（否则它会去把原任务再跑一遍）。字段映射见 core/resume-run.ts。
 			applyResumeTarget(p, found.run);
@@ -131,8 +139,6 @@ export function createDelegateExecutor(pi: ExtensionAPI, state: ExtensionState, 
 				isError: true,
 			};
 		}
-		const topIntent = resolveDispatchIntent(p.sandbox, Boolean(p.plan));
-		if (!topIntent.ok) return { ...refuse(topIntent.error), isError: true };
 		const base = delegateTaskDefaults({ ...p, sandbox: topIntent.intent.sandbox, plan: topIntent.intent.planOnly }, agent);
 		const taskSpec = hasTask
 			? {
