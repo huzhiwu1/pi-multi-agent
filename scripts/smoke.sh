@@ -69,12 +69,12 @@ if (process.env.PI_CODEX_QUESTIONS === "1") {
   assert.ok(ext.tools.has("ask_user"), "缺少 ask_user 工具");
 }
 const names = [...ext.commands.keys()].sort();
-// 3 个命名空间入口 + 扁平别名。cost / answer 随功能开关条件注册，不能写死进期望值，
+// 命名空间入口。cost / answer 随功能开关条件注册，不能写死进期望值，
 // 否则默认配置与开开关的环境会互相对不上（只读核对任务实测发现）。
 const expected = ["agent", "codex"];
 // 2026-12-13：扁平别名（codex-*/agent-*）已全部移除，`/` 里只剩两个入口。
 // 提问通道现在**默认开**（2026-12-10），所以 codex-answer 在默认配置下就存在；
 // 只有显式 PI_CODEX_QUESTIONS=0 时才不该出现。
-assert.deepEqual(names, expected.sort(), "命令集合应包含 3 个命名空间入口与全部扁平别名");
+assert.deepEqual(names, expected.sort(), "命令集合应只有 /codex 与 /agent 两个命名空间入口（扁平别名 2026-12-13 已全部移除）");
 console.log(`ok: ${ext.tools.size} tools + ${ext.commands.size} commands`);
 JS
