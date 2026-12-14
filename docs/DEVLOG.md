@@ -3307,3 +3307,23 @@ prompts 10（含能力地图闸门）。
 
 用例：role-loader 6 条（含上游格式 + 缺 sandbox 反向断言）、agents-config 5 条（含 task 压过 role）。
 验证：tsc 0 错；quick-check 全绿；verify-by-name 0 新增失败；smoke 8 tools + 2 commands。
+
+## 2026-12-14 自主批次：向上游学（角色 frontmatter / 审批闸门 / 唤醒回执）
+
+用户授权自主推进，目标是"我们的项目还有没有价值 → 有就优化、并向 pi-subagents 靠近"。
+本批 6 个提交（全部四道闸绿 + push）：
+
+1. `dc297a0` **wake.json 回执**（I-091）：三种投递模式（triggerTurn/followUp/nextTurn）+ delivered/error 落盘。
+   核实顺带否掉一条误报——合批本来就存在（detach-job 每个 job 只发一条消息）。
+2. `be8637c` `3271765` **角色 frontmatter**：`model`/`thinking`/`tools` 解析；`resolveModelSpec` 加 role 层
+   （task > role > profile > agents.json）。并向**上游目录兼容**靠近：读 `.pi/agents/*.md`
+   （无 name 用文件名、CSV tools、缺 sandbox 默认 workspace、Pi 的 `provider/model` 自动忽略）。
+3. `c4d2422` `f1567f5` **审批闸门**（I-092）：`planGateError` 把"计划未批准"变成派发拒绝，而非提示词；
+   跨 resume 播种修订计数，`REVISE_LIMIT` 不再被绕过。
+4. `14ef68a` **第一次接线漏判的修复**：真机 `delegate({resumeRun})` 里 `spec.resume` 是 threadId，
+   按目录名查不到 → 计划未批准也开工，而单测全绿。改为 `resumedFromDir` 判定，并用真 run 目录直调复核。
+5. 文档：README 新增 5.1（角色文件，含上游目录三处差异）与 5.2（两阶段：审批是闸门不是提示词）；
+   ISSUES 记 I-092 + 两条误报（handoff 相对路径、白板去重）——都带证据，避免下次重查。
+
+**方法论**：三条疑似缺陷里两条是误报；一条（审批）是真的，且第一次接线还漏判。
+所以本批结束时固定的做法是——子 agent 的结论按 `path:line` 复核，闸门类改动必须有"真实路径"验证。
