@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { registerPrompts } from "./prompts.js";
+import { buildDelegationSection, registerPrompts } from "./prompts.js";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { ExtensionState } from "../core/types.js";
 /**
@@ -145,4 +145,28 @@ test("写明：不要 sleep 轮询，长任务 detach + wakeOn=done 等唤醒", 
 	assert.match(section, /直接结束这一轮/, "正确姿势是结束这一轮，等唤醒");
 	assert.match(section, /wakeOn=done/, "要说明默认就会唤醒");
 	assert.match(section, /主动唤醒|主动投递/, "说明由谁唤醒");
+});
+
+/**
+ * 能力地图的机器闸门（2026-12-14）。
+ *
+ * 现场：`needs`(DAG) / `codex_plan` / `withMcp` / `submit_report` 四个能力都已上线，
+ * 但在注入文本里 grep 计数全是 0 —— Pi 不知道它们存在，工具写了也白写。
+ * 这条用例锁的不是"字符串里有这几个词"，而是**每个能力都有一句可执行的判据**
+ * （什么时候用、前提是什么、归谁用），否则下次仍然会漏。
+ */
+test("注入段必须包含全部能力地图：DAG/两阶段/withMcp/submit_report/白板归属", () => {
+	const section = buildDelegationSection({ capabilityFacts: ["## 本机事实", "- codex: gpt-x"], routingRule: [], discussOn: false });
+	const required: [string, RegExp][] = [
+		["DAG 依赖", /needs: \["<id>"\]/],
+		["DAG 的 P0 前提", /sandbox: "read"/],
+		["两阶段计划", /planOnly: true/],
+		["计划审批入口", /codex_plan\(\{action:"inspect"\|"approve"\|"reject"\}\)/],
+		["withMcp 只对 qoder", /codex 只审计不投递/],
+		["submit_report 归属", /submit_report/],
+		["白板不是 Pi 的工具", /你自己没有这个工具/],
+	];
+	for (const [label, pattern] of required) assert.match(section, pattern, `注入里缺少「${label}」的判据：Pi 不会用这个能力`);
+	// 反向断言：能力事实真的被拼进去了（否则抽函数时容易把这段弄丢）
+	assert.match(section, /## 本机事实/);
 });
