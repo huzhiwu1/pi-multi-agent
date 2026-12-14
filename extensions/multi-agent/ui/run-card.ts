@@ -355,16 +355,14 @@ export function createRunCardComponent(
 	const receipt = cacheHeaderFile("receipt.json");
 	return {
 		render(_width: number): string[] {
-			const version = fileVersionOf(eventsPath);
-			if (version !== cachedVersion) {
-				const snapshot = readTail(eventsPath);
-				// 不完整（短读/文件暂不可读）时保留上一帧的内容，且**不推进版本**：
-				// 否则一次竞争读失败会被永久缓存，文件恢复后也不再重读（评审 R1）。
-				if (snapshot.complete) {
-					cachedEvents = toCardEvents(snapshot.lines);
-					cachedVersion = version;
-				}
+			// 版本来自**读到的那个描述符**（快照自带）：先 stat 路径再读，轮转时会把另一份内容记在这个版本下。
+			const snapshot = readTail(eventsPath);
+			if (snapshot.complete && snapshot.version !== cachedVersion) {
+				cachedEvents = toCardEvents(snapshot.lines);
+				cachedVersion = snapshot.version;
 			}
+			// 不完整时保留上一帧内容且不推进版本：否则一次竞争读失败会被永久缓存（评审 R1）。
+			// 代价是每帧都要读一次尾部（不能靠版本命中短路）——只在文件真的不可读时发生，可接受。
 			return formatRunCard(formatCardHeader(runId, attempt(), receipt()), cachedEvents, expanded, theme);
 		},
 		invalidate(): void {

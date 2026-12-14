@@ -416,7 +416,7 @@ test("不完整的读不许推进版本：一次短读之后文件恢复可读�
 	writeFileSync(eventsPath, '{"kind":"tool.call","name":"Bash","summary":"echo hi"}\n');
 	let mode: "short" | "full" = "short";
 	const card = createRunCardComponent(dir, "partial", false, theme, undefined, (path) =>
-		mode === "short" ? { lines: [], readBytes: 0, complete: false } : readTailLines(path),
+		mode === "short" ? { lines: [], readBytes: 0, version: "v1", complete: false } : readTailLines(path),
 	);
 	// 第一帧：短读 → 不显示动作，且**不缓存这个版本**
 	assert.ok(!card.render(80).join("\n").includes("echo hi"));

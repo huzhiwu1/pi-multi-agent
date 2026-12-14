@@ -5,7 +5,7 @@ import type { AgentName, Board, BoardRow, BoardState, RunResult } from "../core/
 import type { CostVector } from "../store/cost.js";
 import { PANEL_ACTION_WIDTH, PANEL_TAIL_LINES, RUNS_DIR, WIDGET_ON, WIDGET_ROWS } from "../core/config.js";
 import { toCardEvents, truncateAction } from "./run-card.js";
-import { fileVersionOf, readTailLines } from "../core/tail-read.js";
+import { readTailLines } from "../core/tail-read.js";
 import { formatAgentTarget } from "../core/agents-config.js";
 
 /**
@@ -182,7 +182,13 @@ export function boardLines(allRows: readonly BoardRow[], now = Date.now(), visib
 	return [head, ...lines];
 }
 
-export function createBoard(getCtx: () => ExtensionContext | undefined, store: BoardState, isolateErrors = false): Board {
+export function createBoard(
+	getCtx: () => ExtensionContext | undefined,
+	store: BoardState,
+	isolateErrors = false,
+	/** 测试注入点：验证"不完整快照不许沿用上一个焦点的动作"。生产调用不传。 */
+	readTail: typeof readTailLines = readTailLines,
+): Board {
 	/**
 	 * 当前焦点 run 的事件尾部（底部面板的第二段）。
 	 *
@@ -200,22 +206,21 @@ export function createBoard(getCtx: () => ExtensionContext | undefined, store: B
 		// 目录必须与 follow-view 同源（state.runsDir）：board 自己读模块常量时，
 		// 走覆盖根的调用方（测试/嵌入）会看到"跟随说有 run、面板却空着"。
 		const eventsPath = join(store.runsDir ?? RUNS_DIR, focus.id, "events.jsonl");
-		const version = fileVersionOf(eventsPath);
-		if (!version) {
-			// 事件流还没建（派发后几百毫秒）或已被 prune：不能沿用上一个 run 的尾部（串台）。
-			tailCache = { key: `missing:${eventsPath}`, lines: [] };
+		const snapshot = readTail(eventsPath);
+		// 焦点切换后第一次读可能就是"文件还没建"（派发后几百毫秒）：这时**不许**沿用上一个 run 的动作
+		// （评审实测的串台）。判断依据是缓存键属于这条路径，而不是"有没有缓存"。
+		const belongsToPath = tailCache.key.startsWith(`${eventsPath}|`);
+		if (!snapshot.complete) {
+			// 不完整：宁可空着，也不把别的 run（或上一帧的半截）贴到这个焦点下面。
+			if (!belongsToPath) tailCache = { key: `${eventsPath}|missing`, lines: [] };
 			return tailCache.lines;
 		}
-		const key = `${eventsPath}:${version}`;
+		const key = `${eventsPath}|${snapshot.version}`;
 		if (key !== tailCache.key) {
-			const snapshot = readTailLines(eventsPath);
-			// 只缓存完整快照：半截读写进缓存后，文件恢复可读也不会再重读（评审 R1）。
-			if (snapshot.complete) {
-				const actions = toCardEvents(snapshot.lines)
-					.filter((event) => event.kind === "tool" || event.kind === "command")
-					.slice(-PANEL_TAIL_LINES);
-				tailCache = { key, lines: actions.map((event) => paint("dim", `   → ${truncateAction(event.text, PANEL_ACTION_WIDTH)}`)) };
-			}
+			const actions = toCardEvents(snapshot.lines)
+				.filter((event) => event.kind === "tool" || event.kind === "command")
+				.slice(-PANEL_TAIL_LINES);
+			tailCache = { key, lines: actions.map((event) => paint("dim", `   → ${truncateAction(event.text, PANEL_ACTION_WIDTH)}`)) };
 		}
 		return tailCache.lines;
 	}

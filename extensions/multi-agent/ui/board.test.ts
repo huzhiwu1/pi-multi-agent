@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createBoard } from "./board.js";
+import { readTailLines } from "../core/tail-read.js";
 import { formatAgentTarget } from "../core/agents-config.js";
 import { createExtensionState } from "../app/state.js";
 import type { BoardState } from "../core/types.js";
@@ -353,4 +354,42 @@ test("焦点切到文件还没建的 run 时不许沿用上一个 run 的动作�
 	assert.ok(!body.some((line) => line.includes("old cmd")), `不许串台：\n${body.join("\n")}`);
 	rmSync(runsRoot, { recursive: true, force: true });
 	ctx = undefined;
+});
+
+test("切焦点遇到不完整读：不许把上一个 run 的动作贴到新焦点下面，恢复后要显示 B", () => {
+	const runsRoot = mkdtempSync(join(tmpdir(), "board-short-"));
+	const calls: any[][] = [];
+	const ctx = { ui: { setWidget: (...args: any[]) => calls.push(args) } } as unknown as ExtensionContext;
+	const store: BoardState = { boardRows: new Map(), runsDir: runsRoot };
+	let shortFor: string | undefined;
+	const board = createBoard(() => ctx, store, false, ((path: string) => {
+		if (shortFor && path.includes(shortFor)) return { lines: [], readBytes: 0, version: "", complete: false };
+		return readTailLines(path);
+	}) as typeof readTailLines);
+	const oldId = `old-${Date.now()}`;
+	const newId = `new-${Date.now()}`;
+	mkdirSync(join(runsRoot, oldId), { recursive: true });
+	mkdirSync(join(runsRoot, newId), { recursive: true });
+	writeFileSync(join(runsRoot, oldId, "events.jsonl"), JSON.stringify({ kind: "tool.call", name: "Bash", summary: "old cmd" }) + "\n");
+	writeFileSync(join(runsRoot, newId, "events.jsonl"), JSON.stringify({ kind: "tool.call", name: "Bash", summary: "new cmd" }) + "\n");
+	board.boardAdd(oldId, "codex", "旧任务");
+	board.boardDraw(); // 焦点在 old（最新）
+	assert.ok((calls.pop()![1] as string[]).some((line: string) => stripAnsi(line).includes("old cmd")));
+
+	// 新任务成为最新焦点，但这一帧它的读不完整
+	shortFor = newId;
+	board.boardAdd(newId, "codex", "新任务");
+	board.boardDraw();
+	const body = (calls.pop()![1] as string[]).map(stripAnsi);
+	assert.ok(!body.some((line: string) => line.includes("old cmd")), `串台：\n${body.join("\n")}`);
+
+	// 恢复可读：必须显示 B 自己的动作
+	shortFor = undefined;
+	board.boardDraw();
+	const recovered = (calls.pop()![1] as string[]).map(stripAnsi);
+	assert.ok(
+		recovered.some((line: string) => line.includes("new cmd")),
+		`没恢复：\n${recovered.join("\n")}`,
+	);
+	rmSync(runsRoot, { recursive: true, force: true });
 });

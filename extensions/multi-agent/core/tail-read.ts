@@ -20,11 +20,22 @@ import { closeSync, fstatSync, openSync, readSync, statSync } from "node:fs";
  */
 export function fileVersionOf(path: string): string {
 	try {
-		const stat = statSync(path, { bigint: true });
-		return `${stat.ino}:${stat.size}:${stat.mtimeNs}`;
+		return versionOfStat(statSync(path, { bigint: true }));
 	} catch {
 		return "";
 	}
+}
+
+/**
+ * 版本串：`dev:ino:size:mtimeNs`。
+ *
+ * 为什么带 `dev`（评审 R2 的跨环境意见）：inode 只在**同一设备内**唯一；容器 overlay / 跨设备 bind mount
+ * 上，不同文件的 inode 可能撞号，缺 dev 会把两个文件当成同一个版本。
+ * 注意契约是「元数据版本」：NFS 属性缓存、被恢复的 mtime、硬链接别名改写仍可能看不见——
+ * 那不是键能解决的问题，是"缓存只用于渲染"的边界。
+ */
+function versionOfStat(stat: { dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint }): string {
+	return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}`;
 }
 
 /**
@@ -35,7 +46,32 @@ export function fileVersionOf(path: string): string {
 export interface TailSnapshot {
 	lines: string[];
 	readBytes: number;
+	/**
+	 * 这份快照对应的版本，**取自打开的那个描述符**（而不是先 stat 路径再读）。
+	 * 轮转/替换发生在两者之间时，路径版本会和实际读到的内容不一致（评审 R2）。
+	 */
+	version: string;
 	complete: boolean;
+}
+
+/**
+ * 末尾被切断的多字节序列的起点（返回可安全解码的长度）。
+ *
+ * 为什么不能"解码后砍掉 U+FFFD"（评审 R3）：文件里**合法**存在 U+FFFD 时，那句话也成立，
+ * 于是正常的替换符会被误删。正确做法是在字节层判断：从末尾回看续字节，
+ * 用首字节算应有长度，缺几个就切掉几个。
+ */
+function safeUtf8Length(bytes: Buffer): number {
+	let index = bytes.length - 1;
+	let continuations = 0;
+	while (index >= 0 && continuations < 3 && (bytes[index] & 0xc0) === 0x80) {
+		index -= 1;
+		continuations += 1;
+	}
+	if (index < 0) return bytes.length;
+	const lead = bytes[index];
+	const need = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 1;
+	return continuations + 1 < need ? index : bytes.length;
 }
 
 /** 文件缺失或正在轮转时允许这一帧为空，观察面仍可渲染其余信息。 */
@@ -46,8 +82,10 @@ export function readTailLines(
 	try {
 		const descriptor = openSync(path, "r");
 		try {
-			// 从打开的文件取尺寸，避免轮转时用旧文件的偏移读新文件。
-			const { size } = fstatSync(descriptor);
+			// 从打开的文件取尺寸与版本：避免轮转时用旧文件的偏移读新文件，也让缓存键描述"实际读到的那份"。
+			const stat = fstatSync(descriptor, { bigint: true });
+			const version = versionOfStat(stat);
+			const size = Number(stat.size);
 			const offset = Math.max(0, size - maxBytes);
 			const probe = offset > 0 ? 1 : 0;
 			const buffer = Buffer.alloc(size - offset + probe);
@@ -61,17 +99,15 @@ export function readTailLines(
 				const newline = bytes.indexOf(0x0a);
 				start = newline === -1 ? readBytes : newline + 1;
 			}
-			const decoded = start < readBytes ? bytes.subarray(start).toString("utf8") : "";
-			// 短读可能把最后一个多字节字符切成半个 → decode 出 U+FFFD。这一帧不完整时就丢掉残片，
-			// 宁可少一行也不要给用户看 ""。
-			const text = complete ? decoded : decoded.replace(/\uFFFD$/u, "");
+			const body = bytes.subarray(start);
+			const text = body.length ? body.subarray(0, safeUtf8Length(body)).toString("utf8") : "";
 			const lines = text ? text.split("\n") : [];
 			if (lines.at(-1) === "") lines.pop();
-			return { lines, readBytes, complete };
+			return { lines, readBytes, version, complete };
 		} finally {
 			closeSync(descriptor);
 		}
 	} catch {
-		return { lines: [], readBytes: 0, complete: false };
+		return { lines: [], readBytes: 0, version: "", complete: false };
 	}
 }
