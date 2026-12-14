@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatProfileHint, type CheckedAgentsConfig } from "./agents-config.js";
+import { cliModelCacheSize, formatProfileHint, readCliDefaultModel, type CheckedAgentsConfig } from "./agents-config.js";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 /**
  * 账户清单是**模型选路的输入**，不是给人看的装饰。
@@ -34,4 +37,46 @@ test("单账户时不拼接多余内容", () => {
 
 test("没有登记的账户时如实写「无」，不编造", () => {
 	assert.match(formatProfileHint({}), /本机已注册：无/);
+});
+
+/**
+ * ③ CLI 模型缓存（2026-12-14）：改配置必须立刻生效，且键不随编辑次数膨胀。
+ *
+ * 现场：底部面板 400ms 一帧，`formatAgentTarget` 每次回退都同步读一遍
+ * `~/.codex/config.toml` / qoder `settings.json`（无缓存）。引入缓存后，
+ * "改完配置不生效"是最容易付出代价的方向，所以这条反向断言比正向更重要。
+ */
+test("CLI 模型缓存：重复读命中、改内容立刻生效、切换 CODEX_HOME 不串味", (t) => {
+	const homeA = mkdtempSync(join(tmpdir(), "cli-model-a-"));
+	const homeB = mkdtempSync(join(tmpdir(), "cli-model-b-"));
+	const prev = process.env.CODEX_HOME;
+	t.after(() => {
+		if (prev === undefined) delete process.env.CODEX_HOME;
+		else process.env.CODEX_HOME = prev;
+		rmSync(homeA, { recursive: true, force: true });
+		rmSync(homeB, { recursive: true, force: true });
+	});
+
+	process.env.CODEX_HOME = homeA;
+	writeFileSync(join(homeA, "config.toml"), 'model = "gpt-A"\nmodel_reasoning_effort = "low"\n');
+	assert.deepEqual(readCliDefaultModel("codex"), { model: "gpt-A", effort: "low", source: "config.toml" });
+	assert.equal(readCliDefaultModel("codex").model, "gpt-A", "第二次必须命中缓存且结果一致");
+
+	// 改内容 → mtimeNs 必变 → 下一帧必须拿到新模型（缓存不许让改配置失效）
+	writeFileSync(join(homeA, "config.toml"), 'model = "gpt-B"\nmodel_reasoning_effort = "high"\n');
+	assert.equal(readCliDefaultModel("codex").model, "gpt-B", "改配置必须立刻生效");
+
+	// 版本在值里、不在键里：反复编辑同一个文件也不该新增条目
+	assert.ok(cliModelCacheSize() <= 4, `键不该随编辑次数增长：${cliModelCacheSize()}`);
+
+	// 换 CODEX_HOME → 另一个键，读到另一份配置
+	writeFileSync(join(homeB, "config.toml"), 'model = "gpt-C"\n');
+	process.env.CODEX_HOME = homeB;
+	assert.equal(readCliDefaultModel("codex").model, "gpt-C", "不同路径不许串味");
+
+	// stat 失败（文件不存在）仍走真读 → 如实返回"未配置"，不靠缓存猜
+	const empty = mkdtempSync(join(tmpdir(), "cli-model-empty-"));
+	t.after(() => rmSync(empty, { recursive: true, force: true }));
+	process.env.CODEX_HOME = empty;
+	assert.equal(readCliDefaultModel("codex").source, "未配置");
 });

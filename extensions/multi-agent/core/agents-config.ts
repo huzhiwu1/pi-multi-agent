@@ -4,6 +4,8 @@ import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "n
 import { AGENT_DIR, QODER_EFFORT, QODER_MODEL, DEFAULT_BRIEF_LIMITS, agentsFile } from "./config.js";
 import { spawnSync } from "node:child_process";
 import { basename, join, resolve } from "node:path";
+import { fileVersionOf } from "./tail-read.js";
+import { rememberBounded } from "./sys.js";
 import { homedir } from "node:os";
 
 /**
@@ -369,21 +371,61 @@ export function describeAgentModel(agent: AgentName): string {
  * · qoder → `<configDir>/settings.json`（model.name 与 preferences["qoder/<name>"].reasoning.effort）
  * 读不到就返回空，由调用方标注「未配置」，绝不编造模型名。
  */
-export function readCliDefaultModel(agent: AgentName, configDir?: string): { model?: string; effort?: string; source: string } {
+export interface CliModelConfig {
+	model?: string;
+	effort?: string;
+	source: string;
+}
+
+/**
+ * CLI 配置路径：键与内容都绑定"解析后的绝对路径"，`CODEX_HOME` / `configDir` 不同就不会串味。
+ */
+function cliConfigPath(agent: AgentName, configDir?: string): string {
 	const home = homedir();
+	if (agent === "codex") return join(process.env.CODEX_HOME || join(home, ".codex"), "config.toml");
+	return join(configDir ? resolve(home, configDir.replace(/^~(?=\/|$)/, home)) : join(home, ".qoder-cn"), "settings.json");
+}
+
+function parseCliModel(agent: AgentName, path: string): CliModelConfig {
+	if (agent === "codex") {
+		const text = readFileSync(path, "utf8");
+		const model = text.match(/^\s*model\s*=\s*"([^"]+)"/m)?.[1];
+		const effort = text.match(/^\s*model_reasoning_effort\s*=\s*"([^"]+)"/m)?.[1];
+		return { model, effort, source: "config.toml" };
+	}
+	const parsed = JSON.parse(readFileSync(path, "utf8"));
+	const name = parsed?.model?.name;
+	const effort = name ? parsed?.model?.preferences?.[`qoder/${name}`]?.reasoning?.effort : undefined;
+	return { model: name, effort, source: "settings.json" };
+}
+
+/**
+ * 缓存条目：**版本在值里，不在键里**。
+ *
+ * 键里放版本会让每次改配置都新增一个键，256 条上限下很快把"另一个路径"的条目挤出去
+ * （评审 R3：反复编辑 A 会让 B 一直不命中）。键按"agent + 绝对路径"，值记住读到时的版本，
+ * 用版本比对决定命中——同一路径只有一个条目，改多少次都只占一条。
+ */
+const cliModelCache = new Map<string, { version: string; value: CliModelConfig }>();
+
+/** 测试观测：清掉缓存并读当前条数（不导出 Map，避免外部乱写）。 */
+export function cliModelCacheSize(): number {
+	return cliModelCache.size;
+}
+
+export function readCliDefaultModel(agent: AgentName, configDir?: string): CliModelConfig {
+	const path = cliConfigPath(agent, configDir);
+	const key = `${agent}|${path}`;
+	// 预检版本与读内容用同一口径（core/tail-read 的 dev:ino:size:mtimeNs）：
+	// 原子替换（换 inode）与同一毫秒原地改写都能识别。
+	const version = fileVersionOf(path);
+	const hit = cliModelCache.get(key);
+	// stat 失败（文件不存在/无权限）时**仍走真读**：让原来的 catch 决定"未配置"，而不是靠缓存猜。
+	if (version !== "" && hit !== undefined && hit.version === version) return hit.value;
 	try {
-		if (agent === "codex") {
-			const dir = process.env.CODEX_HOME || join(home, ".codex");
-			const text = readFileSync(join(dir, "config.toml"), "utf8");
-			const model = text.match(/^\s*model\s*=\s*"([^"]+)"/m)?.[1];
-			const effort = text.match(/^\s*model_reasoning_effort\s*=\s*"([^"]+)"/m)?.[1];
-			return { model, effort, source: "config.toml" };
-		}
-		const dir = configDir ? resolve(home, configDir.replace(/^~(?=\/|$)/, home)) : join(home, ".qoder-cn");
-		const parsed = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"));
-		const name = parsed?.model?.name;
-		const effort = name ? parsed?.model?.preferences?.[`qoder/${name}`]?.reasoning?.effort : undefined;
-		return { model: name, effort, source: "settings.json" };
+		const value = parseCliModel(agent, path);
+		if (version !== "") rememberBounded(cliModelCache, key, { version, value });
+		return value;
 	} catch {
 		return { source: "未配置" };
 	}

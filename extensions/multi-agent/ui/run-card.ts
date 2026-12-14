@@ -337,6 +337,8 @@ export function createRunCardComponent(
 	readText?: (path: string) => string,
 	/** 测试注入点：验证"不完整快照不许推进版本"（评审 R1）。生产调用不传。 */
 	readTail: typeof readTailLines = readTailLines,
+	/** 测试注入点：版本预检。与 readTail 分开注入，才能断言"命中时一次都没读"。 */
+	versionOf: (path: string) => string = fileVersionOf,
 ) {
 	const eventsPath = join(runDir, "events.jsonl");
 	let cachedVersion = "";
@@ -360,14 +362,20 @@ export function createRunCardComponent(
 	const receipt = cacheHeaderFile("receipt.json");
 	return {
 		render(_width: number): string[] {
-			// 版本来自**读到的那个描述符**（快照自带）：先 stat 路径再读，轮转时会把另一份内容记在这个版本下。
-			const snapshot = readTail(eventsPath);
-			if (snapshot.complete && snapshot.version !== cachedVersion) {
-				cachedEvents = toCardEvents(snapshot.lines);
-				cachedVersion = snapshot.version;
+			// 乐观锁：先花一次 statSync 判断"要不要读"，命中就不读（评审：预检用路径版本，写键用快照版本）。
+			// 预检命中后恰好轮转 → 本帧可能旧一帧，下一帧版本不同自然重读；这样不会把内容记在错误的版本下。
+			const statVersion = versionOf(eventsPath);
+			if (statVersion !== cachedVersion) {
+				const snapshot = readTail(eventsPath);
+				// 写键必须用**快照自带**版本（打开的描述符上的版本），而不是预检版本：
+				// 两者之间发生替换时，预检版本描述的是另一份文件。
+				if (snapshot.complete) {
+					cachedEvents = toCardEvents(snapshot.lines);
+					cachedVersion = snapshot.version;
+				}
+				// 不完整时保留上一帧内容且不推进版本（评审 R1）。
 			}
-			// 不完整时保留上一帧内容且不推进版本：否则一次竞争读失败会被永久缓存（评审 R1）。
-			// 代价是每帧都要读一次尾部（不能靠版本命中短路）——只在文件真的不可读时发生，可接受。
+			// 命中分支同样要重算头部：回执迟到/耗时秒数都靠这里刷新，短路掉会让卡片冻住。
 			return formatRunCard(formatCardHeader(runId, attempt(), receipt()), cachedEvents, expanded, theme);
 		},
 		invalidate(): void {

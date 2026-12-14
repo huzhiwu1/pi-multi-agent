@@ -25,7 +25,7 @@ import {
 	type CardEvent,
 	type CardHeader,
 } from "./run-card.js";
-import { readTailLines } from "../core/tail-read.js";
+import { fileVersionOf, readTailLines } from "../core/tail-read.js";
 
 const theme = { bold: (text: string) => text, fg: (_color: string, text: string) => text };
 const header: CardHeader = { runId: "mxm0ugn1-state-machine", agent: "qoder", profile: "qoder-agent", status: "running" };
@@ -436,4 +436,47 @@ test("动作行去壳：codex 的 /bin/zsh -lc 包装与 pipefail 前缀不许�
 	);
 	assert.equal(event?.text, `Bash rg --files -g "*.ts" extensions | wc -l`);
 	assert.ok(!event?.text.includes("/bin/zsh"), "外壳不许漏到卡片上");
+});
+
+test("版本预检命中时一次都不读；追加后重读；预检≠快照时用快照版本写键", (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "run-card-lock-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const eventsPath = join(dir, "events.jsonl");
+	writeFileSync(eventsPath, '{"kind":"tool.call","name":"Bash","summary":"echo one"}\n');
+	let reads = 0;
+	let versions = 0;
+	let forcedVersion: string | undefined;
+	const card = createRunCardComponent(
+		dir,
+		"lock",
+		false,
+		theme,
+		undefined,
+		(path) => {
+			reads += 1;
+			return readTailLines(path);
+		},
+		(path) => {
+			versions += 1;
+			return forcedVersion ?? fileVersionOf(path);
+		},
+	);
+	// 200 帧：版本预检 200 次，尾读只发生首帧 1 次
+	for (let i = 0; i < 200; i += 1) card.render(80);
+	assert.equal(versions, 200, "每帧一次预检 statSync");
+	assert.equal(reads, 1, "命中时不许读");
+
+	// 追加一行：下一次必然重读，且能看到新动作
+	appendFileSync(eventsPath, '{"kind":"tool.call","name":"Bash","summary":"echo two"}\n');
+	assert.match(card.render(80).join("\n"), /echo two/);
+	assert.equal(reads, 2);
+
+	// 预检版本与快照版本不一致（轮转竞态）：写键用快照版本；下一帧预检等于快照版本时跳过读
+	const snapshotVersion = fileVersionOf(eventsPath);
+	forcedVersion = "9999:0:0:0"; // 预检看到另一个版本 → 触发读
+	card.render(80);
+	const readsAfterRace = reads;
+	forcedVersion = snapshotVersion; // 下一帧预检 = 快照版本 → 不许再读
+	card.render(80);
+	assert.equal(reads, readsAfterRace, "预检等于快照版本时必须跳过尾读");
 });

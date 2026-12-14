@@ -70,7 +70,13 @@ export function processAlive(pid: unknown): boolean | undefined {
  * "最久未使用"，而精确 LRU 的 bookkeeping 比它省下的内存更贵。
  */
 const CACHE_LIMIT = 256;
-function remember<K, V>(cache: Map<K, V>, key: K, value: V): void {
+/**
+ * 导出给别的模块复用的同一套有界写入：上限**固定**（不开放 limit 参数）。
+ *
+ * 为什么不开放上限：调用方一旦能传 1e6，"有界"就退化成注释。各模块自己持有 Map、
+ * 这里只借"超限就 FIFO 淘汰"的写法——缓存的所有权仍在使用方。
+ */
+export function rememberBounded<K, V>(cache: Map<K, V>, key: K, value: V): void {
 	cache.set(key, value);
 	if (cache.size <= CACHE_LIMIT) return;
 	for (const oldest of cache.keys()) {
@@ -78,6 +84,7 @@ function remember<K, V>(cache: Map<K, V>, key: K, value: V): void {
 		if (cache.size <= CACHE_LIMIT) break;
 	}
 }
+const remember: typeof rememberBounded = rememberBounded;
 /** 观测用：测试要断言"不会无限长"，而不是去读私有字段。 */
 export function cacheSizes(): { start: number; repo: number } {
 	return { start: startCache.size, repo: repoCache.size };
