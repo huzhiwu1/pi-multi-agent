@@ -130,6 +130,7 @@ flowchart LR
 | `heartbeat.json` | runner | 停滞判定、看板 | 还活着的证据（phase 分档，`finalizing` 静默不算卡死） |
 | `progress.log` | runner | 人 | 阶段摘要，模型不看 |
 | `receipt.json` | `store/receipt.ts`（先写回执再改终态） | 人、合并门、恢复逻辑 | **唯一结论**：五态 + 产物 + 命令 + `next` |
+| `wake.json` | `store/wake-receipt.ts`（作业收尾时按 run 写） | 人（排查"跑完没通知"） | 投递事实：`mode`（triggerTurn/followUp/nextTurn/skipped）、`idle`、`delivered`、`error` |
 | `ledger/<仓库>.md` | `store/ledger.ts` | 下一次 brief | 人读的历史（JSONL 双写属 M5.8） |
 
 ### 3.4 两条横切：契约与治理

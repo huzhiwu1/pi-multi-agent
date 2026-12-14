@@ -204,6 +204,12 @@ frontmatter 字段（只列影响派发的）：
 | `tools` | 写进 brief 的工具白名单 | **提示词约束，不是进程级强制**——外部 CLI 没有 `--tools` |
 | `skills` / `responsibilities` / `forbiddenActions` | 注入 brief 的技能索引与行为约束 | — |
 
+### 5.1.1 作业收工通知会合批
+
+多个后台作业在 **600ms 内**先后收工，只发**一条**消息、只唤醒一次（单条时文案不变）。
+每个 run 的投递事实会写进 `<run>/wake.json`（`mode` / `idle` / `delivered` / `error`）——
+"跑完了怎么没通知我"可以直接查这个文件，而不是靠猜。
+
 ### 5.2 两阶段：先计划，批准后再实现
 
 ```ts
