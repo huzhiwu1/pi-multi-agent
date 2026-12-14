@@ -2859,9 +2859,10 @@ else pi.sendMessage(message, { deliverAs: "followUp" });
 → 直接返回错误，并按状态给出下一步的确切调用（`codex_plan approve/reject` 或
 `delegate({resumeRun, planOnly:true, task:"…"})`）。用例 6 条（含前缀命中与 approved 放行）。
 
-**待修（第二条）**：跨 run 的 `revisions` 携带。方案二选一：① resume 时把旧 `plan.json` 的 revisions
-带进新 run（`submitPlan` 增加 seed）；② 计划修订复用原 runDir（改 run 身份语义，需评审）。
-在定之前，封顶只对**同一个 run 内**成立——写进 README 的行为说明。
+**已修（第二条，同日）**：`carryPlanRevisions(runDir, resumeRef, runsDir)` 在 `prepareRunDir` 播种上一轮
+已用修订次数（state=planning）；`submitPlan` 本来就沿用 `current.revisions`，于是跨 run 后
+`REVISE_LIMIT` 仍封得住。用例：2 次修订 → resume 新目录 → 再退 1 次到 3 → 再退一次 cancelled；
+另有一条反向断言：同一目录自己 resume 自己不许改写已有记录。
 
 **同时确认的两条误报**（记下来避免下次重查）：
 - handoff 的 `path` 是"相对接收方 cwd"，预检与运行同一解析式（`ui/brief.ts:16`、`run/orchestrator/prepare.ts:30`）→ 不是缺陷。

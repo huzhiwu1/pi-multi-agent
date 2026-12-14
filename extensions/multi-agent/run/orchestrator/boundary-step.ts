@@ -4,6 +4,8 @@
  * 对应 ARCHITECTURE-V4 §3.1 的 spawn / connect / report 三个边界。任何一个钩子抛错都不能
  * 影响派发（钩子内部已 try/catch，这里再兜一层：取证是诊断手段，不是主路径）。
  */
+import { dirname } from "node:path";
+import { carryPlanRevisions } from "../plan-approval.js";
 import { readSubmittedReport } from "../../core/report-tool.js";
 import { isSent, markSent, readMessages } from "../../core/message-channel.js";
 import { BOUNDARY_CODES, formatBoundaryError, formatBoundaryMeta } from "../../core/boundary-codes.js";
@@ -101,5 +103,7 @@ export function prepareRunDir(spec: TaskSpec, runDir: string, runId: string, wor
 	if (fenced) return fenced;
 	markSpawn(runDir); // 边界取证三钩子之一：派发起点（fencing 通过之后才算真的开始了）
 	applyResumeNotes(spec, worktree, runDir);
+	// 修订次数跨 run 延续：否则 resume 新建 runDir → revisions 归零 → 3 轮封顶失效（I-092）。
+	carryPlanRevisions(runDir, spec.resume, dirname(runDir));
 	return undefined;
 }

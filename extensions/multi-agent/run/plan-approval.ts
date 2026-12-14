@@ -13,7 +13,7 @@
  * （当前是 Pi 主 agent，将来可以是人）。
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { atomicWriteJson } from "../core/atomic-write.js";
 
 export type PlanState = "planning" | "awaitingApproval" | "revising" | "approved" | "cancelled";
@@ -139,6 +139,23 @@ export function planGateError(resumeRef: string | undefined, runsDir: string, pl
 			? `先批准或退回：codex_plan({run:"${resumeRef}", action:"approve"|"reject", reason:"…"})`
 			: `先把计划改到能批准为止：delegate({resumeRun:"${resumeRef}", planOnly:true, task:"<修改意见>"})`;
 	return `上一个 run 的计划还没批准（plan.json = ${plan.state}${plan.rejection ? `，退回理由：${plan.rejection}` : ""}）。${next}`;
+}
+
+/**
+ * 跨 run 的修订计数：`resumeRun` 会新建 runDir，`submitPlan` 从 0 开始 → `REVISE_LIMIT` 封顶被绕过，
+ * 旧 run 的 plan.json 永远停在 revising（I-092 第二条）。
+ *
+ * 做法：新 run 开跑时把上一轮已用的修订次数**播种**进来（state=planning），
+ * `submitPlan` 会沿用 `current.revisions`。不覆盖本轮已有记录——只在新 run 还没写过计划时播种。
+ */
+export function carryPlanRevisions(runDir: string, resumeRef: string | undefined, runsDir: string): void {
+	if (!resumeRef) return;
+	const previous = findPlanRunDir(resumeRef, runsDir);
+	if (!previous || resolve(previous) === resolve(runDir)) return;
+	const prior = readPlan(previous);
+	if (!prior?.revisions) return;
+	if (readPlan(runDir)) return;
+	writePlan(runDir, { state: "planning", revisions: prior.revisions });
 }
 
 /** 与 `/codex merge` 同口径的前缀匹配：resume 既可能是完整 runId，也可能是一段可识别前缀。 */

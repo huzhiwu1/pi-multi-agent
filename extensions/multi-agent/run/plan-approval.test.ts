@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
+	carryPlanRevisions,
 	planGateError,
 	REVISE_LIMIT,
 	approvePlan,
@@ -107,4 +108,30 @@ test("计划未批准时 resume 实现被拒；planOnly / approved / 无计划�
 
 	approvePlan(dir);
 	assert.equal(planGateError(runId, runsDir, false), undefined, "批准后放行");
+});
+
+test("修订计数跨 run 延续：resume 新建目录后 REVISE_LIMIT 仍封得住", (t) => {
+	const runsDir = mkdtempSync(join(tmpdir(), "plan-carry-"));
+	t.after(() => rmSync(runsDir, { recursive: true, force: true }));
+	const oldDir = join(runsDir, "old-run");
+	const newDir = join(runsDir, "new-run");
+	mkdirSync(oldDir);
+	mkdirSync(newDir);
+	writePlan(oldDir, { state: "revising", plan: "v1", revisions: 2, rejection: "再改" });
+
+	carryPlanRevisions(newDir, "old-run", runsDir);
+	assert.equal(readPlan(newDir)?.revisions, 2, "新 run 必须继承已用修订次数");
+	submitPlan(newDir, "v2");
+	assert.equal(readPlan(newDir)?.revisions, 2, "提交计划不许把计数清零");
+
+	// 再退一次就到上限：REVISE_LIMIT=3 → 2+1=3 仍未超，再退一次就 cancelled
+	rejectPlan(newDir, "还是不行");
+	assert.equal(readPlan(newDir)?.revisions, 3);
+	const last = rejectPlan(newDir, "最后");
+	assert.equal(last.cancelled, true, "跨 run 之后封顶仍然生效");
+
+	// 同一目录重复播种不许覆盖已写记录
+	const same = join(runsDir, "old-run");
+	carryPlanRevisions(same, "old-run", runsDir);
+	assert.equal(readPlan(same)?.revisions, 2, "自己 resume 自己：不播种、不改写");
 });
