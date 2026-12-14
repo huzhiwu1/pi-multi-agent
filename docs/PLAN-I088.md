@@ -151,3 +151,53 @@ node scripts/arch-map.mjs           # W4 后反向边消失，ARCH-MAP 更新
 2. **不做"三处渲染完全统一"**：三者语义不同（存档 / 摘要 / 事件流），强行统一会做出一个谁都不像的组件；本方案只统一"过滤与截断"这两个可复用的纯函数。
 3. **不动 `events.jsonl` 契约**：字段、轮转、seq 语义一律不变——改了会让既有 run 的卡片全部读不出。
 4. **不顺手改 `follow-view` 的 `ctrl+shift+w` 绑定**：只对 kitty 协议终端有效，注释已写清；删掉会损失那部分终端的可用性。
+---
+
+# PLAN-I088 第二阶段（2026-12-14 续）：③ CLI 模型缓存 → ① 每帧读的成本
+
+> 状态：待评审。顺序按"代价直接程度"：③ 改动最小、调用方最多；① 需要实测数据支撑取舍。
+> ② （`store → run`、`core → store` 反向依赖）不在本阶段——它横跨三层，需要独立方案与评审。
+
+## ③ `readCliDefaultModel` 加有界缓存
+
+**现状**（`core/agents-config.ts:372-390`）：函数体就是同步 `readFileSync`（codex `config.toml` / qoder
+`settings.json`），无缓存。调用方：`ui/agent-status.ts:44`（页脚）、`core/agents-config.ts:403`
+（`formatAgentTarget`，卡片与面板每帧都会走）。底部面板 400ms 一帧 → 每秒十几次文件读。
+
+**做法**：
+1. `core/sys.ts` 把私有的 `remember()` 导出成 `rememberBounded(cache, key, value, limit = 256)`（复用同一套 FIFO 淘汰）。
+2. `readCliDefaultModel` 内建缓存：键 = `${agent}|${resolve(配置路径)}|${mtimeNs}`，值 = `{model, effort, source}`。
+   - **路径先解析再 stat**：`CODEX_HOME` 切换、`configDir` 不同都落到不同键；
+   - **键含 mtimeNs**：用户 `/agent model` 或手改配置后，下一帧必须读到新值（这是"不缓存"原来天然正确的性质，
+     缓存后必须由键保证）；
+   - stat 失败（文件不存在）→ 不走缓存直接进原 catch 分支，返回 `source: "未配置"`。
+3. 上限用 `rememberBounded` 的默认 256；每个"改过配置"的版本占一个键，长会话也不会无限涨。
+
+**判据**：
+- 同一配置连续调用 200 次 → 实际 `readFileSync` 次数 = 1（注入计数器）；
+- 改文件内容（mtimeNs 必变）→ 下一次调用拿到新模型（这条是反向断言：缓存不许让改配置失效）；
+- `CODEX_HOME` 指到另一个目录 → 键不同、读到另一份配置；
+- 缓存条数有上限（照抄 `core/sys-cache.test.ts` 形态，只锁"不会无限长"）。
+
+## ① 卡片每帧的 96KB 读：改成乐观锁
+
+**现状**（`ui/run-card.ts` `createRunCardComponent.render`）：为了拿"读到的那个描述符"的版本（第三轮评审 R2 的要求），
+把读放在了版本比较之前 → **每帧一次定位读**（≤96KB + open/close），即便内容没变。6 张卡 × 2.5 帧/秒 ≈ 1.4 MB/s。
+
+**做法**（乐观锁，两个版本都留着）：
+1. 每帧先 `statSync(path, { bigint: true })` 取版本（便宜）；
+2. 版本与缓存相同 → 直接返回缓存（**不读**）；
+3. 不同 → `readTailLines` 读一次，用**快照自带版本**写缓存；若快照版本与最初 stat 的版本不一致
+   （读的瞬间发生了替换/轮转）→ 本轮结果仍可用，但缓存键记快照版本，下一帧自然会重判。
+
+**为什么这样不会回到 R2 的老问题**：缓存键始终是"实际读到的内容"的版本（快照提供），
+stat 只用来决定"要不要读"。两者不一致时我们不会把内容记在错误的版本下。
+
+**判据**（用例）：
+- 文件不变时连续 render 200 次 → `readTail` 调用 1 次（首帧），`statSync` 200 次；
+- 文件追加后下一次 render 读到新行；
+- **注入一个"读到的版本 ≠ stat 版本"的快照** → 缓存键必须是快照版本（下一帧不重复解析，且内容不错位）。
+
+## 不做什么
+
+- 不动 `events.jsonl` 契约；不改三视图的渲染口径；不做 CLI 缓存的 TTL（mtime 已是失效依据，TTL 只会让"改完配置"多等一会）。
