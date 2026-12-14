@@ -1,5 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { AgentName, ExtensionState, Job, RunResult } from "../core/types.js";
+import { recordWake, type WakeMode } from "../store/wake-receipt.js";
 import { AGENT_DIR } from "../core/config.js";
 import { join } from "node:path";
 import { slug } from "../core/shell.js";
@@ -153,24 +154,39 @@ export function startDetachedJob({
 			// 唤醒策略：默认只在失败时唤醒（成功静默留档 = 不额外烧一次外部 agent 额度）
 			if (job.status === "awaiting" && !questionNotice) return;
 			const shouldWake = ok ? wakeOn === "done" : wakeOn !== "never";
+			const idle = state.lastCtx ? state.lastCtx.isIdle() : true;
+			// 三种投递模式都要留痕（I-091）：忙时 followUp 会延迟到下一轮边界，事后只有 wake.json 能证明"发过"。
+			const runDirs = results.map((result) => result.runDir).filter((dir): dir is string => Boolean(dir));
+			const record = (mode: WakeMode, delivered: boolean, error?: unknown) =>
+				recordWake(runDirs, {
+					at: Date.now(),
+					jobId,
+					mode,
+					idle,
+					delivered,
+					...(error === undefined ? {} : { error: String((error as Error)?.message ?? error).slice(0, 300) }),
+				});
 			if (!shouldWake) {
 				try {
 					// 用户下次说话时再进上下文；nextTurn 不触发新请求
 					pi.sendMessage(message, { deliverAs: "nextTurn" });
-				} catch {
-					/* ignore */
+					record("nextTurn", true);
+				} catch (error) {
+					record("nextTurn", false, error);
 				}
 				return;
 			}
 			try {
-				const idle = state.lastCtx ? state.lastCtx.isIdle() : true;
 				if (idle) pi.sendMessage(message, { triggerTurn: true });
 				else pi.sendMessage(message, { deliverAs: "followUp" });
-			} catch {
+				record(idle ? "triggerTurn" : "followUp", true);
+			} catch (error) {
 				try {
 					pi.sendMessage(message, { deliverAs: "followUp" });
-				} catch {
-					/* 唤醒失败：结果仍在 /codex jobs 里可查 */
+					record("followUp", true);
+				} catch (fallbackError) {
+					// 唤醒失败：结果仍在 /codex jobs 里可查；这里只负责把失败记下来
+					record("followUp", false, fallbackError ?? error);
 				}
 			}
 		})
