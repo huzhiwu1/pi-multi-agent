@@ -90,3 +90,15 @@ export function resolveRoleForTask<Definition extends RoleDefinition>(
 	assertRoleTightensProfile(role, request);
 	return { role, matchedBy };
 }
+
+/**
+ * 角色声明的 `model:` 只有一半能用：`.pi/agents/*.md`（上游格式）里写的是 Pi 的 `provider/model`
+ * （例 `anthropic/claude-opus-4-6`），那是 Pi 子会话的模型 id，传给 codex/qoder CLI 会直接失败。
+ *
+ * 判据：含 `/` 视为 Pi 模型 id → 忽略（回落到 profile/agents.json），别让一个兼容目录把整条派发打挂。
+ */
+export function cliRoleModel(role?: { defaultModel?: string }): string | undefined {
+	const model = role?.defaultModel?.trim();
+	if (!model || model.includes("/")) return undefined;
+	return model;
+}

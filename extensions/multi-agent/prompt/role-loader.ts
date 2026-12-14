@@ -8,7 +8,7 @@
  * 多一个依赖换来的是更宽的语法、更多"为什么这个字段没生效"的困惑。
  */
 import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AGENT_DIR } from "../core/config.js";
 import { resolveRoleForTask } from "./role.js";
@@ -19,6 +19,19 @@ export type LoadedRole = RoleDefinition & { profile?: string; body: string; sour
 const bundledRoles = fileURLToPath(new URL("../roles/", import.meta.url));
 
 /** `.pi/agents/` 是上游 pi-subagents 的目录约定；只有它允许省略 sandbox。 */
+/**
+ * `tools: read, grep, find` 这种 CSV 写法要拆开——上游 README 就是这种格式，
+ * 而我们的 frontmatter 解析器只会把整行当一个值（`[a,b]` 形式才拆）。
+ * 反直觉处：只在值里含逗号且**没有被引号包住**时才拆，避免把 `--flag=a,b` 这类工具参数拆坏。
+ */
+function expandCsv(values: string[] | undefined): string[] | undefined {
+	if (!values) return undefined;
+	const out = values.flatMap((value) =>
+		value.includes(",") && !/^(['"]).*\1$/u.test(value) ? value.split(",").map((part) => part.trim()) : [value],
+	);
+	return out.filter(Boolean);
+}
+
 function isUpstreamAgentFile(source: string): boolean {
 	return source.includes(`${join(".pi", "agents")}`);
 }
@@ -61,7 +74,9 @@ export function parseRoleFile(content: string, source: string): LoadedRole {
 			throw new Error(`${source}: invalid role frontmatter line: ${line}`);
 		}
 	}
-	const name = fields.get("name")?.[0];
+	// 上游 `.pi/agents/*.md` 通常**不写 name**，用文件名当名字（实测 `minimal.md` 只有 description）。
+	// 只在兼容目录这么做；我们自己的 roles/ 仍然要求显式 name，避免"文件名即契约"。
+	const name = fields.get("name")?.[0] ?? (isUpstreamAgentFile(source) ? basename(source).replace(/\.md$/u, "") : undefined);
 	const description = fields.get("description")?.[0];
 	const defaultSandbox = (fields.get("sandbox") ?? fields.get("defaultSandbox"))?.[0];
 	const stance = fields.get("stance")?.[0] ?? "worker";
@@ -90,7 +105,7 @@ export function parseRoleFile(content: string, source: string): LoadedRole {
 		defaultModel: fields.get("model")?.[0] ?? fields.get("defaultModel")?.[0],
 		defaultEffort: fields.get("thinking")?.[0] ?? fields.get("effort")?.[0] ?? fields.get("defaultEffort")?.[0],
 		allowedSkills: fields.get("skills") ?? fields.get("allowedSkills") ?? [],
-		allowedTools: fields.get("tools") ?? fields.get("allowedTools"),
+		allowedTools: expandCsv(fields.get("tools") ?? fields.get("allowedTools")),
 		responsibilities: fields.get("responsibilities") ?? [],
 		forbiddenActions: fields.get("forbiddenActions") ?? [],
 		body: match.input!.slice(match[0].length).trim(),

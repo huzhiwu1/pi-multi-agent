@@ -42,6 +42,7 @@ import { readSteeringHistory, recordSkippedReceipt, writeHandoff } from "../stor
 import { readLedger } from "../store/ledger.js";
 import { compileBriefing } from "./brief.js";
 import { resolveDelegationRole, type LoadedRole } from "../prompt/role-loader.js";
+import { cliRoleModel } from "../prompt/role.js";
 import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import { checkAgentsConfig, pickProfile, resolveModelSpec, loadAgentsConfig } from "../core/agents-config.js";
 import { updateIdentity } from "../core/run-identity.js";
@@ -207,7 +208,8 @@ export function createOrchestrator(
 			agent === "codex" ? { model: CODEX_MODEL, effort: CODEX_EFFORT } : { model: QODER_MODEL, effort: QODER_EFFORT },
 			loadAgentsConfig(),
 			// 角色声明的档位排在 task 之后、profile 之前：任务显式指定永远赢，角色是"这活适合什么模型"的自述。
-			{ model: role?.defaultModel, effort: role?.defaultEffort },
+			// `cliRoleModel` 会丢掉 Pi 风格的 `provider/model`（上游 `.pi/agents/*.md` 常见），否则 CLI 会因未知模型失败。
+			{ model: cliRoleModel(role), effort: role?.defaultEffort },
 		);
 		const configDir = prof.profile.configDir ? resolve(homedir(), prof.profile.configDir.replace(/^~(?=\/|$)/, homedir())) : undefined;
 		// 上下文窗口只对 qoder 有意义（codex 写在 config.toml 的 model_context_window）

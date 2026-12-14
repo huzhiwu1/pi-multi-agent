@@ -118,3 +118,27 @@ test("上游格式 .pi/agents/*.md：缺 sandbox 也能读，默认 workspace", 
 	writeFileSync(join(dir, "roles", "bad.md"), "---\nname: bad\ndescription: 缺 sandbox\n---\n");
 	assert.throws(() => loadRoles(dir), /requires name, description and sandbox/);
 });
+
+test("真上游文件（逐字引用）也能读：minimal.md 无 name，auditor.md 是 CSV tools", (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "role-verbatim-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	mkdirSync(join(dir, ".pi", "agents"), { recursive: true });
+	// 逐字来自 /tmp/pi-subagents/test/fixtures/.pi/agents/minimal.md（只有 description）
+	writeFileSync(
+		join(dir, ".pi", "agents", "minimal.md"),
+		'---\ndescription: "Minimal agent — only description and body."\n---\nA minimal agent.\n',
+	);
+	// 逐字来自上游 README 的 `.pi/agents/auditor.md` 示例
+	writeFileSync(
+		join(dir, ".pi", "agents", "auditor.md"),
+		"---\ncolor: red\ndescription: Security Code Reviewer\ntools: read, grep, find, bash\nmodel: anthropic/claude-opus-4-6\nthinking: high\nmax_turns: 30\n---\n\nYou are a security auditor.\n",
+	);
+	const roles = loadRoles(dir);
+	const minimal = roles.find((entry) => entry.name === "minimal");
+	assert.ok(minimal, "name 必须从文件名推导（上游惯例）");
+	assert.equal(minimal?.defaultSandbox, "workspace");
+	const auditor = roles.find((entry) => entry.name === "auditor");
+	assert.deepEqual(auditor?.allowedTools, ["read", "grep", "find", "bash"], "CSV 形式的 tools 必须拆开");
+	assert.equal(auditor?.defaultEffort, "high");
+	assert.equal(auditor?.defaultModel, "anthropic/claude-opus-4-6");
+});
