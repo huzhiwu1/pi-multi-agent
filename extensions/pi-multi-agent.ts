@@ -65,15 +65,19 @@ export default function (pi: ExtensionAPI) {
 			await settleLazyOpen();
 			await flushMirror(state);
 			await state.orchestration?.close();
-			// 会话切换（newSession/fork）也会先发 session_shutdown：不清空的话下一次 session_start 会以为已经开过。
+		} catch {
+			/* 关闭失败不阻塞退出：下一次 open 会因为 "already open" 之外的原因暴露（只读/损坏） */
+		} finally {
+			// 会话切换（newSession/fork）也会先发 session_shutdown：无论关闭是否抛错都必须清空会话级状态，
+			// 否则下一次 session_start 会以为已经开过，或带着上一会话的显式关标记（提问全失败）。
 			state.orchestration = undefined;
 			state.orchestrationRecovery = undefined;
 			// 这两个也必须清：unavailable 留着会让下次会话永久跳过自愈（一次瞬时失败就锁死）；
 			// orchestrationCwd 留着会让下次会话用**上一会话的根**自愈（两套根）
 			state.orchestrationUnavailable = undefined;
 			state.orchestrationCwd = undefined;
-		} catch {
-			/* 关闭失败不阻塞退出：下一次 open 会因为 "already open" 之外的原因暴露（只读/损坏） */
+			// 显式关只作用于本会话：切换会话后回到默认口径（env=0 由 orchestrationForcedOff 独立保护）
+			state.orchestrationExplicitOff = undefined;
 		}
 		// **给退出设上限**：SDK 的 stop 是 SIGTERM 后等进程退出（实测可能等到数秒），
 		// 而 Pi 要等所有 shutdown 处理器返回才收尾 TUI——等太久的表现就是"退出时终端很卡/像死机"。

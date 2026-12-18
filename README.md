@@ -91,13 +91,14 @@ bash install.sh            # 幂等，可重复执行
 
 ```bash
 bash install.sh --check    # 仓库是否最新 / Pi 是否加载 / 运行时依赖是否就绪
-bash scripts/smoke.sh      # 真实加载扩展：10 tools + 2 commands
+bash scripts/smoke.sh      # 真实加载扩展：8 tools + 2 commands
 ```
 
 普通安装的 smoke 自检直接加载扩展。运行 `bash install.sh --with-dev` 后，自检也会执行类型检查和构建。
 
-运行时依赖（`@earendil-works/pi-durable`，编排真相层用）由 `install.sh` 自动装进仓库的 `node_modules`，
-不依赖你本机有没有 Pi 源码。它装不上时 `delegate` / 提问照常可用，只有编排真相层（默认关）不可用。
+运行时依赖（`@earendil-works/pi-durable`，编排真相层与提问账本用）由 `install.sh` 自动装进仓库的 `node_modules`，
+不依赖你本机有没有 Pi 源码。它装不上时 `delegate` 照常可用；提问通道（默认开）与编排真相层在需要落盘时会报不可用
+（该次 run 失败收尾），可临时用 `PI_CODEX_QUESTIONS=0` 关掉提问通道。
 
 装完在 Pi 里 `/reload`（或新开会话）生效。
 
@@ -300,8 +301,7 @@ codex 一侧直接读 app-server 的 `account/rateLimits/read`（与交互式 `/
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
-| `questions` | **true** | 交互式提问通道：外部 agent 提问会落盘（`/codex answer` 可查、可答），但**不再催促人**——agent 的问题一律由 Pi 答，真要人拍板的由 Pi 用 `ask_user` 带背景重写后去问。装完即可用，没有常驻成本（没人提问就不写盘）。`PI_CODEX_QUESTIONS=0/1` 可强制覆盖（排障/迁移用）。 |
-| `PI_MULTI_AGENT_QUESTIONS_FROM_JOURNAL` | **false** | 设为 `1` 时，待答列表优先读取已通过一致性对账的编排日志快照；默认关闭，关闭时与既有 `questions.json` 文件读端完全一致。日志缺失、损坏、读取失败或文件纪元变化都会自动回退文件源。 |
+| `questions` | **true** | 交互式提问通道：外部 agent 提问会落盘到编排日志（`/codex answer` 可查、可答），但**不再催促人**——agent 的问题一律由 Pi 答，真要人拍板的由 Pi 用 `ask_user` 带背景重写后去问。装完即可用：没开过编排真相层的会话会在**第一次真正落盘提问**时自动开启它并记住（随后各会话启动即可恢复待答）；不想用编排日志可用 `PI_MULTI_AGENT_ORCHESTRATION=0` 强制关（此时提问写端不可用）。`PI_CODEX_QUESTIONS=0/1` 可强制覆盖提问开关（排障/迁移用）。 |
 | `reportTool` | **true** | 报告提交通道：给 qoder 挂一个 `submit_report` 的 MCP 工具，字段由函数调用强制（`status` 只能是 completed/partial/blocked…），不再靠提示词祈祷。只读任务不挂；关掉即回到"散文解析"（形状不判失败，但会失去结构化字段）。`PI_REPORT_MCP=0` 可临时关（排障用）。 |
 
 审批已没有策略档位或环境开关：qoder / app-server 收到审批请求就放行，并逐条写入回执 `approvalDecisions`

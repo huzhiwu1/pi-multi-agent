@@ -8,7 +8,7 @@ import { createLiveSessions } from "../bridge/live-sessions.js";
 import { createQuestions } from "../ui/questions.js";
 import type { Board, ExtensionState } from "../core/types.js";
 import { ensureOrchestrationPort } from "../orchestration/mirror.js";
-import { orchestrationEnabled } from "../orchestration/paths.js";
+import { orchestrationEnabled, orchestrationForcedOff } from "../orchestration/paths.js";
 import { createBoard, subscribeBoard } from "../ui/board.js";
 import { createLifecycleBus } from "../core/lifecycle-bus.js";
 import { createScheduler } from "../run/scheduler.js";
@@ -41,6 +41,7 @@ export function createExtensionState(leaseService?: SharedLeases, options: { run
 	const orchestrationOn = orchestrationEnabled();
 	const state: ExtensionState = {
 		orchestrationEnabled: orchestrationOn,
+		orchestrationExplicitOff: orchestrationForcedOff(),
 		orchestrationPending: new Set(),
 		lifecycle: createLifecycleBus(),
 		runsDir,
@@ -54,19 +55,28 @@ export function createExtensionState(leaseService?: SharedLeases, options: { run
 		questions: questionsOn
 			? createQuestions(runsDir, {
 					ensure: async () => {
+						// 启动 hydration 只在已启用时接线：默认关且还没提过问的会话零副作用。
+						// 没接端口不是错误（hydrate 会返回空列表）；真正要写提问时由 write/claim 按需打开。
+						if (state.orchestration) return;
+						if (state.orchestrationExplicitOff || orchestrationForcedOff())
+							throw new Error(
+								state.orchestrationUnavailable ??
+									"编排真相层已显式关闭（PI_MULTI_AGENT_ORCHESTRATION=0 或 /codex orchestration off），提问通道不可用",
+							);
+						if (!state.orchestrationEnabled) return;
 						if (!(await ensureOrchestrationPort(state)) || !state.orchestration)
 							throw new Error(state.orchestrationUnavailable ?? "orchestration port unavailable");
 					},
 					write: async (facts) => {
-						if (!state.orchestration) throw new Error("orchestration port unavailable");
-						await state.orchestration.recordQuestions(facts);
+						await requireQuestionPort();
+						await state.orchestration!.recordQuestions(facts);
 					},
 					claim: async (runId, questionId, answer) => {
-						if (!state.orchestration) throw new Error("orchestration port unavailable");
-						return state.orchestration.claimQuestionAnswer(runId, questionId, answer);
+						await requireQuestionPort();
+						return state.orchestration!.claimQuestionAnswer(runId, questionId, answer);
 					},
 					hydrate: async () => {
-						if (!state.orchestration) throw new Error("orchestration port unavailable");
+						if (!state.orchestration) return []; // 默认关：没开端口就没有可读的提问日志
 						const folded = await state.orchestration.journalQuestions();
 						if (folded.status !== "ok") throw new Error(`question journal incomplete: ${folded.reason}`);
 						return folded.questions;
@@ -86,6 +96,20 @@ export function createExtensionState(leaseService?: SharedLeases, options: { run
 			state.delegations = 0;
 		},
 	};
+	/**
+	 * 提问写端专用的端口闸：默认关的会话在**第一次真要落盘提问**时才按需打开编排日志。
+	 * 不在构造期打开是刻意的——没提过问的会话不该因为默认值就写盘/抢锁（测试里也会互相踩根）。
+	 */
+	async function requireQuestionPort(): Promise<void> {
+		if (state.orchestration) return;
+		if (!(await ensureOrchestrationPort(state, { onDemand: true })) || !state.orchestration)
+			throw new Error(
+				state.orchestrationUnavailable ??
+					(state.orchestrationExplicitOff || orchestrationForcedOff()
+						? "编排真相层已显式关闭（PI_MULTI_AGENT_ORCHESTRATION=0 或 /codex orchestration off），提问通道不可用"
+						: "orchestration port unavailable"),
+			);
+	}
 	state.runRecovery?.refresh(state.jobs);
 	state.board = createBoard(() => state.uiCtx, state, true);
 	// bridge-events **永远开**（不再有开关）：它是 steer 留痕、成本归属、attempt 审计的唯一来源。

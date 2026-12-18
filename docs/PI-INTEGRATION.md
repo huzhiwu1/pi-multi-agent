@@ -39,7 +39,7 @@
 | 询问用户（选项/输入） | `ctx.ui.select` / `ctx.ui.input`（`ask_user` 工具） | ✅ 原生 |
 | 定时重绘（时长、"静默 Ns"） | **无原生钩子** → 自建 1s ticker（`unref` 过） | ⚠ 必要绕行：Pi 没有"每秒重绘"事件，而时长是运行期唯一会变的信息。ticker 必须 `unref()`，否则钉住进程 |
 | 拿到当前 ctx | **无 `getContext()`** → 事件回调里把 ctx 存进 `state.lastCtx`/`uiCtx` | ⚠ 必要绕行：异步完成（detach／ticker）时没有 ctx 参数。纪律：**每个入口回调都刷新 ctx** |
-| 外部 agent 停下来问人的队列 | 我们的 `questions.json` + footer 计数 + `ctrl+q` | ⚠ 绕行但不可替代：Pi 的输入是"下一条用户消息"，没有"待答队列"概念；我们需要跨重启、可超时、可取消的队列。**提醒仍走 Pi 原语**（`ui.notify` / `sendMessage`），只是队列自建 |
+| 外部 agent 停下来问人的队列 | 我们的提问通道（编排日志为真源）+ footer 计数 + `alt+a` | ⚠ 绕行但不可替代：Pi 的输入是"下一条用户消息"，没有"待答队列"概念；我们需要跨重启、可超时、可取消的队列。**提醒仍走 Pi 原语**（`ui.notify` / `sendMessage`），只是队列自建 |
 | 外部 agent 会话内插话（steering） | 自建 `liveSessions`（对子进程/daemon 的投递） | ⚠ 绕行但不可替代：这是**对外部 CLI 进程**插话，不是对 Pi 会话；与 Pi 的 `deliverAs:"steer"`（对主 agent 自己）是两回事 |
 | 会话持久化 | 我们自己的 run 目录 + `pi.appendEntry` 索引 | ⚠ 互补：Pi 的 session 存对话树，run 目录存派发产物（brief/report/receipt）。两者不要互相替代 |
 | skills/MCP 共享给外部 agent | 不走 Pi 原语（这是对**外部 CLI 进程**的资源投递，Pi 没有"挂载到别的 CLI"概念）→ 派发时给只读根（`<AGENT_DIR>/skills` 进 `--add-dir`）+ 任务级 `withMcp` opt-in 快照 | ⚠ 必要绕行：默认 mount=none，不往对方 home 注入任何东西，因此不会和 Pi 的 loop / 对方 CLI 的 harness 打架；存量清理与所有权判定见 SPEC-015（2026-12-12 修订） |

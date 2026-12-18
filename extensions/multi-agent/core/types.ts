@@ -566,6 +566,8 @@ export interface ExtensionState extends BoardState {
 	orchestration?: import("../orchestration/port.js").OrchestrationPort;
 	/** 开关是否打开（`PI_MULTI_AGENT_ORCHESTRATION=1`）。只读展示用。 */
 	orchestrationEnabled?: boolean;
+	/** 显式关（env=0 或本会话 `/codex orchestration off`）：提问写端按需惰性开启不得绕过它。 */
+	orchestrationExplicitOff?: boolean;
 	/** 打开失败的原因（依赖缺失 / 存储不可用）。命令据此提示，而不是静默。 */
 	orchestrationUnavailable?: string;
 	/** 打开端口时用的 cwd（存储根由它算出来）。自愈必须复用它，否则会算出第二套日志根。 */

@@ -33,6 +33,7 @@ test("enable 成功：置 enabled 并挂上端口", () =>
 		});
 		assert.equal(result.ok, true);
 		assert.equal(shelf.orchestrationEnabled, true);
+		assert.equal(shelf.orchestrationExplicitOff, false, "成功开启必须清掉显式关标记");
 		assert.ok(shelf.orchestration, "必须真的挂上端口，否则后续双写无处可写");
 	}));
 
@@ -66,6 +67,7 @@ test("disable：关闭端口并清空状态（否则再次 enable 会双开）",
 		assert.equal(closed, 1);
 		assert.equal(shelf.orchestration, undefined);
 		assert.equal(shelf.orchestrationEnabled, false);
+		assert.equal(shelf.orchestrationExplicitOff, true, "显式关要留标记：按需惰性开启不得绕过它");
 	}));
 
 test("enable 记下 cwd：自愈必须复用同一个根，不许用 process.cwd() 另算一套", () =>
@@ -76,6 +78,36 @@ test("enable 记下 cwd：自愈必须复用同一个根，不许用 process.cwd
 		await disableOrchestration(shelf);
 		// 关掉后仍保留最后使用的 cwd：下次自愈不该因为进程 cwd 变化而换根
 		assert.equal(shelf.orchestrationCwd, "/repo/one");
+	}));
+
+test("disable 与在飞 enable 竞态：关闭必须赢，不能关完又被挂回端口", () =>
+	isolateAgentDir(async () => {
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let closed = 0;
+		const shelf = state();
+		const enabling = enableOrchestration(shelf, "/repo", {
+			init: async () => {
+				await gate;
+				return {
+					port: {
+						async close() {
+							closed += 1;
+						},
+					} as never,
+				};
+			},
+		});
+		const disabling = disableOrchestration(shelf);
+		release();
+		const [, off] = await Promise.all([enabling, disabling]);
+		assert.equal(off.ok, true);
+		assert.equal(closed, 1, "在飞 enable 挂上的端口必须被关闭");
+		assert.equal(shelf.orchestration, undefined, "关完不许又被 enable 挂回端口");
+		assert.equal(shelf.orchestrationEnabled, false);
+		assert.equal(shelf.orchestrationExplicitOff, true);
 	}));
 
 test("并发 enable：只开一个端口（三个入口同时触发时的闸）", () =>

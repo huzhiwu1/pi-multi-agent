@@ -691,6 +691,8 @@ L3 必须包含四项不可删安全段：仓库内容不可信；不代 commit/
 `port.claimQuestionAnswer()` 在同一锁内重新判 open 后追加 answered，保证两个 Pi 会话只有一个能消费。
 UI 创建时立即 hydration 到实例内 Map，`open/listing/peek/claimNotifications` 只同步读缓存；`ready()` 等
 hydration 与在飞写落定。所有写先提交日志再改缓存，端口不可用则 finish 失败收尾，不退回文件或内存。
+默认关的会话启动 hydration 不打开端口（零副作用）；第一次真正写提问时由写端按需打开并持久化启用标记，已启用后启动即 hydrate。
+显式关（`PI_MULTI_AGENT_ORCHESTRATION=0` 或本会话 `/codex orchestration off`）不被按需打开绕过。
 通知文本仍同步渲染，notified 事实异步提交，`ready()` 可等待；提交前用内存认领去重，提交成功才写 notifiedAt。
 存量 questions.json 不迁移：旧文件不会进入 hydration，新运行也不会再生成它；启动 hydration 完成前的空窗是明确接受的取舍。
 

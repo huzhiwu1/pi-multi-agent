@@ -35,6 +35,7 @@ let inflightEnable: Promise<EnableResult> | undefined;
 export async function enableOrchestration(state: ExtensionState, cwd: string, deps: EnableDeps = {}): Promise<EnableResult> {
 	if (state.orchestration) {
 		state.orchestrationEnabled = true;
+		state.orchestrationExplicitOff = false;
 		return { ok: true, message: "编排真相层已在运行。" };
 	}
 	if (inflightEnable) return inflightEnable; // 并发入口复用同一次打开（三入口都会走到这里）
@@ -66,6 +67,7 @@ export async function enableOrchestration(state: ExtensionState, cwd: string, de
 			return { ok: false, message: `打开失败：${result.unavailable}` };
 		}
 		state.orchestrationEnabled = true;
+		state.orchestrationExplicitOff = false;
 		state.orchestrationCwd = cwd; // 自愈时复用它，避免 process.cwd() 与 ctx.cwd 不一致造成两套根
 		setEnabledFlag(true); // 记住选择：下次 /reload 或新会话自动开
 		state.orchestration = result.port;
@@ -84,16 +86,27 @@ export async function enableOrchestration(state: ExtensionState, cwd: string, de
 }
 
 export async function disableOrchestration(state: ExtensionState): Promise<EnableResult> {
+	// 与在飞的 enable 排同一队：按需打开可能正卡在 import/open，直接关会让它随后把端口与 enabled 标记又写回来
+	if (inflightEnable) await inflightEnable.catch(() => undefined);
 	const port = state.orchestration;
 	state.orchestrationEnabled = false;
+	// 记下"是本会话显式关的"：提问写端按需打开时不得把这次关闭又绕过去
+	state.orchestrationExplicitOff = true;
 	setEnabledFlag(false);
 	state.orchestration = undefined;
 	state.orchestrationReadOnly = undefined;
 	state.orchestrationRecovery = undefined;
-	if (!port) return { ok: true, message: "编排真相层已关闭（本就未运行）。" };
+	if (!port)
+		return {
+			ok: true,
+			message: "编排真相层已关闭（本就未运行；本会话内保持关闭，跨会话永久关闭请设 PI_MULTI_AGENT_ORCHESTRATION=0）。",
+		};
 	try {
 		await port.close();
-		return { ok: true, message: "编排真相层已关闭。" };
+		return {
+			ok: true,
+			message: "编排真相层已关闭（本会话内有效；提问写端需要它，跨会话永久关闭请设 PI_MULTI_AGENT_ORCHESTRATION=0）。",
+		};
 	} catch (error) {
 		return { ok: false, message: `关闭失败：${error instanceof Error ? error.message : String(error)}` };
 	}

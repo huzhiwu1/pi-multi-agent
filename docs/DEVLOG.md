@@ -1,5 +1,21 @@
 # 开发日志（按批次倒序）
 
+## 2026-12-19 · 修默认配置下提问整轮失败（编排端口按需打开）
+
+- **意图**：用户反馈"最近很多个会话里 multi-agent 一直失败"。查回执是 18 个 run 的 `question persistence failed: Error: orchestration port unavailable`（I-094）：`questions` 默认开但账本依赖编排日志，而编排真相层默认关 → 每次 blocked/partial 带 blocker 的报告都被判 failed（本该 awaiting）。
+- **改了什么**：
+  - `orchestration/mirror.ts`：`ensureOrchestrationPort(state, { onDemand })` 允许默认关时按需打开；显式关（`orchestrationExplicitOff` / env=0）仍拒绝。
+  - `orchestration/paths.ts`：新增 `orchestrationForcedOff()`，区分"默认关"与"显式关"。
+  - `app/state.ts`：启动 hydration 只在已启用时接端口（默认关零副作用）；提问写端 `write/claim` 需要落盘时才按需打开并持久化 enabled 标记；`hydrate` 未启用返回空。
+  - `orchestration/enable.ts` / `core/types.ts` / `extensions/pi-multi-agent.ts`：显式关标记的维护与会话切换清理。
+  - 回归用例 `test/regressions/20261219-question-port-on-demand.test.ts`（5 条，含反向断言）；`enable.test.ts` 补显式关断言与 disable/enable 竞态用例。
+  - **评审补修**：按需打开改用会话 cwd（`uiCtx.cwd`，原 `process.cwd()` 在会话 cwd 不同时会写错根）；`disableOrchestration` 先等 `inflightEnable`（防 off 被在飞 enable 撤销）；`session_shutdown` 清理移进 `finally`；off 文案说明仅本会话有效；记录 I-095（awaiting 在日志里记成 settled failed，待裁决）。
+- **产品口径（四条）**：服务所有默认配置的提问通道使用者（默认值本身中招）；默认值安全：启动零副作用，只有真要落盘提问才打开编排日志并记住；代价由产生提问的会话承担（写日志/拿锁），无提问零成本；跨环境成立：只依赖仓库已装的 pi-durable，装不上/显式关时写端如实失败并给出原因。影响面：所有 `questions=true` 的会话；默认值变化：无（仍是提问默认开、编排默认关，只是"默认关"不再让提问失败）；怎么关：`PI_CODEX_QUESTIONS=0` 关提问，`PI_MULTI_AGENT_ORCHESTRATION=0` 强制关编排（此时提问写端不可用）；跨环境验证：单测/回归用临时 PI_AGENT_DIR + 存储根，不读真实 home。
+- **全局视角**：task/tasks/chain、app-server/sdk-qoder、detach、worktree、scheduler、恢复/续跑全部共用 `ui/questions.ts:finish` 与 `app/state.ts` 这一处装配，没有别处特例；旧 questions.json 依旧不迁移不读。
+- **验证**：`node scripts/quick-check.mjs` 全绿；`env -u NODE_PATH node scripts/verify-by-name.mjs` exit 0（失败 0 个，NODE_PATH 属已登记 I-087）；`bash scripts/smoke.sh` ok 8 tools + 2 commands。
+- **偏离与裁决**：没有把编排默认改成"开"，只在提问写端按需打开——避免没有提问的会话也建日志/抢锁；`/codex orchestration off` 只作用于当前会话（会话切换清标记，env=0 跨会话生效）。
+- **下一步**：只读端口（同仓库第二个活 Pi）下提问仍会失败收尾（PLAN-B2 blocker #2），另行裁决。
+
 ## 2026-12-13 夜 · 收口：删两条传输、审批零策略、提问写端异步、插话可观测
 
 **意图**：把外部 agent 的 harness 能力放到最大（判断交回它），同时让多 agent 协作稳定、可回溯。

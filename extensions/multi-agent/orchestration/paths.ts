@@ -44,6 +44,15 @@ export function orchestrationRoot(cwd: string, env: NodeJS.ProcessEnv = process.
 	return override && override.length > 0 ? base : join(base, orchestrationOwnerKey(cwd));
 }
 
+/**
+ * 显式关（`PI_MULTI_AGENT_ORCHESTRATION=0`）：与"没配置（默认关）"区分开。
+ * 提问通道默认开、账本就住在编排日志里，所以它可以在默认关时按需惰性打开端口；
+ * 但用户明确写 0 的意图就是"别开"，按需路径也不许绕过。
+ */
+export function orchestrationForcedOff(env: NodeJS.ProcessEnv = process.env): boolean {
+	return env[ORCHESTRATION_SWITCH_ENV] === "0";
+}
+
 /** 开关只在显式 "1" 时为真：新行为默认关（AGENTS.md 产品规）。 */
 export function orchestrationEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
 	// 显式 0 = 强制关：用户写 0 的意图就是"别开"，不能因为文件标记还在就又开回来

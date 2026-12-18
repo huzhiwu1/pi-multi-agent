@@ -11,6 +11,7 @@
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionState } from "../core/types.js";
+import { orchestrationForcedOff } from "./paths.js";
 import type { FoldResult } from "./journal.js";
 import type { SettledFacts } from "./port.js";
 
@@ -56,6 +57,16 @@ function track<T>(state: ExtensionState, runId: string, work: () => Promise<T>):
 	return promise;
 }
 
+export interface EnsurePortOptions {
+	/**
+	 * 调用方的主链契约必须落盘（提问通道的账本就是编排日志）时才传 true：
+	 * 默认关的会话在这条路径上按需打开端口，而不是直接判"不可用"。
+	 * 2026-12-18 事故：提问默认开 + 编排默认关，导致 blocked/partial 报告一律
+	 * `question persistence failed: orchestration port unavailable`，整轮 run 被判 failed。
+	 */
+	readonly onDemand?: boolean;
+}
+
 /**
  * 惰性自愈：开关开着却没有端口时，就地补一次打开。
  *
@@ -64,14 +75,19 @@ function track<T>(state: ExtensionState, runId: string, work: () => Promise<T>):
  * 只尝试一次（成功或失败都写进 state），不做重试风暴。
  */
 let lazyOpen: Promise<void> | undefined;
-export async function ensureOrchestrationPort(state: ExtensionState): Promise<boolean> {
+export async function ensureOrchestrationPort(state: ExtensionState, options: EnsurePortOptions = {}): Promise<boolean> {
 	if (state.orchestration) return true;
-	if (!state.orchestrationEnabled || state.orchestrationUnavailable) return false;
+	if (state.orchestrationUnavailable) return false;
+	// 默认关可以被 onDemand 越过；显式关（env=0 或本会话 /codex orchestration off）必须尊重。
+	const allowClosed = options.onDemand === true && !state.orchestrationExplicitOff && !orchestrationForcedOff();
+	if (!state.orchestrationEnabled && !allowClosed) return false;
 	lazyOpen ??= (async () => {
 		const { enableOrchestration } = await import("./enable.js");
-		// 用打开时记下的 cwd：mirror 在派发路径上跑，process.cwd() 未必等于会话 cwd
-		// （数据任务/临时目录场景实测会算出第二个存储根，于是"日志里查不到这条派发"）
-		const result = await enableOrchestration(state, state.orchestrationCwd ?? process.cwd());
+		// 用打开时记下的 cwd，其次会话 cwd：process.cwd() 未必等于会话 cwd（数据任务/临时目录场景实测会
+		// 算出第二个存储根，于是"日志里查不到这条派发"，跨会话也答不到写进另一根的提问）。
+		// 首次按需打开时 orchestrationCwd 还没写过，所以必须优先取 session 的 cwd 而不是 process.cwd()。
+		const cwd = state.orchestrationCwd ?? state.uiCtx?.cwd ?? state.lastCtx?.cwd ?? process.cwd();
+		const result = await enableOrchestration(state, cwd);
 		if (!result.ok) state.orchestrationUnavailable = result.message;
 	})().finally(() => {
 		lazyOpen = undefined;

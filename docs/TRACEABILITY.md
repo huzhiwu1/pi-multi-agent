@@ -164,3 +164,14 @@ Submission/Inbox 全面迁移经评估不采纳（见上）；meta.json 退役**
 | 统一截断 | 三视图保留各自事件与宽度 | PLAN-I088 W2 | ui/run-card.ts、ui/board.ts、ui/follow-view.ts | 同一混合流，恒等截断产生 3 个预期失败 |
 | 减少头文件读取 | 回执出现及等长替换独立失效 | PLAN-I088 W3 | ui/run-card.ts | 200 帧读 2 次，四个目标测试文件共 54 通过 |
 | 移除合并的反向运行时依赖 | V4 五项控制操作及共享合并实现 | PLAN-I088 W4 必填注入 | run/control-service.ts、三个 UI 构造点 | 架构图无 run → ui 运行时边，目标测试 17 通过 |
+
+## 修复 I-094：提问默认配置可用（2026-12-19）
+
+| 目标 | 契约 / 设计 | 代码 | 验证证据 |
+|---|---|---|---|
+| 默认配置下 blocked/partial 提问进 awaiting | PLAN-B2 blocker #1、I-094 | `app/state.ts`（ensure/write/claim/hydrate 装配）、`orchestration/mirror.ts`（`ensureOrchestrationPort({onDemand})` + 会话 cwd 定根）、`orchestration/paths.ts`（`orchestrationForcedOff`）、`orchestration/enable.ts`（`orchestrationExplicitOff`、disable 排在飞 enable 之后） | `test/regressions/20261219-question-port-on-demand.test.ts` 5 条；`orchestration/enable.test.ts` 显式关断言 + 竞态用例 |
+| 默认关会话启动零副作用；按需打开持久化后可重启恢复 | 单一源 + 不做兼容 | 同上 | 回归用例 ①（零副作用 + awaiting + 日志 asked + 重启 hydrate） |
+| 显式关不被惰性开启绕过 | `PI_MULTI_AGENT_ORCHESTRATION=0` | `state.ts` / `mirror.ts` | 回归用例 ②（仍 failed + 零存储） |
+
+闸门（2026-12-19）：`quick-check` 全绿；`env -u NODE_PATH node scripts/verify-by-name.mjs` → 新增失败 0；`bash scripts/smoke.sh` → 8 tools + 2 commands。
+残余风险：同仓库另一活 Pi 持锁导致只读时提问仍失败收尾（PLAN-B2 blocker #2 未决）。

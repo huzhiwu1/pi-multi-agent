@@ -2913,3 +2913,62 @@ else pi.sendMessage(message, { deliverAs: "followUp" });
 ### 我自己的两条硬规矩（已违反过，故写入文档）
 1. **闸门没全绿不许提交**：今天有两次带红提交（`181c0f2`、`6ce26e2` 前一次），都是"先提交再补"。
 2. **一次只改一件事**：同时改判据 + 加用例，导致同一条用例来回红两轮（本次 report 告警就是）。
+
+## I-094 · 默认配置下提问必失败：`question persistence failed: Error: orchestration port unavailable`（2026-12-19，S1）
+
+**现象**：2026-12-14 起多个会话的派发在收尾阶段被判 failed，回执原因固定为
+`question persistence failed: Error: orchestration port unavailable`（共 18 个 run：12-14 1 条、12-16 2 条、12-17 2 条、12-18 13 条）。
+触发条件：agent 交 `status: blocked/partial` 且带 `blocker` + `nextStep`——本该进 `awaiting` 等 Pi 答复，却在落盘提问时失败、被改成 `failed`。
+
+**证据**：
+- `~/.pi/agent/codex-runs/mxt92l95-…/receipt.json`：`status=failed`、`reason="question persistence failed: Error: orchestration port unavailable"`；同目录 `attempt.json`/`events.jsonl` 显示 agent 正常完成并交回报告（`turn.finished status=done`）。
+- 同类（按时间）：`mxmlhi3s`、`mxptituj`、`mxptr6qx`、`mxr2ckt9`、`mxrtg24j`、`mxsmmqr9`、`mxsmob2b`、`mxsmrbtl`、`mxsmwyx5`、`mxsxylf4`、`mxszsa26`、`mxszsacg`、`mxt02f5e`、`mxt2lef2`、`mxt2vsd8`、`mxt31w1o`、`mxt92l95`、`mxt9awpl`。
+- 环境：`~/.pi/agent/orchestration/` 目录不存在（没有 `enabled` 标记），`PI_MULTI_AGENT_ORCHESTRATION` 未设置；`agents.json` 的 `questions: true` 是默认值 → **默认配置即中招**。
+
+**根因**（`文件:行`）：
+1. `2b3d379` 后提问的唯一持久化真源是编排日志（`ui/questions.ts` 的 `finish()` 走 `deps.write` → `port.recordQuestions`）。
+2. `orchestration/paths.ts:orchestrationEnabled()` 默认 false（env/flag 都没有）；`orchestration/mirror.ts:ensureOrchestrationPort()` 在 `!state.orchestrationEnabled` 时**直接返回 false**，不会尝试打开。
+3. `app/state.ts` 的 `questions.ensure` 调它 → 抛 `orchestration port unavailable` → `ui/questions.ts` 的 `finish()` catch 后置 `result.status = "failed"`、`bridgeError = "question persistence failed: …"`。
+4. PLAN-B2 blocker #1 原本推荐"惰性开启，失败才判 failed"，但实现把 `orchestrationEnabled` 门槛留在前面，惰性开启永远走不到。
+
+**修法**（2026-12-19）：
+- `ensureOrchestrationPort(state, { onDemand })`：`onDemand` 可越过"默认关"，但**不越过显式关**（`PI_MULTI_AGENT_ORCHESTRATION=0` 或本会话 `/codex orchestration off` 记入 `orchestrationExplicitOff`）。
+- `app/state.ts`：启动 hydration 只在已启用时接端口（默认关零副作用）；提问写端 `write/claim` 在**真要落盘**时 `onDemand` 打开并沿用 `enableOrchestration` 持久化 `enabled` 标记（重启后可 hydrate 出待答）；未启用时 `hydrate` 返回空列表。
+- `orchestration/enable.ts` 维护 `orchestrationExplicitOff`；`extensions/pi-multi-agent.ts` 会话切换时清掉它（env=0 仍由 `orchestrationForcedOff` 独立保护）。
+- `orchestration/paths.ts` 新增 `orchestrationForcedOff()` 区分"默认关"与"显式关"。
+
+**评审补修（同日，reviewer 只读评审 5 条 Medium）**：
+1. 按需打开的存储根改用会话 cwd（`state.uiCtx?.cwd ?? lastCtx?.cwd`，原 `orchestrationCwd ?? process.cwd()` 在首次按需打开时会话 cwd ≠ 进程 cwd 就写错根，下一会话答不到题）；加用例「会话 cwd ≠ 进程 cwd」。
+2. `disableOrchestration` 先 `await inflightEnable`：按需打开在飞时执行 off 不会被随后落定的 enable 撤销；`enable.test.ts` 加竞态用例。
+3. `session_shutdown` 的会话级状态清理移进 `finally`：close 抛错也不再缓存上一会话的显式关标记。
+4. 加运行时 `/codex orchestration off` 后提问仍失败收尾的回归用例；`disableOrchestration` 文案说明"仅本会话有效，跨会话永久关闭请设 `PI_MULTI_AGENT_ORCHESTRATION=0`"。
+
+**测试**：`test/regressions/20261219-question-port-on-demand.test.ts` 5 条（真实 state 装配 + 真实端口）：
+① 默认关启动零副作用 → 第一次提问按需打开 → `awaiting` + 日志有 asked 事实 + 启用标记落盘 + 新会话 hydrate 出待答；
+② 反向断言 `PI_MULTI_AGENT_ORCHESTRATION=0` 不被绕过，仍 `failed`；③ 运行时 `/codex orchestration off` 后仍 `failed`；
+④ 会话 cwd ≠ 进程 cwd 时按会话 cwd 定根；⑤ 已启用时复用同一端口不二次打开。
+`orchestration/enable.test.ts` 补 `orchestrationExplicitOff` 断言 + disable/enable 竞态用例。
+
+**验证（2026-12-19）**：
+- `node scripts/quick-check.mjs` → 全绿（类型/lint/注释/README/格式）
+- `env -u NODE_PATH node scripts/verify-by-name.mjs` → `失败用例 0 个`，`✅ 没有新增失败`（exit 0；NODE_PATH 是已登记 I-087）
+- `bash scripts/smoke.sh` → `ok: 8 tools + 2 commands`（exit 0）
+
+**状态**：`fixed`。
+
+**遗留风险**：同一仓库同时有另一个活 Pi 持有该存储根时，本会话是只读端口（`readOnlyReason`），`recordQuestions` 仍会抛 `storage-readonly` 把 run 判 failed（PLAN-B2 blocker #2 的未决项）。本机多 tmux 窗口同仓库时可能命中；与本次"默认关导致端口根本不存在"不是同一条，需要单独裁决（是否仍坚持"只读即失败收尾"）。另见 I-095（awaiting 在日志里被记为 settled failed）。
+
+## I-095 · awaiting 的 run 在编排日志里被记成 settled failed（2026-12-19，S2，open）
+
+**现象**：agent 交回 blocked/partial + blocker，`questions.finish` 把 `result.status` 置 `awaiting` 后，
+`finalizeSpawnPhase` 仍会调 `mirrorSettled`；`receiptStatusOf("awaiting")` 返回 undefined，
+`run/orchestrator/finalize.ts` 用 `?? "failed"` 兜底 → 日志里记成 settled failed（但 `buildReceipt` 对 awaiting 返回 undefined，不写回执）。
+
+**证据（代码路径，静态确认）**：`run/orchestrator.ts:418`（settleAwaiting 先于 finalize）→ `run/orchestrator.ts:529` `finalizeSpawnPhase` →
+`run/orchestrator/finalize.ts:54` `status: receiptStatusOf(result.status) ?? "failed"` → `store/receipt.ts:148` 无 awaiting 分支。
+受 I-094 修复影响，awaiting 从少数路径变成默认路径，影响面扩大：`store/metrics.ts` 会把该 run 计入 failed（其注释仍写"awaiting 没有 settled 事实"，与实现不符）、
+`store/recent-runs.ts` / `store/job-query.ts` 会列出 failed、`/codex orchestration` 显示它已终结。
+
+**待裁决**：日志 settled 词表要不要收 `awaiting`（`orchestration/port.ts:39` 说 awaiting 是非终态、不写终态回执）；
+还是 awaiting 时不写 settled（recover 会把它留成活跃 run）；还是映射成 `blocked`（口径仍不准）。
+**当前状态**：`open`（不阻塞 I-094；不在本次顺手改状态机词表）。
